@@ -5,6 +5,7 @@ import {
   projectMemberRemovalBlockedErrorSchema,
 } from "../../src/contracts/project-member-removal";
 import { toAppError } from "../../src/contracts/result";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { db } from "../../src/db";
 import {
@@ -230,7 +231,8 @@ saveProjectMachineBinding(
 db.insert(environmentLease)
   .values({
     ownerKind: "instance",
-    ...machineKeyB,
+    projectId: projectB.id,
+    environmentId: remoteEnvironmentId(projectB.id, machineKeyB.machineId),
     generation: 1,
     state: "held",
     holderInstanceId: instanceB.id,

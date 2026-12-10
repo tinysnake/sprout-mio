@@ -245,7 +245,7 @@ export function MachineLeaseSection({
 }) {
   // 详情页只投影这一台 Machine 的租约；同 Project 其他 Machine 的租约留在列表与 Project 视图。
   const scoped = visibleLeases(leases, projectId).filter(
-    (lease) => lease.environmentId === detail.machine.id,
+    (lease) => lease.machineId === detail.machine.id,
   );
   return (
     <div data-testid={testId} className="space-y-4">
@@ -303,7 +303,8 @@ export function RunHoldingNote({
             }
           >
             <span className="text-foreground">
-              {machines.find((item) => item.machine.id === lease.environmentId)?.machine.name ??
+              {machines.find((item) => item.machine.id === lease.machineId)?.machine.name ??
+                lease.machineId ??
                 lease.environmentId}
             </span>
             {" · "}

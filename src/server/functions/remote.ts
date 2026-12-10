@@ -14,19 +14,9 @@ import type { MachineContext } from "../../domain/machine";
 import { getRequestContext } from "../request-context";
 import { toDomainAppError } from "./domain-errors";
 import { fromMachineTarget } from "./machine-target";
-import { environmentTargetForMachine } from "../environment-target";
 
 type Domain = typeof import("../remote");
-const listInput = z.preprocess(
-  (raw) => {
-    if (raw === null || typeof raw !== "object" || !("machineId" in raw)) return raw;
-    const value = raw as { projectId?: unknown; machineId?: unknown };
-    if (typeof value.projectId !== "string" || typeof value.machineId !== "string") return raw;
-    const target = environmentTargetForMachine(value.projectId, value.machineId);
-    if (!target) return raw;
-    const { machineId: _machineId, ...rest } = raw as Record<string, unknown>;
-    return { ...rest, environmentId: target.environmentId };
-  },
+const listInput = fromMachineTarget(
   z.strictObject({
     projectId: leaseKeySchema.shape.projectId,
     environmentId: leaseKeySchema.shape.environmentId.optional(),

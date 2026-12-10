@@ -473,9 +473,9 @@ if (mode === "restart" && !phase) {
           assert.equal(lease.generation, 2);
           assert.equal(
             row(
-              "SELECT state FROM lease_authorization WHERE project_id=? AND machine_id=? AND generation=1",
+              "SELECT state FROM lease_authorization WHERE project_id=? AND environment_id=? AND generation=1",
               project.id,
-              m1.machineId,
+              m1.key.environmentId,
             ).state,
             "revoked",
           );
