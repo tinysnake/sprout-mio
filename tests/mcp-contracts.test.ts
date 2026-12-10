@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { migrateDatabase } from "../src/db/migrate";
+import { ensureTestEnvironment } from "./fixtures/environment";
 import { openDatabase } from "../src/db/connection";
 import { appIdPattern, ID_PREFIXES, newId } from "../src/contracts/ids";
 import * as mcp from "../src/contracts/mcp";
@@ -117,10 +118,15 @@ function sqliteProbe() {
         created_at: 1,
         updated_at: 1,
       });
-      insert("machine_lease", {
+      const environmentId = ensureTestEnvironment(sqlite, {
+        projectId: p,
+        machineId: "machine",
+        createdBy: "owner",
+      });
+      insert("environment_lease", {
         owner_kind: "instance",
         project_id: p,
-        machine_id: "machine",
+        environment_id: environmentId,
         generation: 1,
         state: "held",
         holder_instance_id: `instance-${p}`,
@@ -129,7 +135,7 @@ function sqliteProbe() {
       insert("lease_authorization", {
         owner_kind: "instance",
         project_id: p,
-        machine_id: "machine",
+        environment_id: environmentId,
         generation: 1,
         holder_instance_id: `instance-${p}`,
         state: "active",
@@ -148,6 +154,16 @@ function sqliteProbe() {
         expires_at: 1000,
       });
     }
+    const environmentA = ensureTestEnvironment(sqlite, {
+      projectId: "a",
+      machineId: "machine",
+      createdBy: "owner",
+    });
+    const environmentB = ensureTestEnvironment(sqlite, {
+      projectId: "b",
+      machineId: "machine",
+      createdBy: "owner",
+    });
     const config = {
       transport: "stdio",
       command: "node",
@@ -295,6 +311,7 @@ function sqliteProbe() {
       process_id: "process",
       project_id: "a",
       machine_id: "machine",
+      environment_id: environmentA,
       registration_id: "registration",
       registration_revision: 1,
       transport: "stdio",
@@ -332,6 +349,7 @@ function sqliteProbe() {
       session,
       {
         project_id: "b",
+        environment_id: environmentB,
         holder_instance_id: "instance-b",
         grant_id: "grant-b",
         run_id: "run-b",
@@ -643,21 +661,25 @@ function wireProbe() {
   ])
     assert(appIdPattern(prefix).test(newId(prefix)));
   assert.equal(ID_PREFIXES.mcpProcess, "mpr");
+  const projectId = newId(ID_PREFIXES.project);
+  const machineId = newId(ID_PREFIXES.machine);
+  const environmentId = `env_${machineId.slice(4, 12)}${projectId.slice(4, 12)}`;
   const key = {
-    projectId: newId(ID_PREFIXES.project),
-    machineId: newId(ID_PREFIXES.machine),
+    projectId,
+    environmentId,
     authorizationGeneration: 1,
   };
   const requestId = newId(ID_PREFIXES.request),
     sessionId = newId(ID_PREFIXES.mcpSession);
   const workerSession = {
-    machineId: key.machineId,
+    machineId,
     generation: 1,
     bootId: newId(ID_PREFIXES.boot),
     attemptId: crypto.randomUUID(),
   };
   const bound = {
     ...key,
+    machineId,
     sessionId,
     processId: newId(ID_PREFIXES.mcpProcess),
     holderInstanceId: newId(ID_PREFIXES.instance),
@@ -679,7 +701,7 @@ function wireProbe() {
     id: newId(ID_PREFIXES.mcpRegistration),
     revision: 1,
     projectId: key.projectId,
-    machineId: key.machineId,
+    machineId,
     name: "everything",
     transport: "stdio",
     configRef: "everything",
@@ -693,7 +715,7 @@ function wireProbe() {
     registrationId: registration.id,
     registrationRevision: 1,
     projectId: key.projectId,
-    machineId: key.machineId,
+    machineId,
     transport: "stdio",
     configHash: registration.configHash,
     workerIncarnationId: crypto.randomUUID(),
@@ -714,7 +736,8 @@ function wireProbe() {
     id: sessionId,
     processId: bound.processId,
     projectId: key.projectId,
-    machineId: key.machineId,
+    environmentId: key.environmentId,
+    machineId,
     registrationId: registration.id,
     registrationRevision: 1,
     transport: "stdio",
@@ -812,7 +835,9 @@ function wireProbe() {
       }).success,
     );
   const fence = {
-    ...key,
+    projectId: key.projectId,
+    machineId,
+    authorizationGeneration: 1,
     holderInstanceId: bound.holderInstanceId,
     workerSession,
     mutationId: newId(ID_PREFIXES.leaseMutation),
@@ -1010,7 +1035,8 @@ function wireProbe() {
     registrationId: registration.id,
     registrationRevision: 1,
     projectId: key.projectId,
-    machineId: key.machineId,
+    environmentId: key.environmentId,
+    machineId,
     name: registration.name,
     transport: "stdio",
     configHash: registration.configHash,
@@ -1054,7 +1080,9 @@ function wireProbe() {
   const persistedFrame = {
     id: frame.frameId,
     sessionId,
-    ...key,
+    projectId: key.projectId,
+    machineId,
+    authorizationGeneration: 1,
     holderInstanceId: bound.holderInstanceId,
     processId: bound.processId,
     direction: "client_to_server",

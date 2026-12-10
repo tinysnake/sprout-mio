@@ -7,7 +7,7 @@ import { db, sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import {
   leaseMutation,
-  machineLease,
+  environmentLease,
   projectMachine,
   projectMachineMembership,
   remoteExecution,
@@ -49,6 +49,7 @@ import { getExecution, listProjectExecutions, requestExecution } from "../../src
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
 import type { AgentRemoteContext } from "../../src/server/lease";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 
 migrateDatabase();
 const scenario = process.argv[2];
@@ -112,13 +113,14 @@ function machineWithMembership(
     openInitialMembership(db, { projectId: projectB, machineId, now: owner.now });
   }
   const key = { projectId, machineId };
+  const lease = leaseKeyOf(key);
   if (options.leaseHolder) {
     acquireLease(
-      { ...key, action: "acquire", requestId: req(), expectedGeneration: 0 },
+      { ...lease, action: "acquire", requestId: req(), expectedGeneration: 0 },
       options.leaseHolder,
     );
   }
-  return { machineId, key, owner, ticket };
+  return { machineId, key, lease, owner, ticket };
 }
 
 function workerConnection(ctxForEnroll: MachineContext, machineId: string, ticket: string) {
@@ -160,7 +162,7 @@ function dispatchExecution(
   exchange();
   const execution = requestExecution(
     {
-      ...key,
+      ...leaseKeyOf(key),
       requestId: req(),
       authorizationGeneration: 1,
       operation: { kind: "file_read", path: "/tmp/removal-fixture-never-read", maxBytes: 64 },
@@ -198,10 +200,15 @@ function noticeRows(key: { projectId: string; machineId: string }) {
     .all();
 }
 
+const leaseKeyOf = (key: { projectId: string; machineId: string }) => ({
+  projectId: key.projectId,
+  environmentId: remoteEnvironmentId(key.projectId, key.machineId),
+});
+
 function completeReceipt(key: { projectId: string; machineId: string }, now: Date) {
   return sqlite
     .transaction(() => {
-      completeLeaseMutation(key, now);
+      completeLeaseMutation(leaseKeyOf(key), now);
       const member = db
         .select()
         .from(projectMachineMembership)
@@ -241,9 +248,12 @@ function detachInput(
     .get()!;
   const lease = db
     .select()
-    .from(machineLease)
+    .from(environmentLease)
     .where(
-      and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+      and(
+        eq(environmentLease.projectId, key.projectId),
+        eq(environmentLease.environmentId, leaseKeyOf(key).environmentId),
+      ),
     )
     .get();
   return {
@@ -319,7 +329,7 @@ if (scenario === "detach") {
   acquireLease(
     {
       projectId: projectB,
-      machineId: held.machineId,
+      environmentId: remoteEnvironmentId(projectB, held.machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -332,16 +342,19 @@ if (scenario === "detach") {
   assert.match(String(heldView.removalMutationId), /^lmu_/);
   assert.equal(heldView.revocation, "confirmed");
   const receipt = getLease(
-    { ...held.key, mutationId: heldView.removalMutationId! },
+    { ...leaseKeyOf(held.key), mutationId: heldView.removalMutationId! },
     human(),
   ).mutation!;
   assert.equal(receipt.action, "reclaim");
   assert.equal(receipt.state, "completed");
   assert.equal(receipt.completedGeneration, 2);
-  assert.equal(getLease(held.key, human()).lease.state, "free");
+  assert.equal(getLease(leaseKeyOf(held.key), human()).lease.state, "free");
   // 其他 Project 的绑定与租约逐列不变。
   assert.equal(
-    getLease({ projectId: projectB, machineId: held.machineId }, human()).lease.generation,
+    getLease(
+      { projectId: projectB, environmentId: remoteEnvironmentId(projectB, held.machineId) },
+      human(),
+    ).lease.generation,
     1,
   );
   assert.equal(
@@ -362,7 +375,7 @@ if (scenario === "detach") {
   assert.equal(pendingView.pending?.canForceReclaim, true);
   assert.equal(pendingView.removedAt, null);
   assert.equal(pendingView.revokedGeneration, null);
-  assert.equal(getLease(busy.key, human()).lease.state, "fencing");
+  assert.equal(getLease(leaseKeyOf(busy.key), human()).lease.state, "fencing");
   const pendingExecution = db
     .select()
     .from(remoteExecution)
@@ -370,11 +383,14 @@ if (scenario === "detach") {
     .get()!;
   assert(pendingExecution.dispatchConnectionGeneration !== null);
   // Human 历史入口不受操作总闸影响。
-  assert.equal(getExecution({ ...busy.key, executionId }, human()).executionId, executionId);
+  assert.equal(
+    getExecution({ ...leaseKeyOf(busy.key), executionId }, human()).executionId,
+    executionId,
+  );
   assert.equal(listProjectExecutions({ projectId, limit: 100 }, human()).length >= 1, true);
   // Agent 在 fencing 期间不能以旧身份读。
   assert.throws(
-    () => getExecution({ ...busy.key, executionId }, busyHolder),
+    () => getExecution({ ...leaseKeyOf(busy.key), executionId }, busyHolder),
     fails("lease_not_holder"),
   );
   // 已有 fencing 的新 detach 整笔无写。
@@ -413,7 +429,7 @@ if (scenario === "detach") {
   dispatchExecution(handoffHolder, handingOff.key, handingOff.ticket);
   handoffLease(
     {
-      ...handingOff.key,
+      ...leaseKeyOf(handingOff.key),
       action: "handoff",
       requestId: req(),
       expectedGeneration: 1,
@@ -472,11 +488,11 @@ if (scenario === "rejoin") {
   assert.equal(
     db
       .select()
-      .from(machineLease)
+      .from(environmentLease)
       .where(
         and(
-          eq(machineLease.projectId, projectId),
-          eq(machineLease.machineId, machine.key.machineId),
+          eq(environmentLease.projectId, projectId),
+          eq(environmentLease.environmentId, leaseKeyOf(machine.key).environmentId),
         ),
       )
       .all().length,
@@ -687,7 +703,8 @@ if (scenario === "notices") {
   assert.throws(() => detach(aborted.key, human(), { expectedRevision: 7 }), fails("conflict"));
   assert.equal(noticeRows(aborted.key).length, 0);
   // 配额：受影响执行超过单条通知事实的上界就整笔拒绝，不截断。
-  const quotaKey = { projectId, machineId: aborted.machineId };
+  const quotaMachineKey = { projectId, machineId: aborted.machineId };
+  const quotaKey = leaseKeyOf(quotaMachineKey);
   const executions = Array.from({ length: 257 }, () => ({
     executionId: newId(ID_PREFIXES.execution),
     runId: holder.runId,
@@ -697,6 +714,7 @@ if (scenario === "notices") {
     () =>
       insertRevokeNotice(db, {
         key: quotaKey,
+        machineId: quotaMachineKey.machineId,
         kind: "lease_reclaimed",
         causeId: newId(ID_PREFIXES.leaseMutation),
         generation: 1,
@@ -707,13 +725,13 @@ if (scenario === "notices") {
       }),
     fails("conflict"),
   );
-  assert.equal(noticeRows(quotaKey).length, 0);
+  assert.equal(noticeRows(quotaMachineKey).length, 0);
   // 自己释放且没有受影响执行：不落撤销通知。这条通知没有可撤销的工作，只会把
   // Agent 刚做的动作复述给它自己（prod run_16d68a18 收到「受影响的执行：无」即此类）。
   const releaser = actor();
   const released = machineWithMembership({ leaseHolder: releaser });
   releaseLease(
-    { ...released.key, action: "release", requestId: req(), expectedGeneration: 1 },
+    { ...leaseKeyOf(released.key), action: "release", requestId: req(), expectedGeneration: 1 },
     releaser,
   );
   assert.equal(noticeRows(released.key).length, 0, "自己释放且没有受影响执行时不落撤销通知");
@@ -722,7 +740,7 @@ if (scenario === "notices") {
   const busyReleased = machineWithMembership({ leaseHolder: busyReleaser });
   dispatchExecution(busyReleaser, busyReleased.key, busyReleased.ticket);
   releaseLease(
-    { ...busyReleased.key, action: "release", requestId: req(), expectedGeneration: 1 },
+    { ...leaseKeyOf(busyReleased.key), action: "release", requestId: req(), expectedGeneration: 1 },
     busyReleaser,
   );
   const busyNotices = noticeRows(busyReleased.key);
@@ -740,7 +758,7 @@ if (scenario === "force") {
   assert.equal(detaching.state, "detaching");
   const forced = forceReclaimLease(
     {
-      ...machine.key,
+      ...leaseKeyOf(machine.key),
       action: "force_reclaim",
       mutationId: detaching.removalMutationId!,
       expectedGeneration: 1,
@@ -770,8 +788,8 @@ if (scenario === "force") {
   assert.equal(view.revokedGeneration, 1);
   assert.equal(view.pending, null);
   assert.equal(
-    getLease({ ...machine.key, mutationId: detaching.removalMutationId! }, human()).mutation
-      ?.forcedReclaim?.mutationId,
+    getLease({ ...leaseKeyOf(machine.key), mutationId: detaching.removalMutationId! }, human())
+      .mutation?.forcedReclaim?.mutationId,
     forced.mutationId,
   );
   assert.equal(
@@ -809,7 +827,7 @@ if (scenario === "pending") {
   const executionId = dispatchExecution(holder, machine.key, machine.ticket);
   const handoff = handoffLease(
     {
-      ...machine.key,
+      ...leaseKeyOf(machine.key),
       action: "handoff",
       requestId: req(),
       expectedGeneration: 1,
@@ -861,7 +879,7 @@ if (scenario === "pending") {
   })!;
   assert.equal(late.kind, "lease_fencing");
   assert.equal(late.since, since.toISOString());
-  assert.equal(getLease(machine.key, human()).lease.state, "fencing");
+  assert.equal(getLease(leaseKeyOf(machine.key), human()).lease.state, "fencing");
   assert.equal(
     db.select().from(remoteExecution).where(eq(remoteExecution.id, executionId)).get()!.drainedAt,
     null,
@@ -883,7 +901,8 @@ if (scenario === "pending") {
   const noticeHolder = actor();
   const noticeMachine = machineWithMembership({ leaseHolder: noticeHolder });
   insertRevokeNotice(db, {
-    key: noticeMachine.key,
+    key: leaseKeyOf(noticeMachine.key),
+    machineId: noticeMachine.key.machineId,
     kind: "lease_released",
     causeId: newId(ID_PREFIXES.leaseMutation),
     generation: 1,
@@ -964,7 +983,7 @@ if (scenario === "authority") {
   assert.throws(
     () =>
       releaseLease(
-        { ...held.key, action: "release", requestId: req(), expectedGeneration: 2 },
+        { ...leaseKeyOf(held.key), action: "release", requestId: req(), expectedGeneration: 2 },
         holder,
       ),
     fails("membership_removed"),
@@ -972,7 +991,13 @@ if (scenario === "authority") {
   assert.throws(
     () =>
       reclaimLease(
-        { ...held.key, action: "reclaim", requestId: req(), expectedGeneration: 2, confirm: true },
+        {
+          ...leaseKeyOf(held.key),
+          action: "reclaim",
+          requestId: req(),
+          expectedGeneration: 2,
+          confirm: true,
+        },
         human(),
       ),
     fails("membership_removed"),

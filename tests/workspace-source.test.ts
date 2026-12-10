@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { leaseViewSchema } from "../src/contracts/lease";
 import { leasesByRecency } from "../src/components/machine/lease-view";
+import { remoteEnvironmentId } from "../src/domain/environment";
 import { fileUrlOf, treeUrlOf, viewerUrlOf } from "../src/components/workspace/workspace-api";
 
 const projectId = "prj_1234abcd";
@@ -48,6 +49,7 @@ describe("租约按最近一次变化排序", () => {
   const lease = (machineId: string, changedAt: string) =>
     leaseViewSchema.parse({
       projectId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
       machineId,
       generation: 0,
       state: "free",

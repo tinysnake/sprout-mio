@@ -16,9 +16,11 @@ import { registerMcpTools, visibleTools, mcpToolName } from "../src/extension/mc
 import { createRemoteClient } from "../src/extension/remote-client";
 import type { RemoteToolClient, RemoteToolResponse } from "../src/extension/remote-client";
 import type { SproutExtensionAPI } from "../src/extension/types";
+import { remoteEnvironmentId } from "../src/domain/environment";
 
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);
+const environmentId = remoteEnvironmentId(projectId, machineId);
 const instanceId = newId(ID_PREFIXES.instance);
 const registrationId = newId(ID_PREFIXES.mcpRegistration);
 const processId = newId(ID_PREFIXES.mcpProcess);
@@ -35,6 +37,7 @@ function session(overrides: Partial<McpSession> = {}): McpSession {
   const base = {
     id: sessionId,
     projectId,
+    environmentId,
     machineId,
     authorizationGeneration: 1,
     holderInstanceId: instanceId,
@@ -255,7 +258,7 @@ function denial(code: "not_found" | "lease_stale_generation" | "machine_unavaila
 function binding(channel: RemoteToolClient, overrides: Record<string, unknown> = {}) {
   return {
     remote: channel,
-    machineId,
+    environmentId,
     authorizationGeneration: 1,
     registrationId,
     registrationRevision: 1,
@@ -270,6 +273,7 @@ const registration = {
   registrationId,
   registrationRevision: 1,
   projectId,
+  environmentId,
   machineId,
   name: "everything",
   transport: "stdio" as const,
@@ -578,6 +582,7 @@ describe("session_start 接线", () => {
           registrationId,
           registrationRevision: 1,
           projectId,
+          environmentId,
           machineId,
           name: "everything",
           transport: "stdio",
@@ -593,6 +598,7 @@ describe("session_start 接线", () => {
           registrationId: newId(ID_PREFIXES.mcpRegistration),
           registrationRevision: 1,
           projectId,
+          environmentId,
           machineId,
           name: "unstarted",
           transport: "stdio",
@@ -620,7 +626,7 @@ describe("session_start 接线", () => {
       },
       {
         remote,
-        machineId,
+        environmentId,
         authorizationGeneration: () => 1,
         piMcp,
         holdMs: 100,
@@ -645,6 +651,7 @@ describe("session_start 接线", () => {
           registrationId,
           registrationRevision: 1,
           projectId,
+          environmentId,
           machineId,
           name: "everything",
           transport: "stdio",
@@ -668,7 +675,7 @@ describe("session_start 接线", () => {
         registerTool: (tool) => registered.set(tool.name, tool),
         on: () => undefined,
       },
-      { remote, machineId, authorizationGeneration: () => 1, piMcp, holdMs: 100 },
+      { remote, environmentId, authorizationGeneration: () => 1, piMcp, holdMs: 100 },
     );
 
     await extension.refresh();
@@ -703,6 +710,7 @@ describe("session_start 接线", () => {
           registrationId,
           registrationRevision: 1,
           projectId,
+          environmentId,
           machineId,
           name: "everything",
           transport: "stdio",
@@ -725,7 +733,7 @@ describe("session_start 接线", () => {
     };
     const extension = await registerSproutMcp(
       { registerTool: () => undefined, on: () => undefined },
-      { remote, machineId, authorizationGeneration: () => 1, piMcp, holdMs: 100 },
+      { remote, environmentId, authorizationGeneration: () => 1, piMcp, holdMs: 100 },
     );
     await extension.refresh();
     expect(channel.opens).toBe(1);
@@ -748,7 +756,7 @@ describe("session_start 接线", () => {
       },
       {
         remote: { projectId, request: async () => denial("not_found") },
-        machineId,
+        environmentId,
         authorizationGeneration: () => null,
         piMcp: await loadPiMcp(),
       },

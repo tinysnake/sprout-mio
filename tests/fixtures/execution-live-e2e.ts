@@ -426,8 +426,10 @@ try {
   const now = () => ({ ...actor, now: new Date(), requestId: newId(ID_PREFIXES.request) });
   const machine = createMachine({ name: "Execution live macOS" }, now());
   machineId = machine.detail.machine.id;
-  const key = { projectId, machineId };
-  saveProjectMachineBinding({ ...key, description: "live", expectedRevision: null }, now());
+  saveProjectMachineBinding(
+    { projectId, machineId, description: "live", expectedRevision: null },
+    now(),
+  );
   sqlite
     .prepare("UPDATE agent_run SET status='queued',started_at=NULL WHERE id=?")
     .run(actor.runId);

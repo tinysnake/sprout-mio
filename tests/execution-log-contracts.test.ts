@@ -24,6 +24,7 @@ import {
   remoteExchangeOutputSchema,
 } from "../src/contracts/remote";
 import { workerExchangeInput } from "../src/contracts/worker";
+import { remoteEnvironmentId } from "../src/domain/environment";
 
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);
@@ -32,6 +33,8 @@ const instanceId = newId(ID_PREFIXES.instance);
 const requestId = newId(ID_PREFIXES.request);
 const executionId = newId(ID_PREFIXES.execution);
 const cancelId = newId(ID_PREFIXES.cancellation);
+const environmentId = remoteEnvironmentId(projectId, machineId);
+const otherEnvironmentId = remoteEnvironmentId(projectId, otherMachineId);
 const at = "2026-10-24T00:00:00.000Z";
 const session = {
   machineId,
@@ -41,7 +44,7 @@ const session = {
 };
 const identity = {
   projectId,
-  machineId,
+  environmentId,
   executionId,
   authorizationGeneration: 1,
   holderInstanceId: instanceId,
@@ -133,7 +136,7 @@ describe("execution log and cancellation contracts", () => {
       cancelId,
       executionId,
       projectId,
-      machineId,
+      environmentId,
       authorizationGeneration: 1,
       runnerToken: token,
       policy: "term_then_kill" as const,
@@ -280,18 +283,19 @@ describe("execution log and cancellation contracts", () => {
         },
       }).success,
     ).toBe(false);
+    // The Worker transport only knows its Machine; multiple environments may share it.
     expect(
       workerExchangeInput.safeParse({
         ...base,
         remote: {
           results: [],
           fenceAcks: [],
-          logFrames: [{ ...frame, machineId: otherMachineId }],
+          logFrames: [{ ...frame, environmentId: otherEnvironmentId }],
           mcp: [],
           mcpCursors: [],
         },
       }).success,
-    ).toBe(false);
+    ).toBe(true);
     // 同一 execution+sequence 在一批里不能重复。
     expect(
       workerExchangeInput.safeParse({
@@ -309,7 +313,7 @@ describe("execution log and cancellation contracts", () => {
     const recovery = {
       executionId,
       projectId,
-      machineId,
+      environmentId,
       authorizationGeneration: 1,
       holderInstanceId: instanceId,
       runnerToken: token,
@@ -332,12 +336,12 @@ describe("execution log and cancellation contracts", () => {
         remote: {
           results: [],
           fenceAcks: [],
-          recoveries: [{ ...recovery, machineId: otherMachineId }],
+          recoveries: [{ ...recovery, environmentId: otherEnvironmentId }],
           mcp: [],
           mcpCursors: [],
         },
       }).success,
-    ).toBe(false);
+    ).toBe(true);
     // 恢复事实必须带 32 hex token：这是唯一的所有权证据。
     expect(executionRecoverySchema.safeParse({ ...recovery, runnerToken: undefined }).success).toBe(
       false,
@@ -348,7 +352,7 @@ describe("execution log and cancellation contracts", () => {
   });
 
   it("exposes the log cursor API and keeps log state orthogonal to execution state", () => {
-    const key = { projectId, machineId };
+    const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
     const read = {
       ...key,
       executionId,
@@ -416,6 +420,7 @@ describe("execution log and cancellation contracts", () => {
     // 执行视图：succeeded 配 truncated 合法，unknown 配 partial 合法，full 缺 ack 非法。
     const executionView = {
       ...key,
+      machineId,
       executionId,
       authorizationGeneration: 1,
       holderInstanceId: instanceId,
@@ -558,7 +563,7 @@ describe("execution log and cancellation contracts", () => {
     // 取消输入走 agent call，且必须显式指定 Machine。
     const input = {
       projectId,
-      machineId,
+      environmentId,
       executionId,
       requestId,
       authorizationGeneration: 1,
@@ -572,11 +577,12 @@ describe("execution log and cancellation contracts", () => {
         call: { type: "execution_cancel", input },
       }).success,
     ).toBe(true);
-    const { machineId: _machineId, ...withoutMachine } = input;
-    expect(executionCancelInputSchema.safeParse(withoutMachine).success).toBe(false);
+    const { environmentId: _environmentId, ...withoutEnvironment } = input;
+    expect(executionCancelInputSchema.safeParse(withoutEnvironment).success).toBe(false);
     // 命令下行携带两个独立的截止事实与 runner token。
     const command = {
       ...identity,
+      machineId,
       requestId,
       fingerprint: "e".repeat(64),
       operation: { kind: "shell", command: "true", cwd: "/tmp" },

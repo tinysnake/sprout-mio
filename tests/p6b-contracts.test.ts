@@ -71,6 +71,7 @@ const agent = {
 };
 const lease = {
   projectId,
+  environmentId: "env_1111111111111111",
   machineId,
   generation: 1,
   state: "held",

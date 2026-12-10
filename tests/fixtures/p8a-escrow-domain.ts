@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import { leaseViewSchema } from "../../src/contracts/lease";
 
 import { db, sqlite } from "../../src/db";
@@ -14,7 +15,7 @@ import {
   leaseAuthorization,
   leaseEscrow,
   leaseMutation,
-  machineLease,
+  environmentLease,
   remoteExecution,
 } from "../../src/db/schema";
 import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
@@ -195,9 +196,24 @@ sqlite
 
 const machineCtx = { userId: humanId, bootId: boot(), requestId: req(), now: at() };
 const enrolled = createMachine({ name: "P8a Machine" }, machineCtx);
-const key = { projectId: project.id, machineId: enrolled.detail.machine.id };
-saveProjectMachineBinding({ ...key, description: "", expectedRevision: null }, machineCtx);
-openInitialMembership(db, { ...key, now: machineCtx.now });
+const key = {
+  projectId: project.id,
+  environmentId: remoteEnvironmentId(project.id, enrolled.detail.machine.id),
+};
+saveProjectMachineBinding(
+  {
+    projectId: project.id,
+    machineId: enrolled.detail.machine.id,
+    description: "",
+    expectedRevision: null,
+  },
+  machineCtx,
+);
+openInitialMembership(db, {
+  projectId: project.id,
+  machineId: enrolled.detail.machine.id,
+  now: machineCtx.now,
+});
 
 // 授权表的 CHECK 要求 revoked_at >= issued_at，挂靠行要求 closed_at >= escrowed_at，
 // 而这两处的另一侧都取自各自命令的 ctx.now；让所有分身共享同一个时刻，即以「等于」满足。
@@ -208,7 +224,7 @@ const channelClaimer = actor(project.id, channel.id, claimerAgent.id);
 const outsider = actor(project.id, outsiderDm.chat.id, outsiderAgent.id);
 const foreign = actor(other.id, groupOther.id, foreignAgent.id);
 
-const leaseRow = () => db.select().from(machineLease).where(leaseWhere(key)).get()!;
+const leaseRow = () => db.select().from(environmentLease).where(leaseWhere(key)).get()!;
 const authorizations = () =>
   db
     .select()
@@ -216,7 +232,7 @@ const authorizations = () =>
     .where(
       and(
         eq(leaseAuthorization.projectId, key.projectId),
-        eq(leaseAuthorization.machineId, key.machineId),
+        eq(leaseAuthorization.environmentId, key.environmentId),
       ),
     )
     .all()
@@ -229,7 +245,12 @@ const escrowRows = () =>
   db
     .select()
     .from(leaseEscrow)
-    .where(and(eq(leaseEscrow.projectId, key.projectId), eq(leaseEscrow.machineId, key.machineId)))
+    .where(
+      and(
+        eq(leaseEscrow.projectId, key.projectId),
+        eq(leaseEscrow.environmentId, key.environmentId),
+      ),
+    )
     .all();
 /** 进程状态快照：挂靠与领取都不得让它在任何列上发生变化。 */
 const executions = () =>
@@ -239,7 +260,7 @@ const executions = () =>
     .where(
       and(
         eq(remoteExecution.projectId, key.projectId),
-        eq(remoteExecution.machineId, key.machineId),
+        eq(remoteExecution.environmentId, key.environmentId),
       ),
     )
     .all()
@@ -250,7 +271,10 @@ const mutationCount = () =>
     .select()
     .from(leaseMutation)
     .where(
-      and(eq(leaseMutation.projectId, key.projectId), eq(leaseMutation.machineId, key.machineId)),
+      and(
+        eq(leaseMutation.projectId, key.projectId),
+        eq(leaseMutation.environmentId, key.environmentId),
+      ),
     )
     .all().length;
 
@@ -267,6 +291,7 @@ db.insert(remoteExecution)
   .values({
     id: executionId,
     ...key,
+    machineId: enrolled.detail.machine.id,
     authorizationGeneration: 1,
     holderInstanceId: holder.instanceId,
     runId: holder.runId,

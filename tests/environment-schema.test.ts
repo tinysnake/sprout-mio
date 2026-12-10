@@ -5,13 +5,13 @@ import { join } from "node:path";
 import { migrateDatabase } from "../src/db/migrate";
 import { openDatabase } from "../src/db/connection";
 
-function createOldMigrations(directory: string): string {
+function createOldMigrations(directory: string, maxIdx = 70): string {
   const oldFolder = join(directory, "old-drizzle");
   mkdirSync(join(oldFolder, "meta"), { recursive: true });
   const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf8")) as {
     entries: Array<{ idx: number; tag: string }>;
   };
-  journal.entries = journal.entries.filter((entry) => entry.idx <= 70);
+  journal.entries = journal.entries.filter((entry) => entry.idx <= maxIdx);
   for (const entry of journal.entries) {
     copyFileSync(join("drizzle", `${entry.tag}.sql`), join(oldFolder, `${entry.tag}.sql`));
   }
@@ -164,6 +164,113 @@ describe("environment target schema", () => {
         ).toThrow(/FOREIGN KEY/);
 
         expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+      } finally {
+        sqlite.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("migrates machine leases to the environment key and rejects a stale generation", () => {
+    const directory = mkdtempSync(join(tmpdir(), "environment-lease-migration-"));
+    const file = join(directory, "upgrade.sqlite");
+    try {
+      const oldFolder = createOldMigrations(directory, 71);
+      migrateDatabase(file, oldFolder);
+      seedOldDatabase(file);
+      const old = openDatabase(file);
+      try {
+        old.sqlite.exec(`
+          INSERT INTO environment_host(id,scope,machine_id,identity_key,created_at,updated_at)
+            VALUES ('eh_00000001','worker','mch_00000001','machine:mch_00000001',1,1);
+          INSERT INTO environment(id,kind,host_id,host_scope,created_at)
+            VALUES ('env_0000000100000001','remote_machine','eh_00000001','worker',2);
+          INSERT INTO project_environment(project_id,environment_id,kind,active_kind,slot_key,created_by,description,revision,config,attached_at,updated_at)
+            VALUES ('prj_00000001','env_0000000100000001','remote_machine','remote_machine','eh_00000001','human','',1,'{}',2,2);
+          INSERT INTO agent_profile(id,name,created_by) VALUES ('agp_00000001','Worker','human');
+          INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by)
+            VALUES ('cnv_00000001','prj_00000001','crew','human','human','human');
+          INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id)
+            VALUES ('ins_00000001','agp_00000001','cnv_00000001','prj_00000001');
+          INSERT INTO machine_lease(project_id,machine_id,generation,state,holder_instance_id,owner_kind,holder_crew_chat_id,changed_at)
+            VALUES ('prj_00000001','mch_00000001',2,'held','ins_00000001','instance',NULL,3);
+          INSERT INTO lease_authorization(project_id,machine_id,generation,holder_instance_id,owner_kind,owner_crew_chat_id,state,issued_at,reason)
+            VALUES ('prj_00000001','mch_00000001',2,'ins_00000001','instance',NULL,'active',3,'acquire');
+        `);
+      } finally {
+        old.sqlite.close();
+      }
+      migrateDatabase(file);
+
+      const { sqlite } = openDatabase(file);
+      try {
+        expect(
+          sqlite
+            .prepare(
+              "SELECT generation,state,incarnation FROM environment_lease WHERE project_id=? AND environment_id=?",
+            )
+            .get("prj_00000001", "env_0000000100000001"),
+        ).toEqual({ generation: 2, state: "held", incarnation: 1 });
+        expect(
+          sqlite
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='machine_lease'")
+            .get(),
+        ).toBeUndefined();
+        const columns = (table: string) =>
+          sqlite
+            .prepare(`PRAGMA table_info(${table})`)
+            .all()
+            .map((column) => (column as { name: string }).name);
+        for (const table of [
+          "environment_lease",
+          "lease_authorization",
+          "lease_mutation",
+          "lease_grant",
+          "lease_escrow",
+        ]) {
+          expect(columns(table)).toContain("environment_id");
+          expect(columns(table)).not.toContain("machine_id");
+        }
+        expect(columns("remote_execution")).toContain("environment_id");
+        expect(columns("remote_execution")).toContain("machine_id");
+        sqlite
+          .prepare(
+            "INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,started_at,session_id) VALUES ('run_00000001','ins_00000001','cnv_00000001','prj_00000001','req_00000001','running',10,'ins_00000001')",
+          )
+          .run();
+        sqlite
+          .prepare(
+            "INSERT INTO runtime_boot(id,started_at,phase,pid,app_version) VALUES ('boot_00000001',1,'ready',1,'test')",
+          )
+          .run();
+        sqlite
+          .prepare(
+            "INSERT INTO machine_connection(machine_id,generation,attempt_id,boot_id,status,opened_at,last_seen_at,seq) VALUES ('mch_00000001',1,'att_00000001','boot_00000001','open',1,1,0)",
+          )
+          .run();
+        sqlite
+          .prepare(
+            "INSERT INTO worker_exchange_frame(machine_id,connection_generation,seq,payload_hash,response_json,created_at) VALUES ('mch_00000001',1,1,?,?,10)",
+          )
+          .run("a".repeat(64), "{}");
+        const insertExecution = (id: string, requestId: string, generation: number) =>
+          sqlite
+            .prepare(
+              `INSERT INTO remote_execution(id,project_id,environment_id,incarnation,machine_id,authorization_generation,holder_instance_id,run_id,chat_id,request_id,payload_hash,operation_json,state,created_at,dispatch_deadline_at,log_state,log_sealed)
+               VALUES (?, 'prj_00000001','env_0000000100000001',1,'mch_00000001',?,'ins_00000001','run_00000001','cnv_00000001',?,?,?, 'queued', 10, 20, 'none', 0)`,
+            )
+            .run(
+              id,
+              generation,
+              requestId,
+              "b".repeat(64),
+              JSON.stringify({ kind: "shell", command: "true" }),
+            );
+        insertExecution("exe_00000001", "req_00000002", 2);
+        expect(() => insertExecution("exe_00000002", "req_00000003", 1)).toThrow(
+          /FOREIGN KEY constraint failed/,
+        );
       } finally {
         sqlite.close();
       }

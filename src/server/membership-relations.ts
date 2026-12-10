@@ -1,5 +1,5 @@
 import { and, desc, eq } from "drizzle-orm";
-import type { LeaseKey } from "../contracts/lease";
+import { environmentTargetForMachine } from "./environment-target";
 import type { MembershipView, PendingFactView } from "../contracts/membership";
 import { db } from "../db";
 import { leaseMutation, projectMachineMembership } from "../db/schema";
@@ -7,6 +7,7 @@ import { getMachine, listProjectMachines } from "../domain/machine";
 import type { MachineContext } from "../domain/machine";
 import { assertRemoteAccess } from "./lease";
 import { membershipViewAt, membershipViewFor, pendingFactFor } from "./membership";
+import type { MachineKey } from "./membership";
 
 export interface MachineRelationView {
   projectId: string;
@@ -40,7 +41,7 @@ export interface MembershipHistoryView {
   receipts: MembershipReceiptView[];
 }
 
-function relationFor(key: LeaseKey, ctx: MachineContext): MachineRelationView {
+function relationFor(key: MachineKey, ctx: MachineContext): MachineRelationView {
   return {
     ...key,
     membership: membershipViewFor(key, ctx.now, { canForceReclaim: true }),
@@ -73,7 +74,12 @@ export function membershipHistory(
   input: { projectId: string; machineId: string },
   ctx: MachineContext,
 ): MembershipHistoryView {
-  assertRemoteAccess(input, ctx);
+  const environmentId = environmentTargetForMachine(
+    input.projectId,
+    input.machineId,
+  )?.environmentId;
+  if (!environmentId) throw new Error("not_found");
+  assertRemoteAccess({ projectId: input.projectId, environmentId }, ctx);
   const memberships = db
     .select()
     .from(projectMachineMembership)
@@ -94,7 +100,7 @@ export function membershipHistory(
     .where(
       and(
         eq(leaseMutation.projectId, input.projectId),
-        eq(leaseMutation.machineId, input.machineId),
+        eq(leaseMutation.environmentId, environmentId),
       ),
     )
     .orderBy(desc(leaseMutation.createdAt), desc(leaseMutation.id))

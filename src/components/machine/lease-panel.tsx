@@ -106,13 +106,15 @@ export function LeaseOverview({
             const status = leaseStatusLabel(lease);
             return (
               <div
-                key={`${lease.projectId}:${lease.machineId}`}
-                data-testid={`lease-row-${lease.machineId}`}
+                key={`${lease.projectId}:${lease.environmentId}`}
+                data-testid={`lease-row-${lease.environmentId}`}
                 data-lease-state={lease.state}
                 data-holder-instance={lease.holderInstanceId ?? ""}
                 className="min-w-0 py-3"
               >
-                <dt className="font-medium">{machineName(lease.machineId)}</dt>
+                <dt className="font-medium">
+                  {machineName(lease.machineId ?? lease.environmentId)}
+                </dt>
                 <dd>
                   <StatusLine label={status.label} tone={status.tone} testId="lease-state" />
                 </dd>
@@ -136,7 +138,7 @@ export function LeaseOverview({
                 </dd>
                 {escrow && (
                   <dd
-                    data-testid={`lease-escrow-${lease.machineId}`}
+                    data-testid={`lease-escrow-${lease.environmentId}`}
                     data-escrow-state={escrow.state}
                     data-timeout-phase={leaseTimeoutPhase(escrow.timeout)}
                     className={toneText[escrowStateLabel(escrow.state).tone]}
@@ -169,7 +171,7 @@ export function LeaseOverview({
                       onForced={(receipt) =>
                         setForcedReceipts((current) => ({
                           ...current,
-                          [lease.machineId]: receipt,
+                          [lease.environmentId]: receipt,
                         }))
                       }
                     />
@@ -179,19 +181,19 @@ export function LeaseOverview({
                   强制收回会把租约推出 fencing，fencing 子树随之卸载。收据因此留在这
                   一行上：它记录的是 Human 自己刚做过的动作，不能在 5 秒自动刷新后消失。
                 */}
-                {forcedReceipts[lease.machineId] && (
+                {forcedReceipts[lease.environmentId] && (
                   <dd
-                    data-testid={`${testId}-forced-receipt-${lease.machineId}`}
+                    data-testid={`${testId}-forced-receipt-${lease.environmentId}`}
                     className="space-y-1 pt-1 text-xs leading-6"
                   >
                     <StatusLine
-                      {...mutationStateLabel(forcedReceipts[lease.machineId])}
+                      {...mutationStateLabel(forcedReceipts[lease.environmentId])}
                       testId={`${testId}-forced-receipt-state`}
                     />
                     <p className="text-muted-foreground break-all">
-                      强制收据 {forcedReceipts[lease.machineId].mutationId}
-                      {forcedReceipts[lease.machineId].forcedReclaim
-                        ? ` · 覆盖了原动作 ${forcedReceipts[lease.machineId].forcedReclaim!.supersededMutationId}`
+                      强制收据 {forcedReceipts[lease.environmentId].mutationId}
+                      {forcedReceipts[lease.environmentId].forcedReclaim
+                        ? ` · 覆盖了原动作 ${forcedReceipts[lease.environmentId].forcedReclaim!.supersededMutationId}`
                         : ""}
                     </p>
                   </dd>
@@ -243,7 +245,7 @@ export function MachineLeaseSection({
 }) {
   // 详情页只投影这一台 Machine 的租约；同 Project 其他 Machine 的租约留在列表与 Project 视图。
   const scoped = visibleLeases(leases, projectId).filter(
-    (lease) => lease.machineId === detail.machine.id,
+    (lease) => lease.environmentId === detail.machine.id,
   );
   return (
     <div data-testid={testId} className="space-y-4">
@@ -289,8 +291,8 @@ export function RunHoldingNote({
         const relation = runLeaseRelation(lease, known);
         return (
           <p
-            key={`${lease.projectId}:${lease.machineId}`}
-            data-testid={`${testId}-${lease.machineId}`}
+            key={`${lease.projectId}:${lease.environmentId}`}
+            data-testid={`${testId}-${lease.environmentId}`}
             data-held={relation.held ? "true" : "false"}
             className={
               lease.state === "fencing"
@@ -301,8 +303,8 @@ export function RunHoldingNote({
             }
           >
             <span className="text-foreground">
-              {machines.find((item) => item.machine.id === lease.machineId)?.machine.name ??
-                lease.machineId}
+              {machines.find((item) => item.machine.id === lease.environmentId)?.machine.name ??
+                lease.environmentId}
             </span>
             {" · "}
             {relation.note}

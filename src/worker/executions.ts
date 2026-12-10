@@ -21,6 +21,7 @@ import { ExecutionLog, type LogFrameDraft } from "./execution-log";
 export type DurableClaim = {
   executionId: string;
   projectId: string;
+  environmentId: string;
   machineId: string;
   authorizationGeneration: number;
   holderInstanceId: string;
@@ -330,6 +331,7 @@ export class ExecutionRegistry {
     const claim: DurableClaim = {
       executionId: command.executionId,
       projectId: command.projectId,
+      environmentId: command.environmentId,
       machineId: command.machineId,
       authorizationGeneration: command.authorizationGeneration,
       holderInstanceId: command.holderInstanceId,
@@ -495,7 +497,7 @@ export class ExecutionRegistry {
       facts.push({
         executionId: run.claim.executionId,
         projectId: run.claim.projectId,
-        machineId: run.claim.machineId,
+        environmentId: run.claim.environmentId,
         authorizationGeneration: run.claim.authorizationGeneration,
         holderInstanceId: run.claim.holderInstanceId,
         runnerToken: run.claim.runnerToken,
@@ -534,7 +536,7 @@ export class ExecutionRegistry {
         fact: {
           executionId: run.claim.executionId,
           projectId: run.claim.projectId,
-          machineId: run.claim.machineId,
+          environmentId: run.claim.environmentId,
           authorizationGeneration: run.claim.authorizationGeneration,
           holderInstanceId: run.claim.holderInstanceId,
           producedThroughSequence: produced,

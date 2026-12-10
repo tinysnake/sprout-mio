@@ -137,7 +137,7 @@ afterAll(async () => {
 const ctx = () => ({ ...owner, now: new Date(), bootId: runtime.bootId });
 
 it("没有租约也能列出远端目录，条目与本机版同形", async () => {
-  const leases = sqlite.prepare("SELECT count(*) AS count FROM machine_lease").get() as {
+  const leases = sqlite.prepare("SELECT count(*) AS count FROM environment_lease").get() as {
     count: number;
   };
   expect(leases.count).toBe(0);

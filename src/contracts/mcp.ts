@@ -187,6 +187,7 @@ export const mcpServerProcessSchema = z
   );
 const sessionIdentity = {
   ...projectMachine,
+  environmentId: id(ID_PREFIXES.environment),
   authorizationGeneration: natural,
   holderInstanceId: id(ID_PREFIXES.instance),
   processId: mcpProcessIdSchema,
@@ -196,6 +197,7 @@ export const mcpSessionSchema = z
   .strictObject({
     id: mcpSessionIdSchema,
     ...projectMachine,
+    environmentId: id(ID_PREFIXES.environment),
     processId: mcpProcessIdSchema,
     registrationId: mcpRegistrationIdSchema,
     registrationRevision: positive,
@@ -301,7 +303,11 @@ export const mcpFrameSchema = z
       (value.state !== "queued" || value.sentAt === null) &&
       (!["sent", "acked"].includes(value.state) || value.sentAt !== null),
   );
-const leaseInput = { ...projectMachine, authorizationGeneration: natural };
+const leaseInput = {
+  projectId: id(ID_PREFIXES.project),
+  environmentId: id(ID_PREFIXES.environment),
+  authorizationGeneration: natural,
+};
 export const mcpCatalogGetInputSchema = z.strictObject(leaseInput);
 export const mcpSessionOpenInputSchema = z.strictObject({
   ...leaseInput,
@@ -355,6 +361,7 @@ export const mcpCatalogViewSchema = z.strictObject({
         registrationId: mcpRegistrationIdSchema,
         registrationRevision: positive,
         ...projectMachine,
+        environmentId: id(ID_PREFIXES.environment),
         name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
         transport,
         configHash: hash,

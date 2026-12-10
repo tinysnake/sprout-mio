@@ -62,12 +62,12 @@ function missingMachineError(): AppError {
 export function executionLogInput(
   request: ExecutionLogReadRequest,
   projectId: string,
-  machineId: string | null | undefined,
+  environmentId: string | null | undefined,
 ): ExecutionLogReadInput | null {
-  if (!machineId) return null;
+  if (!environmentId) return null;
   return {
     projectId,
-    machineId,
+    environmentId,
     executionId: request.executionId,
     cursor: request.cursor,
     limitBytes: EXECUTION_LOG_PAGE_BYTES,
@@ -78,7 +78,7 @@ export function executionLogInput(
 export function executionLogReader(
   source: {
     projectId: string;
-    machineIdOf: (executionId: string) => string | null | undefined;
+    environmentIdOf: (executionId: string) => string | null | undefined;
   },
   transport: ExecutionLogReadTransport = serverExecutionLogRead,
 ): ExecutionLogReader {
@@ -86,7 +86,7 @@ export function executionLogReader(
     const input = executionLogInput(
       request,
       source.projectId,
-      source.machineIdOf(request.executionId),
+      source.environmentIdOf(request.executionId),
     );
     if (!input) {
       const error = missingMachineError();
@@ -184,14 +184,16 @@ export function useExecutionWiring({
   const [browserOffline, setBrowserOffline] = useState(false);
 
   // 执行列表每次刷新都会换 identity，用 ref 保留最新的 Machine 归属，读取函数保持稳定。
-  const machineIds = useRef(new Map<string, string>());
-  machineIds.current = new Map(executions.map((item) => [item.executionId, item.machineId]));
+  const environmentIds = useRef(new Map<string, string>());
+  environmentIds.current = new Map(
+    executions.map((item) => [item.executionId, item.environmentId]),
+  );
 
   const logReader = useMemo(
     () =>
       executionLogReader({
         projectId,
-        machineIdOf: (executionId) => machineIds.current.get(executionId),
+        environmentIdOf: (executionId) => environmentIds.current.get(executionId),
       }),
     [projectId],
   );

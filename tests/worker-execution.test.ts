@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { remoteEnvironmentId } from "../src/domain/environment";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -39,7 +40,12 @@ async function fixture(stateDirectory?: string) {
   const projectId = newId(ID_PREFIXES.project),
     machineId = newId(ID_PREFIXES.machine),
     holderInstanceId = newId(ID_PREFIXES.instance);
-  const key = { projectId, machineId, holderInstanceId };
+  const key = {
+    projectId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
+    machineId,
+    holderInstanceId,
+  };
   const session = {
     machineId,
     generation: 1,
@@ -557,6 +563,7 @@ test("进程不在但无退出事实时恢复报 unknown，不猜退出码", asy
   new ExecutionStore(directory).saveClaim({
     executionId,
     projectId: f.key.projectId,
+    environmentId: f.key.environmentId,
     machineId: f.key.machineId,
     authorizationGeneration: 1,
     holderInstanceId: f.key.holderInstanceId,

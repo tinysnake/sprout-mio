@@ -61,7 +61,7 @@ export function ProjectLeaseActions({
       const result = await mutate({
         action: "reclaim",
         projectId: info.projectId,
-        machineId,
+        environmentId: lease.environmentId,
         expectedGeneration: lease.generation,
         confirm: true,
         requestId: newId(ID_PREFIXES.request),

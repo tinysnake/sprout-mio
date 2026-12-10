@@ -26,6 +26,7 @@ function pending(overrides: Partial<PendingFactView>): PendingFactView {
 function membership(overrides: Partial<MembershipView>): MembershipView {
   return {
     projectId: "prj_00000001",
+    environmentId: "env_00000001",
     machineId: "mch_00000001",
     epoch: 1,
     state: "active",
@@ -80,6 +81,7 @@ test("未投递通知按 evidence 说明不同原因，不提供强制收回", (
 test("active + fencing 仍在当前区但标暂不可用", () => {
   const view = membershipPresentation(membership({}), {
     projectId: "prj_00000001",
+    environmentId: "env_00000001",
     machineId: "mch_00000001",
     generation: 3,
     state: "fencing",

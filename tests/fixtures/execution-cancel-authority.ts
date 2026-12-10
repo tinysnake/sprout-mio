@@ -28,6 +28,7 @@ import {
 import { runtimeSnapshot, startRuntime } from "../../src/server/runtime";
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 
 migrateDatabase();
 await startRuntime();
@@ -82,7 +83,7 @@ function tenant(userId: string, label: string) {
     ctx,
   );
   const actor = seedRemoteActor(sqlite, userId, projectId, bootId);
-  const key = { projectId, machineId };
+  const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
   acquireLease({ ...key, action: "acquire", requestId: req(), expectedGeneration: 0 }, actor);
   const secret = randomBytes(32).toString("base64url");
   const wire = { machineId, secret, version: 3 as const, requestId: req() };
@@ -389,21 +390,21 @@ assert.equal(rowCount(), beforeStale);
 const advanced = new Date();
 sqlite
   .prepare(
-    "UPDATE lease_authorization SET state = 'revoked', revoked_at = ? WHERE project_id = ? AND machine_id = ? AND generation = 1",
+    "UPDATE lease_authorization SET state = 'revoked', revoked_at = ? WHERE project_id = ? AND environment_id = ? AND generation = 1",
   )
-  .run(advanced.getTime(), own.key.projectId, own.key.machineId);
+  .run(advanced.getTime(), own.key.projectId, own.key.environmentId);
 sqlite
   .prepare(
     `INSERT INTO lease_authorization
-       (project_id, machine_id, generation, owner_kind, holder_instance_id, state, issued_at, revoked_at, reason)
+       (project_id, environment_id, generation, owner_kind, holder_instance_id, state, issued_at, revoked_at, reason)
      VALUES (?, ?, 2, 'instance', ?, 'active', ?, NULL, 'reclaim')`,
   )
-  .run(own.key.projectId, own.key.machineId, own.actor.instanceId, advanced.getTime());
+  .run(own.key.projectId, own.key.environmentId, own.actor.instanceId, advanced.getTime());
 sqlite
   .prepare(
-    "UPDATE machine_lease SET generation = 2, state = 'held', holder_instance_id = ?, changed_at = ? WHERE project_id = ? AND machine_id = ?",
+    "UPDATE environment_lease SET generation = 2, state = 'held', holder_instance_id = ?, changed_at = ? WHERE project_id = ? AND environment_id = ?",
   )
-  .run(own.actor.instanceId, advanced.getTime(), own.key.projectId, own.key.machineId);
+  .run(own.actor.instanceId, advanced.getTime(), own.key.projectId, own.key.environmentId);
 const inheritedCancellation = cancelExecution(
   { executionId: stale.executionId, requestId: req() },
   human,

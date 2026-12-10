@@ -68,18 +68,17 @@ export function MemberRemovalBlockers({
                 <h3 className="font-medium">Machine 租约</h3>
                 <ul className="space-y-3">
                   {blocker.items.map((item) => (
-                    <li key={item.key.machineId}>
+                    <li key={item.key.environmentId}>
                       <Link
                         to="/machines/$machineId/lease"
-                        params={{ machineId: item.key.machineId }}
+                        params={{ machineId: item.machineId }}
                         search={{ projectId: item.key.projectId }}
                         className="underline underline-offset-3"
                       >
                         {item.machineName}
                       </Link>
                       <p className="break-all">
-                        {item.key.machineId} · generation {item.generation} · {item.state} ·
-                        relation=
+                        {item.machineId} · generation {item.generation} · {item.state} · relation=
                         {item.relation}
                       </p>
                       <p className="break-all">

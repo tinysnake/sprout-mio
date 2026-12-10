@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { migrateDatabase } from "../../src/db/migrate";
 import { openDatabase } from "../../src/db/connection";
+import { ensureTestEnvironment } from "./environment";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert(databaseUrl && databaseUrl !== ":memory:", "isolated DATABASE_URL is required");
@@ -78,6 +79,16 @@ try {
       created_at: 1,
       updated_at: 1,
     });
+  const environmentA = ensureTestEnvironment(sqlite, {
+    projectId: "a",
+    machineId: "machine",
+    createdBy: "owner",
+  });
+  const environmentB = ensureTestEnvironment(sqlite, {
+    projectId: "b",
+    machineId: "machine",
+    createdBy: "owner",
+  });
   insert("runtime_boot", {
     id: "boot",
     started_at: 1,
@@ -98,24 +109,29 @@ try {
   const lease = {
     owner_kind: "instance",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentA,
     generation: 1,
     state: "held",
     holder_instance_id: "instance-a",
     changed_at: 10,
   };
-  insert("machine_lease", lease);
-  rejects("machine_lease", lease, /UNIQUE/);
-  insert("machine_lease", { ...lease, project_id: "b", holder_instance_id: "instance-b" });
+  insert("environment_lease", lease);
+  rejects("environment_lease", lease, /UNIQUE/);
+  insert("environment_lease", {
+    ...lease,
+    project_id: "b",
+    environment_id: environmentB,
+    holder_instance_id: "instance-b",
+  });
   assert.equal(
-    (sqlite.prepare("SELECT count(*) AS n FROM machine_lease").get() as { n: number }).n,
+    (sqlite.prepare("SELECT count(*) AS n FROM environment_lease").get() as { n: number }).n,
     2,
   );
   console.log("PASS N1/N2 same Project × Machine duplicate rejected; distinct Projects coexist");
   const authorization = {
     owner_kind: "instance",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentA,
     generation: 1,
     holder_instance_id: "instance-a",
     state: "active",
@@ -125,13 +141,13 @@ try {
   };
   insert("lease_authorization", authorization);
   rejects("lease_authorization", { ...authorization, generation: 2 }, /UNIQUE/);
-  rejects("machine_lease", { ...lease, project_id: "missing" }, /FOREIGN KEY/);
+  rejects("environment_lease", { ...lease, project_id: "missing" }, /FOREIGN KEY/);
   rollback(() => {
     assert.throws(
       () =>
         sqlite
           .prepare(
-            "UPDATE machine_lease SET holder_instance_id = 'instance-b' WHERE project_id = 'a'",
+            "UPDATE environment_lease SET holder_instance_id = 'instance-b' WHERE project_id = 'a'",
           )
           .run(),
       /FOREIGN KEY/,
@@ -140,12 +156,12 @@ try {
       assert.throws(
         () =>
           sqlite
-            .prepare("UPDATE machine_lease SET generation = ? WHERE project_id = 'a'")
+            .prepare("UPDATE environment_lease SET generation = ? WHERE project_id = 'a'")
             .run(generation),
         /lease generation/,
       );
-    sqlite.prepare("UPDATE machine_lease SET generation = 2 WHERE project_id = 'a'").run();
-    sqlite.prepare("UPDATE machine_lease SET generation = 2 WHERE project_id = 'a'").run();
+    sqlite.prepare("UPDATE environment_lease SET generation = 2 WHERE project_id = 'a'").run();
+    sqlite.prepare("UPDATE environment_lease SET generation = 2 WHERE project_id = 'a'").run();
   });
   const authorizationRejections: Row[] = [
     { state: "free", holder_instance_id: "instance-a" },
@@ -176,12 +192,13 @@ try {
   rollback(() => {
     sqlite
       .prepare(
-        "UPDATE machine_lease SET state = 'free', owner_kind = NULL, holder_instance_id = NULL, generation = 2 WHERE project_id = 'b'",
+        "UPDATE environment_lease SET state = 'free', owner_kind = NULL, holder_instance_id = NULL, generation = 2 WHERE project_id = 'b'",
       )
       .run();
     insert("lease_authorization", {
       ...authorization,
       project_id: "b",
+      environment_id: environmentB,
       generation: 2,
       state: "free",
       owner_kind: null,
@@ -193,6 +210,7 @@ try {
         insert("lease_authorization", {
           ...authorization,
           project_id: "b",
+          environment_id: environmentB,
           generation: 3,
           holder_instance_id: "instance-b",
         }),
@@ -255,6 +273,7 @@ try {
   const execution = {
     id: "execution",
     project_id: "a",
+    environment_id: environmentA,
     machine_id: "machine",
     authorization_generation: 1,
     holder_instance_id: "instance-a",
@@ -283,7 +302,7 @@ try {
         "UPDATE lease_authorization SET state = 'revoked', revoked_at = 11 WHERE project_id = 'a'",
       )
       .run();
-    sqlite.prepare("UPDATE machine_lease SET generation = 2 WHERE project_id = 'a'").run();
+    sqlite.prepare("UPDATE environment_lease SET generation = 2 WHERE project_id = 'a'").run();
     insert("lease_authorization", { ...authorization, generation: 2, issued_at: 11 });
     insert("remote_execution", {
       ...execution,
@@ -297,7 +316,7 @@ try {
   const mutation = {
     id: "mutation",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentA,
     actor_kind: "agent",
     actor_id: "instance-a",
     request_id: "mutation-request",
@@ -363,7 +382,7 @@ try {
   const result = {
     execution_id: "execution",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentA,
     authorization_generation: 1,
     holder_instance_id: "instance-a",
     payload_hash: "f".repeat(64),
@@ -384,7 +403,7 @@ try {
   const escrow = {
     id: "escrow",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentA,
     state: "escrowed",
     chat_id: "chat-a",
     target_agent_profile_id: null,
@@ -409,7 +428,7 @@ try {
   rejects("lease_escrow", { ...escrow, chat_id: "missing" }, /FOREIGN KEY/);
   rejects("lease_escrow", { ...escrow, target_agent_profile_id: "missing" }, /FOREIGN KEY/);
   rejects("lease_escrow", { ...escrow, escrowed_by_instance_id: "instance-b" }, /FOREIGN KEY/);
-  rejects("lease_escrow", { ...escrow, machine_id: "missing" }, /FOREIGN KEY/);
+  rejects("lease_escrow", { ...escrow, environment_id: "missing" }, /FOREIGN KEY/);
   rejects("lease_escrow", { ...escrow, project_id: "b", chat_id: "chat-a" }, /FOREIGN KEY/);
   // 活跃挂靠不能带领取痕迹，也不能带 closed_at。
   rejects(
@@ -473,7 +492,7 @@ try {
     assert.deepEqual(
       sqlite
         .prepare(
-          "SELECT state, generation, holder_instance_id FROM machine_lease WHERE project_id = 'a'",
+          "SELECT state, generation, holder_instance_id FROM environment_lease WHERE project_id = 'a'",
         )
         .get(),
       { state: "held", generation: 1, holder_instance_id: "instance-a" },
@@ -487,7 +506,7 @@ try {
     ...(row.execution_id ? { execution_id: "missing" } : {}),
   });
   const checkRows: [string, Row, string[]][] = [
-    ["machine_lease", lease, ["generation", "changed_at"]],
+    ["environment_lease", lease, ["generation", "changed_at"]],
     ["lease_authorization", authorization, ["generation", "issued_at"]],
     ["lease_mutation", mutation, ["expected_generation", "created_at"]],
     ["worker_exchange_frame", frame, ["connection_generation", "seq", "created_at"]],
@@ -509,7 +528,7 @@ try {
               ? "seq = 1"
               : table === "execution_result"
                 ? "execution_id = 'execution'"
-                : table === "machine_lease" || table === "lease_authorization"
+                : table === "environment_lease" || table === "lease_authorization"
                   ? "project_id = 'a'"
                   : "id = '" + row.id + "'";
           assert.throws(
@@ -519,7 +538,7 @@ try {
         });
       }
   for (const [table, column] of [
-    ["machine_lease", "generation"],
+    ["environment_lease", "generation"],
     ["lease_authorization", "generation"],
     ["lease_mutation", "expected_generation"],
     ["worker_exchange_frame", "connection_generation"],
@@ -531,7 +550,7 @@ try {
       table,
       {
         ...fresh(
-          table === "machine_lease"
+          table === "environment_lease"
             ? lease
             : table === "lease_authorization"
               ? authorization
@@ -625,7 +644,7 @@ try {
   console.log("PASS delivery frame FK is deferred until COMMIT and missing frame rolls back");
   migrateDatabase(databaseUrl);
   assert.equal(
-    (sqlite.prepare("SELECT count(*) AS n FROM machine_lease").get() as { n: number }).n,
+    (sqlite.prepare("SELECT count(*) AS n FROM environment_lease").get() as { n: number }).n,
     2,
   );
   assert.deepEqual(sqlite.pragma("foreign_key_check"), []);

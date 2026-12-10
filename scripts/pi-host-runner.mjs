@@ -290,13 +290,16 @@ async function open(config) {
                     if (call.type === "lease_get")
                       next =
                         data.lease.state === "held"
-                          ? { machineId: call.input.machineId, generation: data.lease.generation }
+                          ? {
+                              environmentId: call.input.environmentId,
+                              generation: data.lease.generation,
+                            }
                           : null;
                     if (call.type === "lease_mutate")
                       next =
                         call.input.action === "acquire" && data.state === "completed"
                           ? {
-                              machineId: call.input.machineId,
+                              environmentId: call.input.environmentId,
                               generation: data.completedGeneration,
                             }
                           : null;
@@ -319,7 +322,7 @@ async function open(config) {
               };
               mcp = await registerSproutMcp(pi, {
                 remote,
-                machineId: () => target?.machineId ?? null,
+                environmentId: () => target?.environmentId ?? null,
                 authorizationGeneration: () => target?.generation ?? null,
               });
               const rolePi = {

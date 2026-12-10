@@ -17,7 +17,7 @@ import {
   executionCancellation,
   leaseAuthorization,
   leaseMutation,
-  machineLease,
+  environmentLease,
   projectMachine,
   projectMachineMembership,
   remoteExecution,
@@ -25,6 +25,7 @@ import {
 } from "../../src/db/schema";
 import type { MachineContext } from "../../src/domain/machine";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
+import { environmentTarget } from "../../src/server/environment-target";
 import { auth } from "../../src/lib/auth";
 import { acquireLease, forceReclaimLease, getLease, handoffLease } from "../../src/server/lease";
 import {
@@ -63,6 +64,7 @@ import { remoteAgentResponse } from "../../src/server/remote-agent-gateway";
 import { runtimeSnapshot, startRuntime } from "../../src/server/runtime";
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 
 const scenario = process.argv[2];
 const stateFile = process.env.P4D_STATE_FILE;
@@ -122,7 +124,12 @@ function machineFor(options: { bindProjectB?: boolean; owner?: string } = {}) {
   return { machineId, ticket: created.ticket, owner };
 }
 function keyOf(project: string, machineId: string) {
-  return { projectId: project, machineId };
+  return { projectId: project, environmentId: remoteEnvironmentId(project, machineId) };
+}
+function machineKeyOf(key: { projectId: string; environmentId: string }) {
+  const machineId = environmentTarget(key.projectId, key.environmentId)?.machineId;
+  if (!machineId) throw new Error("fixture machine missing");
+  return { projectId: key.projectId, machineId };
 }
 /** 一台真 Worker：enroll + open，exchange 失败不推进 seq（网关要求连续 seq）。 */
 function worker(project: string, machineId: string, ticket: string, ctx: MachineContext) {
@@ -194,7 +201,7 @@ function submit(project: string, machineId: string, holder: ReturnType<typeof ac
   return requestExecution(
     {
       projectId: project,
-      machineId,
+      environmentId: remoteEnvironmentId(project, machineId),
       requestId: req(),
       authorizationGeneration: 1,
       operation: writeOperation,
@@ -203,7 +210,12 @@ function submit(project: string, machineId: string, holder: ReturnType<typeof ac
     holder,
   );
 }
-function receipt(key: { projectId: string; machineId: string }, ctx: MachineContext, extra = {}) {
+function receipt(
+  key: { projectId: string; environmentId: string },
+  ctx: MachineContext,
+  extra = {},
+) {
+  const machineId = machineKeyOf(key).machineId;
   const epoch =
     db
       .select()
@@ -211,7 +223,7 @@ function receipt(key: { projectId: string; machineId: string }, ctx: MachineCont
       .where(
         and(
           eq(projectMachineMembership.projectId, key.projectId),
-          eq(projectMachineMembership.machineId, key.machineId),
+          eq(projectMachineMembership.machineId, machineId),
         ),
       )
       .orderBy(projectMachineMembership.epoch)
@@ -221,18 +233,22 @@ function receipt(key: { projectId: string; machineId: string }, ctx: MachineCont
     .select()
     .from(projectMachine)
     .where(
-      and(eq(projectMachine.projectId, key.projectId), eq(projectMachine.machineId, key.machineId)),
+      and(eq(projectMachine.projectId, key.projectId), eq(projectMachine.machineId, machineId)),
     )
     .get()!;
   const lease = db
     .select()
-    .from(machineLease)
+    .from(environmentLease)
     .where(
-      and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+      and(
+        eq(environmentLease.projectId, key.projectId),
+        eq(environmentLease.environmentId, key.environmentId),
+      ),
     )
     .get();
   return {
-    ...key,
+    projectId: key.projectId,
+    machineId,
     requestId: ctx.requestId,
     expectedEpoch: epoch,
     expectedRevision: binding.revision,
@@ -252,18 +268,20 @@ const noticeRows = (
       and(eq(runResourceNotice.projectId, project), eq(runResourceNotice.machineId, machineId)),
     )
     .all();
-const membershipRows = (key: { projectId: string; machineId: string }) =>
-  db
+const membershipRows = (key: { projectId: string; environmentId: string }) => {
+  const machineId = machineKeyOf(key).machineId;
+  return db
     .select()
     .from(projectMachineMembership)
     .where(
       and(
         eq(projectMachineMembership.projectId, key.projectId),
-        eq(projectMachineMembership.machineId, key.machineId),
+        eq(projectMachineMembership.machineId, machineId),
       ),
     )
     .orderBy(projectMachineMembership.epoch)
     .all();
+};
 const readState = () => JSON.parse(readFileSync(stateFile!, "utf8")) as Record<string, string>;
 const writeState = (value: Record<string, unknown>) =>
   writeFileSync(stateFile!, JSON.stringify(value, null, 2));
@@ -358,9 +376,9 @@ if (scenario === "forged") {
   const freeCommand = freeWorker.exchange().remote.commands[0]!;
   sqlite
     .prepare(
-      "UPDATE machine_lease SET state='free',holder_instance_id=NULL,owner_kind=NULL,holder_crew_chat_id=NULL,generation=generation+1,changed_at=? WHERE project_id=? AND machine_id=?",
+      "UPDATE environment_lease SET state='free',holder_instance_id=NULL,owner_kind=NULL,holder_crew_chat_id=NULL,generation=generation+1,changed_at=? WHERE project_id=? AND environment_id=?",
     )
-    .run(clock, projectId, freeMachine.machineId);
+    .run(clock, projectId, remoteEnvironmentId(projectId, freeMachine.machineId));
   freeWorker.exchange([terminalReport(freeCommand)]);
   assert.equal(
     getExecution({ ...freeKey, executionId: freeExecution.executionId }, human()).state,
@@ -418,7 +436,7 @@ if (scenario === "forged") {
   const forgedRow = {
     id: forgedId,
     projectId,
-    machineId: dual.machineId,
+    environmentId: keyP.environmentId,
     authorizationGeneration: 5,
     holderInstanceId: holderP.instanceId,
     runId: holderP.runId,
@@ -437,7 +455,7 @@ if (scenario === "forged") {
   );
   const forgedAuthorization = {
     projectId,
-    machineId: dual.machineId,
+    environmentId: keyP.environmentId,
     generation: 5,
     // 拥有者字段要合法，否则先撞 owner check，测不到「同一 scope 只能有一条当前授权」。
     ownerKind: "instance" as const,
@@ -466,7 +484,7 @@ if (scenario === "forged") {
   );
   const fenceView = getLease(keyP, human());
   assert.equal(fenceView.lease.state, "fencing");
-  const pendingGate = pendingFactFor(keyP, new Date(), { canForceReclaim: false })!;
+  const pendingGate = pendingFactFor(machineKeyOf(keyP), new Date(), { canForceReclaim: false })!;
   assert.equal(pendingGate.kind, "lease_fencing", "fencing 期间 pending 门仍可读");
   // fence 输出覆盖仍在途的 origin=g 执行，不含同机其他 Project 的执行。
   const fence = dualWorker.exchange().remote.fences[0]!;
@@ -476,7 +494,7 @@ if (scenario === "forged") {
     .where(
       and(
         eq(leaseMutation.projectId, projectId),
-        eq(leaseMutation.machineId, dual.machineId),
+        eq(leaseMutation.environmentId, keyP.environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -496,7 +514,7 @@ if (scenario === "forged") {
           {
             mutationId: mutation.id,
             projectId,
-            machineId: dual.machineId,
+            environmentId: keyP.environmentId,
             authorizationGeneration: mutation.expectedGeneration,
             dispatchSession: dualWorker.session,
             executionIds: [inP.executionId, inQ.executionId],
@@ -515,7 +533,7 @@ if (scenario === "forged") {
           {
             mutationId: mutation.id,
             projectId,
-            machineId: dual.machineId,
+            environmentId: keyP.environmentId,
             authorizationGeneration: mutation.expectedGeneration,
             dispatchSession: dualWorker.session,
             executionIds: [inP.executionId, forgedId],
@@ -536,7 +554,7 @@ if (scenario === "forged") {
       {
         mutationId: mutation.id,
         projectId,
-        machineId: dual.machineId,
+        environmentId: keyP.environmentId,
         authorizationGeneration: mutation.expectedGeneration,
         dispatchSession: dualWorker.session,
         executionIds: [inP.executionId],
@@ -704,14 +722,18 @@ if (scenario === "pending-restart-setup") {
     executionId: execution.executionId,
     since: mutation.createdAt.toISOString(),
   });
-  const early = pendingFactFor(key, new Date(mutation.createdAt.getTime() + 14999), {
+  const early = pendingFactFor(machineKeyOf(key), new Date(mutation.createdAt.getTime() + 14999), {
     canForceReclaim: true,
   })!;
   assert.equal(early.elapsedMs, WORKER_STALE_AFTER_MS - 1);
   assert.equal(early.overdue, false);
-  const boundary = pendingFactFor(key, new Date(mutation.createdAt.getTime() + 15000), {
-    canForceReclaim: true,
-  })!;
+  const boundary = pendingFactFor(
+    machineKeyOf(key),
+    new Date(mutation.createdAt.getTime() + 15000),
+    {
+      canForceReclaim: true,
+    },
+  )!;
   assert.equal(boundary.elapsedMs, WORKER_STALE_AFTER_MS);
   assert.equal(boundary.overdue, true);
   pass("挂起投影 14999/15000 毫秒边界");
@@ -722,7 +744,9 @@ if (scenario === "pending-restart-read") {
   const key = keyOf(state.projectId, state.machineId);
   const since = new Date(state.since);
   const projection = () =>
-    pendingFactFor(key, new Date(since.getTime() + 600000), { canForceReclaim: true });
+    pendingFactFor(machineKeyOf(key), new Date(since.getTime() + 600000), {
+      canForceReclaim: true,
+    });
   const first = projection();
   // 五秒刷新：同一时刻的重复读取给出逐字段相同的投影。
   assert.deepEqual(projection(), first);
@@ -737,7 +761,7 @@ if (scenario === "pending-restart-read") {
     .where(
       and(
         eq(leaseAuthorization.projectId, state.projectId),
-        eq(leaseAuthorization.machineId, state.machineId),
+        eq(leaseAuthorization.environmentId, state.machineId),
       ),
     )
     .all();
@@ -794,9 +818,12 @@ if (scenario === "pq") {
     membership: membershipRows(keyQ),
     lease: db
       .select()
-      .from(machineLease)
+      .from(environmentLease)
       .where(
-        and(eq(machineLease.projectId, projectB), eq(machineLease.machineId, machine.machineId)),
+        and(
+          eq(environmentLease.projectId, projectB),
+          eq(environmentLease.environmentId, machine.machineId),
+        ),
       )
       .get(),
     authorization: db
@@ -805,7 +832,7 @@ if (scenario === "pq") {
       .where(
         and(
           eq(leaseAuthorization.projectId, projectB),
-          eq(leaseAuthorization.machineId, machine.machineId),
+          eq(leaseAuthorization.environmentId, machine.machineId),
         ),
       )
       .all(),
@@ -835,7 +862,7 @@ if (scenario === "pq") {
     },
     human(),
   );
-  assert.equal(membershipViewFor(keyP, tick())!.state, "removed");
+  assert.equal(membershipViewFor(machineKeyOf(keyP), tick())!.state, "removed");
   assert.equal(membershipActive(projectId, machine.machineId), false);
   assert.equal(liveMembership(projectId).get(machine.machineId)?.state, "removed");
   const after = snapshot();
@@ -1002,7 +1029,7 @@ if (scenario === "http") {
       {
         mutationId: fence.mutationId,
         projectId,
-        machineId: machine.machineId,
+        environmentId: keyOf(projectId, machine.machineId).environmentId,
         authorizationGeneration: fence.authorizationGeneration,
         dispatchSession: workerA.session,
         executionIds: fence.executionIds,
@@ -1116,7 +1143,10 @@ if (scenario === "http") {
   );
   assert.equal((strangerList as { error: { code: string } }).error.code, "not_found");
   // 跨 Project：同一用户把执行 id 挂到自己的另一个 Project 上。
-  const crossProjectKey = { projectId, machineId: machine.machineId };
+  const crossProjectKey = {
+    projectId,
+    environmentId: remoteEnvironmentId(projectId, machine.machineId),
+  };
   const crossProjectRead = await getExecutionBoundary(
     { ...crossProjectKey, executionId: ownExecution.executionId },
     owner.headers,
@@ -1341,9 +1371,14 @@ if (scenario === "intent") {
     .run();
   sqlite
     .prepare(
-      "UPDATE machine_lease SET state='held',owner_kind='instance',holder_crew_chat_id=NULL,holder_instance_id=?,generation=3,changed_at=? WHERE project_id=? AND machine_id=?",
+      "UPDATE environment_lease SET state='held',owner_kind='instance',holder_crew_chat_id=NULL,holder_instance_id=?,generation=3,changed_at=? WHERE project_id=? AND environment_id=?",
     )
-    .run(holder.instanceId, tick().getTime(), projectId, machine.machineId);
+    .run(
+      holder.instanceId,
+      tick().getTime(),
+      projectId,
+      remoteEnvironmentId(projectId, machine.machineId),
+    );
   // Human 不因 origin holder 不同被误拒：取消按当前权威归属，执行仍记 origin。
   const humanCancel = cancelExecution(
     { executionId: third.executionId, requestId: req() },
@@ -1433,6 +1468,7 @@ if (scenario === "steer") {
   const key = keyOf(projectId2, machine.machineId);
   insertRevokeNotice(db, {
     key,
+    machineId: machine.machineId,
     kind: "lease_released",
     causeId: newId(ID_PREFIXES.leaseMutation),
     generation: 1,

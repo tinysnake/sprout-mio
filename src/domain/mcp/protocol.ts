@@ -24,6 +24,7 @@ export function mcpBound(
   return {
     sessionId: session.id,
     projectId: session.projectId,
+    environmentId: session.environmentId,
     machineId: session.machineId,
     authorizationGeneration: session.authorizationGeneration,
     holderInstanceId: session.holderInstanceId,

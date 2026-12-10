@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import net from "node:net";
 import { tmpdir } from "node:os";
+import { remoteEnvironmentId } from "../../../src/domain/environment";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspectDatabase } from "./snapshot";
@@ -561,7 +562,7 @@ try {
     assert.equal(restoreReport.tables.message, backupReport.tables.message);
     assert.equal(restoreReport.tables.project, backupReport.tables.project);
     assert.equal(restoreReport.tables.task, backupReport.tables.task);
-    assert.equal(restoreReport.tables.machine_lease, backupReport.tables.machine_lease);
+    assert.equal(restoreReport.tables.environment_lease, backupReport.tables.environment_lease);
     assertHealthyDatabase(restoredDatabase);
     const restoredSnapshot = new Database(restoredDatabase, { readonly: true });
     try {
@@ -592,9 +593,9 @@ try {
       assert.deepEqual(
         restoredSnapshot
           .prepare(
-            "SELECT state, generation, holder_instance_id FROM machine_lease WHERE project_id = ? AND machine_id = ?",
+            "SELECT state, generation, holder_instance_id FROM environment_lease WHERE project_id = ? AND environment_id = ?",
           )
-          .get(seeded.projectId, seeded.lease.machineId),
+          .get(seeded.projectId, remoteEnvironmentId(seeded.projectId, seeded.lease.machineId)),
         {
           state: "held",
           generation: seeded.lease.generation,

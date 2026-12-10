@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { remoteEnvironmentId } from "../src/domain/environment";
 import { randomUUID } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -22,9 +23,12 @@ type RemoteWireOutput = Extract<WorkerExchangeResponse, { ok: true }>["data"]["r
 
 const MAX_BYTES = 1048576;
 function fixture() {
+  const machineId = newId(ID_PREFIXES.machine);
+  const projectId = newId(ID_PREFIXES.project);
   const key = {
-    projectId: newId(ID_PREFIXES.project),
-    machineId: newId(ID_PREFIXES.machine),
+    projectId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
+    machineId,
     holderInstanceId: newId(ID_PREFIXES.instance),
   };
   const session = {
@@ -51,7 +55,15 @@ function fixture() {
   const dispatcher = new RemoteDispatcher(session, capability, Date.now);
   const remote = (commands: RemoteCommand[] = []): RemoteWireOutput => ({
     commands,
-    authorizations: [{ ...key, generation: 1, state: "active" }],
+    authorizations: [
+      {
+        projectId: key.projectId,
+        environmentId: key.environmentId,
+        generation: 1,
+        state: "active",
+        holderInstanceId: key.holderInstanceId,
+      },
+    ],
     fences: [],
     resultAcks: [],
     fenceAcks: [],
@@ -165,7 +177,7 @@ test("reports and fence acknowledgements share a stable encoded batch budget wit
     const output = f.remote();
     output.fences = commands.map((command) => ({
       projectId: f.key.projectId,
-      machineId: f.key.machineId,
+      environmentId: f.key.environmentId,
       mutationId: newId(ID_PREFIXES.leaseMutation),
       authorizationGeneration: 1,
       executionIds: [command.executionId],

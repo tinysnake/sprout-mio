@@ -1,6 +1,7 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
+import { environmentTarget, environmentTargetForMachine } from "../server/environment-target";
 import {
   agentInstance,
   agentProfile,
@@ -11,7 +12,7 @@ import {
   leaseEscrow,
   machine,
   machineConnection,
-  machineLease,
+  environmentLease,
   message,
   project,
   projectMachine,
@@ -526,12 +527,12 @@ function attachChatTasks(chats: ChatRunAggregate[], tasks: InfoHubTaskSummary[])
  */
 function leaseViews(projectId: string): LeaseView[] {
   const pending = db
-    .select({ machineId: leaseMutation.machineId, id: leaseMutation.id })
+    .select({ environmentId: leaseMutation.environmentId, id: leaseMutation.id })
     .from(leaseMutation)
     .where(and(eq(leaseMutation.projectId, projectId), eq(leaseMutation.state, "pending")))
     .all();
-  const pendingByMachine = new Map(
-    pending.map((row: { machineId: string; id: string }) => [row.machineId, row.id]),
+  const pendingByEnvironment = new Map(
+    pending.map((row: { environmentId: string; id: string }) => [row.environmentId, row.id]),
   );
   // 挂靠信息与租约同批读出，避免每台机器一次查询。
   const escrows = db
@@ -539,28 +540,30 @@ function leaseViews(projectId: string): LeaseView[] {
     .from(leaseEscrow)
     .where(and(eq(leaseEscrow.projectId, projectId), eq(leaseEscrow.state, "escrowed")))
     .all();
-  const escrowByMachine = new Map<string, typeof leaseEscrow.$inferSelect>();
-  for (const row of escrows) escrowByMachine.set(row.machineId, row);
+  const escrowByEnvironment = new Map<string, typeof leaseEscrow.$inferSelect>();
+  for (const row of escrows) escrowByEnvironment.set(row.environmentId, row);
   return db
     .select()
-    .from(machineLease)
-    .where(eq(machineLease.projectId, projectId))
-    .orderBy(machineLease.machineId)
+    .from(environmentLease)
+    .where(eq(environmentLease.projectId, projectId))
+    .orderBy(environmentLease.environmentId)
     .all()
-    .map((row: typeof machineLease.$inferSelect) => {
+    .map((row: typeof environmentLease.$inferSelect) => {
+      const machineId = environmentTarget(row.projectId, row.environmentId)?.machineId ?? null;
       // 只有当当前授权确实是这次挂靠（代次与存放者都对得上）时才投影，
       // 避免残留行在界面上表现成「仍在挂靠中」。
-      const escrow = escrowByMachine.get(row.machineId);
+      const escrow = escrowByEnvironment.get(row.environmentId);
       return {
         projectId: row.projectId,
-        machineId: row.machineId,
+        environmentId: row.environmentId,
+        machineId,
         generation: row.generation,
         state: row.state,
         holderInstanceId: row.holderInstanceId,
         ownerKind: row.ownerKind,
         holderCrewChatId: row.holderCrewChatId,
         changedAt: row.changedAt.toISOString(),
-        pendingMutationId: pendingByMachine.get(row.machineId) ?? null,
+        pendingMutationId: pendingByEnvironment.get(row.environmentId) ?? null,
         escrow:
           escrow &&
           row.state === "held" &&
@@ -612,25 +615,25 @@ function machineSummaries(
     .innerJoin(machine, eq(machine.id, projectMachine.machineId))
     .where(eq(projectMachine.projectId, projectId))
     .all();
-  const connections: { connection: typeof machineConnection.$inferSelect }[] = db
-    .select({ connection: machineConnection })
-    .from(machineConnection)
-    .where(
-      sql`${machineConnection.machineId} in (select machine_id from project_machine where project_id = ${projectId} union select machine_id from machine_lease where project_id = ${projectId})`,
-    )
-    .orderBy(desc(machineConnection.generation))
-    .all();
-  const machines: (typeof machine.$inferSelect)[] = db
-    .select()
-    .from(machine)
-    .where(
-      sql`${machine.id} in (select machine_id from machine_lease where project_id = ${projectId})`,
-    )
-    .all();
   const ids = new Set([
     ...bindings.map((row) => row.machine.id),
-    ...leases.map((lease) => lease.machineId),
+    ...leases.flatMap((lease) => (lease.machineId === null ? [] : [lease.machineId])),
   ]);
+  const connections: { connection: typeof machineConnection.$inferSelect }[] = ids.size
+    ? db
+        .select({ connection: machineConnection })
+        .from(machineConnection)
+        .where(inArray(machineConnection.machineId, [...ids]))
+        .orderBy(desc(machineConnection.generation))
+        .all()
+    : [];
+  const machines: (typeof machine.$inferSelect)[] = ids.size
+    ? db
+        .select()
+        .from(machine)
+        .where(inArray(machine.id, [...ids]))
+        .all()
+    : [];
   return [...ids].sort().flatMap((id) => {
     const binding = bindings.find((row) => row.machine.id === id);
     const item = binding?.machine ?? machines.find((row) => row.id === id);
@@ -638,6 +641,7 @@ function machineSummaries(
     // An unacquired initial binding has generation zero, matching lease.read. Stored held/fencing always wins.
     const lease: InfoHubLeaseSummary = leases.find((lease) => lease.machineId === id) ?? {
       projectId,
+      environmentId: environmentTargetForMachine(projectId, id)?.environmentId ?? "",
       machineId: id,
       generation: 0,
       state: "free",

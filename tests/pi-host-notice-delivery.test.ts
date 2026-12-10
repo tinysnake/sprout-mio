@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vite-plus/test";
+import { remoteEnvironmentId } from "../src/domain/environment";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -150,7 +151,8 @@ async function runScenario(mode: "accept-on-retry" | "reject-always") {
     .listAgentRuns(direct.chat.id, ctx)
     .find((entry) => entry.status === "queued")!;
   insertRevokeNotice(db, {
-    key: { projectId: project.id, machineId },
+    key: { projectId: project.id, environmentId: remoteEnvironmentId(project.id, machineId) },
+    machineId,
     kind: "lease_released",
     causeId: newId(ID_PREFIXES.leaseMutation),
     generation: 1,

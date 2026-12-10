@@ -7,6 +7,8 @@
 import { and, eq } from "drizzle-orm";
 
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
+import { remoteEnvironmentId } from "../../src/domain/environment";
+import { environmentTarget } from "../../src/server/environment-target";
 import { projectMemberRemovalOutcomeSchema } from "../../src/contracts/project-member-removal";
 import type { ProjectMemberRemovalBlockers } from "../../src/contracts/project-member-removal";
 import { db, sqlite } from "../../src/db";
@@ -18,7 +20,7 @@ import {
   diagnosticEvent,
   leaseAuthorization,
   leaseMutation,
-  machineLease,
+  environmentLease,
   projectMember,
   task,
 } from "../../src/db/schema";
@@ -47,14 +49,17 @@ import {
 import type { Fixture } from "./p6c-member-fixture";
 import { createCrewChat, setChatOwnerCompat, crewInput } from "./crew-chat";
 
-type LeaseKey = { projectId: string; machineId: string };
+type LeaseKey = { projectId: string; environmentId: string };
 
 const leaseRow = (key: LeaseKey) =>
   db
     .select()
-    .from(machineLease)
+    .from(environmentLease)
     .where(
-      and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+      and(
+        eq(environmentLease.projectId, key.projectId),
+        eq(environmentLease.environmentId, key.environmentId),
+      ),
     )
     .get();
 const authorizationRow = (key: LeaseKey, generation: number) =>
@@ -64,7 +69,7 @@ const authorizationRow = (key: LeaseKey, generation: number) =>
     .where(
       and(
         eq(leaseAuthorization.projectId, key.projectId),
-        eq(leaseAuthorization.machineId, key.machineId),
+        eq(leaseAuthorization.environmentId, key.environmentId),
         eq(leaseAuthorization.generation, generation),
       ),
     )
@@ -76,7 +81,7 @@ const pendingMutationRow = (key: LeaseKey) =>
     .where(
       and(
         eq(leaseMutation.projectId, key.projectId),
-        eq(leaseMutation.machineId, key.machineId),
+        eq(leaseMutation.environmentId, key.environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -111,7 +116,7 @@ const diagnosticRows = (projectId: string, event: string) =>
     .all();
 
 function insertHeldLease(key: LeaseKey, holderInstanceId: string) {
-  db.insert(machineLease)
+  db.insert(environmentLease)
     .values({
       ownerKind: "instance",
       ...key,
@@ -146,28 +151,31 @@ function insertDispatchedExecution(options: {
   chatId: string;
 }) {
   const now = Date.now();
+  const transportMachineId =
+    environmentTarget(options.key.projectId, options.key.environmentId)?.machineId ?? "";
   sqlite
     .prepare(
       "INSERT INTO machine_connection(machine_id,generation,attempt_id,boot_id,status,opened_at,last_seen_at,seq) VALUES (?,1,?,?,'open',?,?,0)",
     )
-    .run(options.key.machineId, `p8c-${newId(ID_PREFIXES.request)}`, options.bootId, now, now);
+    .run(transportMachineId, `p8c-${newId(ID_PREFIXES.request)}`, options.bootId, now, now);
   sqlite
     .prepare(
       "INSERT INTO worker_exchange_frame(machine_id,connection_generation,seq,payload_hash,response_json,created_at) VALUES (?,1,1,?,'{}',?)",
     )
-    .run(options.key.machineId, "a".repeat(64), now);
+    .run(transportMachineId, "a".repeat(64), now);
   sqlite
     .prepare(
       `INSERT INTO remote_execution(
-        id,project_id,machine_id,authorization_generation,holder_instance_id,run_id,chat_id,
+        id,project_id,environment_id,machine_id,authorization_generation,holder_instance_id,run_id,chat_id,
         request_id,payload_hash,operation_json,state,created_at,dispatch_deadline_at,
         dispatch_connection_generation,dispatch_seq,dispatched_at
-      ) VALUES (?,?,?,1,?,?,?,?,?,'{}','dispatched',?,?,1,1,?)`,
+      ) VALUES (?,?,?,?,1,?,?,?,?,?,'{}','dispatched',?,?,1,1,?)`,
     )
     .run(
       newId(ID_PREFIXES.execution),
       options.key.projectId,
-      options.key.machineId,
+      options.key.environmentId,
+      transportMachineId,
       options.holderInstanceId,
       options.runId,
       options.chatId,
@@ -237,7 +245,10 @@ function scenarioNormal() {
   );
   assert.deepEqual(outcome.unassignedTaskIds, [dmTask]);
   assert.equal(outcome.leases.length, 1);
-  assert.equal(outcome.leases[0].machineId, lease.key.machineId);
+  assert.equal(
+    outcome.leases[0].machineId,
+    environmentTarget(f.project.id, lease.key.environmentId)!.machineId,
+  );
   assert.equal(outcome.leases[0].outcome, "released");
   assert.equal(outcome.leases[0].reason, null);
 
@@ -392,7 +403,9 @@ function scenarioHandoff() {
   const leaseBlock = details?.blockers.find((blocker) => blocker.kind === "leases");
   assert.equal(leaseBlock?.kind, "leases");
   if (leaseBlock?.kind !== "leases") throw new Error("Expected lease blockers");
-  const handoffItem = leaseBlock.items.find((item) => item.key.machineId === handoff.key.machineId);
+  const handoffItem = leaseBlock.items.find(
+    (item) => item.key.environmentId === handoff.key.environmentId,
+  );
   assert.equal(handoffItem?.relation, "handoff_target");
   assert.equal(handoffItem?.pendingMutationId, handoff.pendingMutationId);
   assert.equal(handoffItem?.holderInstanceId, holderInstance.id);
@@ -418,7 +431,10 @@ function scenarioHandoff() {
   assert.deepEqual(agentMemberRows(f.group.id), []);
   assert.equal(agentMemberRows(f.dm.chat.id).length, 1);
   assert.equal(outcome.leases.length, 1);
-  assert.equal(outcome.leases[0].machineId, held.key.machineId);
+  assert.equal(
+    outcome.leases[0].machineId,
+    environmentTarget(f.project.id, held.key.environmentId)!.machineId,
+  );
   assert.equal(outcome.leases[0].outcome, "released");
   assert.equal(leaseRow(held.key)!.state, "free");
 
@@ -445,7 +461,10 @@ function scenarioHandoff() {
     pendingMutationId: string;
     targetInstanceId: string;
   };
-  assert.equal(strandedData.machineId, handoff.key.machineId);
+  assert.equal(
+    strandedData.machineId,
+    environmentTarget(f.project.id, handoff.key.environmentId)!.machineId,
+  );
   assert.equal(strandedData.pendingMutationId, handoff.pendingMutationId);
   assert.equal(strandedData.targetInstanceId, leavingTarget.id);
 
@@ -493,12 +512,25 @@ function scenarioIsolation() {
     { kind: "human", userId: f.ctx.userId, ctx: f.ctx },
   );
   const instanceB = ensureInstance(groupB.id, f.agent.id, f.ctx);
-  const keyB: LeaseKey = { projectId: projectB.id, machineId: machine.machineId };
+  const machineIdB = environmentTarget(f.project.id, machine.environmentId)!.machineId!;
+  const keyB: LeaseKey = {
+    projectId: projectB.id,
+    environmentId: remoteEnvironmentId(projectB.id, machineIdB),
+  };
   saveProjectMachineBinding(
-    { ...keyB, description: "other project", expectedRevision: null },
+    {
+      projectId: projectB.id,
+      machineId: machineIdB,
+      description: "other project",
+      expectedRevision: null,
+    },
     f.machineCtx,
   );
-  openInitialMembership(db, { ...keyB, now: f.machineCtx.now });
+  openInitialMembership(db, {
+    projectId: projectB.id,
+    machineId: machineIdB,
+    now: f.machineCtx.now,
+  });
   insertHeldLease(keyB, instanceB.id);
   const runB = newId(ID_PREFIXES.run);
   db.insert(agentRun)
@@ -541,7 +573,10 @@ function scenarioIsolation() {
 
   const outcome = forceRemoveProjectMember(f.project.id, f.agent.id, removalCtx(f));
   assert.equal(outcome.removed, true);
-  assert.equal(outcome.leases[0]!.machineId, machine.machineId);
+  assert.equal(
+    outcome.leases[0]!.machineId,
+    environmentTarget(f.project.id, machine.environmentId)!.machineId,
+  );
   assert.equal(outcome.leases[0]!.outcome, "released");
   assert.equal(leaseRow(machine)!.state, "free");
 

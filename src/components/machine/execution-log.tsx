@@ -263,7 +263,7 @@ export function ExecutionLogViewer({
 function logFactsFallback(execution: ExecutionView): ExecutionLogReadView {
   return {
     projectId: execution.projectId,
-    machineId: execution.machineId,
+    environmentId: execution.environmentId,
     executionId: execution.executionId,
     frames: [],
     nextCursor: { executionId: execution.executionId, nextSequence: 1 },

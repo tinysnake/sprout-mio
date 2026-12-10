@@ -122,7 +122,7 @@ describe("挂靠命令的演示实现", () => {
       {
         action: "escrow",
         projectId: target.projectId,
-        machineId: target.machineId,
+        environmentId: target.environmentId,
         requestId: "req_12345678",
         expectedGeneration: target.generation,
         chatId: demoEscrowTargets.group.chatId,
@@ -144,7 +144,7 @@ describe("挂靠命令的演示实现", () => {
       {
         action: "claim",
         projectId: subject.projectId,
-        machineId: subject.machineId,
+        environmentId: subject.environmentId,
         requestId: "req_12345678",
         expectedGeneration: subject.generation,
         escrowId: demoGroupEscrow.escrowId,
@@ -166,7 +166,7 @@ describe("挂靠命令的演示实现", () => {
       {
         action: "escrow_cancel",
         projectId: subject.projectId,
-        machineId: subject.machineId,
+        environmentId: subject.environmentId,
         requestId: "req_12345678",
         expectedGeneration: subject.generation,
         escrowId: demoGroupEscrow.escrowId,
@@ -187,7 +187,7 @@ describe("挂靠命令的演示实现", () => {
       {
         action: "escrow",
         projectId: demoProject.id,
-        machineId: demoLeases[0].machineId,
+        environmentId: demoLeases[0].environmentId,
         requestId: "req_12345678",
         expectedGeneration: demoLeases[0].generation,
         chatId: demoEscrowTargets.group.chatId,
@@ -200,7 +200,7 @@ describe("挂靠命令的演示实现", () => {
       {
         action: "escrow",
         projectId: target.projectId,
-        machineId: demoEscrowLeases[0].machineId,
+        environmentId: demoEscrowLeases[0].environmentId,
         requestId: "req_12345678",
         expectedGeneration: demoEscrowLeases[0].generation,
         chatId: demoEscrowTargets.group.chatId,

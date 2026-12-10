@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import { spawn, execFileSync, type ChildProcess } from "node:child_process";
 import { createServer } from "node:http";
 import { openSync, closeSync } from "node:fs";
@@ -96,7 +97,7 @@ saveProjectMachineBinding(
 acquireLease(
   {
     projectId,
-    machineId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
     action: "acquire",
     requestId: newId(ID_PREFIXES.request),
     expectedGeneration: 0,

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import { randomUUID } from "node:crypto";
 import { eq, and, isNull } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
@@ -44,10 +45,11 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "fixture", expectedRevision: null },
   ctx,
 );
+const environmentId = remoteEnvironmentId(projectId, machineId);
 acquireLease(
   {
     projectId,
-    machineId,
+    environmentId,
     action: "acquire",
     requestId: newId(ID_PREFIXES.request),
     expectedGeneration: 0,
@@ -122,7 +124,7 @@ try {
     .from(mcpServerProcess)
     .where(eq(mcpServerProcess.machineId, machineId))
     .get()!;
-  const leaseInput = { projectId, machineId, authorizationGeneration: 1 };
+  const leaseInput = { projectId, environmentId, authorizationGeneration: 1 };
   const open = () =>
     mcpSessionOpen(
       {

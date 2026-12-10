@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
+import { ensureTestEnvironment } from "./fixtures/environment";
 
 const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf8")) as {
   entries: { tag: string }[];
@@ -48,6 +49,61 @@ describe("表重建迁移", () => {
       }
 
       sqlite.pragma("foreign_keys = OFF");
+      ensureTestEnvironment(sqlite, {
+        projectId: "prj_rebuild",
+        machineId: "mch_rebuild",
+        createdBy: "usr_rebuild",
+      });
+      sqlite
+        .prepare(
+          "INSERT INTO project_machine(project_id,machine_id,created_by,revision,created_at,updated_at) VALUES ('prj_rebuild','mch_rebuild','usr_rebuild',1,1,1)",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES ('usr_rebuild','Rebuild','rebuild@example.test',0,1,1)",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO machine(id,name,created_by,created_at,updated_at) VALUES ('mch_rebuild','Rebuild Machine','usr_rebuild',1,1)",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO project(id,name,created_by) VALUES ('prj_rebuild','Rebuild','usr_rebuild')",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO agent_profile(id,name,created_by) VALUES ('apf_rebuild','Rebuild Agent','usr_rebuild')",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by) VALUES ('cht_rebuild','prj_rebuild','dm','human','usr_rebuild','usr_rebuild')",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES ('ins_rebuild','apf_rebuild','cht_rebuild','prj_rebuild')",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO agent_run(id,instance_id,project_id,chat_id,request_id,status,started_at,session_id) VALUES ('run_rebuild','ins_rebuild','prj_rebuild','cht_rebuild','req_rebuild_run','running',1,'session_rebuild')",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO machine_lease(project_id,machine_id,generation,state,holder_instance_id,owner_kind,changed_at) VALUES ('prj_rebuild','mch_rebuild',1,'held','ins_rebuild','instance',1)",
+        )
+        .run();
+      sqlite
+        .prepare(
+          "INSERT INTO lease_authorization(project_id,machine_id,generation,owner_kind,holder_instance_id,state,issued_at,reason) VALUES ('prj_rebuild','mch_rebuild',1,'instance','ins_rebuild','active',1,'acquire')",
+        )
+        .run();
       sqlite
         .prepare(
           `INSERT INTO remote_execution (id, project_id, machine_id, authorization_generation,

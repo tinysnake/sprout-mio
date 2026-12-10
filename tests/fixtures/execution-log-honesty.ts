@@ -28,6 +28,7 @@ import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worke
 import { ExecutionRegistry, ExecutionStore } from "../../src/worker/executions";
 import { RemoteDispatcher } from "../../src/worker/remote";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 
 const base = process.env.BASE_URL ?? "http://127.0.0.1:3152";
 const port = new URL(base).port;
@@ -139,10 +140,16 @@ try {
     { userId: owner.id, requestId: req(), bootId, now: new Date() },
   );
   acquireLease(
-    { projectId, machineId, action: "acquire", requestId: req(), expectedGeneration: 0 },
+    {
+      projectId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
+      action: "acquire",
+      requestId: req(),
+      expectedGeneration: 0,
+    },
     actor,
   );
-  const key = { projectId, machineId };
+  const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
   const secret = randomBytes(32).toString("base64url");
   const wire = { machineId, secret, version: 3 as const, requestId: req() };
   enrollWorker({ ...wire, ticket: machine.ticket }, { bootId, now: new Date() });

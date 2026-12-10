@@ -102,11 +102,11 @@ describe("fencing 事实", () => {
     const unknown = demoExecutions.find((item) => item.state === "unknown")!;
     const deadline = demoExecutions.find((item) => item.failureReason === "deadline")!;
     const candidates = [
-      { ...unknown, machineId: lease.machineId },
-      { ...deadline, machineId: lease.machineId },
+      { ...unknown, environmentId: lease.environmentId },
+      { ...deadline, environmentId: lease.environmentId },
       unknown,
-      { ...unknown, machineId: lease.machineId, projectId: secondProject.id },
-      { ...demoExecutions[0]!, machineId: lease.machineId },
+      { ...unknown, environmentId: `${secondProject.id}:env`, projectId: secondProject.id },
+      { ...demoExecutions[0]!, environmentId: lease.environmentId },
     ];
     expect(fencingExecutions(lease, candidates)).toEqual(candidates.slice(0, 2));
   });
@@ -116,7 +116,7 @@ describe("fencing 事实", () => {
       ...completedReceipt({
         action: "reclaim",
         projectId: lease.projectId,
-        machineId: lease.machineId,
+        environmentId: lease.environmentId,
         expectedGeneration: lease.generation,
         confirm: true,
         requestId: demoExecutions[0]!.requestId,
@@ -132,7 +132,9 @@ describe("fencing 事实", () => {
     expect(mutationStateLabel({ ...pending, action: "release" }).label).not.toMatch(/已确认|成功/);
     expect(fencingMutation(lease, null)).toBeNull();
     expect(fencingMutation(lease, { ...pending, projectId: secondProject.id })).toBeNull();
-    expect(fencingMutation(lease, { ...pending, machineId: demoFreeLease.machineId })).toBeNull();
+    expect(
+      fencingMutation(lease, { ...pending, environmentId: demoFreeLease.environmentId }),
+    ).toBeNull();
     expect(
       fencingMutation(lease, { ...pending, expectedGeneration: lease.generation - 1 }),
     ).toBeNull();
@@ -143,7 +145,7 @@ describe("fencing 事实", () => {
     const receipt = completedReceipt({
       action: "handoff",
       projectId: lease.projectId,
-      machineId: lease.machineId,
+      environmentId: lease.environmentId,
       expectedGeneration: lease.generation,
       targetInstanceId: demoInstanceIds.primary,
       requestId: demoExecutions[0]!.requestId,

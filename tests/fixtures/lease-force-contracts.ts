@@ -16,6 +16,7 @@ import {
 import { requestExecution } from "../../src/server/remote";
 import { enrollWorker, openWorker, exchangeWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 
 migrateDatabase();
 const bootId = newId(ID_PREFIXES.boot),
@@ -43,7 +44,7 @@ const otherProject = seedRemoteActor(sqlite, "force-owner", projectB, bootId);
 const human = { userId: actor.userId, bootId, now: actor.now, requestId };
 const machine = createMachine({ name: "Force contract Mac" }, human);
 const machineId = machine.detail.machine.id,
-  key = { projectId, machineId };
+  key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 for (const projectId of [key.projectId, projectB])
   saveProjectMachineBinding(
     { projectId, machineId, description: "force", expectedRevision: null },
@@ -89,7 +90,13 @@ const exchange = () =>
 exchange();
 acquireLease({ ...key, action: "acquire", requestId: req(), expectedGeneration: 0 }, actor);
 acquireLease(
-  { projectId: projectB, machineId, action: "acquire", requestId: req(), expectedGeneration: 0 },
+  {
+    projectId: projectB,
+    environmentId: remoteEnvironmentId(projectB, machineId),
+    action: "acquire",
+    requestId: req(),
+    expectedGeneration: 0,
+  },
   otherProject,
 );
 const execution = requestExecution(
@@ -181,7 +188,11 @@ assert.deepEqual(
   { state: "unknown", failure_reason: "worker_lost", drained_at: null },
 );
 assert.equal(getLease(key, human).lease.state, "free");
-assert.equal(getLease({ projectId: projectB, machineId }, human).lease.generation, 1);
+assert.equal(
+  getLease({ projectId: projectB, environmentId: remoteEnvironmentId(projectB, machineId) }, human)
+    .lease.generation,
+  1,
+);
 assert.equal(
   acquireLease({ ...key, action: "acquire", expectedGeneration: 2, requestId: req() }, next)
     .completedGeneration,

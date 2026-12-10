@@ -1,6 +1,7 @@
 // Production domain/SQLite observations. Worker exchange is an explicit protocol fixture;
 // it does not claim that a native process ran (the multiround gate covers that boundary).
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import { fork } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -400,7 +401,10 @@ if (mode === "restart" && !phase) {
           exchange();
           const result = {
             machineId,
-            key: { projectId: project.id, machineId },
+            key: {
+              projectId: project.id,
+              environmentId: remoteEnvironmentId(project.id, machineId),
+            },
             session,
             exchange,
             workerCtx,
@@ -558,7 +562,7 @@ if (mode === "restart" && !phase) {
           const two = leases.acquireLease(admissionB, actorB);
           assert.equal(one.completedGeneration, 1);
           assert.equal(two.completedGeneration, 1);
-          assert.notEqual(m1.key.machineId, m2.key.machineId);
+          assert.notEqual(m1.machineId, m2.machineId);
           assert.equal(
             row("SELECT project_id FROM agent_run WHERE id=?", actorA.runId).project_id,
             row("SELECT project_id FROM agent_run WHERE id=?", actorB.runId).project_id,

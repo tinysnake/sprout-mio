@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { agentProfileIdSchema } from "./agent";
 import { appIdPattern, ID_PREFIXES } from "./ids";
-import { machineIdSchema, positiveSafeIntegerSchema } from "./machine";
+import { environmentIdSchema } from "./environment";
+import { positiveSafeIntegerSchema } from "./machine";
 import { leaseEscrowTimeoutSchema } from "./lease-timeout";
 
 const projectIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.project));
@@ -15,7 +16,7 @@ const generationSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const timestampSchema = z.iso.datetime();
 export const leaseKeySchema = z.strictObject({
   projectId: projectIdSchema,
-  machineId: machineIdSchema,
+  environmentId: environmentIdSchema,
 });
 /**
  * 挂靠事实（escrow）。挂靠中的租约仍然是占用状态（machine_lease 仍是 held、持有者仍是发起者），
@@ -76,6 +77,8 @@ export const leaseGrantViewSchema = z.object({
 export type LeaseGrantView = z.infer<typeof leaseGrantViewSchema>;
 export const leaseViewSchema = leaseKeySchema
   .extend({
+    /** Transport Machine of a remote environment; null for local/container targets. */
+    machineId: z.string().nullable(),
     generation: generationSchema,
     state: z.enum(["free", "held", "fencing"]),
     holderInstanceId: instanceIdSchema.nullable(),

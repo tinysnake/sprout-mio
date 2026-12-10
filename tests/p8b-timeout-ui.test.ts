@@ -64,7 +64,8 @@ describe("挂靠超时的相位只读契约事实", () => {
 describe("超时未处理的租约不会显示成空闲", () => {
   const leaseWith = (escrow: (typeof demoTimeoutEscrows)[keyof typeof demoTimeoutEscrows]) => ({
     projectId: demoProject.id,
-    machineId: escrow.machineId,
+    environmentId: escrow.environmentId,
+    machineId: null,
     generation: 6,
     state: "held" as const,
     holderInstanceId: escrow.escrowedByInstanceId,

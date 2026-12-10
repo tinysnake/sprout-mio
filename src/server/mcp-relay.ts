@@ -30,6 +30,7 @@ import {
   machineConnectionCounter,
 } from "../db/schema";
 import { assertAgentContext, ensureLease, payloadHash } from "./lease";
+import { environmentTarget } from "./environment-target";
 import type { AgentRemoteContext } from "./lease";
 
 /**
@@ -61,7 +62,11 @@ type Registration = typeof mcpServerRegistration.$inferSelect;
 type Process = typeof mcpServerProcess.$inferSelect;
 type SessionRow = typeof mcpSession.$inferSelect;
 type FrameRow = typeof mcpFrame.$inferSelect;
-type LeaseInput = { projectId: string; machineId: string; authorizationGeneration: number };
+type LeaseInput = {
+  projectId: string;
+  environmentId: string;
+  authorizationGeneration: number;
+};
 type ExchangeInput = ReturnType<typeof mcpSessionExchangeInputSchema.parse>;
 type CloseInput = ReturnType<typeof mcpSessionCloseInputSchema.parse>;
 
@@ -128,9 +133,18 @@ function liveWorkerConnection(machineId: string, ctx: AgentRemoteContext) {
  * projectMachine 绑定 / instance / run / chat / grant / running），再过 lease 代次与持有者。
  * 撤权后连重放请求也不返回旧 success（design §6.2）。
  */
+function relayMachine(input: LeaseInput): string {
+  const machineId = environmentTarget(input.projectId, input.environmentId)?.machineId;
+  if (!machineId) throw new McpRelayError("machine_unavailable");
+  return machineId;
+}
+
 function requireRelay(input: LeaseInput, ctx: AgentRemoteContext) {
   assertAgentContext(input, ctx);
-  const lease = ensureLease(input, ctx.now);
+  const lease = ensureLease(
+    { projectId: input.projectId, environmentId: input.environmentId },
+    ctx.now,
+  );
   if (lease.generation !== input.authorizationGeneration)
     throw new McpRelayError("lease_stale_generation");
   if (lease.state === "fencing") throw new McpRelayError("lease_fencing");
@@ -143,6 +157,7 @@ function toSession(row: SessionRow): McpSession {
   return {
     id: row.id,
     projectId: row.projectId,
+    environmentId: row.environmentId,
     machineId: row.machineId,
     authorizationGeneration: row.authorizationGeneration,
     holderInstanceId: row.holderInstanceId,
@@ -187,7 +202,7 @@ function sessionRow(id: string): SessionRow {
 /** 三层校验的 session 行那一层：Project/Machine/代次/持有者，任一不等即拒绝。 */
 function boundSession(input: LeaseInput & { sessionId: string }, ctx: AgentRemoteContext) {
   const row = sessionRow(input.sessionId);
-  if (row.projectId !== input.projectId || row.machineId !== input.machineId)
+  if (row.projectId !== input.projectId || row.environmentId !== input.environmentId)
     throw new McpRelayError("not_found");
   if (row.authorizationGeneration !== input.authorizationGeneration)
     throw new McpRelayError("lease_stale_generation");
@@ -263,7 +278,7 @@ export function mcpCatalogGet(raw: unknown, ctx: AgentRemoteContext): McpCatalog
         .where(
           and(
             eq(mcpServerRegistration.projectId, input.projectId),
-            eq(mcpServerRegistration.machineId, input.machineId),
+            eq(mcpServerRegistration.machineId, relayMachine(input)),
             isNull(mcpServerRegistration.retiredAt),
           ),
         )
@@ -291,6 +306,7 @@ export function mcpCatalogGet(raw: unknown, ctx: AgentRemoteContext): McpCatalog
             registrationId: row.id,
             registrationRevision: row.revision,
             projectId: row.projectId,
+            environmentId: input.environmentId,
             machineId: row.machineId,
             name: row.name,
             transport: row.transport,
@@ -345,7 +361,7 @@ export function mcpSessionOpen(raw: unknown, ctx: AgentRemoteContext) {
             eq(mcpServerRegistration.id, input.registrationId),
             eq(mcpServerRegistration.revision, input.registrationRevision),
             eq(mcpServerRegistration.projectId, input.projectId),
-            eq(mcpServerRegistration.machineId, input.machineId),
+            eq(mcpServerRegistration.machineId, relayMachine(input)),
             isNull(mcpServerRegistration.retiredAt),
           ),
         )
@@ -360,7 +376,7 @@ export function mcpSessionOpen(raw: unknown, ctx: AgentRemoteContext) {
             eq(mcpServerProcess.registrationId, input.registrationId),
             eq(mcpServerProcess.registrationRevision, input.registrationRevision),
             eq(mcpServerProcess.projectId, input.projectId),
-            eq(mcpServerProcess.machineId, input.machineId),
+            eq(mcpServerProcess.machineId, relayMachine(input)),
             eq(mcpServerProcess.workerIncarnationId, input.expectedWorkerIncarnationId),
           ),
         )
@@ -392,20 +408,21 @@ export function mcpSessionOpen(raw: unknown, ctx: AgentRemoteContext) {
           .from(mcpSession)
           .where(
             and(
-              eq(mcpSession.machineId, input.machineId),
+              eq(mcpSession.machineId, relayMachine(input)),
               inArray(mcpSession.state, ["connecting", "connected"]),
             ),
           )
           .all().length >= MCP_MAX_SESSIONS_PER_MACHINE
       )
         throw new McpRelayError("too_many_requests");
-      const connection = liveWorkerConnection(input.machineId, ctx);
+      const connection = liveWorkerConnection(relayMachine(input), ctx);
       const id = newId(ID_PREFIXES.mcpSession);
       db.insert(mcpSession)
         .values({
           id,
           processId: process.id,
           projectId: process.projectId,
+          environmentId: input.environmentId,
           machineId: process.machineId,
           registrationId: process.registrationId,
           registrationRevision: process.registrationRevision,

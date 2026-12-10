@@ -317,10 +317,10 @@ export class McpRuntime {
       this.workerSession &&
       sameWorker(bound.workerSession, this.workerSession) &&
       bound.machineId === this.workerSession.machineId &&
-      auth?.machineId === bound.machineId &&
-      auth.state === "active" &&
-      auth.generation === bound.authorizationGeneration &&
-      auth.holderInstanceId === bound.holderInstanceId
+      auth?.environmentId === bound.environmentId &&
+      auth?.state === "active" &&
+      auth?.generation === bound.authorizationGeneration &&
+      auth?.holderInstanceId === bound.holderInstanceId
     );
   }
   private acceptItem(item: ServerMcpItem) {

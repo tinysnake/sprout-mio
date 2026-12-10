@@ -30,6 +30,8 @@ export interface RevokedExecution {
  */
 export interface RevokeNoticeInput {
   key: LeaseKey;
+  /** Notice rows stay Machine-addressed; callers resolve the environment's backing Machine. */
+  machineId: string;
   kind: RunResourceNoticeKind;
   causeId: string;
   /** 本次撤权所依据的租约代次；0 只出现在从未建立租约的移出。 */
@@ -99,7 +101,7 @@ function revokedGenerationHolder(tx: NoticeTx, input: RevokeNoticeInput): string
     .where(
       and(
         eq(leaseAuthorization.projectId, input.key.projectId),
-        eq(leaseAuthorization.machineId, input.key.machineId),
+        eq(leaseAuthorization.environmentId, input.key.environmentId),
         eq(leaseAuthorization.generation, input.generation),
       ),
     )
@@ -149,7 +151,7 @@ export function insertRevokeNotice(tx: NoticeTx, input: RevokeNoticeInput): RunR
   const holder = revokedGenerationHolder(tx, input);
   const payload: RunResourceNoticePayload = {
     kind: input.kind,
-    machineId: input.key.machineId,
+    machineId: input.machineId,
     generation: input.generation,
     executions: executions.map((execution) => ({
       executionId: execution.executionId,
@@ -166,7 +168,7 @@ export function insertRevokeNotice(tx: NoticeTx, input: RevokeNoticeInput): RunR
       .values({
         id,
         projectId: input.key.projectId,
-        machineId: input.key.machineId,
+        machineId: input.machineId,
         runId: recipient.id,
         instanceId: recipient.instanceId,
         chatId: recipient.chatId,
@@ -255,9 +257,10 @@ export function markRunNoticeDelivered(noticeId: string, now: Date): boolean {
  * 读时投影用的最老未投递通知。`runNotRunning` 表示该 run 在投递前已经结束，
  * 事实视图据此显示 `run_not_running`，不冒充模型已读。
  */
-export function oldestUndeliveredNotice(
-  key: LeaseKey,
-): { since: Date; runNotRunning: boolean } | null {
+export function oldestUndeliveredNotice(key: {
+  projectId: string;
+  machineId: string;
+}): { since: Date; runNotRunning: boolean } | null {
   const row = db
     .select({
       createdAt: runResourceNotice.createdAt,

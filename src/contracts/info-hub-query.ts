@@ -67,7 +67,7 @@ export const infoHubAgentInstanceSchema = z
     chatId,
     chatDisplayTitle: z.string(),
     chatKind: chatRunAggregateSchema.shape.kind,
-    leases: infoHubUniqueArray(infoHubLeaseSummarySchema, (lease) => lease.machineId),
+    leases: infoHubUniqueArray(infoHubLeaseSummarySchema, (lease) => lease.environmentId),
   })
   .refine(
     (value) =>

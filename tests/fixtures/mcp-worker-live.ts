@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import { randomUUID } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
@@ -74,10 +75,11 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "fixture", expectedRevision: null },
   ctx,
 );
+const environmentId = remoteEnvironmentId(projectId, machineId);
 acquireLease(
   {
     projectId,
-    machineId,
+    environmentId,
     action: "acquire",
     requestId: newId(ID_PREFIXES.request),
     expectedGeneration: 0,
@@ -156,7 +158,7 @@ try {
     .get()!;
   assert(fact.pid && fact.processStartedAt);
   process.kill(fact.pid, 0);
-  const leaseInput = { projectId, machineId, authorizationGeneration: 1 };
+  const leaseInput = { projectId, environmentId, authorizationGeneration: 1 };
   const rapidSession = mcpSessionOpen(
     {
       ...leaseInput,
@@ -540,7 +542,7 @@ try {
       requestExecution(
         {
           projectId,
-          machineId,
+          environmentId,
           authorizationGeneration: 1,
           requestId: newId(ID_PREFIXES.request),
           operation: {

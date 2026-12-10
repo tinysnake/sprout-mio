@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TaskDetail } from "../src/contracts/task";
 import type { ProjectContext } from "../src/domain/access";
+import { ensureTestEnvironment } from "./fixtures/environment";
 
 const directory = mkdtempSync(join(tmpdir(), "p5b-task-info-"));
 process.env.DATABASE_URL = join(directory, "info.sqlite");
@@ -92,7 +93,7 @@ const input = (detail: TaskDetail) => ({
 function facts() {
   return {
     runs: sqlite.prepare("SELECT * FROM agent_run ORDER BY id").all(),
-    leases: sqlite.prepare("SELECT * FROM machine_lease ORDER BY machine_id").all(),
+    leases: sqlite.prepare("SELECT * FROM environment_lease ORDER BY environment_id").all(),
   };
 }
 function heldLease(f: ReturnType<typeof fixture>) {
@@ -107,12 +108,17 @@ function heldLease(f: ReturnType<typeof fixture>) {
       "INSERT INTO project_machine(project_id,machine_id,created_by,revision,created_at,updated_at) VALUES (?,?,?,1,1,1)",
     )
     .run(f.project.id, machineId, ctx.userId);
+  const environmentId = ensureTestEnvironment(sqlite, {
+    projectId: f.project.id,
+    machineId,
+    createdBy: ctx.userId,
+  });
   sqlite
     .prepare(
-      "INSERT INTO machine_lease(project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
+      "INSERT INTO environment_lease(project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
     )
-    .run(f.project.id, machineId, f.instance.id);
-  return machineId;
+    .run(f.project.id, environmentId, f.instance.id);
+  return environmentId;
 }
 afterAll(() => {
   sqlite.close();
@@ -281,7 +287,7 @@ describe("Task Info Hub real SQLite aggregates", () => {
       .all(f.project.id);
     sqlite
       .prepare(
-        "UPDATE machine_lease SET generation=2,state='free',owner_kind=NULL,holder_instance_id=NULL,changed_at=2 WHERE machine_id=?",
+        "UPDATE environment_lease SET generation=2,state='free',owner_kind=NULL,holder_instance_id=NULL,changed_at=2 WHERE environment_id=?",
       )
       .run(machineId);
     const after = f.hub();

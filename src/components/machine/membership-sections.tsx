@@ -318,9 +318,11 @@ export function MembershipSections({
           holderNames={holderNames}
           escrowNames={escrowNames}
           dense
-          manageLink={(lease) => (
-            <LeaseManageLink projectId={lease.projectId} machineId={lease.machineId} />
-          )}
+          manageLink={(lease) =>
+            lease.machineId ? (
+              <LeaseManageLink projectId={lease.projectId} machineId={lease.machineId} />
+            ) : null
+          }
           testId="info-hub-leases"
         />
       )}

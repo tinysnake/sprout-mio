@@ -13,7 +13,7 @@ import {
   chat,
   diagnosticEvent,
   leaseMutation,
-  machineLease,
+  environmentLease,
   task,
 } from "../../src/db/schema";
 import {
@@ -89,8 +89,8 @@ const leaseBlock = collect()[0];
 assert.equal(leaseBlock.kind, "leases");
 if (leaseBlock.kind !== "leases") throw new Error("Expected leases");
 assert.deepEqual(
-  leaseBlock.items.map((item) => item.key.machineId),
-  [held.key.machineId, fencing.key.machineId].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+  leaseBlock.items.map((item) => item.key.environmentId),
+  [held.key.environmentId, fencing.key.environmentId].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
 );
 assert.ok(leaseBlock.items.every((item) => item.relation === "holder"));
 assert.equal(
@@ -99,9 +99,9 @@ assert.equal(
 );
 assert.match(blocked(remove).message, /等待确认或前往租约页处理/);
 // 释放要把三个拥有者字段一起清掉：free 的行的 owner_kind 与 holder_crew_chat_id 必须是空的。
-db.update(machineLease)
+db.update(environmentLease)
   .set({ state: "free", holderInstanceId: null, ownerKind: null, holderCrewChatId: null })
-  .where(eq(machineLease.machineId, held.key.machineId))
+  .where(eq(environmentLease.environmentId, held.key.environmentId))
   .run();
 completeLeaseMutation(fencing.key, new Date(), false);
 assert.deepEqual(collect(), []);
@@ -227,7 +227,7 @@ saveProjectMachineBinding(
   { ...machineKeyB, description: "", expectedRevision: null },
   f.machineCtx,
 );
-db.insert(machineLease)
+db.insert(environmentLease)
   .values({
     ownerKind: "instance",
     ...machineKeyB,
@@ -279,8 +279,12 @@ const crossProjectRows = () =>
         rows: db.select().from(agentRun).where(eq(agentRun.projectId, projectB.id)).all(),
       },
       {
-        table: "machine_lease",
-        rows: db.select().from(machineLease).where(eq(machineLease.projectId, projectB.id)).all(),
+        table: "environment_lease",
+        rows: db
+          .select()
+          .from(environmentLease)
+          .where(eq(environmentLease.projectId, projectB.id))
+          .all(),
       },
       { table: "chat", rows: db.select().from(chat).where(eq(chat.projectId, projectB.id)).all() },
       { table: "task", rows: db.select().from(task).where(eq(task.projectId, projectB.id)).all() },
@@ -346,9 +350,9 @@ db.update(agentRun)
   .set({ status: "aborted", settledAt: new Date() })
   .where(eq(agentRun.id, busyRun))
   .run();
-db.update(machineLease)
+db.update(environmentLease)
   .set({ state: "free", holderInstanceId: null, ownerKind: null, holderCrewChatId: null })
-  .where(eq(machineLease.machineId, busyLease.key.machineId))
+  .where(eq(environmentLease.environmentId, busyLease.key.environmentId))
   .run();
 setChatOwnerCompat(
   f.channel.id,
@@ -368,9 +372,9 @@ const handoff = seedLease(f, "fencing", holder.instanceId, f.instance.id);
 const handoffBefore = snapshot();
 sqlite.exec("SAVEPOINT p6c_generation_probe");
 try {
-  db.update(machineLease)
+  db.update(environmentLease)
     .set({ generation: 2 })
-    .where(eq(machineLease.machineId, handoff.key.machineId))
+    .where(eq(environmentLease.environmentId, handoff.key.environmentId))
     .run();
   assert.deepEqual(
     collect(),
@@ -394,14 +398,17 @@ assert.equal(targetBlock.items[0].pendingMutationId, handoff.pendingMutationId);
 assert.deepEqual(snapshot(), handoffBefore);
 completeLeaseMutation(handoff.key, new Date(), false);
 assert.equal(
-  db.select().from(machineLease).where(eq(machineLease.machineId, handoff.key.machineId)).get()
-    ?.holderInstanceId,
+  db
+    .select()
+    .from(environmentLease)
+    .where(eq(environmentLease.environmentId, handoff.key.environmentId))
+    .get()?.holderInstanceId,
   f.instance.id,
 );
 // Human handles the now-held responsibility before removal.
-db.update(machineLease)
+db.update(environmentLease)
   .set({ state: "free", holderInstanceId: null, ownerKind: null, holderCrewChatId: null })
-  .where(eq(machineLease.machineId, handoff.key.machineId))
+  .where(eq(environmentLease.environmentId, handoff.key.environmentId))
   .run();
 assert.deepEqual(collect(), [], "completed historical handoff must not block");
 assert.equal(

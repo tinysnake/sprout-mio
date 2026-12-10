@@ -54,7 +54,9 @@ export function mergeProjectMachines(
     return hub;
   const machines = view.data;
   const refreshed = new Set(machines.map((machine) => machine.machineId));
-  const carried = hub.leases.items.filter((lease) => !refreshed.has(lease.machineId));
+  const carried = hub.leases.items.filter(
+    (lease) => lease.machineId !== null && !refreshed.has(lease.machineId),
+  );
   return {
     ...hub,
     machines,

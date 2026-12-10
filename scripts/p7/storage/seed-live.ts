@@ -11,6 +11,7 @@ import { createProject } from "../../../src/domain/project";
 import { createTask } from "../../../src/domain/task";
 import { createMachine, saveProjectMachineBinding } from "../../../src/domain/machine";
 import { auth } from "../../../src/lib/auth";
+import { remoteEnvironmentId } from "../../../src/domain/environment";
 import { acquireLease } from "../../../src/server/lease";
 import { requestExecution } from "../../../src/server/remote";
 import { enrollWorker, exchangeWorker, openWorker } from "../../../src/server/worker-gateway";
@@ -53,10 +54,11 @@ saveProjectMachineBinding(
   { projectId: project.id, machineId, description: "snapshot fixture", expectedRevision: null },
   remote,
 );
+const environmentId = remoteEnvironmentId(project.id, machineId);
 const lease = acquireLease(
   {
     projectId: project.id,
-    machineId,
+    environmentId,
     action: "acquire",
     requestId: newId(ID_PREFIXES.request),
     expectedGeneration: 0,
@@ -103,7 +105,7 @@ const submitRequestId = newId(ID_PREFIXES.request);
 const submitted = requestExecution(
   {
     projectId: project.id,
-    machineId,
+    environmentId,
     requestId: submitRequestId,
     authorizationGeneration,
     operation: { kind: "shell", command: "printf snapshot", cwd: "/tmp", waitMs: 1000 },

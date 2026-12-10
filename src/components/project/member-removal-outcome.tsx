@@ -115,7 +115,7 @@ function UntouchedLease({
     >
       <MachineLeaseLink
         projectId={projectId}
-        machineId={lease.key.machineId}
+        machineId={lease.machineId}
         machineName={lease.machineName}
       />
       <StatusLine
@@ -174,9 +174,7 @@ export function MemberRemovalOutcome({
       }
   }
   const settledMachineIds = new Set(outcome.leases.map((lease) => lease.machineId));
-  const untouchedLeases = blockerLeases.filter(
-    (lease) => !settledMachineIds.has(lease.key.machineId),
-  );
+  const untouchedLeases = blockerLeases.filter((lease) => !settledMachineIds.has(lease.machineId));
   const retainedLeases = outcome.leases.filter((lease) => lease.outcome === "retained");
   const releasedLeases = outcome.leases.filter((lease) => lease.outcome === "released");
   const heldBack = [...retainedLeases, ...untouchedLeases];
@@ -207,7 +205,7 @@ export function MemberRemovalOutcome({
               <RetainedLease key={lease.machineId} lease={lease} projectId={projectId} />
             ))}
             {untouchedLeases.map((lease) => (
-              <UntouchedLease key={lease.key.machineId} lease={lease} projectId={projectId} />
+              <UntouchedLease key={lease.key.environmentId} lease={lease} projectId={projectId} />
             ))}
           </ul>
         </div>

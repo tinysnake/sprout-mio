@@ -354,10 +354,11 @@ try {
 
   // 9) 数据库侧事实：代次授权链与挂靠行状态。
   const factsDb = new Sqlite(env.DATABASE_URL, { readonly: true });
+    const environmentId = `env_${machineId.slice(4,12)}${projectId.slice(4,12)}`;
   try {
-    const authorizations = factsDb.prepare('SELECT generation, state, reason FROM lease_authorization WHERE project_id=? AND machine_id=? ORDER BY generation').all(projectId, machineId);
-    const escrows = factsDb.prepare('SELECT state, escrow_generation, claimed_generation FROM lease_escrow WHERE project_id=? AND machine_id=? ORDER BY escrowed_at').all(projectId, machineId);
-    const lease = factsDb.prepare('SELECT state, generation, holder_instance_id AS holder FROM machine_lease WHERE project_id=? AND machine_id=?').get(projectId, machineId);
+    const authorizations = factsDb.prepare('SELECT generation, state, reason FROM lease_authorization WHERE project_id=? AND environment_id=? ORDER BY generation').all(projectId, environmentId);
+    const escrows = factsDb.prepare('SELECT state, escrow_generation, claimed_generation FROM lease_escrow WHERE project_id=? AND environment_id=? ORDER BY escrowed_at').all(projectId, environmentId);
+    const lease = factsDb.prepare('SELECT state, generation, holder_instance_id AS holder FROM environment_lease WHERE project_id=? AND environment_id=?').get(projectId, environmentId);
     assert.deepEqual(authorizations.map(r => [r.generation, r.state, r.reason]), [
       [0, 'revoked', 'initial'],
       [1, 'revoked', 'acquire'],

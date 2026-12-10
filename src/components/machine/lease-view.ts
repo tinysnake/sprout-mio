@@ -279,7 +279,7 @@ export function mutationStateLabel(mutation: LeaseMutationView): LeaseLabel {
 export function fencingMutation(lease: LeaseView, mutation: LeaseMutationView | null) {
   return mutation?.mutationId === lease.pendingMutationId &&
     mutation.projectId === lease.projectId &&
-    mutation.machineId === lease.machineId &&
+    mutation.environmentId === lease.environmentId &&
     mutation.state === "pending" &&
     mutation.expectedGeneration === lease.generation
     ? mutation
@@ -291,7 +291,7 @@ export function fencingExecutions(lease: LeaseView, executions: readonly Executi
   return executions.filter(
     (execution) =>
       execution.projectId === lease.projectId &&
-      execution.machineId === lease.machineId &&
+      execution.environmentId === lease.environmentId &&
       (execution.state === "unknown" ||
         (execution.terminalAt !== null &&
           (execution.failureReason === "worker_lost" || execution.failureReason === "deadline"))),

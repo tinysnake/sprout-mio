@@ -17,7 +17,10 @@ import {
   diagnosticEvent,
   leaseMutation,
   machine,
-  machineLease,
+  environment,
+  environmentHost,
+  environmentLease,
+  projectEnvironment,
   projectMember,
   task,
 } from "../db/schema";
@@ -128,22 +131,49 @@ export function collectProjectMemberRemovalBlockers(
           .all() as ProjectMemberRemovalRunRef[]);
   const leases: ProjectMemberRemovalLeaseRef[] = [];
   const currentLeases = db
-    .select({ lease: machineLease, machineName: machine.name })
-    .from(machineLease)
-    .innerJoin(machine, eq(machine.id, machineLease.machineId))
-    .where(
-      and(eq(machineLease.projectId, projectId), inArray(machineLease.state, ["held", "fencing"])),
+    .select({
+      lease: environmentLease,
+      machineId: environmentHost.machineId,
+      machineName: machine.name,
+    })
+    .from(environmentLease)
+    .innerJoin(
+      projectEnvironment,
+      and(
+        eq(projectEnvironment.projectId, environmentLease.projectId),
+        eq(projectEnvironment.environmentId, environmentLease.environmentId),
+      ),
     )
-    .all() as { lease: typeof machineLease.$inferSelect; machineName: string }[];
+    .innerJoin(environment, eq(environment.id, environmentLease.environmentId))
+    .innerJoin(
+      environmentHost,
+      and(
+        eq(environmentHost.id, environment.hostId),
+        eq(environmentHost.scope, environment.hostScope),
+      ),
+    )
+    .innerJoin(machine, eq(machine.id, environmentHost.machineId))
+    .where(
+      and(
+        eq(environmentLease.projectId, projectId),
+        inArray(environmentLease.state, ["held", "fencing"]),
+      ),
+    )
+    .all() as {
+    lease: typeof environmentLease.$inferSelect;
+    machineId: string;
+    machineName: string;
+  }[];
   const pendingMutations = db
     .select()
     .from(leaseMutation)
     .where(and(eq(leaseMutation.projectId, projectId), eq(leaseMutation.state, "pending")))
     .all() as (typeof leaseMutation.$inferSelect)[];
-  for (const { lease, machineName } of currentLeases) {
+  for (const { lease, machineId, machineName } of currentLeases) {
     const pending = pendingMutations.find(
       (mutation) =>
-        mutation.machineId === lease.machineId && mutation.expectedGeneration === lease.generation,
+        mutation.environmentId === lease.environmentId &&
+        mutation.expectedGeneration === lease.generation,
     );
     const holder = lease.holderInstanceId !== null && instances.includes(lease.holderInstanceId);
     const target =
@@ -153,7 +183,8 @@ export function collectProjectMemberRemovalBlockers(
       instances.includes(pending.targetInstanceId);
     if ((!holder && !target) || lease.holderInstanceId === null) continue;
     leases.push({
-      key: { projectId, machineId: lease.machineId },
+      key: { projectId, environmentId: lease.environmentId },
+      machineId,
       machineName,
       generation: lease.generation,
       state: lease.state as "held" | "fencing",
@@ -208,8 +239,8 @@ export function collectProjectMemberRemovalBlockers(
   if (leases.length)
     blockers.push({
       kind: "leases",
-      items: uniqueBy(leases, (row) => row.key.machineId).sort((a, b) =>
-        compareIds(a.key.machineId, b.key.machineId),
+      items: uniqueBy(leases, (row) => row.machineId).sort((a, b) =>
+        compareIds(a.machineId, b.machineId),
       ),
     });
   if (chatId === undefined && owners.length)
@@ -498,18 +529,18 @@ function reclaimOneLease(
   ctx: MachineContext,
 ): ProjectMemberRemovalLeaseOutcome {
   const identity = {
-    machineId: lease.key.machineId,
+    machineId: lease.machineId,
     machineName: lease.machineName,
   };
   // 现有入口只做「守门读 + 写」：守卫在写之前，但部分写发生在后续校对之前，
   // 所以外面再包一层 savepoint，失败时整段当没发生过。
-  const savepoint = `p8c_force_reclaim_${lease.key.machineId}`;
+  const savepoint = `p8c_force_reclaim_${lease.machineId}`;
   sqlite.exec(`SAVEPOINT ${savepoint}`);
   try {
     reclaimLeaseInTransaction(
       {
         projectId: lease.key.projectId,
-        machineId: lease.key.machineId,
+        environmentId: lease.key.environmentId,
         // 幂等键是 (actorKind, actorId, requestId)，不含 machineId：一次移除多台机器必须各自换号。
         requestId: newId(ID_PREFIXES.request),
         action: "reclaim",
@@ -527,12 +558,12 @@ function reclaimOneLease(
     return { ...identity, outcome: "retained", reason: error.code };
   }
   const row = db
-    .select({ state: machineLease.state })
-    .from(machineLease)
+    .select({ state: environmentLease.state })
+    .from(environmentLease)
     .where(
       and(
-        eq(machineLease.projectId, lease.key.projectId),
-        eq(machineLease.machineId, lease.key.machineId),
+        eq(environmentLease.projectId, lease.key.projectId),
+        eq(environmentLease.environmentId, lease.key.environmentId),
       ),
     )
     .get();
@@ -570,7 +601,7 @@ function recordStrandedHandoffs(
         projectId,
         message: `强制移除留下了指向被移除分身的待决交接（Machine「${handoff.machineName}」），租约保留为占用待处理`,
         data: JSON.stringify({
-          machineId: handoff.key.machineId,
+          machineId: handoff.machineId,
           pendingMutationId: handoff.pendingMutationId,
           targetInstanceId: target?.targetInstanceId ?? null,
         }),

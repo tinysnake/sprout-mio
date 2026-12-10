@@ -43,7 +43,12 @@ import {
   leaseMutationInputSchema,
   leaseReadInputSchema,
 } from "./lease";
-import { absolutePathSchema, positiveSafeIntegerSchema, REMOTE_OPERATION_KINDS } from "./machine";
+import {
+  absolutePathSchema,
+  machineIdSchema,
+  positiveSafeIntegerSchema,
+  REMOTE_OPERATION_KINDS,
+} from "./machine";
 import { APP_ERROR_CODES } from "./result";
 import { workerSecretSchema, workerSessionSchema } from "./worker-session";
 
@@ -259,6 +264,8 @@ export type ExecutionAuthority = (typeof EXECUTION_AUTHORITIES)[number];
 export const executionViewSchema = leaseKeySchema
   .extend({
     executionId: executionIdSchema,
+    /** Transport Machine that ran this execution; the lease key is environmentId. */
+    machineId: machineIdSchema,
     authorizationGeneration: positiveSafeIntegerSchema,
     holderInstanceId: instanceIdSchema,
     // origin 代次不变；当前操作授权的代次与角色由读时裁决补充。
@@ -336,6 +343,8 @@ export const executionViewSchema = leaseKeySchema
 const deliveryIdentity = {
   executionId: executionIdSchema,
   ...leaseKeySchema.shape,
+  /** Transport identity of the Machine running the dispatch session; not the lease key. */
+  machineId: machineIdSchema,
   authorizationGeneration: positiveSafeIntegerSchema,
   holderInstanceId: instanceIdSchema,
   dispatchSession: workerSessionSchema,
@@ -395,9 +404,10 @@ const fenceFields = {
   executionIds: executionIdsSchema,
 };
 export const remoteFenceSchema = z.strictObject(fenceFields);
-export const remoteFenceAckSchema = z
-  .strictObject({ ...fenceFields, dispatchSession: workerSessionSchema })
-  .refine((value) => value.machineId === value.dispatchSession.machineId, "fence 必须属于投递会话");
+export const remoteFenceAckSchema = z.strictObject({
+  ...fenceFields,
+  dispatchSession: workerSessionSchema,
+});
 /** 上行日志帧。`bytes` 与 `gapTo` 二选一：一行要么有正文，要么只声明缺口。 */
 export const executionLogFrameSchema = z
   .strictObject({
@@ -704,7 +714,10 @@ export const remoteToolGrantSchema = z.strictObject({
   projectId: id(ID_PREFIXES.project),
 });
 export const REMOTE_ERROR_CODES = APP_ERROR_CODES;
-const toolMutationBase = { machineId: leaseKeySchema.shape.machineId, requestId: requestIdSchema };
+const toolMutationBase = {
+  environmentId: leaseKeySchema.shape.environmentId,
+  requestId: requestIdSchema,
+};
 const toolExecutionBase = {
   ...toolMutationBase,
   authorizationGeneration: positiveSafeIntegerSchema,
@@ -749,7 +762,7 @@ export const remoteToolInputSchemas = {
     expectedGeneration: positiveSafeIntegerSchema,
   }),
   sprout_lease_get: z.strictObject({
-    machineId: leaseKeySchema.shape.machineId,
+    environmentId: leaseKeySchema.shape.environmentId,
     mutationId: mutationIdSchema.optional(),
   }),
   /** 挂靠到本 Project 的 Crew，可指定该 Crew 内的 Agent profile。 */
@@ -796,7 +809,7 @@ export const remoteToolInputSchemas = {
     ...blockMsField(EXECUTION_BLOCK_DEFAULT_MS),
   }),
   sprout_remote_execution_get: z.strictObject({
-    machineId: leaseKeySchema.shape.machineId,
+    environmentId: leaseKeySchema.shape.environmentId,
     executionId: executionIdSchema,
   }),
   sprout_remote_execution_list: holderExecutionListRequestSchema.omit({ projectId: true }),
@@ -804,21 +817,21 @@ export const remoteToolInputSchemas = {
   sprout_remote_execution_cancel: executionCancelInputSchema.omit({ projectId: true }),
   sprout_remote_execution_log: executionLogReadInputSchema.omit({ projectId: true }),
   /**
-   * I-P8b 阻塞式等待（N1–N8）：只声明「目标 Machine」与「自己愿意忍多久」（N2）。
+   * I-P8b 阻塞式等待（N1–N8）：只声明「目标 Environment」与「自己愿意忍多久」（N2）。
    * 等待是**阻塞当前 run 的只读轮询**（N5），不新增 remote call type；身份（instanceId）
    * 与 Project 由宿主注入，不能作为参数声明。
    */
   sprout_lease_wait: z.strictObject({
-    machineId: leaseKeySchema.shape.machineId,
+    environmentId: leaseKeySchema.shape.environmentId,
     waitMs: positiveSafeIntegerSchema.optional(),
   }),
   /**
-   * 对已存在的 execution 续等：只声明「目标 Machine / execution」与「自己愿意等多久」。
+   * 对已存在的 execution 续等：只声明「目标 Environment / execution」与「自己愿意等多久」。
    * 工具面字段统一叫 `blockMs`（默认 10 分钟，最多 15 分钟）；`waitMs` 已被 strictObject 拒绝。
    * 等待在扩展侧轮询既有 `execution_get`，身份（instanceId）与 Project 由宿主注入。
    */
   sprout_remote_execution_wait: z.strictObject({
-    machineId: leaseKeySchema.shape.machineId,
+    environmentId: leaseKeySchema.shape.environmentId,
     executionId: executionIdSchema,
     blockMs: positiveSafeIntegerSchema
       .optional()

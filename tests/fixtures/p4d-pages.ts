@@ -19,10 +19,15 @@ import {
 } from "playwright";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { CHANGE_SAFETY_POLL_MS } from "../../src/contracts/change-stream";
-import type { LeaseKey } from "../../src/contracts/lease";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import type { ExecutionView } from "../../src/contracts/remote";
 import { db, sqlite } from "../../src/db";
-import { leaseMutation, machineLease, projectMachine, remoteExecution } from "../../src/db/schema";
+import {
+  leaseMutation,
+  environmentLease,
+  projectMachine,
+  remoteExecution,
+} from "../../src/db/schema";
 import type { MachineContext } from "../../src/domain/machine";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
 import {
@@ -254,24 +259,35 @@ try {
       .from(projectMachine)
       .where(and(eq(projectMachine.projectId, projectId), eq(projectMachine.machineId, machineId)))
       .get()?.revision ?? null;
-  const leaseRow = (key: LeaseKey) =>
+  type MachineKey = { projectId: string; machineId: string };
+  const leaseKeyOf = (key: MachineKey) => ({
+    projectId: key.projectId,
+    environmentId: remoteEnvironmentId(key.projectId, key.machineId),
+  });
+  const leaseRow = (key: MachineKey) =>
     db
       .select()
-      .from(machineLease)
+      .from(environmentLease)
       .where(
-        and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+        and(
+          eq(environmentLease.projectId, key.projectId),
+          eq(environmentLease.environmentId, leaseKeyOf(key).environmentId),
+        ),
       )
       .get();
-  const mutationRows = (key: LeaseKey) =>
+  const mutationRows = (key: MachineKey) =>
     db
       .select()
       .from(leaseMutation)
       .where(
-        and(eq(leaseMutation.projectId, key.projectId), eq(leaseMutation.machineId, key.machineId)),
+        and(
+          eq(leaseMutation.projectId, key.projectId),
+          eq(leaseMutation.environmentId, leaseKeyOf(key).environmentId),
+        ),
       )
       .all();
-  const stateOf = (key: LeaseKey) => latestMembership(key)?.state ?? "missing";
-  const epochOf = (key: LeaseKey) => latestMembership(key)?.epoch ?? null;
+  const stateOf = (key: MachineKey) => latestMembership(key)?.state ?? "missing";
+  const epochOf = (key: MachineKey) => latestMembership(key)?.epoch ?? null;
   const createActor = (projectId: string) =>
     seedRemoteActor(sqlite, ownerId, projectId, bootId) satisfies AgentRemoteContext;
 
@@ -359,7 +375,7 @@ try {
       const execution = requestExecution(
         {
           projectId,
-          machineId: machine.machineId,
+          environmentId: remoteEnvironmentId(projectId, machine.machineId),
           requestId: req(),
           authorizationGeneration: 1,
           operation: { kind: "shell", command: "printf p4d-pages", cwd: "/tmp", waitMs: 1000 },
@@ -441,7 +457,7 @@ try {
   acquireLease(
     {
       projectId: p1,
-      machineId: m2.machineId,
+      environmentId: remoteEnvironmentId(p1, m2.machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -454,7 +470,7 @@ try {
   reclaimLease(
     {
       projectId: p1,
-      machineId: m2.machineId,
+      environmentId: remoteEnvironmentId(p1, m2.machineId),
       action: "reclaim",
       requestId: req(),
       expectedGeneration: 1,
@@ -467,7 +483,7 @@ try {
   acquireLease(
     {
       projectId: p1,
-      machineId: m3.machineId,
+      environmentId: remoteEnvironmentId(p1, m3.machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -495,7 +511,7 @@ try {
   acquireLease(
     {
       projectId: p1,
-      machineId: m4.machineId,
+      environmentId: remoteEnvironmentId(p1, m4.machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -508,7 +524,7 @@ try {
   releaseLease(
     {
       projectId: p1,
-      machineId: m4.machineId,
+      environmentId: remoteEnvironmentId(p1, m4.machineId),
       action: "release",
       requestId: req(),
       expectedGeneration: 1,
@@ -535,7 +551,7 @@ try {
   acquireLease(
     {
       projectId: p1,
-      machineId: m6.machineId,
+      environmentId: remoteEnvironmentId(p1, m6.machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -546,7 +562,7 @@ try {
   handoffLease(
     {
       projectId: p1,
-      machineId: m6.machineId,
+      environmentId: remoteEnvironmentId(p1, m6.machineId),
       action: "handoff",
       requestId: req(),
       expectedGeneration: 1,
@@ -561,7 +577,7 @@ try {
   acquireLease(
     {
       projectId: p2,
-      machineId: m7.machineId,
+      environmentId: remoteEnvironmentId(p2, m7.machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -1064,7 +1080,7 @@ try {
       assert.ok(executionBefore, "夹具的执行行必须存在");
       const historyResponse = await rpc(context, "membershipHistoryFn", {
         projectId: p2,
-        machineId: m7.machineId,
+        environmentId: remoteEnvironmentId(p2, m7.machineId),
       });
       assert.equal(historyResponse.ok, true, "拥有资源的 Human 必须能读到已移出关系的历史");
       assert.equal(undelivered(), noticeBefore, "读取历史不得把未投递通知标成已读/已投递");
@@ -1394,7 +1410,7 @@ try {
     };
     const payload = {
       projectId: p1,
-      machineId: m1.machineId,
+      environmentId: remoteEnvironmentId(p1, m1.machineId),
       expectedEpoch: epochOf(key),
       expectedRevision: revision(p1, m1.machineId),
       expectedGeneration: leaseRow(key)?.generation ?? 0,
@@ -1449,13 +1465,13 @@ try {
     assert.equal(foreignRelations.error?.code, "not_found");
     const foreignHistory = await rpc(strangerContext, "membershipHistoryFn", {
       projectId: p1,
-      machineId: m3.machineId,
+      environmentId: remoteEnvironmentId(p1, m3.machineId),
     });
     assert.equal(foreignHistory.ok, false, "非成员读取关系历史必须被拒绝");
     assert.equal(foreignHistory.error?.code, "not_found");
     const foreignDetach = await rpc(strangerContext, "detachMachineFn", {
       projectId: p1,
-      machineId: m1.machineId,
+      environmentId: remoteEnvironmentId(p1, m1.machineId),
       requestId: req(),
       expectedEpoch: epochOf({ projectId: p1, machineId: m1.machineId }),
       expectedRevision: revision(p1, m1.machineId),

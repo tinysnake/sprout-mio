@@ -1,8 +1,8 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
-import { leaseKeySchema } from "../../contracts/lease";
 import {
+  machineKeySchema,
   detachMachineInputSchema,
   rejoinProjectMachineInputSchema,
 } from "../../contracts/membership";
@@ -71,7 +71,7 @@ export const rejoinProjectMachineBoundary = (raw: unknown, headers: Headers, req
 
 /** 读入口：Human 才带 `canForceReclaim`，服务端仍会用 fencing receipt 再核一次。 */
 export const membershipViewBoundary = (raw: unknown, headers: Headers, requestId: string) =>
-  boundary(raw, headers, requestId, leaseKeySchema, (domain, input, ctx) =>
+  boundary(raw, headers, requestId, machineKeySchema, (domain, input, ctx) =>
     domain.membershipViewFor(input, ctx.now, { canForceReclaim: true }),
   );
 
@@ -125,7 +125,7 @@ export const machineRelationsBoundary = (raw: unknown, headers: Headers, request
   });
 
 export const membershipHistoryBoundary = (raw: unknown, headers: Headers, requestId: string) =>
-  boundary(raw, headers, requestId, leaseKeySchema, async (_domain, input, ctx) => {
+  boundary(raw, headers, requestId, machineKeySchema, async (_domain, input, ctx) => {
     const relations = await import("../membership-relations");
     return relations.membershipHistory(input, ctx);
   });

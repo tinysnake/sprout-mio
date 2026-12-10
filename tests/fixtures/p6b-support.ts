@@ -18,6 +18,7 @@ export async function p6bFixture(label: string) {
   const { db, sqlite, openDatabase } = await import("../../src/db");
   assert.equal(sqlite.name, process.env.DATABASE_URL, "P6b must seed its private database");
   const schema = await import("../../src/db/schema");
+  const { ensureTestEnvironment } = await import("./environment");
   const { ID_PREFIXES, newId } = await import("../../src/contracts/ids");
   const project = await import("../../src/domain/project");
   const agents = await import("../../src/domain/agent");
@@ -113,11 +114,16 @@ export async function p6bFixture(label: string) {
         "INSERT INTO project_machine(project_id,machine_id,created_by,revision,created_at,updated_at) VALUES (?,?,?,1,1,1)",
       )
       .run(p.id, id, ctx.userId);
+    const environmentId = ensureTestEnvironment(sqlite, {
+      projectId: p.id,
+      machineId: id,
+      createdBy: ctx.userId,
+    });
     sqlite
       .prepare(
-        "INSERT INTO machine_lease(project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
+        "INSERT INTO environment_lease(project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
       )
-      .run(p.id, id, instance.id);
+      .run(p.id, environmentId, instance.id);
     return id;
   };
   const machineA = hold(instanceA),

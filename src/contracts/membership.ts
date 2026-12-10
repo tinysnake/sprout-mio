@@ -11,6 +11,9 @@ const membershipRequestIdSchema = id(ID_PREFIXES.request);
 const leaseMutationIdSchema = id(ID_PREFIXES.leaseMutation);
 const nonnegativeSafeIntegerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const timestampSchema = z.iso.datetime();
+/** Membership is a Machine relationship; lease/execution keys moved to environments. */
+const machineKeyShape = { projectId: leaseKeySchema.shape.projectId, machineId: machineIdSchema };
+export const machineKeySchema = z.strictObject(machineKeyShape);
 
 export const MEMBERSHIP_STATES = ["active", "detaching", "removed"] as const;
 export type MembershipState = (typeof MEMBERSHIP_STATES)[number];
@@ -75,7 +78,7 @@ export type PendingFactInput = z.infer<typeof pendingFactInputSchema>;
  */
 export const membershipViewSchema = z
   .strictObject({
-    ...leaseKeySchema.shape,
+    ...machineKeyShape,
     epoch: positiveSafeIntegerSchema,
     state: z.enum(MEMBERSHIP_STATES),
     joinedAt: timestampSchema,
@@ -139,14 +142,14 @@ export interface AuthorityNow {
 /** 执行出处的最小事实；不能复制一个可变 owner。 */
 export interface ExecutionOrigin {
   projectId: string;
-  machineId: string;
+  environmentId: string;
   authorizationGeneration: number;
   holderInstanceId: string;
 }
 
 /** 移出输入。`confirm: true` 是服务端必需字面值，缺失/false 一律 `validation_failed`。 */
 export const detachMachineInputSchema = z.strictObject({
-  ...leaseKeySchema.shape,
+  ...machineKeyShape,
   requestId: membershipRequestIdSchema,
   expectedEpoch: positiveSafeIntegerSchema,
   expectedRevision: positiveSafeIntegerSchema,
@@ -157,7 +160,7 @@ export type DetachInput = z.infer<typeof detachMachineInputSchema>;
 
 /** 重加入只对最新 removed epoch 生效；不携带配置变更，配置修改走既有 save binding。 */
 export const rejoinProjectMachineInputSchema = z.strictObject({
-  ...leaseKeySchema.shape,
+  ...machineKeyShape,
   requestId: membershipRequestIdSchema,
   expectedEpoch: positiveSafeIntegerSchema,
   expectedRevision: positiveSafeIntegerSchema,
@@ -167,7 +170,7 @@ export type RejoinInput = z.infer<typeof rejoinProjectMachineInputSchema>;
 
 /** 新 holder 的发现入口输入：Project 由宿主上下文注入，不来自调用方。 */
 export const holderExecutionListInputSchema = z.strictObject({
-  machineId: machineIdSchema,
+  environmentId: leaseKeySchema.shape.environmentId,
   limit: positiveSafeIntegerSchema.max(100).default(20),
   before: z.string().min(1).max(256).optional(),
 });

@@ -16,7 +16,7 @@ import {
   agentRun,
   diagnosticEvent,
   leaseAuthorization,
-  machineLease,
+  environmentLease,
   mcpFrame,
   mcpServerProcess,
   mcpServerRegistration,
@@ -76,17 +76,17 @@ function terminal(
 }
 function authorized(row: SessionRow, ctx: AuthenticatedWorkerContext): McpSession["endReason"] {
   const key = and(
-    eq(machineLease.projectId, row.projectId),
-    eq(machineLease.machineId, row.machineId),
+    eq(environmentLease.projectId, row.projectId),
+    eq(environmentLease.environmentId, row.environmentId),
   );
-  const lease = db.select().from(machineLease).where(key).get();
+  const lease = db.select().from(environmentLease).where(key).get();
   const auth = db
     .select()
     .from(leaseAuthorization)
     .where(
       and(
         eq(leaseAuthorization.projectId, row.projectId),
-        eq(leaseAuthorization.machineId, row.machineId),
+        eq(leaseAuthorization.environmentId, row.environmentId),
         eq(leaseAuthorization.generation, row.authorizationGeneration),
       ),
     )

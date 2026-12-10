@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/domain/environment";
 import { performance } from "node:perf_hooks";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import type { McpCatalogView, McpSession, WorkerMcpItem } from "../../src/contracts/mcp";
@@ -42,7 +43,7 @@ export async function measureWakeControls(o: Options) {
       type: "mcp_session_open",
       input: {
         projectId: o.projectId,
-        machineId: o.machineId,
+        environmentId: remoteEnvironmentId(o.projectId, o.machineId),
         authorizationGeneration: 1,
         requestId: newId(ID_PREFIXES.request),
         registrationId: o.registration.registrationId,
@@ -86,7 +87,7 @@ export async function measureWakeControls(o: Options) {
     const held = mcpSessionExchange(
       {
         projectId: o.projectId,
-        machineId: o.machineId,
+        environmentId: remoteEnvironmentId(o.projectId, o.machineId),
         authorizationGeneration: 1,
         sessionId: session.id,
         frames: [],
@@ -161,7 +162,7 @@ export async function measureWakeControls(o: Options) {
       type: "mcp_session_close",
       input: {
         projectId: o.projectId,
-        machineId: o.machineId,
+        environmentId: remoteEnvironmentId(o.projectId, o.machineId),
         authorizationGeneration: 1,
         sessionId: session.id,
         requestId: newId(ID_PREFIXES.request),

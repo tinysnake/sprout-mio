@@ -9,6 +9,8 @@ import {
   type CrewResourceTakeoverInput,
 } from "../contracts/crew-resource";
 import { db, sqlite } from "../db";
+import { environmentTarget, environmentTargetForMachine } from "../server/environment-target";
+import { LeaseError } from "../server/lease";
 import {
   agentInstance,
   agentRun,
@@ -24,7 +26,7 @@ import {
   leaseAuthorization,
   leaseGrant,
   leaseMutation,
-  machineLease,
+  environmentLease,
   projectMachineMembership,
   remoteExecution,
 } from "../db/schema";
@@ -240,6 +242,12 @@ function update(r: Request, patch: Partial<Request>, kind: string) {
   if (current.state === "attention") event(current, kind, "human");
   return current;
 }
+function leaseKeyFor(projectId: string, machineId: string) {
+  const target = environmentTargetForMachine(projectId, machineId);
+  if (!target) throw new LeaseError("not_found");
+  return { projectId, environmentId: target.environmentId };
+}
+
 export function requestCrewResource(
   input: CrewResourceRequestInput,
   actor: CrewResourceActor,
@@ -349,7 +357,7 @@ function freeze(r: Request, reason: string): Request {
       { approval: "revoked", state: "released", releasedAt: new Date(), reason },
       "released",
     );
-  const key = { projectId: r.projectId, machineId: r.machineId };
+  const key = leaseKeyFor(r.projectId, r.machineId);
   const lease = ensureLease(key, new Date());
   if (
     lease.ownerKind !== "crew" ||
@@ -367,7 +375,7 @@ function freeze(r: Request, reason: string): Request {
           .where(
             and(
               eq(remoteExecution.projectId, r.projectId),
-              eq(remoteExecution.machineId, r.machineId),
+              eq(remoteExecution.environmentId, key.environmentId),
               sql`${remoteExecution.authorizationGeneration}<=${r.generation ?? 0} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
             ),
           )
@@ -384,7 +392,7 @@ function freeze(r: Request, reason: string): Request {
     .where(
       and(
         eq(leaseMutation.projectId, r.projectId),
-        eq(leaseMutation.machineId, r.machineId),
+        eq(leaseMutation.environmentId, key.environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -411,16 +419,21 @@ function freeze(r: Request, reason: string): Request {
         createdAt: now,
       })
       .run();
-  db.update(machineLease)
+  db.update(environmentLease)
     .set({ state: "fencing", changedAt: now })
-    .where(and(eq(machineLease.projectId, r.projectId), eq(machineLease.machineId, r.machineId)))
+    .where(
+      and(
+        eq(environmentLease.projectId, r.projectId),
+        eq(environmentLease.environmentId, key.environmentId),
+      ),
+    )
     .run();
   db.update(leaseAuthorization)
     .set({ state: "draining" })
     .where(
       and(
         eq(leaseAuthorization.projectId, r.projectId),
-        eq(leaseAuthorization.machineId, r.machineId),
+        eq(leaseAuthorization.environmentId, key.environmentId),
         eq(leaseAuthorization.generation, lease.generation),
       ),
     )
@@ -431,7 +444,7 @@ function freeze(r: Request, reason: string): Request {
     .where(
       and(
         eq(remoteExecution.projectId, r.projectId),
-        eq(remoteExecution.machineId, r.machineId),
+        eq(remoteExecution.environmentId, key.environmentId),
         sql`${remoteExecution.authorizationGeneration}<=${lease.generation}`,
         sql`${remoteExecution.terminalAt} IS NULL`,
       ),
@@ -583,7 +596,7 @@ export function advanceCrewResources(): number {
         continue;
       }
       const now = new Date();
-      const key = { projectId: r.projectId, machineId: r.machineId };
+      const key = leaseKeyFor(r.projectId, r.machineId);
       const lease = ensureLease(key, now);
       if (lease.state !== "free") continue;
       const occupied = db
@@ -615,7 +628,7 @@ export function advanceCrewResources(): number {
         .where(
           and(
             eq(leaseAuthorization.projectId, r.projectId),
-            eq(leaseAuthorization.machineId, r.machineId),
+            eq(leaseAuthorization.environmentId, key.environmentId),
             eq(leaseAuthorization.generation, lease.generation),
           ),
         )
@@ -632,7 +645,7 @@ export function advanceCrewResources(): number {
           issuedAt: now,
         })
         .run();
-      db.update(machineLease)
+      db.update(environmentLease)
         .set({
           generation,
           state: "held",
@@ -642,7 +655,10 @@ export function advanceCrewResources(): number {
           changedAt: now,
         })
         .where(
-          and(eq(machineLease.projectId, r.projectId), eq(machineLease.machineId, r.machineId)),
+          and(
+            eq(environmentLease.projectId, r.projectId),
+            eq(environmentLease.environmentId, key.environmentId),
+          ),
         )
         .run();
       db.insert(leaseGrant)
@@ -699,6 +715,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
       .where(sql`${crewResourceRequest.state} != 'released'`)
       .all()) {
       const reason = eligibility(r);
+      const key = leaseKeyFor(r.projectId, r.machineId);
       const grant = r.grantId
         ? db.select().from(leaseGrant).where(eq(leaseGrant.id, r.grantId)).get()
         : null;
@@ -713,9 +730,12 @@ export function reconcileCrewResources(now: Date = new Date()): number {
       if (current.state === "active" && current.generation !== null) {
         const leaseNow = db
           .select()
-          .from(machineLease)
+          .from(environmentLease)
           .where(
-            and(eq(machineLease.projectId, r.projectId), eq(machineLease.machineId, r.machineId)),
+            and(
+              eq(environmentLease.projectId, r.projectId),
+              eq(environmentLease.environmentId, key.environmentId),
+            ),
           )
           .get();
         const activeGrant = current.grantId
@@ -741,7 +761,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
             .where(
               and(
                 eq(remoteExecution.projectId, r.projectId),
-                eq(remoteExecution.machineId, r.machineId),
+                eq(remoteExecution.environmentId, key.environmentId),
                 sql`${remoteExecution.authorizationGeneration}<=${current.generation} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
               ),
             )
@@ -765,9 +785,12 @@ export function reconcileCrewResources(now: Date = new Date()): number {
       ) {
         const leaseNow = db
           .select()
-          .from(machineLease)
+          .from(environmentLease)
           .where(
-            and(eq(machineLease.projectId, r.projectId), eq(machineLease.machineId, r.machineId)),
+            and(
+              eq(environmentLease.projectId, r.projectId),
+              eq(environmentLease.environmentId, key.environmentId),
+            ),
           )
           .get();
         const stillOurs =
@@ -782,7 +805,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
             .where(
               and(
                 eq(remoteExecution.projectId, r.projectId),
-                eq(remoteExecution.machineId, r.machineId),
+                eq(remoteExecution.environmentId, key.environmentId),
                 sql`${remoteExecution.authorizationGeneration}<=${current.generation ?? 0} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
               ),
             )
@@ -795,7 +818,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         continue;
       }
       if (current.state === "releasing") {
-        completeLeaseMutation({ projectId: r.projectId, machineId: r.machineId }, new Date());
+        completeLeaseMutation(leaseKeyFor(r.projectId, r.machineId), new Date());
         const mutation = current.mutationId
           ? db.select().from(leaseMutation).where(eq(leaseMutation.id, current.mutationId)).get()
           : null;
@@ -806,7 +829,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
             .where(
               and(
                 eq(remoteExecution.projectId, r.projectId),
-                eq(remoteExecution.machineId, r.machineId),
+                eq(remoteExecution.environmentId, key.environmentId),
                 sql`${remoteExecution.authorizationGeneration}<=${r.generation ?? mutation.expectedGeneration} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
               ),
             )
@@ -822,16 +845,18 @@ export function reconcileCrewResources(now: Date = new Date()): number {
     }
     for (const lease of db
       .select()
-      .from(machineLease)
-      .where(eq(machineLease.ownerKind, "crew"))
+      .from(environmentLease)
+      .where(eq(environmentLease.ownerKind, "crew"))
       .all()) {
+      const machineId = environmentTarget(lease.projectId, lease.environmentId)?.machineId;
+      if (!machineId) continue;
       const owned = db
         .select()
         .from(crewResourceRequest)
         .where(
           and(
             eq(crewResourceRequest.projectId, lease.projectId),
-            eq(crewResourceRequest.machineId, lease.machineId),
+            eq(crewResourceRequest.machineId, machineId),
             inArray(crewResourceRequest.state, [
               "active",
               "allocated",
@@ -843,15 +868,15 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         )
         .get();
       if (owned) continue;
-      const key = { projectId: lease.projectId, machineId: lease.machineId },
-        now = new Date();
+      const key = { projectId: lease.projectId, environmentId: lease.environmentId };
+      const now = new Date();
       const auth = db
         .select()
         .from(leaseAuthorization)
         .where(
           and(
             eq(leaseAuthorization.projectId, key.projectId),
-            eq(leaseAuthorization.machineId, key.machineId),
+            eq(leaseAuthorization.environmentId, key.environmentId),
             eq(leaseAuthorization.generation, lease.generation),
           ),
         )
@@ -863,14 +888,14 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         .where(
           and(
             eq(leaseMutation.projectId, key.projectId),
-            eq(leaseMutation.machineId, key.machineId),
+            eq(leaseMutation.environmentId, key.environmentId),
             eq(leaseMutation.state, "pending"),
           ),
         )
         .get();
       if (!pending) {
         const id = newId(ID_PREFIXES.leaseMutation),
-          requestId = `crew-recovery:${lease.projectId}:${lease.machineId}:${lease.generation}`;
+          requestId = `crew-recovery:${lease.projectId}:${lease.environmentId}:${lease.generation}`;
         db.insert(leaseMutation)
           .values({
             id,
@@ -886,10 +911,13 @@ export function reconcileCrewResources(now: Date = new Date()): number {
           })
           .run();
       }
-      db.update(machineLease)
+      db.update(environmentLease)
         .set({ state: "fencing", changedAt: now })
         .where(
-          and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+          and(
+            eq(environmentLease.projectId, key.projectId),
+            eq(environmentLease.environmentId, key.environmentId),
+          ),
         )
         .run();
       db.update(leaseAuthorization)
@@ -897,7 +925,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         .where(
           and(
             eq(leaseAuthorization.projectId, key.projectId),
-            eq(leaseAuthorization.machineId, key.machineId),
+            eq(leaseAuthorization.environmentId, key.environmentId),
             eq(leaseAuthorization.generation, lease.generation),
           ),
         )
@@ -907,7 +935,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         .where(
           and(
             eq(leaseGrant.projectId, key.projectId),
-            eq(leaseGrant.machineId, key.machineId),
+            eq(leaseGrant.environmentId, key.environmentId),
             eq(leaseGrant.state, "active"),
           ),
         )
@@ -917,7 +945,7 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         .where(
           and(
             eq(remoteExecution.projectId, key.projectId),
-            eq(remoteExecution.machineId, key.machineId),
+            eq(remoteExecution.environmentId, key.environmentId),
             sql`${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL AND ${remoteExecution.terminalAt} IS NULL`,
           ),
         )
@@ -939,22 +967,21 @@ export function crewResourcesReady(runId: string, now: Date = new Date()): boole
     (r: Request) => r.state !== "released" && r.approval !== "revoked",
   );
   if (current.length === 0) return false;
-  return current.every(
-    (r: Request) =>
-      r.state === "active" &&
-      r.approval === "approved" &&
-      eligibility(r) === null &&
+  return current.every((r: Request) => {
+    if (r.state !== "active" || r.approval !== "approved" || eligibility(r) !== null) return false;
+    const key = leaseKeyFor(r.projectId, r.machineId);
+    return (
       !!db
         .select()
-        .from(machineLease)
+        .from(environmentLease)
         .where(
           and(
-            eq(machineLease.projectId, r.projectId),
-            eq(machineLease.machineId, r.machineId),
-            eq(machineLease.ownerKind, "crew"),
-            eq(machineLease.holderCrewChatId, r.crewChatId),
-            eq(machineLease.generation, r.generation ?? -1),
-            eq(machineLease.state, "held"),
+            eq(environmentLease.projectId, r.projectId),
+            eq(environmentLease.environmentId, key.environmentId),
+            eq(environmentLease.ownerKind, "crew"),
+            eq(environmentLease.holderCrewChatId, r.crewChatId),
+            eq(environmentLease.generation, r.generation ?? -1),
+            eq(environmentLease.state, "held"),
           ),
         )
         .get() &&
@@ -964,7 +991,7 @@ export function crewResourcesReady(runId: string, now: Date = new Date()): boole
         .where(
           and(
             eq(leaseAuthorization.projectId, r.projectId),
-            eq(leaseAuthorization.machineId, r.machineId),
+            eq(leaseAuthorization.environmentId, key.environmentId),
             eq(leaseAuthorization.generation, r.generation ?? -1),
             eq(leaseAuthorization.state, "active"),
             eq(leaseAuthorization.holderInstanceId, r.instanceId),
@@ -977,8 +1004,9 @@ export function crewResourcesReady(runId: string, now: Date = new Date()): boole
         .from(leaseGrant)
         .where(and(eq(leaseGrant.id, r.grantId), eq(leaseGrant.state, "active")))
         .get()
-        ?.expiresAt.getTime() ?? 0) > now.getTime(),
-  );
+        ?.expiresAt.getTime() ?? 0) > now.getTime()
+    );
+  });
 }
 export function hasCrewResourceGate(runId: string): boolean {
   const rows: Request[] = db
@@ -1150,7 +1178,7 @@ export function hasCrewResourceResponsibilities(crewId: string, profileId: strin
     );
 }
 export function assertCrewExecutionScope(
-  key: { projectId: string; machineId: string },
+  key: { projectId: string; environmentId: string },
   generation: number,
   actor: { instanceId?: string; runId?: string },
   operation?: { kind: string; cwd?: string; path?: string },
@@ -1159,9 +1187,12 @@ export function assertCrewExecutionScope(
 ): void {
   const lease = db
     .select()
-    .from(machineLease)
+    .from(environmentLease)
     .where(
-      and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+      and(
+        eq(environmentLease.projectId, key.projectId),
+        eq(environmentLease.environmentId, key.environmentId),
+      ),
     )
     .get();
   if (lease?.ownerKind !== "crew") return;
@@ -1171,7 +1202,7 @@ export function assertCrewExecutionScope(
     .where(
       and(
         eq(leaseGrant.projectId, key.projectId),
-        eq(leaseGrant.machineId, key.machineId),
+        eq(leaseGrant.environmentId, key.environmentId),
         eq(leaseGrant.generation, generation),
         eq(leaseGrant.state, "active"),
       ),

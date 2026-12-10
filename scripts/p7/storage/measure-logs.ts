@@ -7,6 +7,7 @@ import { ID_PREFIXES, newId } from "../../../src/contracts/ids";
 import { sqlite } from "../../../src/db";
 import { migrateDatabase } from "../../../src/db/migrate";
 import { createMachine, saveProjectMachineBinding } from "../../../src/domain/machine";
+import { remoteEnvironmentId } from "../../../src/domain/environment";
 import { acquireLease } from "../../../src/server/lease";
 import { readExecutionLog, requestExecution } from "../../../src/server/remote";
 import { enrollWorker, exchangeWorker, openWorker } from "../../../src/server/worker-gateway";
@@ -48,10 +49,11 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "measure logs", expectedRevision: null },
   remote,
 );
+const environmentId = remoteEnvironmentId(projectId, machineId);
 const lease = acquireLease(
   {
     projectId,
-    machineId,
+    environmentId,
     action: "acquire",
     requestId: newId(ID_PREFIXES.request),
     expectedGeneration: 0,
@@ -97,7 +99,7 @@ exchange();
 const submitted = requestExecution(
   {
     projectId,
-    machineId,
+    environmentId,
     requestId: newId(ID_PREFIXES.request),
     authorizationGeneration,
     operation: { kind: "shell", command: "printf measure", cwd: "/tmp", waitMs: 1000 },
@@ -162,7 +164,7 @@ for (let round = 0; round < ROUNDS; round += 1) {
     const page = readExecutionLog(
       {
         projectId,
-        machineId,
+        environmentId,
         executionId: submitted.executionId,
         cursor,
         limitBytes: LIMIT_BYTES,
