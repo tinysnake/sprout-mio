@@ -2,6 +2,8 @@
 export const ID_PREFIXES = {
   project: "prj",
   machine: "mch",
+  environment: "env",
+  environmentHost: "eh",
   execution: "exe",
   run: "run",
   leaseMutation: "lmu",
