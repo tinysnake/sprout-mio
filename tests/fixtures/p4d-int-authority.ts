@@ -437,6 +437,7 @@ if (scenario === "forged") {
     id: forgedId,
     projectId,
     environmentId: keyP.environmentId,
+    machineId: dual.machineId,
     authorizationGeneration: 5,
     holderInstanceId: holderP.instanceId,
     runId: holderP.runId,
@@ -761,7 +762,7 @@ if (scenario === "pending-restart-read") {
     .where(
       and(
         eq(leaseAuthorization.projectId, state.projectId),
-        eq(leaseAuthorization.environmentId, state.machineId),
+        eq(leaseAuthorization.environmentId, key.environmentId),
       ),
     )
     .all();
@@ -822,7 +823,7 @@ if (scenario === "pq") {
       .where(
         and(
           eq(environmentLease.projectId, projectB),
-          eq(environmentLease.environmentId, machine.machineId),
+          eq(environmentLease.environmentId, keyQ.environmentId),
         ),
       )
       .get(),
@@ -832,7 +833,7 @@ if (scenario === "pq") {
       .where(
         and(
           eq(leaseAuthorization.projectId, projectB),
-          eq(leaseAuthorization.environmentId, machine.machineId),
+          eq(leaseAuthorization.environmentId, keyQ.environmentId),
         ),
       )
       .all(),
@@ -1353,13 +1354,13 @@ if (scenario === "intent") {
   // 模拟 cutover 快照：当前权威已是 g=3/A，而执行 origin 仍是 g=2/B。
   sqlite
     .prepare(
-      "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND machine_id=? AND generation=2",
+      "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND environment_id=? AND generation=2",
     )
-    .run(tick().getTime(), projectId, machine.machineId);
+    .run(tick().getTime(), projectId, remoteEnvironmentId(projectId, machine.machineId));
   db.insert(leaseAuthorization)
     .values({
       projectId,
-      machineId: machine.machineId,
+      environmentId: remoteEnvironmentId(projectId, machine.machineId),
       generation: 3,
       // 授权行必须写清拥有者：active 的 instance 授权要求 owner_kind 非空。
       ownerKind: "instance",
