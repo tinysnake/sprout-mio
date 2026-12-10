@@ -56,7 +56,11 @@ function unlinkIfOwned(path: string, token: string): void {
   }
 }
 
-export type GitBrokerOptions = { timeoutMs?: number; staleMs?: number };
+export type GitBrokerOptions = {
+  timeoutMs?: number;
+  staleMs?: number;
+  now?: () => number;
+};
 
 /**
  * Process-safe, crash-recoverable broker lock. A crashed holder leaves `{pid,startedAt}`;
@@ -73,8 +77,9 @@ export function withGitBrokerLock<T>(
   mkdirSync(join(environmentRootBase(), projectId), { recursive: true, mode: 0o700 });
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS;
+  const now = options.now ?? Date.now;
   const token = randomBytes(12).toString("hex");
-  const deadline = Date.now() + timeoutMs;
+  const deadline = now() + timeoutMs;
   for (;;) {
     // Write the record to a private temp file, then `link` it into place: readers never see
     // a half-written lock, and link() is atomic on a local filesystem.
@@ -82,7 +87,7 @@ export function withGitBrokerLock<T>(
     try {
       const fd = openSync(staged, "wx", 0o600);
       try {
-        writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: Date.now(), token }));
+        writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: now(), token }));
       } finally {
         closeSync(fd);
       }
@@ -104,7 +109,7 @@ export function withGitBrokerLock<T>(
     {
       const existing = readRecord(path);
       const stale =
-        !existing || !isProcessAlive(existing.pid) || Date.now() - existing.startedAt > staleMs;
+        !existing || !isProcessAlive(existing.pid) || now() - existing.startedAt > staleMs;
       if (stale) {
         try {
           unlinkSync(path);
@@ -113,7 +118,7 @@ export function withGitBrokerLock<T>(
         }
         continue;
       }
-      if (Date.now() >= deadline) {
+      if (now() >= deadline) {
         throw new LocalProviderError("conflict", "Git broker 锁等待超时");
       }
       sleepSync(25);
