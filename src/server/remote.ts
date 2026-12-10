@@ -76,6 +76,7 @@ import {
 } from "./lease";
 import type { AgentRemoteContext } from "./lease";
 import { environmentTarget } from "./environment-target";
+import { ContainerProviderError } from "./container-provider";
 import { LocalProviderError } from "./local-sandbox";
 import {
   enqueueLocalCancellation,
@@ -725,9 +726,9 @@ function targetKindOf(input: { projectId: string; environmentId: string }) {
   return environmentTarget(input.projectId, input.environmentId)?.kind;
 }
 
-/** Localmachine and worktree share the supervisor execution path; only their root differs. */
-function isLocalExecutionKind(kind: string | undefined): boolean {
-  return kind === "localmachine" || kind === "worktree";
+/** Localmachine, worktree and container share the supervisor execution path. */
+function isSupervisorExecutionKind(kind: string | undefined): boolean {
+  return kind === "localmachine" || kind === "worktree" || kind === "container";
 }
 
 /**
@@ -738,7 +739,9 @@ function asRemoteCall<T>(run: () => T): T {
   try {
     return run();
   } catch (error) {
-    if (error instanceof LocalProviderError) throw new RemoteError(error.code, error.message);
+    if (error instanceof LocalProviderError || error instanceof ContainerProviderError) {
+      throw new RemoteError(error.code, error.message);
+    }
     throw error;
   }
 }
@@ -753,7 +756,7 @@ export function requestExecution(
   ctx: AgentRemoteContext,
 ): ExecutionView {
   const input = executionSubmitInputSchema.parse(raw);
-  if (isLocalExecutionKind(targetKindOf(input))) {
+  if (isSupervisorExecutionKind(targetKindOf(input))) {
     return asRemoteCall(() => requestLocalExecution(input, ctx));
   }
   assertRemoteOperationPaths(input.operation);
@@ -890,7 +893,7 @@ export function getExecution(
   ctx: MachineContext | AgentRemoteContext,
 ): ExecutionView {
   const input = executionReadInputSchema.parse(raw);
-  if (isLocalExecutionKind(targetKindOf(input))) {
+  if (isSupervisorExecutionKind(targetKindOf(input))) {
     if (!("instanceId" in ctx)) throw new RemoteError("not_found");
     return asRemoteCall(() => getLocalExecution(input, ctx));
   }
@@ -1047,7 +1050,7 @@ export function readExecutionLog(
   ctx: MachineContext | AgentRemoteContext,
 ): ExecutionLogReadView {
   const input = executionLogReadInputSchema.parse(raw);
-  if (isLocalExecutionKind(targetKindOf(input))) {
+  if (isSupervisorExecutionKind(targetKindOf(input))) {
     if (!("instanceId" in ctx)) throw new RemoteError("not_found");
     return asRemoteCall(() => readLocalExecutionLog(input, ctx));
   }
@@ -1177,7 +1180,7 @@ export function enqueueCancellation(
   ctx: AgentRemoteContext,
 ): ExecutionCancellationView {
   const input = executionCancelInputSchema.parse(raw);
-  if (isLocalExecutionKind(targetKindOf(input))) {
+  if (isSupervisorExecutionKind(targetKindOf(input))) {
     return asRemoteCall(() => enqueueLocalCancellation(input, ctx));
   }
   return sqlite

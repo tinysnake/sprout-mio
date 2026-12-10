@@ -57,6 +57,12 @@ import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } 
 import { environmentTarget } from "./environment-target";
 import { ensureLocalEnvironment, localEnvironmentId } from "../domain/environment";
 import { drainLocalTarget, provisionLocalTarget, releaseLocalTarget } from "./local-runtime";
+import {
+  ContainerProviderError,
+  drainContainerTarget,
+  provisionContainerTarget,
+  releaseContainerTarget,
+} from "./container-provider";
 import { LocalProviderError } from "./local-sandbox";
 import { hasNoticeCause, insertRevokeNotice } from "./notices";
 import type { RevokedExecution } from "./notices";
@@ -798,10 +804,13 @@ function recordStrandedHandoff(
     })
     .run();
 }
-/** 本机 provider 的错误码就是 lease 错误码，不翻译成新的词汇。 */
+/** Supervisor provider 的错误码就是 lease 错误码，不翻译成新的词汇。 */
 function localLeaseError(error: unknown): LeaseError {
   if (error instanceof LeaseError) return error;
-  return new LeaseError(error instanceof LocalProviderError ? error.code : "machine_unavailable");
+  if (error instanceof LocalProviderError || error instanceof ContainerProviderError) {
+    return new LeaseError(error.code);
+  }
+  return new LeaseError("machine_unavailable");
 }
 
 export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = true) {
@@ -1120,13 +1129,17 @@ function mutateLeaseInTransaction(
   const id = newId(ID_PREFIXES.leaseMutation);
   const noop = input.action === "acquire" && row.state === "held";
   const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
-  const localTarget = targetKind === "localmachine" || targetKind === "worktree";
+  const supervisorTarget =
+    targetKind === "localmachine" || targetKind === "worktree" || targetKind === "container";
   if (input.action === "acquire" && !noop) {
     // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
     let localIncarnation: number | null = null;
-    if (localTarget) {
+    if (supervisorTarget) {
       try {
-        localIncarnation = provisionLocalTarget(key, ctx.now).incarnation;
+        localIncarnation =
+          targetKind === "container"
+            ? provisionContainerTarget(key, ctx.now).incarnation
+            : provisionLocalTarget(key, ctx.now).incarnation;
       } catch (error) {
         throw localLeaseError(error);
       }
@@ -1191,10 +1204,11 @@ function mutateLeaseInTransaction(
     })
     .run();
   if (!completed) {
-    if (localTarget) {
-      // 释放 / 交接 / 撤权都必须先把本机进程杀干净，证不出空就留在 fencing。
+    if (supervisorTarget) {
+      // 释放 / 交接 / 撤权都必须先把 provider 内的进程杀干净，证不出空就留在 fencing。
       try {
-        drainLocalTarget(key, ctx.now);
+        if (targetKind === "container") drainContainerTarget(key, ctx.now);
+        else drainLocalTarget(key, ctx.now);
       } catch (error) {
         throw localLeaseError(error);
       }
@@ -1235,11 +1249,12 @@ function mutateLeaseInTransaction(
       }
     }
     completeLeaseMutation(key, ctx.now, false);
-    if (localTarget) {
+    if (supervisorTarget) {
       const settled = db.select().from(environmentLease).where(leaseWhere(key)).get();
       if (settled?.state === "free") {
         try {
-          releaseLocalTarget(key, ctx.now);
+          if (targetKind === "container") releaseContainerTarget(key, ctx.now);
+          else releaseLocalTarget(key, ctx.now);
         } catch (error) {
           throw localLeaseError(error);
         }

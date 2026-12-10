@@ -48,6 +48,19 @@ import {
   writeSandboxProfile,
 } from "./local-sandbox";
 import { environmentHealth, localRootBase, readyLocalRoot } from "./local-runtime";
+import { execContainer, spawnContainerExec } from "./container-runtime";
+import {
+  ContainerProviderError,
+  containerExecutionPid,
+  containerHealth,
+  containerIdForExecution,
+  containerProcessList,
+  containerReadFile,
+  containerRelativePath,
+  containerSignalProcess,
+  containerWriteFile,
+  readyContainerTarget,
+} from "./container-provider";
 import { RemoteError } from "./remote-errors";
 
 type LocalExecution = typeof localExecution.$inferSelect;
@@ -163,11 +176,41 @@ function findExecution(input: { projectId: string; environmentId: string; execut
     .get();
 }
 
-function assertLocalTarget(key: { projectId: string; environmentId: string }): void {
+type SupervisorTarget =
+  | { kind: "localmachine" | "worktree"; incarnation: number; realRoot: string }
+  | { kind: "container"; incarnation: number; containerId: string; workDirectory: string };
+
+function assertSupervisorTarget(key: { projectId: string; environmentId: string }): void {
   const target = environmentTarget(key.projectId, key.environmentId);
-  if (!target || (target.kind !== "localmachine" && target.kind !== "worktree")) {
+  if (
+    !target ||
+    (target.kind !== "localmachine" && target.kind !== "worktree" && target.kind !== "container")
+  ) {
     throw new RemoteError("forbidden");
   }
+}
+
+/** Resolves the execution backend for one target; container targets never fall back to host. */
+function resolveSupervisorTarget(key: {
+  projectId: string;
+  environmentId: string;
+}): SupervisorTarget {
+  const kind = environmentTarget(key.projectId, key.environmentId)?.kind;
+  if (kind === "container") {
+    const ready = readyContainerTarget(key);
+    return {
+      kind: "container",
+      incarnation: ready.incarnation,
+      containerId: ready.containerId,
+      workDirectory: ready.workDirectory,
+    };
+  }
+  const ready = readyLocalRoot(key);
+  return {
+    kind: kind === "worktree" ? "worktree" : "localmachine",
+    incarnation: ready.incarnation,
+    realRoot: ready.realRoot,
+  };
 }
 
 export function requestLocalExecution(
@@ -178,7 +221,7 @@ export function requestLocalExecution(
   const submitted = sqlite
     .transaction(() => {
       assertRemoteScope(input, ctx);
-      assertLocalTarget(input);
+      assertSupervisorTarget(input);
       assertExecutionWrite(input, input.authorizationGeneration, ctx);
       const existing = findByRequest(ctx.instanceId, input.requestId);
       if (existing) {
@@ -202,15 +245,15 @@ export function requestLocalExecution(
       if ((active?.total ?? 0) >= MAX_ACTIVE_PER_ENVIRONMENT) {
         throw new RemoteError("too_many_requests");
       }
-      const { realRoot, incarnation } = readyLocalRoot(input);
-      preflightOperation(input.operation, realRoot);
+      const target = resolveSupervisorTarget(input);
+      preflightOperation(input.operation, target);
       const id = newId(ID_PREFIXES.execution);
       db.insert(localExecution)
         .values({
           id,
           projectId: input.projectId,
           environmentId: input.environmentId,
-          incarnation,
+          incarnation: target.incarnation,
           authorizationGeneration: input.authorizationGeneration,
           holderInstanceId: ctx.instanceId,
           runId: ctx.runId,
@@ -251,16 +294,23 @@ export function requestLocalExecution(
   return executionView(row, ctx);
 }
 
-function preflightOperation(operation: RemoteOperation, realRoot: string): void {
+function preflightOperation(operation: RemoteOperation, target: SupervisorTarget): void {
+  const checkPath = (path: string) => {
+    if (target.kind === "container") {
+      containerRelativePath(path);
+    } else {
+      resolveRootRelativePath(target.realRoot, path);
+    }
+  };
   if (operation.kind === "shell") {
     if (operation.command.trim().length === 0) {
       throw new RemoteError("validation_failed");
     }
-    if (operation.cwd !== undefined) resolveRootRelativePath(realRoot, operation.cwd);
+    if (operation.cwd !== undefined) checkPath(operation.cwd);
     return;
   }
   if (operation.kind === "file_read" || operation.kind === "file_write") {
-    resolveRootRelativePath(realRoot, operation.path);
+    checkPath(operation.path);
   }
 }
 
@@ -294,7 +344,10 @@ export function readLocalExecutionLog(
     gapRanges: [],
     logState: "none",
     hasMore: false,
-    workerOnline: environmentHealth(row.environmentId).state === "ready",
+    workerOnline:
+      environmentTarget(row.projectId, row.environmentId)?.kind === "container"
+        ? containerHealth(row.environmentId).state === "ready"
+        : environmentHealth(row.environmentId).state === "ready",
   };
 }
 
@@ -324,6 +377,33 @@ export function enqueueLocalCancellation(
           cancelRequestedAt: requestedAt,
           cancelDeliveredAt: requestedAt,
           cancelExitedAt: row.terminalAt,
+        };
+        db.update(localExecution).set(update).where(eq(localExecution.id, row.id)).run();
+        return cancellationView({ ...row, ...update });
+      }
+      if (environmentTarget(row.projectId, row.environmentId)?.kind === "container") {
+        const containerId = containerIdForExecution(keyOf(row));
+        const pid = containerId === null ? null : containerExecutionPid(containerId, row.id);
+        let delivered = false;
+        if (containerId !== null && pid !== null) {
+          try {
+            containerSignalProcess(containerId, pid, input.policy === "kill" ? "KILL" : "TERM");
+            delivered = true;
+          } catch {
+            delivered = false;
+          }
+        }
+        const update = {
+          cancelId,
+          cancelState: delivered ? ("delivered" as const) : ("failed" as const),
+          cancelSignalOutcome: delivered
+            ? input.policy === "kill"
+              ? ("kill_delivered" as const)
+              : ("term_delivered" as const)
+            : ("none" as const),
+          cancelFailureReason: delivered ? null : ("signal_failed" as const),
+          cancelRequestedAt: requestedAt,
+          cancelDeliveredAt: delivered ? requestedAt : null,
         };
         db.update(localExecution).set(update).where(eq(localExecution.id, row.id)).run();
         return cancellationView({ ...row, ...update });
@@ -413,18 +493,26 @@ function appendChunk(chunks: Buffer[], chunk: Buffer, limit: number): boolean {
   return chunk.byteLength > room;
 }
 
+function providerFailureReason(error: unknown): FailureReason {
+  if (error instanceof ContainerProviderError || error instanceof LocalProviderError) {
+    return error.code === "machine_unavailable"
+      ? "capability_unavailable"
+      : error.code === "directory_unavailable"
+        ? "directory_unavailable"
+        : "executor_error";
+  }
+  return "executor_error";
+}
+
 /** Supervisor 侧的执行体：进程与文件操作都在这里跑，终态只写一次。 */
 export async function runLocalExecution(executionId: string): Promise<void> {
   const row = db.select().from(localExecution).where(eq(localExecution.id, executionId)).get();
   if (!row || row.state !== "queued") return;
-  let realRoot: string;
+  let target: SupervisorTarget;
   try {
-    realRoot = readyLocalRoot(keyOf(row)).realRoot;
+    target = resolveSupervisorTarget(keyOf(row));
   } catch (error) {
-    const failureReason: FailureReason =
-      error instanceof LocalProviderError && error.code === "machine_unavailable"
-        ? "capability_unavailable"
-        : "directory_unavailable";
+    const failureReason = providerFailureReason(error);
     finalize(executionId, {
       state: "failed",
       failureReason,
@@ -436,10 +524,17 @@ export async function runLocalExecution(executionId: string): Promise<void> {
   try {
     const operation = row.operationJson;
     if (operation.kind === "shell") {
-      runShell(row, realRoot, operation);
+      if (target.kind === "container") {
+        runContainerShell(row, target, operation);
+      } else {
+        runShell(row, target.realRoot, operation);
+      }
       return;
     }
-    const payload = runImmediate(row, realRoot, operation);
+    const payload =
+      target.kind === "container"
+        ? runContainerImmediate(target, operation)
+        : runImmediate(row, target.realRoot, operation);
     finalize(executionId, {
       state: "succeeded",
       failureReason: null,
@@ -447,14 +542,7 @@ export async function runLocalExecution(executionId: string): Promise<void> {
       resultJson: payload,
     });
   } catch (error) {
-    const failureReason: FailureReason =
-      error instanceof LocalProviderError
-        ? error.code === "machine_unavailable"
-          ? "capability_unavailable"
-          : error.code === "directory_unavailable"
-            ? "directory_unavailable"
-            : "executor_error"
-        : "executor_error";
+    const failureReason = providerFailureReason(error);
     finalize(executionId, {
       state: "failed",
       failureReason,
@@ -462,6 +550,174 @@ export async function runLocalExecution(executionId: string): Promise<void> {
       resultJson: { kind: row.operationJson.kind, failureReason },
     });
   }
+}
+
+function runContainerImmediate(
+  target: Extract<SupervisorTarget, { kind: "container" }>,
+  operation: Exclude<RemoteOperation, { kind: "shell" }>,
+): RemoteResultPayload {
+  switch (operation.kind) {
+    case "file_read": {
+      const read = containerReadFile(
+        target.containerId,
+        target.workDirectory,
+        operation.path,
+        operation.maxBytes,
+      );
+      return { kind: "file_read", content: read.content, truncated: read.truncated };
+    }
+    case "file_write": {
+      const bytesWritten = containerWriteFile(
+        target.containerId,
+        target.workDirectory,
+        operation.path,
+        operation.content,
+        operation.mode,
+      );
+      return { kind: "file_write", bytesWritten };
+    }
+    case "process_list": {
+      const listed = containerProcessList(target.containerId, operation.limit);
+      return { kind: "process_list", items: listed.items, truncated: listed.truncated };
+    }
+    case "process_signal": {
+      containerSignalProcess(target.containerId, operation.pid, operation.signal);
+      return {
+        kind: "process_signal",
+        pid: operation.pid,
+        signal: operation.signal,
+        delivered: true,
+      };
+    }
+  }
+}
+
+/** Runs the shell inside the container. The wrapper writes its container pid before exec. */
+function runContainerShell(
+  row: LocalExecution,
+  target: Extract<SupervisorTarget, { kind: "container" }>,
+  operation: Extract<RemoteOperation, { kind: "shell" }>,
+): void {
+  const cwd = containerRelativePath(operation.cwd ?? target.workDirectory);
+  const pidFile = `.sprout/exec/${row.id}.pid`;
+  const child = spawnContainerExec(
+    target.containerId,
+    [
+      "/bin/sh",
+      "-c",
+      'umask 077; mkdir -p .sprout/exec && echo $$ > "$1" && cd "$2" && exec /bin/sh -c "$3"',
+      "sh",
+      pidFile,
+      cwd,
+      operation.command,
+    ],
+    { workdir: "/workspace" },
+  );
+  const pid = waitForContainerPid(target.containerId, pidFile, 2000) ?? child.pid;
+  if (pid === undefined || pid === null) {
+    child.kill("SIGKILL");
+    throw new ContainerProviderError("machine_unavailable", "无法启动容器进程");
+  }
+  db.update(localExecution)
+    .set({
+      state: "running",
+      pid,
+      pidStart: `container:${target.containerId}`,
+      processGroupId: pid,
+    })
+    .where(and(eq(localExecution.id, row.id), isNull(localExecution.terminalAt)))
+    .run();
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  let stdoutTruncated = false;
+  let stderrTruncated = false;
+  child.stdout?.on("data", (chunk: Buffer) => {
+    stdoutTruncated = appendChunk(stdout, chunk, STDOUT_LIMIT) || stdoutTruncated;
+  });
+  child.stderr?.on("data", (chunk: Buffer) => {
+    stderrTruncated = appendChunk(stderr, chunk, STDERR_LIMIT) || stderrTruncated;
+  });
+  child.on("error", () => {
+    finalize(row.id, {
+      state: "failed",
+      failureReason: "executor_error",
+      terminalAt: new Date(),
+      resultJson: { kind: "shell", failureReason: "executor_error" },
+    });
+  });
+  child.on("close", (code) => {
+    const current = db.select().from(localExecution).where(eq(localExecution.id, row.id)).get();
+    if (!current || current.terminalAt !== null) return;
+    const cancelled =
+      current.cancelState === "delivered" ||
+      current.cancelState === "requested" ||
+      current.state === "draining";
+    const exited = code !== null;
+    const now = new Date();
+    const payload = {
+      kind: "shell" as const,
+      pid,
+      exited,
+      exitCode: exited ? code : null,
+      stdout: Buffer.concat(stdout).toString("utf8"),
+      stderr: Buffer.concat(stderr).toString("utf8"),
+      truncated: stdoutTruncated || stderrTruncated,
+    };
+    if (exited && code === 0 && !cancelled) {
+      finalize(row.id, {
+        state: "succeeded",
+        failureReason: null,
+        terminalAt: now,
+        resultJson: payload,
+      });
+      return;
+    }
+    const failureReason: FailureReason = cancelled ? "cancelled" : "executor_error";
+    finalize(row.id, {
+      state: "failed",
+      failureReason,
+      terminalAt: now,
+      resultJson: { kind: "shell", failureReason, partial: payload },
+      ...(current.cancelState === "delivered"
+        ? { cancelState: "exited_observed" as const, cancelExitedAt: now }
+        : {}),
+    });
+    if (!exited && current.cancelState === "delivered") {
+      db.update(localExecution)
+        .set({ cancelFailureReason: "exit_not_observed" })
+        .where(eq(localExecution.id, row.id))
+        .run();
+    }
+  });
+}
+
+function sleepSync(ms: number): void {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function waitForContainerPid(
+  containerId: string,
+  pidFile: string,
+  timeoutMs: number,
+): number | null {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const pid = containerPidAt(containerId, pidFile);
+    if (pid !== null) return pid;
+    sleepSync(25);
+  }
+  return null;
+}
+
+function containerPidAt(containerId: string, pidFile: string): number | null {
+  const result = execContainer(
+    containerId,
+    ["/bin/sh", "-c", 'cat "$1" 2>/dev/null', "sh", pidFile],
+    { workdir: "/workspace" },
+  );
+  if (result.status !== 0) return null;
+  const pid = Number(result.stdout.trim());
+  return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
 }
 
 function runImmediate(

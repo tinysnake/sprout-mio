@@ -91,7 +91,7 @@ Acceptance:
 
 ## Phase 5: container provider
 
-Branch: `env/5-container`, base `env/2-cutover`.
+Branch: `env/5-container`, base `env/4-worktree`.
 
 Scope:
 
@@ -109,7 +109,7 @@ Acceptance:
 
 ## Phase 6: project settings, release policy and full verification
 
-Branch: `env/6-settings`, base `env/3-local` (then rebase over 4 and 5).
+Branch: `env/6-settings`, base `env/5-container`.
 
 Scope:
 
@@ -127,7 +127,7 @@ Acceptance:
 
 ## Dependencies
 
-`1 → 2 → 3, 4, 5 → 6`. Phases 3, 4 and 5 can be reviewed in parallel, but each writes in its own branch and worktree. Phase 6 rebases over the provider branches that land first.
+`1 → 2 → 3 → 4 → 5 → 6`. The provider phases are a linear stack: each phase branch is based on the previous phase branch, so there is no parallel provider worktree to reconcile later.
 
 ## Risks
 
