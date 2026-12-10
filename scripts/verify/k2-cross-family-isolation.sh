@@ -253,7 +253,12 @@ try {
   writeFileSync(join(directory, 'a-snapshot.json'), JSON.stringify(aSnapshot, null, 2) + '\n')
   assert.deepEqual(aSnapshot.members.map((entry) => entry.agentProfileId), [aProfile.data.id])
   assert.deepEqual(aSnapshot.messages.map((entry) => entry.body), aMessages)
-  assert.deepEqual(aSnapshot.config, { projectId: aProject.data.id, ...aConfiguration, updatedAt: aSnapshot.config.updatedAt })
+  assert.deepEqual(aSnapshot.config, {
+    projectId: aProject.data.id,
+    environmentKind: 'remote_machine',
+    ...aConfiguration,
+    updatedAt: aSnapshot.config.updatedAt,
+  })
   assert.equal(aSnapshot.profile.persona, aPersonaEdited)
   record('A_snapshot_matches_seed', true, {
     members: aSnapshot.members.length, messages: aSnapshot.messages.length, config: aSnapshot.config,
