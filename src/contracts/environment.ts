@@ -128,3 +128,68 @@ export function environmentKindHostScopes(kind: EnvironmentKind): readonly Envir
       return ["local", "worker"];
   }
 }
+
+/* Phase 6: read model for the Project environment settings page and detail page. */
+
+export const environmentLeaseSummarySchema = z.strictObject({
+  state: z.enum(["free", "held", "fencing"]),
+  generation: z.number().int().min(0),
+  holderInstanceId: z.string().nullable(),
+  ownerKind: z.enum(["instance", "crew"]).nullable(),
+  changedAt: z.iso.datetime(),
+});
+export type EnvironmentLeaseSummary = z.infer<typeof environmentLeaseSummarySchema>;
+
+export const environmentProviderRefSchema = z.record(
+  z.string(),
+  z.union([z.string(), z.number(), z.boolean(), z.null()]),
+);
+export type EnvironmentProviderRef = z.infer<typeof environmentProviderRefSchema>;
+
+export const environmentResourceSummarySchema = z.strictObject({
+  incarnation: z.number().int().min(1),
+  state: environmentResourceStateSchema,
+  providerRef: environmentProviderRefSchema.nullable(),
+  changedAt: z.iso.datetime(),
+});
+export type EnvironmentResourceSummary = z.infer<typeof environmentResourceSummarySchema>;
+
+export const projectEnvironmentViewSchema = z.strictObject({
+  projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
+  environmentId: environmentIdSchema,
+  kind: environmentKindSchema,
+  activeKind: environmentKindSchema.nullable(),
+  slotKey: z.string().trim().min(1).max(500),
+  description: z.string(),
+  revision: z.number().int().min(1),
+  attachedAt: z.iso.datetime(),
+  hostId: environmentHostIdSchema,
+  hostScope: environmentHostScopeSchema,
+  lease: environmentLeaseSummarySchema.nullable(),
+  resource: environmentResourceSummarySchema.nullable(),
+});
+export type ProjectEnvironmentView = z.infer<typeof projectEnvironmentViewSchema>;
+
+export const ENVIRONMENT_RELEASE_POLICIES = [
+  "keep",
+  "stop",
+  "remove",
+  "remove_if_clean",
+  "force_remove",
+] as const;
+export const environmentReleasePolicySchema = z.enum(ENVIRONMENT_RELEASE_POLICIES);
+export type EnvironmentReleasePolicy = z.infer<typeof environmentReleasePolicySchema>;
+
+export const releaseEnvironmentInputSchema = z.strictObject({
+  projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
+  environmentId: environmentIdSchema,
+  policy: environmentReleasePolicySchema,
+});
+export type ReleaseEnvironmentInput = z.infer<typeof releaseEnvironmentInputSchema>;
+
+export const releaseEnvironmentResultSchema = z.strictObject({
+  environmentId: environmentIdSchema,
+  policy: environmentReleasePolicySchema,
+  releasedAt: z.iso.datetime(),
+});
+export type ReleaseEnvironmentResult = z.infer<typeof releaseEnvironmentResultSchema>;

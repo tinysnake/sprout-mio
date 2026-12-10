@@ -1,13 +1,16 @@
-import { eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import type { ProjectProfile, UpdateProjectProfileInput } from "../contracts/project-config";
 import { db } from "../db";
-import { projectProfile } from "../db/schema";
+import { environmentLease, projectEnvironment, projectMachine, projectProfile } from "../db/schema";
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
 import {
   ensureContainerEnvironment,
   ensureLocalEnvironment,
+  ensureRemoteEnvironment,
   ensureWorktreeEnvironment,
+  EnvironmentError,
+  remoteEnvironmentId,
 } from "./environment";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
@@ -48,6 +51,29 @@ export function updateProjectProfile(
     () => {
       assertProjectAccess(ctx, projectId);
       const updatedAt = new Date();
+      const current = db
+        .select({ kind: projectProfile.environmentKind })
+        .from(projectProfile)
+        .where(eq(projectProfile.projectId, projectId))
+        .get();
+      const nextKind = input.environmentKind ?? current?.kind;
+      if (current && nextKind && current.kind !== nextKind) {
+        const activeLease = db
+          .select({ state: environmentLease.state })
+          .from(environmentLease)
+          .where(eq(environmentLease.projectId, projectId))
+          .all()
+          .find((lease: { state: string }) => lease.state !== "free");
+        if (activeLease) {
+          throw new EnvironmentError("lease_conflict", "仍有环境持有租约，不能切换环境类型。");
+        }
+        db.update(projectEnvironment)
+          .set({ activeKind: null, retiredAt: updatedAt, updatedAt })
+          .where(
+            and(eq(projectEnvironment.projectId, projectId), isNull(projectEnvironment.retiredAt)),
+          )
+          .run();
+      }
       const patch = {
         ...input,
         ...(input.environmentKind
@@ -69,6 +95,33 @@ export function updateProjectProfile(
         ensureWorktreeEnvironment({ projectId, now: updatedAt });
       } else if (row.environmentKind === "container") {
         ensureContainerEnvironment({ projectId, now: updatedAt });
+      } else if (row.environmentKind === "remote_machine") {
+        const machines = db
+          .select({ machineId: projectMachine.machineId, description: projectMachine.description })
+          .from(projectMachine)
+          .where(eq(projectMachine.projectId, projectId))
+          .all();
+        for (const machine of machines) {
+          ensureRemoteEnvironment({
+            projectId,
+            machineId: machine.machineId,
+            createdBy: ctx.userId,
+            description: machine.description,
+            now: updatedAt,
+          });
+          db.update(projectEnvironment)
+            .set({ activeKind: "remote_machine", retiredAt: null, updatedAt })
+            .where(
+              and(
+                eq(projectEnvironment.projectId, projectId),
+                eq(
+                  projectEnvironment.environmentId,
+                  remoteEnvironmentId(projectId, machine.machineId),
+                ),
+              ),
+            )
+            .run();
+        }
       }
       return toProjectProfile(row);
     },

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
+import type { EnvironmentKind } from "../../contracts/environment";
 import type { ProjectProfile } from "../../contracts/project-config";
 import type { FieldErrors, ProjectResult } from "../../contracts/project";
 import { ID_PREFIXES, newId } from "../../contracts/ids";
@@ -8,13 +9,16 @@ import type { AppError } from "../../contracts/result";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
+import { Select } from "../ui/select";
 import { ResultError } from "../project/result-error";
 import { SettingsSection } from "../project/settings-section";
+import { ENVIRONMENT_KIND_OPTIONS } from "../environment/labels";
 
 export type ProjectConfigDraft = {
   gitRemote: string;
   defaultBranch: string;
   workDirectory: string;
+  environmentKind: EnvironmentKind;
 };
 
 function draftFrom(profile: ProjectProfile): ProjectConfigDraft {
@@ -22,6 +26,7 @@ function draftFrom(profile: ProjectProfile): ProjectConfigDraft {
     gitRemote: profile.gitRemote ?? "",
     defaultBranch: profile.defaultBranch,
     workDirectory: profile.workDirectory ?? "",
+    environmentKind: profile.environmentKind,
   };
 }
 
@@ -55,7 +60,8 @@ export function ProjectConfigForm({
     const unchanged =
       synced.current.draft.gitRemote === next.gitRemote &&
       synced.current.draft.defaultBranch === next.defaultBranch &&
-      synced.current.draft.workDirectory === next.workDirectory;
+      synced.current.draft.workDirectory === next.workDirectory &&
+      synced.current.draft.environmentKind === next.environmentKind;
     if (sameObject && unchanged) return;
     synced.current = { id: profile.projectId, draft: next };
     setDraft(next);
@@ -69,9 +75,10 @@ export function ProjectConfigForm({
   const dirty =
     draft.gitRemote !== initial.gitRemote ||
     draft.defaultBranch !== initial.defaultBranch ||
-    draft.workDirectory !== initial.workDirectory;
+    draft.workDirectory !== initial.workDirectory ||
+    draft.environmentKind !== initial.environmentKind;
 
-  function change(field: keyof ProjectConfigDraft, value: string) {
+  function change<K extends keyof ProjectConfigDraft>(field: K, value: ProjectConfigDraft[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
     setSaved(false);
     setError(null);
@@ -106,13 +113,39 @@ export function ProjectConfigForm({
   return (
     <SettingsSection
       title="协作配置"
-      description="Chat 使用的工作副本来自这里：留空即清空该字段，分支名不能为空。"
+      description="环境类型决定执行隔离；Git remote、分支与工作目录描述 Chat 使用的工作副本。"
     >
       <form
         onSubmit={handleSubmit}
         aria-busy={pending}
         className="flex max-w-[40rem] flex-col gap-5"
       >
+        <Field
+          label="环境类型"
+          htmlFor="config-environment-kind"
+          hint={
+            ENVIRONMENT_KIND_OPTIONS.find((option) => option.value === draft.environmentKind)?.hint
+          }
+        >
+          <Select
+            id="config-environment-kind"
+            data-testid="config-environment-kind"
+            value={draft.environmentKind}
+            disabled={pending}
+            onChange={(event) => change("environmentKind", event.target.value as EnvironmentKind)}
+          >
+            {ENVIRONMENT_KIND_OPTIONS.map((option) => (
+              <option key={option.value} value={option.value}>
+                {option.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        {draft.environmentKind !== initial.environmentKind && (
+          <p className="text-xs leading-6 text-muted-foreground">
+            保存后会在新类型下创建环境。旧环境资源不会自动删除；仍有租约时不能切换。
+          </p>
+        )}
         <Field
           label="Git remote"
           htmlFor="config-git-remote"

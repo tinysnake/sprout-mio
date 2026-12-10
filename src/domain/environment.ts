@@ -17,6 +17,17 @@ import {
 
 export { remoteEnvironmentId, remoteHostId };
 
+/** Errors a human action can act on: release conflicts and invalid target transitions. */
+export class EnvironmentError extends Error {
+  constructor(
+    readonly code: "conflict" | "validation_failed" | "not_found" | "lease_conflict",
+    message: string,
+  ) {
+    super(message);
+    this.name = "EnvironmentError";
+  }
+}
+
 /** New enrollments need an Environment host before any Project can bind them. */
 export function ensureRemoteHost(machineId: string, now: Date): void {
   db.insert(environmentHost)
