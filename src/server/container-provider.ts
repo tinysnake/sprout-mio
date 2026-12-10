@@ -783,13 +783,14 @@ function waitForContainerPidsGone(
   containerId: string,
   pids: number[],
   timeoutMs: number,
+  now: () => number = Date.now,
 ): number[] {
-  const deadline = Date.now() + timeoutMs;
+  const deadline = now() + timeoutMs;
   let alive = [...pids];
-  while (Date.now() < deadline) {
+  while (now() < deadline) {
     alive = alive.filter((pid) => containerProcessAlive(containerId, pid));
     if (alive.length === 0) return [];
-    sleepSync(Math.min(100, Math.max(1, deadline - Date.now())));
+    sleepSync(Math.min(100, Math.max(1, deadline - now())));
   }
   return alive;
 }

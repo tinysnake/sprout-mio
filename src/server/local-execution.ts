@@ -699,9 +699,10 @@ function waitForContainerPid(
   containerId: string,
   pidFile: string,
   timeoutMs: number,
+  now: () => number = Date.now,
 ): number | null {
-  const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  const deadline = now() + timeoutMs;
+  while (now() < deadline) {
     const pid = containerPidAt(containerId, pidFile);
     if (pid !== null) return pid;
     sleepSync(25);
