@@ -4,6 +4,7 @@ import {
   constants,
   existsSync,
   fstatSync,
+  lstatSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -14,7 +15,7 @@ import {
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AppErrorCode } from "../contracts/result";
 import { config } from "../lib/config";
 
@@ -137,6 +138,44 @@ export function readRootRelative(
   }
 }
 
+/**
+ * Creates missing parent directories one component at a time, rejecting any
+ * symlink or non-directory component. A lexical `..` check is not enough: a
+ * symlink inside the root can otherwise redirect `mkdir -p` outside it.
+ */
+function ensureParentWithinRoot(root: string, target: string): string {
+  const lexicalRoot = resolve(root);
+  const relativeParent = relative(lexicalRoot, dirname(target));
+  if (relativeParent.startsWith("..") || isAbsolute(relativeParent)) {
+    throw new LocalProviderError("directory_unavailable", "路径逃出 Project root");
+  }
+  const realRoot = realpathSync(lexicalRoot);
+  let current = realRoot;
+  for (const part of relativeParent.split(sep).filter(Boolean)) {
+    const next = join(current, part);
+    let stat: ReturnType<typeof lstatSync> | undefined;
+    try {
+      stat = lstatSync(next);
+    } catch {
+      stat = undefined;
+    }
+    if (stat) {
+      if (stat.isSymbolicLink()) {
+        throw new LocalProviderError("directory_unavailable", "路径包含符号链接");
+      }
+      if (!stat.isDirectory()) {
+        throw new LocalProviderError("directory_unavailable", "路径包含非目录");
+      }
+    } else {
+      mkdirSync(next, { mode: 0o700 });
+    }
+    const realNext = realpathSync(next);
+    assertInsideRoot(realRoot, realNext);
+    current = realNext;
+  }
+  return current;
+}
+
 export function writeRootRelative(
   root: string,
   input: string,
@@ -144,8 +183,7 @@ export function writeRootRelative(
   mode: "overwrite" | "append",
 ): number {
   const target = resolveRootRelativePath(root, input);
-  mkdirSync(dirname(target), { recursive: true, mode: 0o700 });
-  const parent = realRootParent(root, target);
+  const parent = ensureParentWithinRoot(root, target);
   const path = join(parent, basename(target));
   const flags =
     mode === "append"

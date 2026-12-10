@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
-import { statSync } from "node:fs";
+import { mkdirSync, statSync } from "node:fs";
+import { join } from "node:path";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
@@ -560,6 +561,8 @@ function runShell(
   if (!statSync(cwd).isDirectory()) {
     throw new LocalProviderError("directory_unavailable", "cwd 不是目录");
   }
+  const tmp = join(realRoot, ".tmp");
+  mkdirSync(tmp, { recursive: true, mode: 0o700 });
   const profile = writeSandboxProfile(
     realRoot,
     localRootBase(),
@@ -569,7 +572,17 @@ function runShell(
     cwd,
     detached: true,
     stdio: ["ignore", "pipe", "pipe"],
-    env: process.env,
+    // The supervisor's environment contains credentials and database URLs.
+    // A leased shell gets only what a normal non-interactive process needs.
+    env: {
+      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      HOME: realRoot,
+      TMPDIR: tmp,
+      LANG: process.env.LANG ?? "en_US.UTF-8",
+      LC_ALL: process.env.LC_ALL ?? process.env.LANG ?? "en_US.UTF-8",
+      TERM: "dumb",
+      SHELL: "/bin/sh",
+    },
   });
   const pid = child.pid;
   if (pid === undefined) throw new LocalProviderError("machine_unavailable", "无法启动本机进程");

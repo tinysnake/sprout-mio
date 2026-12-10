@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdtempSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
@@ -415,6 +415,44 @@ test("Project 切到 localmachine 时建出唯一本机 target，重复切换不
     .prepare("SELECT machine_id AS machineId FROM environment_host WHERE scope='local'")
     .get() as { machineId: string | null };
   assert.equal(host.machineId, null);
+});
+
+test("file_write 不沿中间符号链接在 root 外建目录", async () => {
+  const seed = seedProject();
+  const generation = acquire(seed, 0);
+  const root = join(process.env.SPROUT_ENVIRONMENT_ROOT!, seed.projectId, seed.environmentId);
+  const outside = join(process.env.SPROUT_ENVIRONMENT_ROOT!, seed.projectId, "outside");
+  mkdirSync(outside, { recursive: true });
+  symlinkSync(outside, join(root, "link"));
+
+  const write = submit(
+    seed,
+    { kind: "file_write", path: "link/new/file.txt", content: "x", mode: "overwrite" },
+    generation,
+  );
+  const view = await waitForTerminal(seed, write.executionId);
+  assert.equal(view.state, "failed");
+  assert.equal(existsSync(join(outside, "new")), false, "不能在 root 外建目录");
+  release(seed, generation);
+});
+
+test("shell 不继承 supervisor 的敏感环境变量", async () => {
+  const seed = seedProject();
+  const generation = acquire(seed, 0);
+  const previous = process.env.SPROUT_TEST_SECRET;
+  process.env.SPROUT_TEST_SECRET = "must-not-leak";
+  try {
+    const env = submit(seed, { kind: "shell", command: "env", waitMs: 5000 }, generation);
+    const view = await waitForTerminal(seed, env.executionId);
+    assert.equal(view.state, "succeeded");
+    const stdout = (view.result as { stdout?: string } | undefined)?.stdout ?? "";
+    assert.ok(!stdout.includes("SPROUT_TEST_SECRET"), "shell 不能继承 supervisor 密钥");
+    assert.ok(stdout.includes("HOME="), "shell 仍需要最小环境");
+  } finally {
+    if (previous === undefined) delete process.env.SPROUT_TEST_SECRET;
+    else process.env.SPROUT_TEST_SECRET = previous;
+  }
+  release(seed, generation);
 });
 
 function seedProject(): Seed {
