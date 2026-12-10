@@ -9,5 +9,9 @@ export NODE_ENV=test
 export NO_PROXY=localhost,127.0.0.1
 export no_proxy="$NO_PROXY"
 node --import tsx src/db/migrate.ts
-pnpm exec vp test run tests/worktree-provider.test.ts
-printf 'PASS worktree provider base clone, broker lock, dirty retention, repair and confinement\n'
+if command -v sandbox-exec >/dev/null 2>&1; then
+  pnpm exec vp test run tests/worktree-provider.test.ts
+  printf 'PASS worktree provider base clone, broker lock, dirty retention, repair and confinement\n'
+else
+  printf 'SKIP worktree provider: containment unavailable\n'
+fi

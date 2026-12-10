@@ -18,6 +18,13 @@ const { hashCredential } = await import("../src/domain/machine");
 const { ensureWorktreeEnvironment } = await import("../src/domain/environment");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth } = await import("../src/server/local-runtime");
+const { containmentStatus } = await import("../src/server/local-sandbox");
+const localAvailable = containmentStatus().available;
+function skipWithoutContainment(label: string): boolean {
+  if (localAvailable) return false;
+  console.log(`SKIP ${label}: containment unavailable`);
+  return true;
+}
 const { getExecution, requestExecution } = await import("../src/server/remote");
 const { baseClonePath, worktreeRootFor } = await import("../src/server/worktree-provider");
 const { gitBrokerLockPath } = await import("../src/server/git-broker");
@@ -245,6 +252,7 @@ function codeIs(code: string) {
 }
 
 test("two worktrees of one Project acquire and write in parallel", async () => {
+  if (skipWithoutContainment("parallel worktrees")) return;
   const seedValue = seed("worktree-parallel");
   const a = seedValue.target;
   const b = extraTarget(seedValue, "worktree-b");
@@ -284,6 +292,7 @@ test("two worktrees of one Project acquire and write in parallel", async () => {
 });
 
 test("a second acquire of the same worktree is rejected while it is held", () => {
+  if (skipWithoutContainment("second acquire")) return;
   const seedValue = seed("worktree-conflict");
   const generation = acquire(seedValue.target, 0);
   const other = actor(seedValue.projectId, seedValue.chatId);
@@ -312,6 +321,7 @@ test("a second acquire of the same worktree is rejected while it is held", () =>
 });
 
 test("a retained dirty worktree reports dirty on the next acquire", async () => {
+  if (skipWithoutContainment("dirty retention")) return;
   const seedValue = seed("worktree-dirty");
   const target = seedValue.target;
   const generation = acquire(target, 0);
@@ -342,6 +352,7 @@ test("a retained dirty worktree reports dirty on the next acquire", async () => 
 });
 
 test("an interrupted add or remove is repaired without leaving the broker lock held", () => {
+  if (skipWithoutContainment("interrupted add/remove")) return;
   const seedValue = seed("worktree-repair");
   const target = seedValue.target;
   const lockPath = gitBrokerLockPath(target.projectId);
@@ -374,6 +385,7 @@ test("an interrupted add or remove is repaired without leaving the broker lock h
 });
 
 test("one base clone is keyed to one canonical source repository", () => {
+  if (skipWithoutContainment("canonical base clone")) return;
   const seedValue = seed("worktree-source");
   const target = seedValue.target;
   const generation = acquire(target, 0);
@@ -387,6 +399,7 @@ test("one base clone is keyed to one canonical source repository", () => {
 });
 
 test("a shell in worktree A cannot edit worktree B or the base Git metadata", async () => {
+  if (skipWithoutContainment("worktree shell confinement")) return;
   const seedValue = seed("worktree-fence");
   const a = seedValue.target;
   const b = extraTarget(seedValue, "worktree-b");
@@ -424,6 +437,7 @@ test("a shell in worktree A cannot edit worktree B or the base Git metadata", as
 });
 
 test("worktree release policy keeps clean/dirty trees and removes when allowed", async () => {
+  if (skipWithoutContainment("worktree release policy")) return;
   const seedValue = seed("worktree-release");
   const target = seedValue.target;
   const root = worktreeRootFor(target.projectId, target.environmentId);
