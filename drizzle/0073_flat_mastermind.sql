@@ -1,0 +1,50 @@
+CREATE TABLE `local_execution` (
+	`id` text PRIMARY KEY NOT NULL,
+	`project_id` text NOT NULL,
+	`environment_id` text NOT NULL,
+	`incarnation` integer NOT NULL,
+	`authorization_generation` integer NOT NULL,
+	`holder_instance_id` text NOT NULL,
+	`run_id` text NOT NULL,
+	`chat_id` text NOT NULL,
+	`request_id` text NOT NULL,
+	`payload_hash` text NOT NULL,
+	`operation_json` text NOT NULL,
+	`state` text NOT NULL,
+	`result_json` text,
+	`failure_reason` text,
+	`created_at` integer NOT NULL,
+	`dispatch_deadline_at` integer NOT NULL,
+	`terminal_at` integer,
+	`pid` integer,
+	`pid_start` text,
+	`process_group_id` integer,
+	`cancel_id` text,
+	`cancel_state` text,
+	`cancel_signal_outcome` text,
+	`cancel_failure_reason` text,
+	`cancel_requested_at` integer,
+	`cancel_delivered_at` integer,
+	`cancel_exited_at` integer,
+	FOREIGN KEY (`project_id`,`environment_id`) REFERENCES `project_environment`(`project_id`,`environment_id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`environment_id`,`incarnation`) REFERENCES `environment_resource`(`environment_id`,`incarnation`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`run_id`,`holder_instance_id`,`project_id`,`chat_id`) REFERENCES `agent_run`(`id`,`instance_id`,`project_id`,`chat_id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`project_id`,`environment_id`,`authorization_generation`,`holder_instance_id`) REFERENCES `lease_authorization`(`project_id`,`environment_id`,`generation`,`holder_instance_id`) ON UPDATE no action ON DELETE no action,
+	CONSTRAINT "local_execution_check_1" CHECK(typeof(authorization_generation)='integer' AND authorization_generation BETWEEN 1 AND 9007199254740991),
+	CONSTRAINT "local_execution_check_2" CHECK(length(payload_hash)=64 AND payload_hash NOT GLOB '*[^0-9a-f]*'),
+	CONSTRAINT "local_execution_check_3" CHECK(CASE WHEN json_valid(operation_json) THEN json_type(operation_json)='object' ELSE 0 END),
+	CONSTRAINT "local_execution_incarnation_check" CHECK(typeof(incarnation)='integer' AND incarnation >= 1),
+	CONSTRAINT "local_execution_check_4" CHECK(typeof(created_at)='integer' AND created_at>=0),
+	CONSTRAINT "local_execution_check_5" CHECK(state IN ('queued','dispatched','running','draining','succeeded','failed','rejected','timed_out','unknown')),
+	CONSTRAINT "local_execution_check_6" CHECK(dispatch_deadline_at>created_at AND typeof(dispatch_deadline_at)='integer'),
+	CONSTRAINT "local_execution_check_7" CHECK((state IN ('queued','dispatched','running','draining') AND terminal_at IS NULL AND result_json IS NULL) OR
+        (state IN ('succeeded','failed','rejected','timed_out','unknown') AND terminal_at IS NOT NULL AND result_json IS NOT NULL)),
+	CONSTRAINT "local_execution_check_8" CHECK(failure_reason IS NULL OR failure_reason IN ('stale_generation','not_holder','authorization_revoked','cancelled','deadline','worker_lost','executor_error','capability_unavailable','directory_unavailable')),
+	CONSTRAINT "local_execution_check_9" CHECK((pid IS NULL AND pid_start IS NULL AND process_group_id IS NULL) OR
+        (pid IS NOT NULL AND pid_start IS NOT NULL AND process_group_id IS NOT NULL
+          AND typeof(pid)='integer' AND pid>=1 AND typeof(process_group_id)='integer' AND process_group_id>=1)),
+	CONSTRAINT "local_execution_cancel_check" CHECK(cancel_state IS NULL OR cancel_state IN ('requested','delivered','exited_observed','already_exited','failed','unknown'))
+);
+--> statement-breakpoint
+CREATE UNIQUE INDEX `local_execution_request_unique` ON `local_execution` (`holder_instance_id`,`request_id`);--> statement-breakpoint
+CREATE INDEX `local_execution_scope_idx` ON `local_execution` (`project_id`,`environment_id`,`created_at`,`id`);

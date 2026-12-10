@@ -27,6 +27,12 @@ export function remoteEnvironmentId(projectId: string, machineId: string): strin
   return `env_${machineId.slice(4, 12)}${projectId.slice(4, 12)}`;
 }
 
+/**
+ * 本机 supervisor 只有一行：一台机器上的所有 Project 共用它，和 Machine 无关。
+ * 固定 id 让运行时与迁移 / 测试能对上号（必须保持 hex 字符）。
+ */
+export const LOCAL_ENVIRONMENT_HOST_ID = "eh_10ca1000";
+
 export const environmentHostScopeSchema = z.enum(["local", "worker"]);
 export type EnvironmentHostScope = z.infer<typeof environmentHostScopeSchema>;
 
@@ -69,6 +75,24 @@ export const environmentBoundarySchema = z.strictObject({
   claimedAt: z.iso.datetime(),
 });
 export type EnvironmentBoundary = z.infer<typeof environmentBoundarySchema>;
+
+export const ENVIRONMENT_HEALTH_STATES = [
+  "ready",
+  "stopped",
+  "missing",
+  "unreachable",
+  "ambiguous",
+] as const;
+export const environmentHealthStateSchema = z.enum(ENVIRONMENT_HEALTH_STATES);
+export type EnvironmentHealthState = z.infer<typeof environmentHealthStateSchema>;
+
+/** `ambiguous` 不能用旧结果顶替：调用方必须把它当未知处理，不能重放副作用。 */
+export const environmentHealthSchema = z.strictObject({
+  environmentId: environmentIdSchema,
+  state: environmentHealthStateSchema,
+  detail: z.string().max(500).nullable(),
+});
+export type EnvironmentHealth = z.infer<typeof environmentHealthSchema>;
 
 export const ENVIRONMENT_RESOURCE_STATES = [
   "creating",

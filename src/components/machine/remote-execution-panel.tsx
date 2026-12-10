@@ -90,8 +90,10 @@ export function RemoteExecutionList({
   const wired = Boolean(logReader ?? canceller);
   const compact = dense || !wired;
   const now = new Date();
-  const machineLabel = (machineId: string) =>
-    machines.find((item) => item.machine.id === machineId)?.machine.name ?? machineId;
+  const machineLabel = (machineId: string | null) =>
+    machineId === null
+      ? "本机"
+      : (machines.find((item) => item.machine.id === machineId)?.machine.name ?? machineId);
   const leaseFor = (execution: ExecutionView): LeaseFacts | null => {
     const lease = leases.find(
       (item) => item.projectId === execution.projectId && item.machineId === execution.machineId,

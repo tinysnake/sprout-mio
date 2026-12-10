@@ -70,22 +70,37 @@ const bytes = (max: number) =>
       (value) => !value.includes("\0") && encoder.encode(value).byteLength <= max,
       `字符串必须无 NUL 且 UTF-8 编码不超过 ${max} bytes`,
     );
+/**
+ * 操作里的路径按 target kind 解释：remote_machine 要求绝对路径，localmachine 要求
+ * root-relative。共用 schema 只做形状校验；路径策略在每个 provider 的边界上裁决。
+ */
+const remotePathSchema = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine((value) => !value.includes("\0") && !/[\r\n]/.test(value), "路径不能含 NUL 或换行");
 const shellFields = z.strictObject({
   command: bytes(65536),
-  cwd: absolutePathSchema.optional(),
+  cwd: remotePathSchema.optional(),
   waitMs: nonnegativeSafeIntegerSchema.max(10000).default(1000),
 });
-/** 工具输入不能带线协议的 `waitMs`（那是 worker 快照窗口），改用共享的 `blockMs`。 */
-const shellToolFields = shellFields.omit({ waitMs: true }).shape;
+/**
+ * 工具输入不能带线协议的 `waitMs`（那是 worker 快照窗口），改用共享的 `blockMs`。
+ * Agent 工具只面向 remote_machine，路径仍是绝对路径：放宽 root-relative 只发生在
+ * 服务端按 target kind 分支之后。
+ */
+const shellToolFields = { command: bytes(65536), cwd: absolutePathSchema.optional() };
 const fileReadFields = {
-  path: absolutePathSchema,
+  path: remotePathSchema,
   maxBytes: positiveSafeIntegerSchema.max(262144).default(65536),
 };
 const fileWriteFields = {
-  path: absolutePathSchema,
+  path: remotePathSchema,
   content: bytes(262144),
   mode: z.enum(["overwrite", "append"]).default("overwrite"),
 };
+const fileReadToolFields = { ...fileReadFields, path: absolutePathSchema };
+const fileWriteToolFields = { ...fileWriteFields, path: absolutePathSchema };
 const processListFields = { limit: positiveSafeIntegerSchema.max(200).default(100) };
 const processSignalFields = {
   pid: positiveSafeIntegerSchema,
@@ -102,7 +117,7 @@ export const remoteOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema,
   ...otherOperations,
 ]);
-const dispatchedOperationSchema = z.discriminatedUnion("kind", [
+export const dispatchedOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema.extend({ cwd: absolutePathSchema }),
   ...otherOperations,
 ]);
@@ -264,8 +279,8 @@ export type ExecutionAuthority = (typeof EXECUTION_AUTHORITIES)[number];
 export const executionViewSchema = leaseKeySchema
   .extend({
     executionId: executionIdSchema,
-    /** Transport Machine that ran this execution; the lease key is environmentId. */
-    machineId: machineIdSchema,
+    /** Transport Machine that ran this execution; the lease key is environmentId. Local kinds have none. */
+    machineId: machineIdSchema.nullable(),
     authorizationGeneration: positiveSafeIntegerSchema,
     holderInstanceId: instanceIdSchema,
     // origin 代次不变；当前操作授权的代次与角色由读时裁决补充。
@@ -790,12 +805,12 @@ export const remoteToolInputSchemas = {
   }),
   sprout_remote_file_read: z.strictObject({
     ...toolExecutionBase,
-    ...fileReadFields,
+    ...fileReadToolFields,
     ...blockMsField(EXECUTION_BLOCK_DEFAULT_MS),
   }),
   sprout_remote_file_write: z.strictObject({
     ...toolExecutionBase,
-    ...fileWriteFields,
+    ...fileWriteToolFields,
     ...blockMsField(EXECUTION_BLOCK_DEFAULT_MS),
   }),
   sprout_remote_process_list: z.strictObject({

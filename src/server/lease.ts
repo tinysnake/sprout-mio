@@ -46,6 +46,7 @@ import {
   project,
   projectEnvironment,
   projectMachine,
+  projectProfile,
   remoteExecution,
   remoteToolGrant,
 } from "../db/schema";
@@ -54,6 +55,9 @@ import { leaseTimeoutFacts, projectLeaseTimeouts } from "../domain/lease-timeout
 import type { MachineContext } from "../domain/machine";
 import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } from "./membership";
 import { environmentTarget } from "./environment-target";
+import { ensureLocalEnvironment, localEnvironmentId } from "../domain/environment";
+import { drainLocalTarget, provisionLocalTarget, releaseLocalTarget } from "./local-runtime";
+import { LocalProviderError } from "./local-sandbox";
 import { hasNoticeCause, insertRevokeNotice } from "./notices";
 import type { RevokedExecution } from "./notices";
 import { membershipCauseId } from "../contracts/notice";
@@ -794,6 +798,12 @@ function recordStrandedHandoff(
     })
     .run();
 }
+/** 本机 provider 的错误码就是 lease 错误码，不翻译成新的词汇。 */
+function localLeaseError(error: unknown): LeaseError {
+  if (error instanceof LeaseError) return error;
+  return new LeaseError(error instanceof LocalProviderError ? error.code : "machine_unavailable");
+}
+
 export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = true) {
   const pending = db
     .select()
@@ -944,6 +954,25 @@ function mutateLeaseInTransaction(
   membershipRemoval = false,
 ): LeaseMutationView {
   const input = leaseMutationInputSchema.parse(raw);
+  if (input.action === "acquire") {
+    // 本机 target 的 Environment 行在 acquire 前就必须存在（它是 provider 的身份锚点），
+    // 而 acquire 是唯一会创建它的入口；先建身份行，再谈授权。
+    const profile = db
+      .select()
+      .from(projectProfile)
+      .where(eq(projectProfile.projectId, input.projectId))
+      .get();
+    if (profile?.environmentKind === "localmachine") {
+      if (input.environmentId !== localEnvironmentId(input.projectId)) {
+        throw new LeaseError("conflict");
+      }
+      try {
+        ensureLocalEnvironment({ projectId: input.projectId, now: ctx.now });
+      } catch (error) {
+        throw localLeaseError(error);
+      }
+    }
+  }
   if (input.action === "reclaim") {
     if ("instanceId" in ctx) throw new LeaseError("forbidden");
     assertRemoteAccess(input, ctx);
@@ -1090,7 +1119,17 @@ function mutateLeaseInTransaction(
   }
   const id = newId(ID_PREFIXES.leaseMutation);
   const noop = input.action === "acquire" && row.state === "held";
+  const localTarget = environmentTarget(key.projectId, key.environmentId)?.kind === "localmachine";
   if (input.action === "acquire" && !noop) {
+    // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
+    let localIncarnation: number | null = null;
+    if (localTarget) {
+      try {
+        localIncarnation = provisionLocalTarget(key, ctx.now).incarnation;
+      } catch (error) {
+        throw localLeaseError(error);
+      }
+    }
     const generation = row.generation + 1;
     db.update(leaseAuthorization)
       .set({ state: "revoked", revokedAt: ctx.now })
@@ -1116,6 +1155,7 @@ function mutateLeaseInTransaction(
         ownerKind: "instance",
         holderCrewChatId: null,
         changedAt: ctx.now,
+        ...(localIncarnation === null ? {} : { incarnation: localIncarnation }),
       })
       .where(leaseWhere(key))
       .run();
@@ -1150,6 +1190,14 @@ function mutateLeaseInTransaction(
     })
     .run();
   if (!completed) {
+    if (localTarget) {
+      // 释放 / 交接 / 撤权都必须先把本机进程杀干净，证不出空就留在 fencing。
+      try {
+        drainLocalTarget(key, ctx.now);
+      } catch (error) {
+        throw localLeaseError(error);
+      }
+    }
     {
       db.update(environmentLease)
         .set({ state: "fencing", changedAt: ctx.now })
@@ -1186,6 +1234,16 @@ function mutateLeaseInTransaction(
       }
     }
     completeLeaseMutation(key, ctx.now, false);
+    if (localTarget) {
+      const settled = db.select().from(environmentLease).where(leaseWhere(key)).get();
+      if (settled?.state === "free") {
+        try {
+          releaseLocalTarget(key, ctx.now);
+        } catch (error) {
+          throw localLeaseError(error);
+        }
+      }
+    }
     if (!membershipRemoval) {
       const mutation = db.select().from(leaseMutation).where(eq(leaseMutation.id, id)).get()!;
       revokeNotice(
