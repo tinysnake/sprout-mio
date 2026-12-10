@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { leaseViewSchema } from "../../src/contracts/lease";
 
 import { db, sqlite } from "../../src/db";

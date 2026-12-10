@@ -64,7 +64,7 @@ import { remoteAgentResponse } from "../../src/server/remote-agent-gateway";
 import { runtimeSnapshot, startRuntime } from "../../src/server/runtime";
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 const scenario = process.argv[2];
 const stateFile = process.env.P4D_STATE_FILE;

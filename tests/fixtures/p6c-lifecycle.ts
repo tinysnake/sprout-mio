@@ -24,7 +24,7 @@ import { performance } from "node:perf_hooks";
 import { and, eq } from "drizzle-orm";
 
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import {
   projectMemberRemovalBlockedErrorSchema,
   projectMemberRemovalBlockersSchema,

@@ -2,7 +2,7 @@
 // 真实 SQLite、真实 Project/Group/分身身份与真实租约；时限用项目级覆盖压到秒级，
 // 所以这里验证的是同一套产品代码路径，而不是另写的测试替身。
 import assert from "node:assert/strict";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 

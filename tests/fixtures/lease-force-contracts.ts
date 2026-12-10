@@ -16,7 +16,7 @@ import {
 import { requestExecution } from "../../src/server/remote";
 import { enrollWorker, openWorker, exchangeWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const bootId = newId(ID_PREFIXES.boot),

@@ -12,7 +12,7 @@ import type { RemoteCommand } from "../../src/contracts/remote";
 import { migrateDatabase } from "../../src/db/migrate";
 import { db, sqlite } from "../../src/db";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { eq } from "drizzle-orm";
 import { remoteExecution } from "../../src/db/schema";
 import { acquireLease, expireExecutions, LeaseError } from "../../src/server/lease";

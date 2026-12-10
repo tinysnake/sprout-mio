@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";

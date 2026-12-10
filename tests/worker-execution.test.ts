@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

@@ -12,7 +12,7 @@
  *   P8D_INTEGRATION_SMOKE=1 node p8d-windows-integration.mjs → 末尾 `P8D_INTEGRATION_SMOKE_OK`。
  */
 import { spawn, spawnSync } from "node:child_process";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

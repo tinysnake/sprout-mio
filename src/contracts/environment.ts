@@ -18,6 +18,15 @@ export const environmentIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.env
 export type EnvironmentHostId = `${typeof ID_PREFIXES.environmentHost}_${string}`;
 export const environmentHostIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environmentHost));
 
+/** Deterministic ids for a Machine binding; migration 0071 and runtime must agree. */
+export function remoteHostId(machineId: string): string {
+  return `eh_${machineId.slice(4)}`;
+}
+
+export function remoteEnvironmentId(projectId: string, machineId: string): string {
+  return `env_${machineId.slice(4, 12)}${projectId.slice(4, 12)}`;
+}
+
 export const environmentHostScopeSchema = z.enum(["local", "worker"]);
 export type EnvironmentHostScope = z.infer<typeof environmentHostScopeSchema>;
 

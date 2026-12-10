@@ -17,7 +17,7 @@
  * 比较结果。探针自己的布尔不是证据：它只断言，不签发结论。
  */
 import assert from "node:assert/strict";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { leaseViewSchema } from "../src/contracts/lease";
 import { leasesByRecency } from "../src/components/machine/lease-view";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { fileUrlOf, treeUrlOf, viewerUrlOf } from "../src/components/workspace/workspace-api";
 
 const projectId = "prj_1234abcd";

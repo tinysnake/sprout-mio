@@ -9,7 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import type { ExecutionView } from "../../src/contracts/remote";
 import type { WorkerSession } from "../../src/contracts/worker-session";
 import { sqlite } from "../../src/db";

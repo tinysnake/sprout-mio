@@ -6,7 +6,7 @@ import { and, eq, ne } from "drizzle-orm";
 import { db, sqlite } from "../../src/db";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { environmentTarget } from "../../src/server/environment-target";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { agentRun, chat, chatEffectiveMember, environmentLease } from "../../src/db/schema";
 import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
 import { addCrewMember, createDirectChat, ensureInstance, getChat } from "../../src/domain/chat";

@@ -26,7 +26,7 @@ import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worke
 import type { MachineContext } from "../../src/domain/machine";
 import { toDomainAppError } from "../../src/server/functions/domain-errors";
 import { seedRemoteActor } from "./remote-actors";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const checks: string[] = [];

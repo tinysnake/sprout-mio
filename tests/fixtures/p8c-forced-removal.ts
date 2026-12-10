@@ -7,7 +7,7 @@
 import { and, eq } from "drizzle-orm";
 
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { environmentTarget } from "../../src/server/environment-target";
 import { projectMemberRemovalOutcomeSchema } from "../../src/contracts/project-member-removal";
 import type { ProjectMemberRemovalBlockers } from "../../src/contracts/project-member-removal";

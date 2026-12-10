@@ -1,7 +1,7 @@
 // Production domain/SQLite observations. Worker exchange is an explicit protocol fixture;
 // it does not claim that a native process ran (the multiround gate covers that boundary).
 import assert from "node:assert/strict";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { fork } from "node:child_process";
 import { randomUUID, createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";

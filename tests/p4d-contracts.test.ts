@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { newId, ID_PREFIXES } from "../src/contracts/ids";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { ensureTestEnvironment } from "./fixtures/environment";
 import {
   detachMachineInputSchema,

@@ -23,7 +23,7 @@ import type { ExecutionView, RemoteToolGrant } from "../../src/contracts/remote"
 import type { LeaseView } from "../../src/contracts/lease";
 import type { ExecutionLogReadView } from "../../src/contracts/remote";
 import type { AppResult } from "../../src/contracts/result";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 assert.equal(process.platform, "darwin", "real macOS Worker required");
 assert(

@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vite-plus/test";
 import { ensureTestEnvironment } from "./fixtures/environment";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";

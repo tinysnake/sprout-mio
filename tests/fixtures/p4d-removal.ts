@@ -49,7 +49,7 @@ import { getExecution, listProjectExecutions, requestExecution } from "../../src
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
 import type { AgentRemoteContext } from "../../src/server/lease";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const scenario = process.argv[2];

@@ -17,7 +17,7 @@ export const assert: typeof nodeAssert = new Proxy(nodeAssert, {
 });
 import { and, eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { db, sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import {

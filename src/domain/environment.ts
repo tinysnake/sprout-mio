@@ -1,15 +1,9 @@
 import { and, eq } from "drizzle-orm";
+import { remoteEnvironmentId, remoteHostId } from "../contracts/environment";
 import { db } from "../db";
 import { environment, environmentHost, projectEnvironment, projectProfile } from "../db/schema";
 
-/** Environment ids for a Machine binding are deterministic: migration 0071 uses the same rule. */
-export function remoteHostId(machineId: string): string {
-  return `eh_${machineId.slice(4)}`;
-}
-
-export function remoteEnvironmentId(projectId: string, machineId: string): string {
-  return `env_${machineId.slice(4, 12)}${projectId.slice(4, 12)}`;
-}
+export { remoteEnvironmentId, remoteHostId };
 
 /** New enrollments need an Environment host before any Project can bind them. */
 export function ensureRemoteHost(machineId: string, now: Date): void {

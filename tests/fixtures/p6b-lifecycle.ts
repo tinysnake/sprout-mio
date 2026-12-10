@@ -6,7 +6,7 @@
 // and (for one request) delays original bytes; it never synthesizes runner events,
 // domain results or tool payloads.
 import assert from "node:assert/strict";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { createCrewFixture } from "./crew-live.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";

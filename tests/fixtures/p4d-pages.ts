@@ -19,7 +19,7 @@ import {
 } from "playwright";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { CHANGE_SAFETY_POLL_MS } from "../../src/contracts/change-stream";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import type { ExecutionView } from "../../src/contracts/remote";
 import { db, sqlite } from "../../src/db";
 import {

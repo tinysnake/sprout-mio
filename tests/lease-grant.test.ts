@@ -4,7 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "lease-grant-")), "grant.sqlite");
 const { ID_PREFIXES, newId } = await import("../src/contracts/ids");

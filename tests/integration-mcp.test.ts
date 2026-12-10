@@ -1,6 +1,6 @@
 import { expect, test } from "vite-plus/test";
 import { ID_PREFIXES, newId } from "../src/contracts/ids";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { registerSproutMcp } from "../src/extension/mcp-extension";
 import type { PiMcpModule } from "../src/extension/mcp-pi-types";
 import type { RemoteToolClient } from "../src/extension/remote-client";

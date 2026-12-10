@@ -24,7 +24,7 @@ import {
   remoteExchangeOutputSchema,
 } from "../src/contracts/remote";
 import { workerExchangeInput } from "../src/contracts/worker";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);

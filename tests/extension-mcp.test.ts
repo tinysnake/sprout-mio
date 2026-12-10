@@ -16,7 +16,7 @@ import { registerMcpTools, visibleTools, mcpToolName } from "../src/extension/mc
 import { createRemoteClient } from "../src/extension/remote-client";
 import type { RemoteToolClient, RemoteToolResponse } from "../src/extension/remote-client";
 import type { SproutExtensionAPI } from "../src/extension/types";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);

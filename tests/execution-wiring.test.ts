@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ExecutionLogReadInput } from "../src/contracts/remote";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import type { ExecutionCancellationView, ExecutionLogReadView } from "../src/contracts/remote";
 import {
   EXECUTION_LOG_PAGE_BYTES,

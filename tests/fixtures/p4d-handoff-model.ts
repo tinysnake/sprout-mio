@@ -29,7 +29,7 @@ import type {
 } from "../../src/contracts/remote";
 import type { LeaseView } from "../../src/contracts/lease";
 import type { AppResult } from "../../src/contracts/result";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 if (!existsSync(join(agentDir, "auth.json"))) {

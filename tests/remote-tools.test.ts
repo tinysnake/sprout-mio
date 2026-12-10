@@ -13,7 +13,7 @@ import type { RemoteAgentRequest, RemoteToolGrant } from "../src/contracts/remot
 import type { LeaseView } from "../src/contracts/lease";
 import type { RemoteToolClient, RemoteToolResponse } from "../src/extension/remote-client";
 import type { SproutExtensionAPI } from "../src/extension/types";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 const projectId = "prj_00000000";
 const machineId = "mch_00000000";

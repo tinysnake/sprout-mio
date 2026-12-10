@@ -24,7 +24,7 @@ import { seedRemoteActor } from "./remote-actors";
 import { LeaseError } from "../../src/server/lease";
 import { RemoteError } from "../../src/server/remote";
 import { toDomainAppError } from "../../src/server/functions/domain-errors";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const bootId = newId(ID_PREFIXES.boot),

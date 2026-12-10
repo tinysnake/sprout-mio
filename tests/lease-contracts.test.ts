@@ -29,7 +29,7 @@ import {
 } from "../src/contracts/remote";
 import { workerExchangeInput, workerExchangeResponseSchema } from "../src/contracts/worker";
 import * as humanContracts from "../src/contracts";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);

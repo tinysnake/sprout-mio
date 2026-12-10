@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { randomUUID } from "node:crypto";
 import { eq, and, isNull } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";

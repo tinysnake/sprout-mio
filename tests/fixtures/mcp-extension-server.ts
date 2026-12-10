@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { ensureTestEnvironment } from "./environment";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import {

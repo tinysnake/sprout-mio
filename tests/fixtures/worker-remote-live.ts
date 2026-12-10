@@ -18,7 +18,7 @@ import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import type { ExecutionView, RemoteCommand, RemoteToolGrant } from "../../src/contracts/remote";
 import type { LeaseMutationView, LeaseView } from "../../src/contracts/lease";
 import type { AppResult } from "../../src/contracts/result";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 assert.equal(process.platform, "darwin", "real macOS Worker required");
 

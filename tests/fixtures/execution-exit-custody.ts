@@ -27,7 +27,7 @@ import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worke
 import { ExecutionRegistry, ExecutionStore } from "../../src/worker/executions";
 import { RemoteDispatcher } from "../../src/worker/remote";
 import { seedRemoteActor } from "./remote-actors";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const checks: string[] = [];

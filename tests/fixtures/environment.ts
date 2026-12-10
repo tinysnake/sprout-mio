@@ -1,4 +1,4 @@
-import { remoteEnvironmentId, remoteHostId } from "../../src/domain/environment";
+import { remoteEnvironmentId, remoteHostId } from "../../src/contracts/environment";
 
 type Sqlite = {
   exec(sql: string): void;

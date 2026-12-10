@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";

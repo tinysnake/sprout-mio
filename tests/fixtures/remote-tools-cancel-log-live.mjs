@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { remoteToolInputSchemas } from "../../src/contracts/remote.ts";
 import { taskToolInputSchemas } from "../../src/contracts/task.ts";
 import { infoHubToolInputSchemas } from "../../src/contracts/info-hub-query.ts";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 /**
  * 真实 Pi host runner + 真实 extension 注册流程，验证取消与日志两个新工具：

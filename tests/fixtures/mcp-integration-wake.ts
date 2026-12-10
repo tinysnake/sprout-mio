@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { performance } from "node:perf_hooks";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import type { McpCatalogView, McpSession, WorkerMcpItem } from "../../src/contracts/mcp";

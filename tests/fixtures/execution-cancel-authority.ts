@@ -28,7 +28,7 @@ import {
 import { runtimeSnapshot, startRuntime } from "../../src/server/runtime";
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 await startRuntime();

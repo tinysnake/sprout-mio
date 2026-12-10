@@ -3,7 +3,7 @@ import { test } from "vite-plus/test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { remoteEnvironmentId } from "../src/domain/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "crew-resource-")), "test.sqlite");
 const { db, sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");

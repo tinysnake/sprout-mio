@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { remoteEnvironmentId } from "../../src/domain/environment";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
