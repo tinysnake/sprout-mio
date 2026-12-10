@@ -132,6 +132,7 @@ export const SUITE_PLAN = Object.freeze({
   "p8b-timeout-integration": plan(4.5, { unit: 1 }),
   "p8a-lease-integration": plan(70, { native: 1, sdk: 1, timing: 1 }, worker),
   "v-mcp-contracts": plan(11.609, { unit: 1 }),
+  "v-worktree-provider": plan(25, { unit: 1 }),
   "w-worker-remote": plan(66.076, { native: 1, browser: 1 }, worker),
   "p8d-windows-worker": plan(240, { light: 1 }, ["install"]),
   "p8d-windows-integration": plan(300, { light: 1 }, ["install"]),

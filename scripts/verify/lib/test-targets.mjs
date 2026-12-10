@@ -197,6 +197,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/worker-remote.test.ts",
     "tests/machine-browse-fence.test.ts",
     "tests/machine-browse-route.test.ts",
+    "tests/worktree-provider.test.ts",
     "tests/workspace-fence.test.ts",
     "tests/workspace-source.test.ts",
     "tests/workspace-root.test.ts",

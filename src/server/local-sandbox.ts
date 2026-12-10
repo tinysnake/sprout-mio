@@ -218,7 +218,17 @@ function quote(value: string): string {
  * 写入只允许 root 与几个设备节点。规则顺序有意义：后出现的 allow 覆盖先前的 deny。
  */
 export function sandboxProfile(input: { root: string; base: string; home?: string }): string {
-  const home = input.home ?? homedir();
+  const canonical = (path: string) => {
+    try {
+      return realpathSync(path);
+    } catch {
+      return path;
+    }
+  };
+  // sandbox 按 canonical 路径匹配：/var 与 /private/var 是两条路径，规则也必须用同一份。
+  const home = canonical(input.home ?? homedir());
+  const base = canonical(input.base);
+  const root = canonical(input.root);
   return [
     "(version 1)",
     "(deny default)",
@@ -228,9 +238,9 @@ export function sandboxProfile(input: { root: string; base: string; home?: strin
     "(allow sysctl-read)",
     "(allow file-read*)",
     `(deny file-read* (subpath ${quote(home)}))`,
-    `(deny file-read* (subpath ${quote(input.base)}))`,
-    `(allow file-read* (subpath ${quote(input.root)}))`,
-    `(allow file-write* (subpath ${quote(input.root)}) (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper"))`,
+    `(deny file-read* (subpath ${quote(base)}))`,
+    `(allow file-read* (subpath ${quote(root)}))`,
+    `(allow file-write* (subpath ${quote(root)}) (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper"))`,
   ].join("\n");
 }
 
