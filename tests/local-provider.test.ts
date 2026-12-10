@@ -14,7 +14,7 @@ const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
-const { localEnvironmentId } = await import("../src/domain/environment");
+const { localEnvironmentId, remoteEnvironmentId } = await import("../src/domain/environment");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth } = await import("../src/server/local-runtime");
 const { containmentStatus } = await import("../src/server/local-sandbox");
@@ -450,6 +450,53 @@ test("切换环境类型时 retire 旧绑定并建出新类型 target", () => {
   assert.equal(rows[1]!.kind, "localmachine");
   assert.equal(rows[1]!.activeKind, null);
   assert.ok(rows[1]!.retiredAt, "旧绑定必须带 retired_at");
+});
+
+test("切回原环境类型时复用原 environment 并重新激活绑定", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "switch-reuse");
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  const localId = localEnvironmentId(projectId);
+  updateProjectProfile(projectId, { environmentKind: "container" }, ctx);
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  const rows = sqlite
+    .prepare(
+      "SELECT environment_id AS environmentId,kind FROM project_environment WHERE project_id=? AND retired_at IS NULL",
+    )
+    .all(projectId) as Array<{ environmentId: string; kind: string }>;
+  assert.deepEqual(rows, [{ environmentId: localId, kind: "localmachine" }]);
+});
+
+test("切回 remote_machine 时重新激活 Machine 环境绑定", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  const machineId = newId(ID_PREFIXES.machine);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "switch-remote");
+  sqlite
+    .prepare(
+      "INSERT INTO machine(id,name,root_directory,created_by,created_at,updated_at) VALUES (?,?,NULL,'owner',1,1)",
+    )
+    .run(machineId, "switch machine");
+  sqlite
+    .prepare(
+      "INSERT INTO project_machine(project_id,machine_id,description,created_by,revision,created_at,updated_at) VALUES (?,?,?, 'owner',1,1,1)",
+    )
+    .run(projectId, machineId, "switch machine");
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  updateProjectProfile(projectId, { environmentKind: "remote_machine" }, ctx);
+  const remoteId = remoteEnvironmentId(projectId, machineId);
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  updateProjectProfile(projectId, { environmentKind: "remote_machine" }, ctx);
+  const rows = sqlite
+    .prepare(
+      "SELECT environment_id AS environmentId,kind FROM project_environment WHERE project_id=? AND retired_at IS NULL",
+    )
+    .all(projectId) as Array<{ environmentId: string; kind: string }>;
+  assert.deepEqual(rows, [{ environmentId: remoteId, kind: "remote_machine" }]);
 });
 
 test("租约未释放时拒绝切换环境类型", () => {
