@@ -397,6 +397,7 @@ try {
           {
             executionId: execution.executionId,
             projectId,
+            environmentId: remoteEnvironmentId(projectId, machine.machineId),
             machineId: machine.machineId,
             authorizationGeneration: execution.authorizationGeneration,
             holderInstanceId: execution.holderInstanceId,
@@ -408,6 +409,7 @@ try {
           {
             executionId: execution.executionId,
             projectId,
+            environmentId: remoteEnvironmentId(projectId, machine.machineId),
             machineId: machine.machineId,
             authorizationGeneration: execution.authorizationGeneration,
             holderInstanceId: execution.holderInstanceId,
@@ -1080,7 +1082,7 @@ try {
       assert.ok(executionBefore, "夹具的执行行必须存在");
       const historyResponse = await rpc(context, "membershipHistoryFn", {
         projectId: p2,
-        environmentId: remoteEnvironmentId(p2, m7.machineId),
+        machineId: m7.machineId,
       });
       assert.equal(historyResponse.ok, true, "拥有资源的 Human 必须能读到已移出关系的历史");
       assert.equal(undelivered(), noticeBefore, "读取历史不得把未投递通知标成已读/已投递");
@@ -1410,7 +1412,7 @@ try {
     };
     const payload = {
       projectId: p1,
-      environmentId: remoteEnvironmentId(p1, m1.machineId),
+      machineId: m1.machineId,
       expectedEpoch: epochOf(key),
       expectedRevision: revision(p1, m1.machineId),
       expectedGeneration: leaseRow(key)?.generation ?? 0,
@@ -1465,13 +1467,13 @@ try {
     assert.equal(foreignRelations.error?.code, "not_found");
     const foreignHistory = await rpc(strangerContext, "membershipHistoryFn", {
       projectId: p1,
-      environmentId: remoteEnvironmentId(p1, m3.machineId),
+      machineId: m3.machineId,
     });
     assert.equal(foreignHistory.ok, false, "非成员读取关系历史必须被拒绝");
     assert.equal(foreignHistory.error?.code, "not_found");
     const foreignDetach = await rpc(strangerContext, "detachMachineFn", {
       projectId: p1,
-      environmentId: remoteEnvironmentId(p1, m1.machineId),
+      machineId: m1.machineId,
       requestId: req(),
       expectedEpoch: epochOf({ projectId: p1, machineId: m1.machineId }),
       expectedRevision: revision(p1, m1.machineId),

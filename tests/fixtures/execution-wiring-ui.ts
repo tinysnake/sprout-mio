@@ -229,7 +229,7 @@ try {
   ) => ({
     executionId: execution.executionId,
     projectId,
-    machineId,
+    environmentId,
     authorizationGeneration: execution.authorizationGeneration,
     holderInstanceId: execution.holderInstanceId,
     dispatchSession: command.dispatchSession,
@@ -249,7 +249,7 @@ try {
   ) => ({
     executionId: execution.executionId,
     projectId,
-    machineId,
+    environmentId,
     authorizationGeneration: execution.authorizationGeneration,
     holderInstanceId: execution.holderInstanceId,
     dispatchSession: command.dispatchSession,
@@ -268,7 +268,7 @@ try {
         {
           executionId: execution.executionId,
           projectId,
-          machineId,
+          environmentId,
           authorizationGeneration: execution.authorizationGeneration,
           holderInstanceId: execution.holderInstanceId,
           producedThroughSequence,
@@ -279,6 +279,7 @@ try {
         {
           executionId: execution.executionId,
           projectId,
+          environmentId,
           machineId,
           authorizationGeneration: execution.authorizationGeneration,
           holderInstanceId: execution.holderInstanceId,

@@ -109,7 +109,7 @@ const submitted = requestExecution(
 exchange();
 
 const insertFrame = sqlite.prepare(
-  `INSERT INTO execution_log_frame(execution_id, sequence, project_id, machine_id,
+  `INSERT INTO execution_log_frame(execution_id, sequence, project_id, environment_id,
      authorization_generation, holder_instance_id, stream, byte_start, byte_end,
      payload_bytes, checksum, durable_at)
    VALUES (?, ?, ?, ?, ?, ?, 'stdout', ?, ?, ?, ?, ?)`,
@@ -124,7 +124,7 @@ const insertFrames = sqlite.transaction(() => {
       submitted.executionId,
       sequence,
       projectId,
-      machineId,
+      environmentId,
       authorizationGeneration,
       remote.instanceId,
       start,
