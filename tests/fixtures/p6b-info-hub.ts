@@ -1,3 +1,4 @@
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { agentInfoViewSchema } from "../../src/contracts/info-hub-query";
 import {
   chatInfoViewSchema,
@@ -34,6 +35,7 @@ export const machineFixture = infoHubMachineSummarySchema.parse({
   connection: { kind: "unknown" },
   lease: {
     projectId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
     machineId,
     generation: 1,
     state: "held",

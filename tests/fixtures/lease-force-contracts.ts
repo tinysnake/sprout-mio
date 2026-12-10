@@ -148,7 +148,18 @@ assert.throws(
   () => forceReclaimLease(force, { ...human, userId: "force-other" }),
   fails("not_found"),
 );
-assert.throws(() => forceReclaimLease({ ...force, projectId: projectB }, human), fails("conflict"));
+assert.throws(
+  () =>
+    forceReclaimLease(
+      {
+        ...force,
+        projectId: projectB,
+        environmentId: remoteEnvironmentId(projectB, machineId),
+      },
+      human,
+    ),
+  fails("conflict"),
+);
 assert.deepEqual(
   sqlite
     .prepare("SELECT state,terminal_at,drained_at FROM remote_execution WHERE id=?")
