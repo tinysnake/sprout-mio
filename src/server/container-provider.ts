@@ -902,10 +902,14 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
  * Release policies: keep the running container, stop it, or remove it with its exclusive
  * volume. Removal is only attempted after drain succeeded in the lease transaction.
  */
-export function releaseContainerTarget(key: TargetKey, now: Date): void {
+export function releaseContainerTarget(
+  key: TargetKey,
+  now: Date,
+  policyOverride?: ContainerReleasePolicy,
+): void {
   const resource = liveResource(key.environmentId);
   if (!resource) return;
-  const policy = readContainerSettings(key.projectId).release;
+  const policy = policyOverride ?? readContainerSettings(key.projectId).release;
   let ref: ContainerProviderRef;
   try {
     ref = readContainerRef(resource.providerRef);

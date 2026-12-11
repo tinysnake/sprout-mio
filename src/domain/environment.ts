@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
 import {
   LOCAL_ENVIRONMENT_HOST_ID,
+  type EnvironmentKind,
   remoteEnvironmentId,
   remoteHostId,
 } from "../contracts/environment";
@@ -16,6 +17,63 @@ import {
 } from "../db/schema";
 
 export { remoteEnvironmentId, remoteHostId };
+
+/** Errors a human action can act on: release conflicts and invalid target transitions. */
+export class EnvironmentError extends Error {
+  constructor(
+    readonly code: "conflict" | "validation_failed" | "not_found" | "lease_conflict",
+    message: string,
+  ) {
+    super(message);
+    this.name = "EnvironmentError";
+  }
+}
+
+/** Reuses a retired binding for the same slot so switching kinds does not orphan its resource. */
+function reactivateBinding(input: {
+  projectId: string;
+  kind: EnvironmentKind;
+  slotKey: string;
+  activeKind: EnvironmentKind;
+  now: Date;
+  description?: string;
+}): string | null {
+  const retired = db
+    .select({
+      environmentId: projectEnvironment.environmentId,
+      revision: projectEnvironment.revision,
+    })
+    .from(projectEnvironment)
+    .innerJoin(environment, eq(environment.id, projectEnvironment.environmentId))
+    .where(
+      and(
+        eq(projectEnvironment.projectId, input.projectId),
+        eq(projectEnvironment.kind, input.kind),
+        eq(environment.kind, input.kind),
+        eq(projectEnvironment.slotKey, input.slotKey),
+        isNotNull(projectEnvironment.retiredAt),
+      ),
+    )
+    .orderBy(desc(projectEnvironment.retiredAt))
+    .get();
+  if (!retired) return null;
+  db.update(projectEnvironment)
+    .set({
+      activeKind: input.activeKind,
+      retiredAt: null,
+      revision: retired.revision + 1,
+      updatedAt: input.now,
+      ...(input.description === undefined ? {} : { description: input.description }),
+    })
+    .where(
+      and(
+        eq(projectEnvironment.projectId, input.projectId),
+        eq(projectEnvironment.environmentId, retired.environmentId),
+      ),
+    )
+    .run();
+  return retired.environmentId;
+}
 
 /** New enrollments need an Environment host before any Project can bind them. */
 export function ensureRemoteHost(machineId: string, now: Date): void {
@@ -70,22 +128,34 @@ export function ensureRemoteEnvironment(input: {
       ),
     )
     .get();
-  if (!existing)
-    db.insert(projectEnvironment)
-      .values({
+  if (existing) {
+    if (existing.retiredAt) {
+      reactivateBinding({
         projectId: input.projectId,
-        environmentId,
         kind: "remote_machine",
-        activeKind: "remote_machine",
         slotKey: hostId,
-        createdBy: input.createdBy,
+        activeKind: "remote_machine",
+        now: input.now,
         description: input.description,
-        revision: 1,
-        config: {},
-        attachedAt: input.now,
-        updatedAt: input.now,
-      })
-      .run();
+      });
+    }
+    return environmentId;
+  }
+  db.insert(projectEnvironment)
+    .values({
+      projectId: input.projectId,
+      environmentId,
+      kind: "remote_machine",
+      activeKind: "remote_machine",
+      slotKey: hostId,
+      createdBy: input.createdBy,
+      description: input.description,
+      revision: 1,
+      config: {},
+      attachedAt: input.now,
+      updatedAt: input.now,
+    })
+    .run();
   return environmentId;
 }
 
@@ -157,6 +227,15 @@ export function ensureLocalEnvironment(input: {
   const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
   if (!projectRow) throw new Error("Project 不存在");
   const hostId = ensureLocalHost(input.now);
+  const reused = reactivateBinding({
+    projectId: input.projectId,
+    kind: "localmachine",
+    slotKey: hostId,
+    activeKind: "localmachine",
+    now: input.now,
+    description: input.description ?? "本机环境",
+  });
+  if (reused) return reused;
   const environmentId = localEnvironmentId(input.projectId);
   db.insert(environment)
     .values({
@@ -224,6 +303,15 @@ export function ensureContainerEnvironment(input: {
   const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
   if (!projectRow) throw new Error("Project 不存在");
   const hostId = ensureLocalHost(input.now);
+  const reused = reactivateBinding({
+    projectId: input.projectId,
+    kind: profile.environmentKind,
+    slotKey,
+    activeKind: profile.environmentKind,
+    now: input.now,
+    description: input.description,
+  });
+  if (reused) return reused;
   const environmentId = newId(ID_PREFIXES.environment);
   db.insert(environment)
     .values({
@@ -289,6 +377,15 @@ export function ensureWorktreeEnvironment(input: {
   const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
   if (!projectRow) throw new Error("Project 不存在");
   const hostId = ensureLocalHost(input.now);
+  const reused = reactivateBinding({
+    projectId: input.projectId,
+    kind: profile.environmentKind,
+    slotKey,
+    activeKind: profile.environmentKind,
+    now: input.now,
+    description: input.description,
+  });
+  if (reused) return reused;
   const environmentId = newId(ID_PREFIXES.environment);
   db.insert(environment)
     .values({

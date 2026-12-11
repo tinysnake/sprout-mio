@@ -48,6 +48,7 @@ import { Route as AuthedProjectsProjectIdSettingsRouteImport } from './routes/_a
 import { Route as AuthedProjectsProjectIdTasksRouteImport } from './routes/_authed/projects.$projectId.tasks'
 import { Route as AuthedProjectsProjectIdChatsIndexRouteImport } from './routes/_authed/projects.$projectId.chats.index'
 import { Route as AuthedProjectsProjectIdChatsChatIdRouteImport } from './routes/_authed/projects.$projectId.chats.$chatId'
+import { Route as AuthedProjectsProjectIdEnvironmentsEnvironmentIdRouteImport } from './routes/_authed/projects.$projectId.environments.$environmentId'
 import { Route as AuthedProjectsProjectIdSettingsIndexRouteImport } from './routes/_authed/projects.$projectId.settings.index'
 import { Route as AuthedProjectsProjectIdTasksTaskIdRouteImport } from './routes/_authed/projects.$projectId.tasks.$taskId'
 import { Route as AuthedProjectsProjectIdChatsChatIdIndexRouteImport } from './routes/_authed/projects.$projectId.chats.$chatId.index'
@@ -263,6 +264,12 @@ const AuthedProjectsProjectIdChatsChatIdRoute =
     path: '/$chatId',
     getParentRoute: () => AuthedProjectsProjectIdChatsRoute,
   } as any)
+const AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute =
+  AuthedProjectsProjectIdEnvironmentsEnvironmentIdRouteImport.update({
+    id: '/environments/$environmentId',
+    path: '/environments/$environmentId',
+    getParentRoute: () => AuthedProjectsProjectIdRoute,
+  } as any)
 const AuthedProjectsProjectIdSettingsIndexRoute =
   AuthedProjectsProjectIdSettingsIndexRouteImport.update({
     id: '/',
@@ -350,6 +357,7 @@ export interface FileRoutesByFullPath {
   '/machines/$machineId/': typeof AuthedMachinesMachineIdIndexRoute
   '/projects/$projectId/': typeof AuthedProjectsProjectIdIndexRoute
   '/projects/$projectId/chats/$chatId': typeof AuthedProjectsProjectIdChatsChatIdRouteWithChildren
+  '/projects/$projectId/environments/$environmentId': typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
   '/projects/$projectId/tasks/$taskId': typeof AuthedProjectsProjectIdTasksTaskIdRoute
   '/projects/$projectId/chats/': typeof AuthedProjectsProjectIdChatsIndexRoute
   '/projects/$projectId/settings/': typeof AuthedProjectsProjectIdSettingsIndexRoute
@@ -391,6 +399,7 @@ export interface FileRoutesByTo {
   '/projects/$projectId/tasks': typeof AuthedProjectsProjectIdTasksRouteWithChildren
   '/machines/$machineId': typeof AuthedMachinesMachineIdIndexRoute
   '/projects/$projectId': typeof AuthedProjectsProjectIdIndexRoute
+  '/projects/$projectId/environments/$environmentId': typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
   '/projects/$projectId/tasks/$taskId': typeof AuthedProjectsProjectIdTasksTaskIdRoute
   '/projects/$projectId/chats': typeof AuthedProjectsProjectIdChatsIndexRoute
   '/projects/$projectId/settings': typeof AuthedProjectsProjectIdSettingsIndexRoute
@@ -441,6 +450,7 @@ export interface FileRoutesById {
   '/_authed/machines/$machineId/': typeof AuthedMachinesMachineIdIndexRoute
   '/_authed/projects/$projectId/': typeof AuthedProjectsProjectIdIndexRoute
   '/_authed/projects/$projectId/chats/$chatId': typeof AuthedProjectsProjectIdChatsChatIdRouteWithChildren
+  '/_authed/projects/$projectId/environments/$environmentId': typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
   '/_authed/projects/$projectId/tasks/$taskId': typeof AuthedProjectsProjectIdTasksTaskIdRoute
   '/_authed/projects/$projectId/chats/': typeof AuthedProjectsProjectIdChatsIndexRoute
   '/_authed/projects/$projectId/settings/': typeof AuthedProjectsProjectIdSettingsIndexRoute
@@ -491,6 +501,7 @@ export interface FileRouteTypes {
     | '/machines/$machineId/'
     | '/projects/$projectId/'
     | '/projects/$projectId/chats/$chatId'
+    | '/projects/$projectId/environments/$environmentId'
     | '/projects/$projectId/tasks/$taskId'
     | '/projects/$projectId/chats/'
     | '/projects/$projectId/settings/'
@@ -532,6 +543,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId/tasks'
     | '/machines/$machineId'
     | '/projects/$projectId'
+    | '/projects/$projectId/environments/$environmentId'
     | '/projects/$projectId/tasks/$taskId'
     | '/projects/$projectId/chats'
     | '/projects/$projectId/settings'
@@ -581,6 +593,7 @@ export interface FileRouteTypes {
     | '/_authed/machines/$machineId/'
     | '/_authed/projects/$projectId/'
     | '/_authed/projects/$projectId/chats/$chatId'
+    | '/_authed/projects/$projectId/environments/$environmentId'
     | '/_authed/projects/$projectId/tasks/$taskId'
     | '/_authed/projects/$projectId/chats/'
     | '/_authed/projects/$projectId/settings/'
@@ -889,6 +902,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedProjectsProjectIdChatsChatIdRouteImport
       parentRoute: typeof AuthedProjectsProjectIdChatsRoute
     }
+    '/_authed/projects/$projectId/environments/$environmentId': {
+      id: '/_authed/projects/$projectId/environments/$environmentId'
+      path: '/environments/$environmentId'
+      fullPath: '/projects/$projectId/environments/$environmentId'
+      preLoaderRoute: typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRouteImport
+      parentRoute: typeof AuthedProjectsProjectIdRoute
+    }
     '/_authed/projects/$projectId/settings/': {
       id: '/_authed/projects/$projectId/settings/'
       path: '/'
@@ -1060,6 +1080,7 @@ interface AuthedProjectsProjectIdRouteChildren {
   AuthedProjectsProjectIdSettingsRoute: typeof AuthedProjectsProjectIdSettingsRouteWithChildren
   AuthedProjectsProjectIdTasksRoute: typeof AuthedProjectsProjectIdTasksRouteWithChildren
   AuthedProjectsProjectIdIndexRoute: typeof AuthedProjectsProjectIdIndexRoute
+  AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute: typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
   AuthedProjectsProjectIdMachinesMachineIdFilesRoute: typeof AuthedProjectsProjectIdMachinesMachineIdFilesRoute
 }
 
@@ -1074,6 +1095,8 @@ const AuthedProjectsProjectIdRouteChildren: AuthedProjectsProjectIdRouteChildren
     AuthedProjectsProjectIdTasksRoute:
       AuthedProjectsProjectIdTasksRouteWithChildren,
     AuthedProjectsProjectIdIndexRoute: AuthedProjectsProjectIdIndexRoute,
+    AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute:
+      AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute,
     AuthedProjectsProjectIdMachinesMachineIdFilesRoute:
       AuthedProjectsProjectIdMachinesMachineIdFilesRoute,
   }

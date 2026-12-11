@@ -458,7 +458,13 @@ export function drainLocalTarget(key: TargetKey, now: Date): void {
  * 释放策略：retain 保留目录，destroy 删除。两都只在 drain 成功之后执行；
  * destroy 同时删掉 boundary 行，避免下一次 acquire 悄悄继承旧路径的认领。
  */
-export function releaseLocalTarget(key: TargetKey, now: Date): void {
+export type LocalReleasePolicy = "keep" | "remove_if_clean" | "force_remove" | "remove";
+
+export function releaseLocalTarget(
+  key: TargetKey,
+  now: Date,
+  policyOverride?: LocalReleasePolicy,
+): void {
   const resources = latestResource(key.environmentId);
   const live = resources.find(
     (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
@@ -469,10 +475,16 @@ export function releaseLocalTarget(key: TargetKey, now: Date): void {
     environmentTarget(key.projectId, key.environmentId)?.kind === "worktree" ||
     live.providerRef?.kind === "worktree";
   if (worktreeResource) {
+    const policy =
+      policyOverride === "keep" ||
+      policyOverride === "remove_if_clean" ||
+      policyOverride === "force_remove"
+        ? policyOverride
+        : worktreeReleasePolicy(key.projectId);
     const outcome = releaseWorktree({
       projectId: key.projectId,
       environmentId: key.environmentId,
-      policy: worktreeReleasePolicy(key.projectId),
+      policy,
       providerRef: live.providerRef,
     });
     if (outcome.state === "destroyed") {
@@ -505,7 +517,10 @@ export function releaseLocalTarget(key: TargetKey, now: Date): void {
       .run();
     return;
   }
-  if (releasePolicyFor(key.projectId) === "destroy") {
+  const destroy =
+    policyOverride === "remove" ||
+    (!policyOverride && releasePolicyFor(key.projectId) === "destroy");
+  if (destroy) {
     if (realRoot) {
       const base = localRootBase();
       if (existsSync(base)) assertInsideRoot(realpathSync(base), realRoot);

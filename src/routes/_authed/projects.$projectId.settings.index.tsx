@@ -19,10 +19,12 @@ import { MemorySettings } from "../../components/project/memory-settings";
 import { ProjectFacts } from "../../components/project/project-facts";
 import { SettingsSection } from "../../components/project/settings-section";
 import { ProjectConfigForm } from "../../components/project-config/project-config-form";
+import { ProjectEnvironmentsSection } from "../../components/environment/project-environments";
 import { ProjectRepoPanel } from "../../components/project-config/project-repo-panel";
 import { ResultError } from "../../components/project/result-error";
 import { Icon } from "../../components/ui/icon";
 import { getProjectProfileFn, updateProjectProfileFn } from "../../server/functions/project-config";
+import { listProjectEnvironmentsFn } from "../../server/functions/environments";
 import { getProjectFn, updateProjectFn } from "../../server/functions/project";
 import { listMachinesFn, saveProjectMachineBindingFn } from "../../server/functions/machine";
 import { MachineBindingForm } from "../../components/machine/machine-binding-form";
@@ -44,15 +46,18 @@ import { mergeProjectMachines } from "../../components/info-hub/merge-info-hub";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
   loader: async ({ params }) => {
-    const [project, profile, repo, infoHub, machines, executions] = await Promise.all([
-      getProjectFn({ data: { projectId: params.projectId } }),
-      getProjectProfileFn({ data: { projectId: params.projectId } }),
-      getProjectRepoStateFn({ data: { projectId: params.projectId } }),
-      getProjectInfoHubFn({ data: { projectId: params.projectId } }),
-      listMachinesFn({ data: {} }),
-      listProjectExecutionsFn({ data: { projectId: params.projectId } }),
-    ]);
-    return { project, profile, repo, infoHub, machines, executions };
+    const [project, profile, repo, infoHub, machines, executions, environments] = await Promise.all(
+      [
+        getProjectFn({ data: { projectId: params.projectId } }),
+        getProjectProfileFn({ data: { projectId: params.projectId } }),
+        getProjectRepoStateFn({ data: { projectId: params.projectId } }),
+        getProjectInfoHubFn({ data: { projectId: params.projectId } }),
+        listMachinesFn({ data: {} }),
+        listProjectExecutionsFn({ data: { projectId: params.projectId } }),
+        listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
+      ],
+    );
+    return { project, profile, repo, infoHub, machines, executions, environments };
   },
   component: ProjectSettingsPage,
 });
@@ -116,7 +121,8 @@ const SETTINGS_LIVE_QUERY = { view: "project", section: "machines", limit: 25 } 
 const EXECUTIONS_REFRESH_MS = 5000;
 
 function ProjectSettingsView() {
-  const { project, profile, repo, infoHub, machines, executions } = Route.useLoaderData();
+  const { project, profile, repo, infoHub, machines, executions, environments } =
+    Route.useLoaderData();
   const live = useInfoHubLive();
   const liveHub = infoHub.ok
     ? { ...infoHub, data: mergeProjectMachines(infoHub.data, live?.view ?? null) }
@@ -216,11 +222,20 @@ function ProjectSettingsView() {
                       gitRemote: draft.gitRemote.trim() || null,
                       defaultBranch: draft.defaultBranch,
                       workDirectory: draft.workDirectory.trim() || null,
+                      environmentKind: draft.environmentKind,
                     },
                   })
                 }
                 onSaved={invalidate}
               />
+              {environments.ok ? (
+                <ProjectEnvironmentsSection
+                  projectId={projectId}
+                  environments={environments.data}
+                />
+              ) : (
+                <ResultError error={environments.error} testId="settings-environments-error" />
+              )}
               {repo.ok ? (
                 <ProjectRepoPanel
                   key={`repo-${projectId}`}

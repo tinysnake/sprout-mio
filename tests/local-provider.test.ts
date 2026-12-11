@@ -14,7 +14,7 @@ const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
-const { localEnvironmentId } = await import("../src/domain/environment");
+const { localEnvironmentId, remoteEnvironmentId } = await import("../src/domain/environment");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth } = await import("../src/server/local-runtime");
 const { containmentStatus } = await import("../src/server/local-sandbox");
@@ -25,6 +25,8 @@ function skipWithoutContainment(label: string): boolean {
   return true;
 }
 const { updateProjectProfile } = await import("../src/domain/project-config");
+const { getProjectEnvironment, listProjectEnvironments, releaseProjectEnvironment } =
+  await import("../src/server/environment-view");
 const { getExecution, requestExecution } = await import("../src/server/remote");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
 type Seed = {
@@ -428,6 +430,120 @@ test("Project 切到 localmachine 时建出唯一本机 target，重复切换不
     .prepare("SELECT machine_id AS machineId FROM environment_host WHERE scope='local'")
     .get() as { machineId: string | null };
   assert.equal(host.machineId, null);
+});
+
+test("切换环境类型时 retire 旧绑定并建出新类型 target", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "switch-retire");
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  updateProjectProfile(projectId, { environmentKind: "container" }, ctx);
+  const rows = sqlite
+    .prepare(
+      "SELECT kind,active_kind AS activeKind,retired_at AS retiredAt FROM project_environment WHERE project_id=? ORDER BY kind",
+    )
+    .all(projectId) as Array<{ kind: string; activeKind: string | null; retiredAt: number | null }>;
+  assert.equal(rows.length, 2);
+  assert.deepEqual(rows[0], { kind: "container", activeKind: "container", retiredAt: null });
+  assert.equal(rows[1]!.kind, "localmachine");
+  assert.equal(rows[1]!.activeKind, null);
+  assert.ok(rows[1]!.retiredAt, "旧绑定必须带 retired_at");
+});
+
+test("切回原环境类型时复用原 environment 并重新激活绑定", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "switch-reuse");
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  const localId = localEnvironmentId(projectId);
+  updateProjectProfile(projectId, { environmentKind: "container" }, ctx);
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  const rows = sqlite
+    .prepare(
+      "SELECT environment_id AS environmentId,kind FROM project_environment WHERE project_id=? AND retired_at IS NULL",
+    )
+    .all(projectId) as Array<{ environmentId: string; kind: string }>;
+  assert.deepEqual(rows, [{ environmentId: localId, kind: "localmachine" }]);
+});
+
+test("切回 remote_machine 时重新激活 Machine 环境绑定", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  const machineId = newId(ID_PREFIXES.machine);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "switch-remote");
+  sqlite
+    .prepare(
+      "INSERT INTO machine(id,name,root_directory,created_by,created_at,updated_at) VALUES (?,?,NULL,'owner',1,1)",
+    )
+    .run(machineId, "switch machine");
+  sqlite
+    .prepare(
+      "INSERT INTO project_machine(project_id,machine_id,description,created_by,revision,created_at,updated_at) VALUES (?,?,?, 'owner',1,1,1)",
+    )
+    .run(projectId, machineId, "switch machine");
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  updateProjectProfile(projectId, { environmentKind: "remote_machine" }, ctx);
+  const remoteId = remoteEnvironmentId(projectId, machineId);
+  updateProjectProfile(projectId, { environmentKind: "localmachine" }, ctx);
+  updateProjectProfile(projectId, { environmentKind: "remote_machine" }, ctx);
+  const rows = sqlite
+    .prepare(
+      "SELECT environment_id AS environmentId,kind FROM project_environment WHERE project_id=? AND retired_at IS NULL",
+    )
+    .all(projectId) as Array<{ environmentId: string; kind: string }>;
+  assert.deepEqual(rows, [{ environmentId: remoteId, kind: "remote_machine" }]);
+});
+
+test("租约未释放时拒绝切换环境类型", () => {
+  if (skipWithoutContainment("switch lease guard")) return;
+  const seed = seedProject();
+  const generation = acquire(seed, 0);
+  assert.throws(
+    () =>
+      updateProjectProfile(
+        seed.projectId,
+        { environmentKind: "container" },
+        { userId: "owner", requestId: newId(ID_PREFIXES.request) },
+      ),
+    /持有租约/,
+  );
+  release(seed, generation);
+});
+
+test("环境读模型列出 lease/resource，释放资源前要求租约空闲", () => {
+  if (skipWithoutContainment("environment view")) return;
+  const seed = seedProject();
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  const generation = acquire(seed, 0);
+  assert.throws(
+    () =>
+      releaseProjectEnvironment(
+        { projectId: seed.projectId, environmentId: seed.environmentId, policy: "keep" },
+        ctx,
+      ),
+    /持有租约/,
+  );
+  release(seed, generation);
+  const list = listProjectEnvironments(seed.projectId, ctx);
+  assert.equal(list.length, 1);
+  assert.equal(list[0]!.lease?.state, "free");
+  assert.equal(list[0]!.resource?.state, "retained");
+  const detail = getProjectEnvironment(seed.projectId, seed.environmentId, ctx);
+  assert.equal(detail.environmentId, seed.environmentId);
+  const released = releaseProjectEnvironment(
+    { projectId: seed.projectId, environmentId: seed.environmentId, policy: "keep" },
+    ctx,
+  );
+  assert.equal(released.policy, "keep");
+  assert.equal(
+    getProjectEnvironment(seed.projectId, seed.environmentId, ctx).resource?.state,
+    "retained",
+  );
 });
 
 test("file_write 不沿中间符号链接在 root 外建目录", async () => {
