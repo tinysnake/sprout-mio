@@ -13,6 +13,7 @@ function toProjectProfile(row: typeof projectProfile.$inferSelect): ProjectProfi
     ...(row.gitRemote === null ? {} : { gitRemote: row.gitRemote }),
     defaultBranch: row.defaultBranch,
     ...(row.workDirectory === null ? {} : { workDirectory: row.workDirectory }),
+    environmentKind: row.environmentKind,
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -22,7 +23,12 @@ export function getProjectProfile(projectId: string, ctx: ProjectContext): Proje
   const row = db.select().from(projectProfile).where(eq(projectProfile.projectId, projectId)).get();
   return row
     ? toProjectProfile(row)
-    : { projectId, defaultBranch: "main", updatedAt: project.updatedAt };
+    : {
+        projectId,
+        defaultBranch: "main",
+        environmentKind: "remote_machine",
+        updatedAt: project.updatedAt,
+      };
 }
 
 export function updateProjectProfile(
@@ -37,10 +43,17 @@ export function updateProjectProfile(
     () => {
       assertProjectAccess(ctx, projectId);
       const updatedAt = new Date();
+      const patch = {
+        ...input,
+        ...(input.environmentKind
+          ? { environmentSettingsJson: JSON.stringify({ kind: input.environmentKind }) }
+          : {}),
+        updatedAt,
+      };
       const row = db
         .insert(projectProfile)
-        .values({ projectId, ...input, updatedAt })
-        .onConflictDoUpdate({ target: projectProfile.projectId, set: { ...input, updatedAt } })
+        .values({ projectId, ...patch })
+        .onConflictDoUpdate({ target: projectProfile.projectId, set: patch })
         .returning()
         .get();
       return toProjectProfile(row);

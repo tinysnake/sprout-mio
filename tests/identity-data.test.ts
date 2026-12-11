@@ -66,7 +66,7 @@ describe("P2 身份、Project 授权与持久对话", () => {
       `
       const expected = {
         agent_profile: ['id','name','purpose','job_title','description','persona','harness','model','effort','created_by','created_at','updated_at'],
-        project_profile: ['project_id','git_remote','default_branch','work_directory','updated_at'],
+        project_profile: ['project_id','git_remote','default_branch','work_directory','environment_kind','environment_settings_json','environment_revision','updated_at'],
         project_member: ['project_id','agent_profile_id','added_by','added_at'],
         chat: ['id','project_id','kind','title','parent_crew_chat_id','lead_profile_id','crew_epoch','archived_at','owner_kind','owner_id','governance_revision','created_by','created_at','updated_at'],
         chat_member: ['chat_id','member_kind','member_id','added_at'],
@@ -323,7 +323,12 @@ describe("P2 身份、Project 授权与持久对话", () => {
       "contract boundaries and defaults",
       `
       const defaults = config.getProjectProfile(projectA.id, ctxA);
-      assert.deepEqual(defaults, { projectId: projectA.id, defaultBranch: 'main', updatedAt: projectA.updatedAt });
+      assert.deepEqual(defaults, {
+        projectId: projectA.id,
+        defaultBranch: 'main',
+        environmentKind: 'remote_machine',
+        updatedAt: projectA.updatedAt,
+      });
       assert.equal(count('project_profile'), 0);
       const saved = config.updateProjectProfile(projectA.id, contracts.updateProjectProfileInput.parse({ gitRemote: 'ssh://git@example.test/repo.git', workDirectory: 'packages/app' }), ctxA);
       contracts.projectProfileSchema.parse(saved);

@@ -497,6 +497,7 @@ function SettingsScene({ embedded }: { embedded: boolean }) {
     const next: ProjectProfile = {
       projectId: project.id,
       defaultBranch: draft.defaultBranch,
+      environmentKind: profile?.environmentKind ?? "remote_machine",
       ...(draft.gitRemote.trim() ? { gitRemote: draft.gitRemote.trim() } : {}),
       ...(draft.workDirectory.trim() ? { workDirectory: draft.workDirectory.trim() } : {}),
       updatedAt: new Date().toISOString(),

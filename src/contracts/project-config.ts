@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { environmentKindSchema } from "./environment";
 import { appIdPattern, ID_PREFIXES } from "./ids";
 
 const gitRemote = z.url();
@@ -23,6 +24,7 @@ export const updateProjectProfileInput = z.object({
   gitRemote: gitRemote.nullable().optional(),
   defaultBranch: defaultBranch.optional(),
   workDirectory: workDirectory.nullable().optional(),
+  environmentKind: environmentKindSchema.optional(),
 });
 export type UpdateProjectProfileInput = z.infer<typeof updateProjectProfileInput>;
 
@@ -31,6 +33,7 @@ export const projectProfileSchema = z.object({
   gitRemote: gitRemote.optional(),
   defaultBranch,
   workDirectory: workDirectory.optional(),
+  environmentKind: environmentKindSchema,
   updatedAt: z.iso.datetime(),
 });
 export type ProjectProfile = z.infer<typeof projectProfileSchema>;

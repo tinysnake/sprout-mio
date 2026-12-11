@@ -1,0 +1,97 @@
+import { z } from "zod";
+import { appIdPattern, ID_PREFIXES } from "./ids";
+import { machineIdSchema } from "./machine";
+
+export const ENVIRONMENT_KINDS = [
+  "remote_machine",
+  "localmachine",
+  "container",
+  "worktree",
+] as const;
+
+export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
+export const environmentKindSchema = z.enum(ENVIRONMENT_KINDS);
+
+export type EnvironmentId = `${typeof ID_PREFIXES.environment}_${string}`;
+export const environmentIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environment));
+
+export type EnvironmentHostId = `${typeof ID_PREFIXES.environmentHost}_${string}`;
+export const environmentHostIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environmentHost));
+
+export const environmentHostScopeSchema = z.enum(["local", "worker"]);
+export type EnvironmentHostScope = z.infer<typeof environmentHostScopeSchema>;
+
+export const environmentHostSchema = z.strictObject({
+  id: environmentHostIdSchema,
+  scope: environmentHostScopeSchema,
+  machineId: machineIdSchema.nullable(),
+  identityKey: z.string().trim().min(1).max(500),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+export type EnvironmentHost = z.infer<typeof environmentHostSchema>;
+
+export const environmentSchema = z.strictObject({
+  id: environmentIdSchema,
+  kind: environmentKindSchema,
+  hostId: environmentHostIdSchema,
+  hostScope: environmentHostScopeSchema,
+  createdAt: z.iso.datetime(),
+});
+export type Environment = z.infer<typeof environmentSchema>;
+
+export const projectEnvironmentSchema = z.strictObject({
+  projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
+  environmentId: environmentIdSchema,
+  kind: environmentKindSchema,
+  activeKind: environmentKindSchema.nullable(),
+  slotKey: z.string().trim().min(1).max(500),
+  description: z.string().max(500),
+  revision: z.number().int().min(1),
+  attachedAt: z.iso.datetime(),
+  retiredAt: z.iso.datetime().nullable(),
+});
+export type ProjectEnvironment = z.infer<typeof projectEnvironmentSchema>;
+
+export const environmentBoundarySchema = z.strictObject({
+  environmentId: environmentIdSchema,
+  hostId: environmentHostIdSchema,
+  boundaryKey: z.string().trim().min(1).max(4096),
+  claimedAt: z.iso.datetime(),
+});
+export type EnvironmentBoundary = z.infer<typeof environmentBoundarySchema>;
+
+export const ENVIRONMENT_RESOURCE_STATES = [
+  "creating",
+  "ready",
+  "retained",
+  "lost",
+  "destroyed",
+] as const;
+export const environmentResourceStateSchema = z.enum(ENVIRONMENT_RESOURCE_STATES);
+export type EnvironmentResourceState = z.infer<typeof environmentResourceStateSchema>;
+
+export const environmentResourceSchema = z.strictObject({
+  environmentId: environmentIdSchema,
+  incarnation: z.number().int().min(1),
+  state: environmentResourceStateSchema,
+  providerRef: z.record(z.string(), z.unknown()).nullable(),
+  settingsSnapshot: z.record(z.string(), z.unknown()).nullable(),
+  profileRevision: z.number().int().min(1),
+  createdAt: z.iso.datetime(),
+  changedAt: z.iso.datetime(),
+});
+export type EnvironmentResource = z.infer<typeof environmentResourceSchema>;
+
+/** The host scope each kind may use. Container may run on either a local or a worker host. */
+export function environmentKindHostScopes(kind: EnvironmentKind): readonly EnvironmentHostScope[] {
+  switch (kind) {
+    case "remote_machine":
+      return ["worker"];
+    case "localmachine":
+    case "worktree":
+      return ["local"];
+    case "container":
+      return ["local", "worker"];
+  }
+}

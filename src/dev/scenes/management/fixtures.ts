@@ -88,6 +88,7 @@ export const demoProjectProfile: ProjectProfile = {
   projectId: DEMO_PROJECT_ID,
   gitRemote: "https://example.com/sprout/mio.git",
   defaultBranch: "main",
+  environmentKind: "remote_machine",
   updatedAt: "2026-10-18T07:12:00.000Z",
 };
 

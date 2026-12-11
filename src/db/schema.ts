@@ -24,6 +24,7 @@ import type { RunActivity, RunConfigSnapshot } from "../contracts/agent-run";
 import type { RunAttentionSnapshot } from "../contracts/run-attention";
 import { DIAGNOSTIC_LEVELS } from "../contracts/diagnostics";
 import type { CapabilitySnapshot } from "../contracts/machine";
+import { ENVIRONMENT_KINDS } from "../contracts/environment";
 import {
   EXECUTION_LOG_STATES,
   REMOTE_EXECUTION_STATES,
@@ -276,17 +277,46 @@ export const agentProfile = sqliteTable(
   ],
 );
 
-export const projectProfile = sqliteTable("project_profile", {
-  projectId: text("project_id")
-    .primaryKey()
-    .references(() => project.id),
-  gitRemote: text("git_remote"),
-  defaultBranch: text("default_branch").notNull().default("main"),
-  workDirectory: text("work_directory"),
-  updatedAt: integer("updated_at", { mode: "timestamp" })
-    .notNull()
-    .default(sql`(unixepoch())`),
-});
+export const projectProfile = sqliteTable(
+  "project_profile",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => project.id),
+    gitRemote: text("git_remote"),
+    defaultBranch: text("default_branch").notNull().default("main"),
+    workDirectory: text("work_directory"),
+    environmentKind: text("environment_kind", { enum: ENVIRONMENT_KINDS })
+      .notNull()
+      .default("remote_machine"),
+    environmentSettingsJson: text("environment_settings_json")
+      .notNull()
+      .default('{"kind":"remote_machine"}'),
+    environmentRevision: integer("environment_revision").notNull().default(1),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("project_profile_project_kind_unique").on(table.projectId, table.environmentKind),
+    check(
+      "project_profile_environment_kind_check",
+      sql`${table.environmentKind} IN ('remote_machine', 'localmachine', 'container', 'worktree')`,
+    ),
+    check(
+      "project_profile_environment_revision_check",
+      sql`typeof(${table.environmentRevision}) = 'integer' AND ${table.environmentRevision} >= 1`,
+    ),
+    check(
+      "project_profile_environment_settings_check",
+      sql`json_valid(${table.environmentSettingsJson}) AND json_type(${table.environmentSettingsJson}) = 'object'`,
+    ),
+    check(
+      "project_profile_environment_settings_kind_check",
+      sql`json_extract(${table.environmentSettingsJson}, '$.kind') = ${table.environmentKind}`,
+    ),
+  ],
+);
 
 export const projectMember = sqliteTable(
   "project_member",
@@ -1499,6 +1529,149 @@ export const machine = sqliteTable(
     check(
       "machine_root_revision_check",
       sql`typeof(${t.rootRevision}) = 'integer' and ${t.rootRevision} between 1 and 9007199254740991`,
+    ),
+  ],
+);
+
+export const environmentHost = sqliteTable(
+  "environment_host",
+  {
+    id: text("id").primaryKey().notNull(),
+    scope: text("scope", { enum: ["local", "worker"] }).notNull(),
+    machineId: text("machine_id").references(() => machine.id),
+    identityKey: text("identity_key").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("environment_host_id_scope_unique").on(t.id, t.scope),
+    uniqueIndex("environment_host_machine_unique").on(t.machineId),
+    uniqueIndex("environment_host_identity_unique").on(t.identityKey),
+    uniqueIndex("environment_host_one_local")
+      .on(t.scope)
+      .where(sql`${t.scope} = 'local'`),
+    check(
+      "environment_host_scope_check",
+      sql`(${t.scope} = 'local' AND ${t.machineId} IS NULL) OR (${t.scope} = 'worker' AND ${t.machineId} IS NOT NULL)`,
+    ),
+    check("environment_host_identity_check", sql`length(trim(${t.identityKey})) > 0`),
+  ],
+);
+
+export const environment = sqliteTable(
+  "environment",
+  {
+    id: text("id").primaryKey().notNull(),
+    kind: text("kind", { enum: ENVIRONMENT_KINDS }).notNull(),
+    hostId: text("host_id").notNull(),
+    hostScope: text("host_scope", { enum: ["local", "worker"] }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("environment_id_kind_unique").on(t.id, t.kind),
+    uniqueIndex("environment_id_host_unique").on(t.id, t.hostId),
+    foreignKey({
+      columns: [t.hostId, t.hostScope],
+      foreignColumns: [environmentHost.id, environmentHost.scope],
+    }),
+    check(
+      "environment_kind_host_check",
+      sql`(${t.kind} = 'remote_machine' AND ${t.hostScope} = 'worker') OR (${t.kind} IN ('localmachine', 'worktree') AND ${t.hostScope} = 'local') OR (${t.kind} = 'container')`,
+    ),
+  ],
+);
+
+export const projectEnvironment = sqliteTable(
+  "project_environment",
+  {
+    projectId: text("project_id").notNull(),
+    environmentId: text("environment_id").notNull(),
+    kind: text("kind", { enum: ENVIRONMENT_KINDS }).notNull(),
+    activeKind: text("active_kind", { enum: ENVIRONMENT_KINDS }),
+    slotKey: text("slot_key").notNull(),
+    createdBy: text("created_by").notNull(),
+    description: text("description").notNull().default(""),
+    revision: integer("revision").notNull(),
+    config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
+    attachedAt: integer("attached_at", { mode: "timestamp_ms" }).notNull(),
+    retiredAt: integer("retired_at", { mode: "timestamp_ms" }),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.projectId, t.environmentId] }),
+    uniqueIndex("project_environment_environment_unique").on(t.environmentId),
+    uniqueIndex("project_environment_project_slot_unique")
+      .on(t.projectId, t.slotKey)
+      .where(sql`${t.retiredAt} IS NULL`),
+    foreignKey({
+      columns: [t.projectId, t.createdBy],
+      foreignColumns: [project.id, project.createdBy],
+    }),
+    foreignKey({
+      columns: [t.environmentId, t.kind],
+      foreignColumns: [environment.id, environment.kind],
+    }),
+    foreignKey({
+      columns: [t.projectId, t.activeKind],
+      foreignColumns: [projectProfile.projectId, projectProfile.environmentKind],
+    }),
+    check("project_environment_slot_check", sql`length(trim(${t.slotKey})) > 0`),
+    check(
+      "project_environment_revision_check",
+      sql`typeof(${t.revision}) = 'integer' AND ${t.revision} BETWEEN 1 AND 9007199254740991`,
+    ),
+    check(
+      "project_environment_active_check",
+      sql`(${t.retiredAt} IS NULL AND ${t.activeKind} IS NOT NULL AND ${t.activeKind} = ${t.kind}) OR (${t.retiredAt} IS NOT NULL AND ${t.activeKind} IS NULL)`,
+    ),
+  ],
+);
+
+export const environmentBoundary = sqliteTable(
+  "environment_boundary",
+  {
+    environmentId: text("environment_id").primaryKey().notNull(),
+    hostId: text("host_id").notNull(),
+    boundaryKey: text("boundary_key").notNull(),
+    claimedAt: integer("claimed_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("environment_boundary_host_key_unique").on(t.hostId, t.boundaryKey),
+    foreignKey({
+      columns: [t.environmentId, t.hostId],
+      foreignColumns: [environment.id, environment.hostId],
+    }),
+    check("environment_boundary_key_check", sql`length(trim(${t.boundaryKey})) > 0`),
+  ],
+);
+
+export const environmentResource = sqliteTable(
+  "environment_resource",
+  {
+    environmentId: text("environment_id").notNull(),
+    incarnation: integer("incarnation").notNull(),
+    state: text("state", {
+      enum: ["creating", "ready", "retained", "lost", "destroyed"],
+    }).notNull(),
+    providerRef: text("provider_ref", { mode: "json" }).$type<Record<string, unknown>>(),
+    settingsSnapshot: text("settings_snapshot", { mode: "json" }).$type<Record<string, unknown>>(),
+    profileRevision: integer("profile_revision").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    changedAt: integer("changed_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.environmentId, t.incarnation] }),
+    uniqueIndex("environment_resource_live_unique")
+      .on(t.environmentId)
+      .where(sql`${t.state} IN ('creating', 'ready', 'retained')`),
+    foreignKey({ columns: [t.environmentId], foreignColumns: [environment.id] }),
+    check(
+      "environment_resource_incarnation_check",
+      sql`typeof(${t.incarnation}) = 'integer' AND ${t.incarnation} >= 1`,
+    ),
+    check(
+      "environment_resource_profile_revision_check",
+      sql`typeof(${t.profileRevision}) = 'integer' AND ${t.profileRevision} >= 1`,
     ),
   ],
 );
