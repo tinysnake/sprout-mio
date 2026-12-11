@@ -11,6 +11,7 @@ require_cmd git
 dir="$(instance_dir prod)"
 app="$dir/app"
 load_env prod
+require_prod_origin
 port="$(port_for prod)"
 
 mkdir -p "$dir/backups" "$dir/logs" "$dir/state"
