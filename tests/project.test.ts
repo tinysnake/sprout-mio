@@ -36,6 +36,7 @@ type Evidence = {
   missing: ErrorPayload;
   infrastructure: ErrorPayload[];
   internalEvents: { level: string; event: string; request_id: string; data: string }[];
+  defaultProfile: { environmentKind: string };
 };
 
 let evidence: Evidence;
@@ -58,6 +59,7 @@ beforeAll(() => {
       const boundary = await import("./src/server/functions/project.ts");
       const { createProject } = await import("./src/domain/project.ts");
       const { createProjectInput } = await import("./src/contracts/project.ts");
+      const { getProjectProfile } = await import("./src/domain/project-config.ts");
       const { sqlite } = await import("./src/db/index.ts");
       const counts = () => ({
         projects: sqlite.prepare("SELECT count(*) AS count FROM project").get().count,
@@ -73,6 +75,7 @@ beforeAll(() => {
       const seededEvents = counts().events;
       const created = await boundary.createProjectBoundary({ name: "验收样例", description: "分层样例" }, headers, "req_a");
       const createdRows = counts();
+      const defaultProfile = getProjectProfile(created.data.id, { userId: signUp.response.user.id, requestId: "req_profile" });
       const listed = await boundary.listProjectsBoundary(headers, "req_b");
       const before = counts();
       let hookFailed = false;
@@ -101,7 +104,7 @@ beforeAll(() => {
       const internalEvents = sqlite.prepare("SELECT level, event, request_id, data FROM diagnostic_event WHERE event = 'project.request_failed'").all();
       console.log("EVIDENCE " + JSON.stringify({
         infrastructure, internalEvents,
-        created, createdRows, listed, rolledBack,
+        created, createdRows, listed, rolledBack, defaultProfile,
         seededProjects, seededEvents,
         rejectedFields: rejected.success ? [] : [...new Set(rejected.error.issues.map((issue) => issue.path.join(".")))],
         invalidFields: invalid.ok ? [] : Object.keys(invalid.fieldErrors ?? {}),
@@ -135,6 +138,10 @@ beforeAll(() => {
 });
 
 describe("Project 创建与查询", () => {
+  it("新 Project 未保存配置时默认使用本机环境", () => {
+    expect(evidence.defaultProfile.environmentKind).toBe("localmachine");
+  });
+
   it("创建成功后 Project 行与 project.created 诊断行指向同一个 project_id", () => {
     expect(evidence.created.ok).toBe(true);
     // 注册已经播种一个默认 Project 和一条诊断，这里在其之上累加。
