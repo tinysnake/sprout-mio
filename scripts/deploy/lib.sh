@@ -124,6 +124,20 @@ require_clean_tree() {
   [[ -z "$(git -C "$dir" status --porcelain)" ]] || fail "$dir 有未提交改动，部署只接受干净工作树"
 }
 
+# prod 的登录与 cookie 以 APP_ORIGIN 为准；回环地址会让公网入口拿到错误的 origin。
+require_prod_origin() {
+  local origin="${APP_ORIGIN:-}" host
+  [[ -n "$origin" ]] || fail "prod 没有设置 APP_ORIGIN；请在 $(instance_dir prod)/env 写入对外 HTTPS 地址"
+  [[ "$origin" == https://* ]] || fail "prod 的 APP_ORIGIN 必须是 https:// 地址（当前：$origin）"
+  host="${origin#https://}"
+  host="${host%%/*}"
+  case "$host" in
+    localhost | localhost:* | 127.* | "[::1]" | "[::1]:*" | 0.0.0.0 | 0.0.0.0:*)
+      fail "prod 的 APP_ORIGIN 不能是回环地址（当前：$origin）"
+      ;;
+  esac
+}
+
 # 迁移演练的判据是表名单，不是表数量：删一张加一张也要能看出来。
 # 「允许消失的表」写在应用目录的 scripts/deploy/declared-drops.txt，一行一个表名，# 起注释。
 list_tables() {

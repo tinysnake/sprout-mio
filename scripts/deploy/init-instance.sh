@@ -15,11 +15,18 @@ env_file="$dir/env"
 if [[ -f "$env_file" ]]; then
   say "保留已有 env：$env_file"
 else
+  origin="${SPROUT_APP_ORIGIN:-}"
+  if [[ "$instance" == "prod" ]]; then
+    [[ -n "$origin" ]] || fail "init-instance.sh prod 需要 SPROUT_APP_ORIGIN=https://...（对外入口，例如 https://sprout.example.com）"
+    APP_ORIGIN="$origin" require_prod_origin
+  else
+    origin="${origin:-http://localhost:$(port_for "$instance")}"
+  fi
   umask 077
   {
     printf 'BETTER_AUTH_SECRET=%s\n' "$(openssl rand -base64 48 | tr -d '\n')"
     printf 'DATABASE_URL=%s\n' "$(db_path "$instance")"
-    printf 'APP_ORIGIN=http://localhost:%s\n' "$(port_for "$instance")"
+    printf 'APP_ORIGIN=%s\n' "$origin"
     printf 'SPROUT_PI_DATA_DIR=%s/pi\n' "$dir"
     printf 'SPROUT_REPO_DIR=%s/repos\n' "$dir"
     if [[ "$instance" != "prod" ]]; then

@@ -6,6 +6,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 instance="${1:-}"
 require_instance "${instance:-x}"
 load_env "$instance"
+if [[ "$instance" == "prod" ]]; then
+  require_prod_origin
+fi
 
 db="$(db_path "$instance")"
 [[ -f "$db" ]] || fail "实例 $instance 没有数据库：$db"
