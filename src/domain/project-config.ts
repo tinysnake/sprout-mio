@@ -15,13 +15,33 @@ import {
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
 
+function readEnvironmentSettings(value: string | undefined): Record<string, unknown> {
+  if (!value) return {};
+  try {
+    const parsed: unknown = JSON.parse(value);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+function settingsImage(settings: Record<string, unknown>): string | undefined {
+  return typeof settings.image === "string" && settings.image.trim().length > 0
+    ? settings.image.trim()
+    : undefined;
+}
+
 function toProjectProfile(row: typeof projectProfile.$inferSelect): ProjectProfile {
+  const image = settingsImage(readEnvironmentSettings(row.environmentSettingsJson));
   return {
     projectId: row.projectId,
     ...(row.gitRemote === null ? {} : { gitRemote: row.gitRemote }),
     defaultBranch: row.defaultBranch,
     ...(row.workDirectory === null ? {} : { workDirectory: row.workDirectory }),
     environmentKind: row.environmentKind,
+    ...(image ? { containerImage: image } : {}),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
@@ -52,12 +72,26 @@ export function updateProjectProfile(
       assertProjectAccess(ctx, projectId);
       const updatedAt = new Date();
       const current = db
-        .select({ kind: projectProfile.environmentKind })
+        .select({
+          kind: projectProfile.environmentKind,
+          settingsJson: projectProfile.environmentSettingsJson,
+          gitRemote: projectProfile.gitRemote,
+          workDirectory: projectProfile.workDirectory,
+        })
         .from(projectProfile)
         .where(eq(projectProfile.projectId, projectId))
         .get();
-      const nextKind = input.environmentKind ?? current?.kind;
-      if (current && nextKind && current.kind !== nextKind) {
+      const nextKind = input.environmentKind ?? current?.kind ?? "remote_machine";
+      const nextGitRemote = input.gitRemote === undefined ? current?.gitRemote : input.gitRemote;
+      const nextWorkDirectory =
+        input.workDirectory === undefined ? current?.workDirectory : input.workDirectory;
+      if (nextKind === "worktree" && !nextGitRemote && !nextWorkDirectory) {
+        throw new EnvironmentError(
+          "validation_failed",
+          "使用 worktree 前必须配置 Git remote 或工作目录。",
+        );
+      }
+      if (current && current.kind !== nextKind) {
         const activeLease = db
           .select({ state: environmentLease.state })
           .from(environmentLease)
@@ -74,11 +108,19 @@ export function updateProjectProfile(
           )
           .run();
       }
+      const { containerImage, ...profileFields } = input;
+      const currentSettings = readEnvironmentSettings(current?.settingsJson);
+      const nextImage =
+        containerImage === undefined
+          ? settingsImage(currentSettings)
+          : containerImage?.trim() || undefined;
+      const nextSettings: Record<string, unknown> = { ...currentSettings, kind: nextKind };
+      if (nextImage) nextSettings.image = nextImage;
+      else delete nextSettings.image;
       const patch = {
-        ...input,
-        ...(input.environmentKind
-          ? { environmentSettingsJson: JSON.stringify({ kind: input.environmentKind }) }
-          : {}),
+        ...profileFields,
+        environmentKind: nextKind,
+        environmentSettingsJson: JSON.stringify(nextSettings),
         updatedAt,
       };
       const row = db

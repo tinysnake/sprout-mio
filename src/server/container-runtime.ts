@@ -1,5 +1,9 @@
 import { spawn, spawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
+import {
+  PINNED_CONTAINER_IMAGE,
+  PINNED_CONTAINER_IMAGE_MESSAGE,
+} from "../contracts/container-image";
 import type { AppErrorCode } from "../contracts/result";
 
 /**
@@ -19,7 +23,6 @@ export class ContainerProviderError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 30_000;
 const EXEC_MAX_BUFFER = 4 * 1024 * 1024;
-const PINNED_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$/;
 const SAFE_OBJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
 
 export type DockerExecOptions = {
@@ -66,13 +69,10 @@ export function dockerBin(): string {
   return process.env.SPROUT_DOCKER_BIN || "docker";
 }
 
-export function containerImage(): string {
-  const image = process.env.SPROUT_CONTAINER_IMAGE?.trim() ?? "";
-  if (!PINNED_IMAGE.test(image)) {
-    throw new ContainerProviderError(
-      "conflict",
-      "SPROUT_CONTAINER_IMAGE 必须固定到 sha256 digest（name@sha256:...），拒绝 tag-only 镜像",
-    );
+export function containerImage(override?: string | null): string {
+  const image = override?.trim() || process.env.SPROUT_CONTAINER_IMAGE?.trim() || "";
+  if (!PINNED_CONTAINER_IMAGE.test(image)) {
+    throw new ContainerProviderError("conflict", PINNED_CONTAINER_IMAGE_MESSAGE);
   }
   return image;
 }
