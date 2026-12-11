@@ -73,7 +73,7 @@ Acceptance:
 
 ## Phase 4: worktree provider
 
-Branch: `env/4-worktree`, base `env/2-cutover`.
+Branch: `env/4-worktree`, base `env/3-local` (worktree reuses the local execution path).
 
 Scope:
 

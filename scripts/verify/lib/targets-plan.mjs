@@ -84,6 +84,7 @@ export const CI_GROUPS = Object.freeze({
     "p8b-timeout",
     "p8b-timeout-integration",
     "v-mcp-contracts",
+    "v-worktree-provider",
     "aa-execution-log-contracts",
     "ac-execution-recovery-log",
     "af-execution-cancel-authority",

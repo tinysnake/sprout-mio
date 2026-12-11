@@ -165,7 +165,7 @@ function findExecution(input: { projectId: string; environmentId: string; execut
 
 function assertLocalTarget(key: { projectId: string; environmentId: string }): void {
   const target = environmentTarget(key.projectId, key.environmentId);
-  if (!target || target.kind !== "localmachine") {
+  if (!target || (target.kind !== "localmachine" && target.kind !== "worktree")) {
     throw new RemoteError("forbidden");
   }
 }

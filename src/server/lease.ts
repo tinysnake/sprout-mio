@@ -1119,7 +1119,8 @@ function mutateLeaseInTransaction(
   }
   const id = newId(ID_PREFIXES.leaseMutation);
   const noop = input.action === "acquire" && row.state === "held";
-  const localTarget = environmentTarget(key.projectId, key.environmentId)?.kind === "localmachine";
+  const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
+  const localTarget = targetKind === "localmachine" || targetKind === "worktree";
   if (input.action === "acquire" && !noop) {
     // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
     let localIncarnation: number | null = null;
