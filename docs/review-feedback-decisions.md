@@ -115,7 +115,7 @@ Model the Domain 原则促使原始窗口和异步模型结果分开建模。Bou
 
 实现 commit 为 `c3d95d9`。父代理实际复跑 cron-core（14 个文件、148 个测试）及 cron-browser 均通过，runner 总计 43.834 秒，收据 `/tmp/sprout-cron-zone-parent.result.json`；另复跑 typecheck、check、build 通过。浏览器覆盖当前默认、半小时 / 45 分钟偏移、保存时跨 DST、不同浏览器时区 reload / 编辑保留、旧值保留和明确替换。付费调用为 0，未重跑全套 CI。
 
-已通过 Vite HMR 更新原局域网预览，无数据库 migration。父代理在 `http://10.0.0.13:3300` 的真实新建页读取 DOM，确认默认值为 `current`、文案“当前时区（UTC+08:00）”，与该浏览器 480 分钟偏移一致，选项无地区目录。检查未保存规则或改写原数据，自用 tab 已关闭，子任务已收尾。Human 体验确认仍待反馈。
+已通过 Vite HMR 更新原局域网预览，无数据库 migration。父代理在 `http://192.168.1.10:3300` 的真实新建页读取 DOM，确认默认值为 `current`、文案“当前时区（UTC+08:00）”，与该浏览器 480 分钟偏移一致，选项无地区目录。检查未保存规则或改写原数据，自用 tab 已关闭，子任务已收尾。Human 体验确认仍待反馈。
 
 ## 最后分隔线修复与评审收尾
 
