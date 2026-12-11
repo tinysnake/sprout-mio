@@ -2666,6 +2666,114 @@ export const remoteExecution = sqliteTable(
   ],
 );
 
+/**
+ * 本机 supervisor 的执行账本。与 `remote_execution` 同合同、同终态语义，但不经 Worker
+ * 投递帧：没有 machine、没有 dispatch 代次，退出事实由 supervisor 自己观测后写入。
+ * 逐帧日志属于 Worker 的流式协议，本机结果完整落在 `result_json`，日志状态固定 `none`。
+ */
+export const localExecution = sqliteTable(
+  "local_execution",
+  {
+    id: text("id").primaryKey().notNull(),
+    projectId: text("project_id").notNull(),
+    environmentId: text("environment_id").notNull(),
+    incarnation: integer("incarnation").notNull(),
+    authorizationGeneration: integer("authorization_generation").notNull(),
+    holderInstanceId: text("holder_instance_id").notNull(),
+    runId: text("run_id").notNull(),
+    chatId: text("chat_id").notNull(),
+    requestId: text("request_id").notNull(),
+    payloadHash: text("payload_hash").notNull(),
+    operationJson: text("operation_json", { mode: "json" }).$type<RemoteOperation>().notNull(),
+    state: text("state", { enum: REMOTE_EXECUTION_STATES }).notNull(),
+    resultJson: text("result_json", { mode: "json" }).$type<RemoteResultPayload>(),
+    failureReason: text("failure_reason", { enum: REMOTE_FAILURE_REASONS }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    dispatchDeadlineAt: integer("dispatch_deadline_at", { mode: "timestamp_ms" }).notNull(),
+    terminalAt: integer("terminal_at", { mode: "timestamp_ms" }),
+    /** 子进程身份：pid 只有和启动令牌一起才可信，防止 PID 复用被当成本次执行。 */
+    pid: integer("pid"),
+    pidStart: text("pid_start"),
+    processGroupId: integer("process_group_id"),
+    cancelId: text("cancel_id"),
+    cancelState: text("cancel_state", { enum: CANCELLATION_STATES }),
+    cancelSignalOutcome: text("cancel_signal_outcome", { enum: CANCELLATION_SIGNAL_OUTCOMES }),
+    cancelFailureReason: text("cancel_failure_reason", { enum: CANCELLATION_FAILURE_REASONS }),
+    cancelRequestedAt: integer("cancel_requested_at", { mode: "timestamp_ms" }),
+    cancelDeliveredAt: integer("cancel_delivered_at", { mode: "timestamp_ms" }),
+    cancelExitedAt: integer("cancel_exited_at", { mode: "timestamp_ms" }),
+  },
+  (t) => [
+    uniqueIndex("local_execution_request_unique").on(t.holderInstanceId, t.requestId),
+    index("local_execution_scope_idx").on(t.projectId, t.environmentId, t.createdAt, t.id),
+    foreignKey({
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [projectEnvironment.projectId, projectEnvironment.environmentId],
+    }),
+    foreignKey({
+      columns: [t.environmentId, t.incarnation],
+      foreignColumns: [environmentResource.environmentId, environmentResource.incarnation],
+    }),
+    foreignKey({
+      columns: [t.runId, t.holderInstanceId, t.projectId, t.chatId],
+      foreignColumns: [agentRun.id, agentRun.instanceId, agentRun.projectId, agentRun.chatId],
+    }),
+    foreignKey({
+      columns: [t.projectId, t.environmentId, t.authorizationGeneration, t.holderInstanceId],
+      foreignColumns: [
+        leaseAuthorization.projectId,
+        leaseAuthorization.environmentId,
+        leaseAuthorization.generation,
+        leaseAuthorization.holderInstanceId,
+      ],
+    }),
+    check(
+      "local_execution_check_1",
+      sql`typeof(authorization_generation)='integer' AND authorization_generation BETWEEN 1 AND 9007199254740991`,
+    ),
+    check(
+      "local_execution_check_2",
+      sql`length(payload_hash)=64 AND payload_hash NOT GLOB '*[^0-9a-f]*'`,
+    ),
+    check(
+      "local_execution_check_3",
+      sql`CASE WHEN json_valid(operation_json) THEN json_type(operation_json)='object' ELSE 0 END`,
+    ),
+    check(
+      "local_execution_incarnation_check",
+      sql`typeof(incarnation)='integer' AND incarnation >= 1`,
+    ),
+    check("local_execution_check_4", sql`typeof(created_at)='integer' AND created_at>=0`),
+    check(
+      "local_execution_check_5",
+      sql`state IN ('queued','dispatched','running','draining','succeeded','failed','rejected','timed_out','unknown')`,
+    ),
+    check(
+      "local_execution_check_6",
+      sql`dispatch_deadline_at>created_at AND typeof(dispatch_deadline_at)='integer'`,
+    ),
+    check(
+      "local_execution_check_7",
+      sql`(state IN ('queued','dispatched','running','draining') AND terminal_at IS NULL AND result_json IS NULL) OR
+        (state IN ('succeeded','failed','rejected','timed_out','unknown') AND terminal_at IS NOT NULL AND result_json IS NOT NULL)`,
+    ),
+    check(
+      "local_execution_check_8",
+      sql`failure_reason IS NULL OR failure_reason IN ('stale_generation','not_holder','authorization_revoked','cancelled','deadline','worker_lost','executor_error','capability_unavailable','directory_unavailable')`,
+    ),
+    check(
+      "local_execution_check_9",
+      sql`(pid IS NULL AND pid_start IS NULL AND process_group_id IS NULL) OR
+        (pid IS NOT NULL AND pid_start IS NOT NULL AND process_group_id IS NOT NULL
+          AND typeof(pid)='integer' AND pid>=1 AND typeof(process_group_id)='integer' AND process_group_id>=1)`,
+    ),
+    check(
+      "local_execution_cancel_check",
+      sql`cancel_state IS NULL OR cancel_state IN ('requested','delivered','exited_observed','already_exited','failed','unknown')`,
+    ),
+  ],
+);
+
 /** 追加流：一行一个有序帧，或者一行只表达 gap。裁剪不新建表，靠 `available_from_seq` + gap 行。 */
 export const executionLogFrame = sqliteTable(
   "execution_log_frame",

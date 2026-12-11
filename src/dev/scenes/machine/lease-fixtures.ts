@@ -863,7 +863,7 @@ function frame(
  */
 export const demoLogPage: ExecutionLogReadView = {
   projectId: demoProject.id,
-  environmentId: demoEnvironmentId(demoProject.id, demoLongExecution.machineId),
+  environmentId: demoLongExecution.environmentId,
   executionId: demoLongExecution.executionId,
   frames: [
     frame(16, "stdout", 0),

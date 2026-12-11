@@ -181,6 +181,8 @@ describe("配置边界", () => {
       SPROUT_PI_DATA_DIR: join(homedir(), ".local", "share", "sprout-mio", "pi"),
       SPROUT_REPO_DIR: join(homedir(), ".local", "share", "sprout-mio", "repos"),
       SPROUT_REPO_MAX_BYTES: 2 * 1024 * 1024 * 1024,
+      SPROUT_ENVIRONMENT_ROOT: join(homedir(), ".local", "share", "sprout-mio", "environments"),
+      SPROUT_SANDBOX_EXEC: "/usr/bin/sandbox-exec",
       DATABASE_URL: "./data/sprout.sqlite",
 
       APP_ORIGIN: "http://localhost:3000",

@@ -11,6 +11,7 @@ import {
   EXECUTION_LOG_FRAME_MAX_BYTES,
   EXECUTION_LOG_RETAIN_BYTES,
   EXECUTION_LOG_RETAIN_FRAMES,
+  dispatchedOperationSchema,
   executionCancelInputSchema,
   executionCancelRequestSchema,
   executionLogReadInputSchema,
@@ -33,10 +34,10 @@ import type {
   ExecutionSubmitInput,
   ExecutionView,
   RemoteCommand,
+  RemoteOperation,
   RemoteReport,
 } from "../contracts/remote";
 import type { HolderExecutionListInput, HolderExecutionListView } from "../contracts/membership";
-import type { AppErrorCode } from "../contracts/result";
 import type { WorkerSession } from "../contracts/worker-session";
 import { WORKER_STALE_AFTER_MS } from "../contracts/worker";
 import type { WorkerExchangeResponse } from "../contracts/worker";
@@ -75,18 +76,19 @@ import {
 } from "./lease";
 import type { AgentRemoteContext } from "./lease";
 import { environmentTarget } from "./environment-target";
+import { LocalProviderError } from "./local-sandbox";
+import {
+  enqueueLocalCancellation,
+  getLocalExecution,
+  readLocalExecutionLog,
+  requestLocalExecution,
+} from "./local-execution";
+import { RemoteError } from "./remote-errors";
 import { wakeMcpSession } from "./mcp-relay";
 import { membershipActive } from "./membership";
 
-export class RemoteError extends Error {
-  constructor(
-    readonly code: AppErrorCode,
-    message = code as string,
-  ) {
-    super(message);
-    this.name = "RemoteError";
-  }
-}
+export { RemoteError };
+
 type Execution = typeof remoteExecution.$inferSelect;
 type Cancellation = typeof executionCancellation.$inferSelect;
 /** 已由 runner 证据确定的终态：后续报告与恢复事实都不能改写。 */
@@ -718,11 +720,38 @@ export function applyExecutionRecovery(
     })
     .run();
 }
+/** 本机目标走本机 supervisor；remote_machine 的路径必须是绝对路径（本机是 root-relative）。 */
+function targetKindOf(input: { projectId: string; environmentId: string }) {
+  return environmentTarget(input.projectId, input.environmentId)?.kind;
+}
+
+/**
+ * 本机分支的错误码本来就是 AppErrorCode；翻译成 RemoteError 只是为了让上层用同一套
+ * 错误词汇，不引入新的语义。
+ */
+function asRemoteCall<T>(run: () => T): T {
+  try {
+    return run();
+  } catch (error) {
+    if (error instanceof LocalProviderError) throw new RemoteError(error.code, error.message);
+    throw error;
+  }
+}
+
+/** remote_machine 的路径仍是绝对路径契约，和本机 root-relative 严格区分开。 */
+function assertRemoteOperationPaths(operation: RemoteOperation): void {
+  dispatchedOperationSchema.parse(operation);
+}
+
 export function requestExecution(
   raw: ExecutionSubmitInput,
   ctx: AgentRemoteContext,
 ): ExecutionView {
   const input = executionSubmitInputSchema.parse(raw);
+  if (targetKindOf(input) === "localmachine") {
+    return asRemoteCall(() => requestLocalExecution(input, ctx));
+  }
+  assertRemoteOperationPaths(input.operation);
   return sqlite
     .transaction(() => {
       assertAgentContext(input, ctx);
@@ -856,6 +885,10 @@ export function getExecution(
   ctx: MachineContext | AgentRemoteContext,
 ): ExecutionView {
   const input = executionReadInputSchema.parse(raw);
+  if (targetKindOf(input) === "localmachine") {
+    if (!("instanceId" in ctx)) throw new RemoteError("not_found");
+    return asRemoteCall(() => getLocalExecution(input, ctx));
+  }
   return sqlite
     .transaction(() => {
       assertRemoteScope(input, ctx);
@@ -1009,6 +1042,10 @@ export function readExecutionLog(
   ctx: MachineContext | AgentRemoteContext,
 ): ExecutionLogReadView {
   const input = executionLogReadInputSchema.parse(raw);
+  if (targetKindOf(input) === "localmachine") {
+    if (!("instanceId" in ctx)) throw new RemoteError("not_found");
+    return asRemoteCall(() => readLocalExecutionLog(input, ctx));
+  }
   return sqlite
     .transaction(() => {
       assertRemoteScope(input, ctx);
@@ -1135,6 +1172,9 @@ export function enqueueCancellation(
   ctx: AgentRemoteContext,
 ): ExecutionCancellationView {
   const input = executionCancelInputSchema.parse(raw);
+  if (targetKindOf(input) === "localmachine") {
+    return asRemoteCall(() => enqueueLocalCancellation(input, ctx));
+  }
   return sqlite
     .transaction(() => {
       assertAgentContext(input, ctx);

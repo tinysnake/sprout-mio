@@ -1,7 +1,18 @@
-import { and, eq } from "drizzle-orm";
-import { remoteEnvironmentId, remoteHostId } from "../contracts/environment";
+import { createHash } from "node:crypto";
+import { and, eq, isNull } from "drizzle-orm";
+import {
+  LOCAL_ENVIRONMENT_HOST_ID,
+  remoteEnvironmentId,
+  remoteHostId,
+} from "../contracts/environment";
 import { db } from "../db";
-import { environment, environmentHost, projectEnvironment, projectProfile } from "../db/schema";
+import {
+  environment,
+  environmentHost,
+  project,
+  projectEnvironment,
+  projectProfile,
+} from "../db/schema";
 
 export { remoteEnvironmentId, remoteHostId };
 
@@ -74,5 +85,104 @@ export function ensureRemoteEnvironment(input: {
         updatedAt: input.now,
       })
       .run();
+  return environmentId;
+}
+
+/**
+ * 本机 target 的 environment id 由 Project id 决定：同一 Project 只有一个本机环境，
+ * 并且 acquire 前就能算出 id、不用先向服务端要一遍。
+ */
+export function localEnvironmentId(projectId: string): string {
+  return `env_${createHash("sha256").update(projectId).digest("hex").slice(0, 8)}`;
+}
+
+/** 本机 supervisor host 行；一台机器只有一条，和 Machine 无关。 */
+export function ensureLocalHost(now: Date): string {
+  const existing = db
+    .select({ id: environmentHost.id })
+    .from(environmentHost)
+    .where(eq(environmentHost.scope, "local"))
+    .get();
+  if (existing) return existing.id;
+  db.insert(environmentHost)
+    .values({
+      id: LOCAL_ENVIRONMENT_HOST_ID,
+      scope: "local",
+      machineId: null,
+      identityKey: "local:supervisor",
+      createdAt: now,
+      updatedAt: now,
+    })
+    .onConflictDoNothing()
+    .run();
+  const created = db
+    .select({ id: environmentHost.id })
+    .from(environmentHost)
+    .where(eq(environmentHost.scope, "local"))
+    .get();
+  if (!created) throw new Error("本机 host 行创建失败");
+  return created.id;
+}
+
+/**
+ * Project 切换到 localmachine 时创建它的本机 Environment 与绑定。幂等：已有 live
+ * 绑定时原样返回；这是一个 Project 唯一一个本机 target。
+ */
+export function ensureLocalEnvironment(input: {
+  projectId: string;
+  now: Date;
+  description?: string;
+}): string {
+  const profile = db
+    .select()
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, input.projectId))
+    .get();
+  if (!profile || profile.environmentKind !== "localmachine") {
+    throw new Error("Project 当前环境类型不是 localmachine");
+  }
+  const existing = db
+    .select({ id: projectEnvironment.environmentId })
+    .from(projectEnvironment)
+    .where(
+      and(
+        eq(projectEnvironment.projectId, input.projectId),
+        eq(projectEnvironment.kind, "localmachine"),
+        isNull(projectEnvironment.retiredAt),
+      ),
+    )
+    .get();
+  if (existing) return existing.id;
+  const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
+  if (!projectRow) throw new Error("Project 不存在");
+  const hostId = ensureLocalHost(input.now);
+  const environmentId = localEnvironmentId(input.projectId);
+  db.insert(environment)
+    .values({
+      id: environmentId,
+      kind: "localmachine",
+      hostId,
+      hostScope: "local",
+      createdAt: input.now,
+    })
+    .onConflictDoNothing()
+    .run();
+  db.insert(projectEnvironment)
+    .values({
+      projectId: input.projectId,
+      environmentId,
+      kind: "localmachine",
+      activeKind: "localmachine",
+      slotKey: hostId,
+      createdBy: projectRow.createdBy,
+      description: input.description ?? "本机环境",
+      revision: 1,
+      config: {},
+      attachedAt: input.now,
+      retiredAt: null,
+      updatedAt: input.now,
+    })
+    .onConflictDoNothing()
+    .run();
   return environmentId;
 }

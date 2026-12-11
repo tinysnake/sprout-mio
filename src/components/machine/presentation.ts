@@ -213,7 +213,8 @@ export type ExecutionSummarySegment = {
 };
 
 export type ExecutionMachineSummary = {
-  machineId: string;
+  /** 本机执行没有 Machine，用 null 单列一段，不冒充某台机器。 */
+  machineId: string | null;
   total: number;
   /** 只含非零分段：零值段不出现，图例与分段条都不占位。 */
   segments: ExecutionSummarySegment[];
@@ -224,7 +225,7 @@ export type ExecutionMachineSummary = {
  * 零值段直接省略，条与图例都只描述真实存在的执行。
  */
 export function executionSummary(views: readonly ExecutionView[]): ExecutionMachineSummary[] {
-  const counts = new Map<string, Map<ExecutionSegmentKey, number>>();
+  const counts = new Map<string | null, Map<ExecutionSegmentKey, number>>();
   for (const view of views) {
     const bucket = counts.get(view.machineId) ?? new Map<ExecutionSegmentKey, number>();
     const key = executionSegmentKey(view);

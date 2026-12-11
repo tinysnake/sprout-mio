@@ -4,6 +4,7 @@ import { db } from "../db";
 import { projectProfile } from "../db/schema";
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
+import { ensureLocalEnvironment } from "./environment";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
 
@@ -56,6 +57,10 @@ export function updateProjectProfile(
         .onConflictDoUpdate({ target: projectProfile.projectId, set: patch })
         .returning()
         .get();
+      // 切到 localmachine 就建出唯一本机 target；只建身份行，root 与 resource 留给 acquire。
+      if (row.environmentKind === "localmachine") {
+        ensureLocalEnvironment({ projectId, now: updatedAt });
+      }
       return toProjectProfile(row);
     },
     hooks,
