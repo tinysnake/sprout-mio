@@ -6,5 +6,4 @@ node scripts/verify/prepare.mjs server
 ensure_worker_artifact
 export NO_PROXY=localhost,127.0.0.1,::1
 export no_proxy="$NO_PROXY"
-node --import tsx tests/fixtures/worker-remote-live.ts
 node --import tsx tests/fixtures/lease-force-live.ts

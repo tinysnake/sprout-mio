@@ -46,11 +46,6 @@ proposal interest 继续使用既有即时完成/介入通知及默认 300 秒�
 
 ```sh
 bash scripts/verify/assistant-core.sh
-bash scripts/verify/assistant-browser.sh
 ```
 
 Core 使用真实迁移的 SQLite、runtime grant 与生命周期，覆盖 purpose、权限矩阵、确认重放、final admission、Crew lead、carry、uncertain send、持久 watch、周期时钟、重复通知、多个 DM、撤销 suppression 和事务失败回滚；同时回归 webhook、cron、chat 与 runtime。新增回归覆盖归档后取消关注、100 条失权旧提案后的其他 DM 投递，以及每条 Human steer 的快照、错误 hash 拒收和未提交 carry。
-
-Browser 还让助理在工作汇总事件到达时保持 streaming，再投递 Human steer。该 fixture 注入 watch 截止时间，核对 watch 不即时发送完成通知，以及原始 turn 未变化、每条输入的快照与 ACK，并由 loopback 模型请求中的实际 JSON context 核对新 event/message id。59/60/120 秒窗口与重启边界由注入时钟的 core 用例验证，不把浏览器截止时间注入当作真实 60 秒墙钟证明。
-
-Browser 门禁使用 production app、已安装 Pi 和 loopback model fixture，零付费调用。它也验证独立总结与保持 streaming 的助理 session 并行、空 tools、模型摘要投递及 Reject 刷新后不复活。独立 Pi 测试覆盖配置继承、tool-call 拒绝与挂起 child abort；回环输出证明链路，不证明真实付费模型的语义质量。它核对实际 registered/exposed tools、status、observation、提案、Human UI 确认、独立 worker、通知去重、真实下一次模型 context 及 receipt。延迟 panel 响应在另一条助理 DM 完成加载后释放，核对当前面板不显示旧 DM 的提案，覆盖既有 Chat 路由的实例隔离。它保存 desktop/mobile/watch controls/run-link 截图。证据目录为 `.verify/assistant-<timestamp>`。此技术验证不等于 Human UI 体验批准。

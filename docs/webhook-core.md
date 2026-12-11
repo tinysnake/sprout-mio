@@ -23,25 +23,18 @@ Human 从 Project settings 的 Webhooks tab 进入规则列表，在独立页面
 | 外部数据伪造 Human、Agent、mention、skill 或修改接收者 | `tests/automation-core.test.ts` 的公开来源拒绝与三种动作测试 |
 | 无效 credential 先读取正文、chunked 绕过大小限制、错误正文 | `tests/automation-http.test.ts` 的真实 Request / ReadableStream 边界测试 |
 | 读取正文期间规则失效 | `tests/automation-http.test.ts` 在流读取时停用规则，检查最终接纳重新校验 |
-| 等价重试重复开工、不同内容复用事件 ID、Trial 混入 live | core / HTTP 测试和生产服务浏览器门禁 |
+| 等价重试重复开工、不同内容复用事件 ID、Trial 混入 live | core / HTTP 测试 |
 | 同时间戳漏掉最新历史、旧收据跟随规则换目标 | HTTP 历史排序测试与 core 快照、关联测试 |
 | SQLite NULL、外键或旧数据迁移回归 | `tests/automation-migration.test.ts` 的负例与有数据的 0036 升级测试 |
 | 权限撤销后仍发 prompt / steer、lead 自动换人、失败重发 | core 的实际 `executeRun` 协议 fixture 与最终权限边界测试 |
-| 保存响应跨规则覆盖配置 | 浏览器门禁延迟真实保存响应，检查期间禁止切换 / 新建 / 重复保存，恢复后分别核对两条规则的持久配置 |
-| 系统来源误显示 Agent 身份或人设 | `tests/run-activity-ui.test.ts` 与 source Chat 截图 |
-| 无 session / 外部账号管理规则、页面目标候选越界 | `tests/fixtures/webhook-live.mjs` 的真实 session server functions 与页面候选断言 |
-| UI 与真实 HTTP / runner 脱节 | 同一浏览器门禁从页面建规则，经 POST、源消息、真实 Pi runner 到 Chat 结果，并覆盖 Trial、重复事件、Crew lead 目标与无效 lead |
 
 ## 验证入口与边界
 
 ```sh
 bash scripts/verify/webhook-core.sh
 pnpm build
-bash scripts/verify/webhook-browser.sh
 pnpm typecheck
 pnpm check
 ```
 
-`webhook-core` 已登记在 CI API 组。`webhook-browser` 已登记为 local gate，使用当前 production build、独立数据库、回环模型 fixture、实际安装的 Pi SDK / runner 与 Chromium。它输出日志、JSON、桌面 / 手机设置页及 source Chat 截图，报告 `paid-model-calls=0`。门禁结束关闭自己启动的服务和 fixture。
-
-已实际跑通上述生产服务链路，并检查桌面与手机截图。模型响应来自 fixture，未证明真实付费模型、真实外部 webhook 提供方或公网部署。技术验证不等于 Human UI 体验确认。Cron 已复用同一路径实现，见 [Cron 契约](cron-core.md)。个人助理、飞书和语音仍在后续单元，状态见[开发总计划](development-plan.md#首版推进顺序)。操作入口见[自动化功能地图](feature-map/automation.md)。
+Webhook 核心行为与迁移用例由 CI 单测分片执行。`webhook-core.sh` 可单独复跑这一组。

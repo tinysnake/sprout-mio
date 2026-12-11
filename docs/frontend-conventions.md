@@ -93,7 +93,7 @@
 
 按选定方案实现页面时，用与方案相同的视口截一张实现截图，与方案并排核对分区顺序、按钮对齐、可见性与收起行为，再交 Human review。结构按 brief 写完不等于方案已还原，对齐与可见性差异属于实现缺陷，不算方案变更。
 
-`pnpm test` 已包含 `tests/frontend-boundaries.test.ts`：检查正式 TS 模块的静态导入、导出和字面量动态导入，以及 CSS `@import`，禁止依赖 `src/dev` 或 `design/archive`；检查组件和页面的颜色字面量、基础 Tailwind 色板与直接使用基础色变量的情况。`tests/design-tokens.test.ts` 核对语义 token 和变量映射，`tests/theme-preference.test.ts` 核对主题偏好。修改这些边界时用实际违规探针确认门禁会失败，再移除探针恢复通过。
+浏览器布局和主题行为通过 `bash scripts/verify/r-ui-layout.sh` 验证。
 
 这些检查针对源码中可识别的引用与颜色声明。布局、交互、信息层级、实际对比度和视觉一致性仍按上面的浏览器流程核对，不以正则或构建结果代替。
 

@@ -88,7 +88,7 @@ await test("every gate and unit file has an explicit target; only split A/B over
     "a-base",
     "b-tooling",
   ]);
-  assert.deepEqual(inventory.manual, ["p8d-windows-worker", "p8d-windows-integration"]);
+  assert.deepEqual(inventory.manual, ["p8d-windows-worker"]);
   for (const id of inventory.manual) {
     assert(!inventory.ci.includes(id));
     assert(!inventory.local.includes(id));
@@ -101,7 +101,6 @@ await test("every gate and unit file has an explicit target; only split A/B over
     "tests/chat-skills-delivery.test.ts",
     "tests/chat-skills-spans.test.ts",
     "tests/extension-mcp.test.ts",
-    "tests/machine-worker.test.ts",
     "tests/worker-report-budget.test.ts",
   ]);
   const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");

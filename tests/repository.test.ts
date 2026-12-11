@@ -277,13 +277,20 @@ describe("宿主仓库入口", () => {
       const gate = new Promise(done => { release = done; });
       let held;
       const holding = repo.prepareProjectRepo(a.project.id, ctx, { beforeGitOp: async () => { held = true; await gate; } });
-      await until(() => held, 'project A holds its git op open');
-      const independent = await Promise.race([
-        repo.prepareProjectRepo(b.project.id, ctx),
-        delay(8000).then(() => { throw new Error('project B was blocked by project A'); }),
-      ]);
-      assert.equal(independent.sourceKind, 'managed_clone');
-      release();
+      let deadline;
+      try {
+        await until(() => held, 'project A holds its git op open');
+        const independent = await Promise.race([
+          repo.prepareProjectRepo(b.project.id, ctx),
+          new Promise((_, reject) => {
+            deadline = setTimeout(() => reject(new Error('project B was blocked by project A')), 8000);
+          }),
+        ]);
+        assert.equal(independent.sourceKind, 'managed_clone');
+      } finally {
+        clearTimeout(deadline);
+        release();
+      }
       const resolved = await holding;
       assert.equal(resolved.path, join(process.env.SPROUT_REPO_DIR, a.project.id));
     `);

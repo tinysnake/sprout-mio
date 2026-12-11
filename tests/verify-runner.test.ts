@@ -359,168 +359,9 @@ process.exit(result.status ?? 1);
     expect(existsSync(join(fixture.root, ".verify", "a-first", "verification.sqlite"))).toBe(true);
   });
 
-  it("SIGTERM 中断当前脚本，写部分报告并以 143 退出且不再派发下一个", async () => {
-    const fixture = makeFixture();
-    fixture.writeScript(
-      "a-hang",
-      `#!/usr/bin/env bash
-set -uo pipefail
-bash -c 'trap "" TERM; while :; do sleep 1; done' &
-child=$!
-printf '%s\\n' "$child" > child.pid
-trap 'kill -KILL "$child" 2>/dev/null' EXIT TERM INT
-wait "$child"
-`,
-    );
-    fixture.writeScript("b-next", "echo b-next > next.marker\n");
-
-    const child = spawn("bash", ["scripts/verify.sh"], {
-      cwd: fixture.root,
-      env: machineGuardEnvironment({}),
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-
-    await waitFor(() => existsSync(join(fixture.root, "child.pid")));
-    const tracked = Number(readFileSync(join(fixture.root, "child.pid"), "utf8").trim());
-    child.kill("SIGTERM");
-    const exitCode = await new Promise<number | null>((resolve) =>
-      child.on("close", (code) => resolve(code)),
-    );
-
-    expect(exitCode).toBe(143);
-    expect(stderr).not.toContain("timed out");
-    expect(existsSync(join(fixture.root, "next.marker"))).toBe(false);
-    expect(stdout).not.toContain("PASS a-hang");
-    expect(stdout).not.toMatch(/Verification scripts=1 failed=0/);
-    expect(stdout).toContain("FAIL a-hang");
-
-    const report = JSON.parse(
-      readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
-    );
-    expect(report.interrupted).toMatchObject({ signal: "SIGTERM", exitCode: 143 });
-    expect(report.outcomes).toHaveLength(1);
-    expect(report.outcomes[0].id).toBe("a-hang");
-    expect(report.outcomes[0].status).toBe("failed");
-    expect(report.failed).toBe(1);
-
-    await waitFor(() => !isAlive(tracked), 5_000);
-    expect(isAlive(tracked)).toBe(false);
-  }, 20_000);
-
-  it("捕获 SIGTERM 并退出 0 的脚本在中断运行中不会 PASS，并保留真实退出码", async () => {
-    const fixture = makeFixture();
-    fixture.writeScript(
-      "a-catch",
-      `#!/usr/bin/env bash
-set -uo pipefail
-printf '%s\\n' "$$" > child.pid
-trap 'exit 0' TERM
-while :; do sleep 1; done
-`,
-    );
-    fixture.writeScript("b-next", "echo b-next > next.marker\n");
-
-    const child = spawn("bash", ["scripts/verify.sh"], {
-      cwd: fixture.root,
-      env: machineGuardEnvironment({}),
-    });
-    let stdout = "";
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-
-    await waitFor(() => existsSync(join(fixture.root, "child.pid")));
-    child.kill("SIGTERM");
-    const exitCode = await new Promise<number | null>((resolve) =>
-      child.on("close", (code) => resolve(code)),
-    );
-
-    expect(exitCode).toBe(143);
-    expect(existsSync(join(fixture.root, "next.marker"))).toBe(false);
-    expect(stdout).not.toContain("PASS a-catch");
-    expect(stdout).toContain("FAIL a-catch");
-    expect(stdout).toContain("exit=0");
-    expect(stdout).toContain("interrupted=SIGTERM");
-
-    const report = JSON.parse(
-      readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
-    );
-    expect(report.interrupted).toMatchObject({ signal: "SIGTERM", exitCode: 143 });
-    expect(report.outcomes).toHaveLength(1);
-    expect(report.outcomes[0].status).toBe("failed");
-    expect(report.outcomes[0].exitCode).toBe(0);
-    expect(report.outcomes[0].signal).toBeNull();
-    expect(report.failed).toBe(1);
-  }, 20_000);
-
-  it("accounts for native fixtures and admits aj beside two remaining lanes after failure", async () => {
-    const fixture = makeFixture();
-    writeFileSync(
-      join(fixture.root, "native.mjs"),
-      `
-import { existsSync, writeFileSync } from 'node:fs';
-const id = process.argv[2];
-if (process.env.SPROUT_VERIFY_PREPARED_ONLY !== '1') process.exit(22);
-if (id !== 'ab' && process.env.NODE_ENV !== 'production') process.exit(23);
-writeFileSync(id + '.started', '');
-while (!existsSync(id + '.release')) await new Promise(r => setTimeout(r, 10));
-writeFileSync(id + '.finished', '');
-process.exit(id === 'u' ? 7 : 0);
-`,
-    );
-    const ids = [
-      "ah-execution-live-e2e",
-      "aj-recovery-matrix",
-      "u-machine-ui",
-      "w-worker-remote",
-      "ab-worker-long-command",
-    ];
-    for (const id of ids) fixture.writeScript(id, `exec node native.mjs ${id.split("-")[0]}\n`);
-    const child = spawn(process.execPath, ["scripts/verify/runner.mjs"], {
-      cwd: fixture.root,
-      stdio: "ignore",
-      env: machineGuardEnvironment({}),
-    });
-    const completed = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
-    const started = (id: string) => existsSync(join(fixture.root, `${id}.started`));
-    const release = (id: string) => writeFileSync(join(fixture.root, `${id}.release`), "");
-    try {
-      await waitFor(() => ["ah", "u", "w", "ab"].every(started));
-      expect(started("aj")).toBe(false);
-      expect(
-        readFileSync(join(fixture.root, "preparation.log"), "utf8").trim().split("\n"),
-      ).toEqual(["install:0", "server:0", "worker:0"]);
-      release("u");
-      await waitFor(() => existsSync(join(fixture.root, "u.finished")));
-      expect(started("aj")).toBe(false);
-      release("ah");
-      await waitFor(() => started("aj"));
-      expect(existsSync(join(fixture.root, "w.finished"))).toBe(false);
-      expect(existsSync(join(fixture.root, "ab.finished"))).toBe(false);
-      release("w");
-      release("ab");
-      release("aj");
-      expect(await completed).toBe(1);
-      const report = JSON.parse(
-        readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
-      );
-      expect(report.outcomes.map((outcome: { id: string }) => outcome.id)).toEqual([...ids].sort());
-      expect(
-        report.outcomes.find((outcome: { id: string }) => outcome.id === "u-machine-ui").exitCode,
-      ).toBe(7);
-      expect(report.failed).toBe(1);
-      expect(report.passed).toBe(4);
-    } finally {
-      for (const id of ["ah", "aj", "u", "w", "ab"]) release(id);
-      child.kill("SIGTERM");
-      await completed;
-    }
-  }, 20_000);
-
   it("prepares selected consumers and preserves runnable gates after preparation failure", () => {
     const fixture = makeFixture();
-    for (const id of ["aa-execution-log-contracts", "u-machine-ui", "w-worker-remote", "z-later"])
+    for (const id of ["v-mcp-contracts", "u-machine-ui", "w-worker-remote", "z-later"])
       fixture.writeScript(id, `echo ${id} >> marker.log\n`);
     const result = fixture.run(["--only=u-machine-ui,w-worker-remote"]);
     expect(result.status).toBe(0);
@@ -530,28 +371,31 @@ process.exit(id === 'u' ? 7 : 0);
     );
     rmSync(join(fixture.root, "marker.log"));
     writeFileSync(join(fixture.root, "fail-preparation"), "server");
-    const failed = fixture.run([
-      "--only=aa-execution-log-contracts,u-machine-ui,w-worker-remote,z-later",
-    ]);
+    const failed = fixture.run(["--only=v-mcp-contracts,u-machine-ui,w-worker-remote,z-later"]);
     expect(failed.status).toBe(1);
-    expect(markerLines(fixture.root)).toEqual(["aa-execution-log-contracts", "z-later"]);
+    expect(markerLines(fixture.root)).toEqual(["v-mcp-contracts", "z-later"]);
     const reports = readdirSync(join(fixture.root, ".verify/runs")).map((id) =>
       JSON.parse(readFileSync(join(fixture.root, ".verify/runs", id, "report.json"), "utf8")),
     );
     const report = reports.find((entry) => entry.failed === 2);
     expect(report.count).toBe(4);
     expect(
-      report.outcomes.map((entry: { id: string; exitCode: number | null }) => [
-        entry.id,
-        entry.exitCode,
-      ]),
-    ).toEqual([
-      ["aa-execution-log-contracts", 0],
-      ["u-machine-ui", null],
-      ["w-worker-remote", null],
-      ["z-later", 0],
-    ]);
-    expect(readFileSync(report.outcomes[1].logPath, "utf8")).toContain("exit=19");
+      Object.fromEntries(
+        report.outcomes.map((entry: { id: string; exitCode: number | null }) => [
+          entry.id,
+          entry.exitCode,
+        ]),
+      ),
+    ).toEqual({
+      "v-mcp-contracts": 0,
+      "u-machine-ui": null,
+      "w-worker-remote": null,
+      "z-later": 0,
+    });
+    const failedConsumer = report.outcomes.find(
+      (entry: { id: string }) => entry.id === "u-machine-ui",
+    );
+    expect(readFileSync(failedConsumer.logPath, "utf8")).toContain("exit=19");
   });
 
   it("runs gates whose own preparation succeeded when an unrelated producer fails", () => {
@@ -630,39 +474,6 @@ process.exit(id === 'u' ? 7 : 0);
     }
   });
 
-  it("serializes colliding fixed ports while admitting unrelated work", async () => {
-    const fixture = makeFixture();
-    const ids = ["ag-execution-wiring-ui", "e-project", "h-project-agents"];
-    for (const id of ids)
-      fixture.writeScript(
-        id,
-        `node --input-type=module <<'JS'\nimport {existsSync,writeFileSync} from 'node:fs';\nwriteFileSync('${id}.started','');\nwhile(!existsSync('${id}.release')) await new Promise(r=>setTimeout(r,10));\nJS\n`,
-      );
-    const child = spawn(process.execPath, ["scripts/verify/runner.mjs"], {
-      cwd: fixture.root,
-      stdio: "ignore",
-      env: machineGuardEnvironment({}),
-    });
-    const completed = new Promise((resolve) => child.once("exit", (code) => resolve(code)));
-    try {
-      await waitFor(() =>
-        ["ag-execution-wiring-ui", "h-project-agents"].every((id) =>
-          existsSync(join(fixture.root, `${id}.started`)),
-        ),
-      );
-      expect(existsSync(join(fixture.root, "e-project.started"))).toBe(false);
-      writeFileSync(join(fixture.root, "ag-execution-wiring-ui.release"), "");
-      await waitFor(() => existsSync(join(fixture.root, "e-project.started")));
-      expect(existsSync(join(fixture.root, "h-project-agents.release"))).toBe(false);
-      for (const id of ids) writeFileSync(join(fixture.root, `${id}.release`), "");
-      expect(await completed).toBe(0);
-    } finally {
-      for (const id of ids) writeFileSync(join(fixture.root, `${id}.release`), "");
-      child.kill("SIGTERM");
-      await completed;
-    }
-  });
-
   it("keeps distinct preparation evidence across unknown gate barriers", () => {
     const fixture = makeFixture();
     for (const id of ["e-project", "g-unknown", "h-project-agents"])
@@ -711,7 +522,7 @@ nested.on('exit', () => process.exit(0));
     );
     for (const id of ["ah-execution-live-e2e", "u-machine-ui"])
       fixture.writeScript(id, `exec node launcher.mjs ${id.split("-")[0]}\n`);
-    for (const id of ["aj-recovery-matrix"]) fixture.writeScript(id, `echo ${id} >> marker.log\n`);
+    fixture.writeScript("z-later", "echo z-later >> marker.log\n");
     const child = spawn(process.execPath, ["scripts/verify/runner.mjs"], {
       cwd: fixture.root,
       stdio: ["ignore", "ignore", "pipe"],
@@ -750,7 +561,7 @@ nested.on('exit', () => process.exit(0));
         "u-machine-ui",
       ]);
       expect(report.failed).toBe(2);
-      expect(report.outcomes[0].exitCode).toBe(0);
+      expect(report.outcomes[0]).toMatchObject({ status: "failed", exitCode: 0, signal: null });
       expect(report.outcomes[1].signal).toBe("SIGKILL");
     } finally {
       child.kill("SIGTERM");

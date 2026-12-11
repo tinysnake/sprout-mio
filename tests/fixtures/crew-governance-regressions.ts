@@ -1,5 +1,4 @@
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { ensureRemoteEnvironment } from "../../src/domain/environment";
 import { mkdtempSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -18,6 +17,7 @@ const s = await import("../../src/db/schema");
 const chats = await import("../../src/domain/chat");
 const agents = await import("../../src/domain/agent");
 const { createProject } = await import("../../src/domain/project");
+const { ensureRemoteEnvironment } = await import("../../src/domain/environment");
 const { resolveAutomationTarget } = await import("../../src/domain/automation-target");
 const { taskResponsibilityFacts } = await import("../../src/domain/task-capabilities");
 const { setChatOwnerCompat } = await import("./crew-chat");

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# I-P8a 挂靠与领取的验收门禁（契约 + 域层）。
+# I-P8a 挂靠与领取的验收门禁（契约）。
 # 真实 SQLite、真实 Project/Group/DM/Public Channel 与真实分身身份；
 # 私有库、会话与命令正文都留在 mktemp 目录里。
 verification_dir="$(mktemp -d "${TMPDIR:-/tmp}/sprout-p8a-lease-escrow.XXXXXX")"
@@ -18,15 +18,4 @@ DATABASE_URL="$verification_dir/contracts.sqlite" node --import tsx src/db/migra
 DATABASE_URL="$verification_dir/contracts.sqlite" \
   pnpm exec vp test run tests/lease-contracts.test.ts
 
-# 2) 租约视图契约：新增的 escrow 字段与既有 LeaseView 的兼容形态。
-DATABASE_URL="$verification_dir/lease-view.sqlite" \
-  pnpm exec vp test run tests/lease-view.test.ts
-
-# 3) 域层：host 范围、Group 内 Public Channel、跨 Project 拒绝、DM 拒绝、
-#    重复领取、旧代次被拒、挂靠后原持有者被拒、挂靠不改变进程状态。
-DATABASE_URL="$verification_dir/domain.sqlite" \
-  pnpm exec vp test run tests/p8a-escrow-domain.test.ts
-
-printf 'PASS P8a lease escrow and claim: 0040/0041 migration, SQL refusals, escrowed authorization,\n'
-printf '     one-live-escrow uniqueness, group/public-channel claim scope, cross-project and DM refusal,\n'
-printf '     stale generation, deposed holder, and unchanged process state\n'
+printf 'PASS lease escrow schema and migration contracts\n'

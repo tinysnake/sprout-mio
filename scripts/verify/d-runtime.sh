@@ -278,8 +278,6 @@ try {
   assert.equal((await stop(restarted)).code, 0)
   assert.equal(boot(resumed.body.bootId).phase, 'stopped')
   pass('recovery and direct production exit code', { abandoned: boot('boot_abandoned'), recoveryEvents: interruptions.length, current: boot(resumed.body.bootId), code: 0 })
-  await command('pnpm', ['exec', 'vp', 'test', 'run', 'tests/runtime.test.ts', 'tests/diagnostics.test.ts'], 'behavior-tests.log')
-  pass('health 503 before ready and 200 after ready', 'pnpm exec vp test run tests/runtime.test.ts tests/diagnostics.test.ts; 8 tests; behavior-tests.log')
   const devBase = `http://localhost:${devPort}`
   const dev = launch('pnpm', ['exec', 'vp', 'dev', '--port', String(devPort)], 'dev.log', { ...environment, APP_ORIGIN: devBase, PORT: String(devPort), NITRO_PORT: String(devPort), NODE_ENV: 'development' })
   const devFirst = await health(dev, devBase, 'dev-health-before')

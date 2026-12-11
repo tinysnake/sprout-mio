@@ -42,4 +42,4 @@ Agent 在远端机器上跑，产出的文件留在那台机器的项目工作�
 | 回到工作区   | `[data-testid="workspace-source-clear"]`          | `machine` 参数消失，树换成 Chat 工作区                                  |
 
 - 走查脚本：`node scripts/browser/machine-files-flow.mjs`（`BASE_URL`、`DATABASE_URL`、`SPROUT_PI_DATA_DIR` 三个环境变量；7 条断言覆盖租约行入口、`?machine=` 切换、标题写出机器名、离线给 409 与「机器不在线」、回转按钮回到工作区、无页面异常）。
-- 单元门禁：`npx vp test run tests/machine-browse-fence.test.ts tests/machine-browse-route.test.ts tests/workspace-source.test.ts`（后者钉住两种来源的 URL 拼法与租约排序）。前者覆盖路径与围栏，后者用真实 runtime 与 sqlite 覆盖「提交 → 下发 → worker 读盘 → 结果归并 → 字节流」，并钉住「没有租约也能读」。
+- `pnpm exec vp test run tests/machine-browse-fence.test.ts tests/workspace-fence.test.ts` 验证路径与访问围栏。

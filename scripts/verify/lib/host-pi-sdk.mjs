@@ -34,7 +34,6 @@ export async function probeHostPiSdk(environment = process.env) {
 /** 除 SDK 本体，还要求同一份托管安装里的 native MCP 模块的门禁。 */
 export const MCP_MODULE_GATES = new Set([
   "x2-mcp-extension",
-  "y-mcp-worker",
   "z2-mcp-integration",
   "z3-mcp-acceptance",
 ]);

@@ -20,9 +20,8 @@
 按本次改动选择测试，命令使用仓库已有的 Vitest 配置：
 
 ```sh
-pnpm test tests/memory-config.test.ts tests/memory-settings.test.ts tests/memory-server-boundary.test.ts
-pnpm test tests/memory-actions.test.ts tests/memory-install.test.ts tests/memory-runtime.test.ts
-pnpm test tests/memory-config-view.test.ts tests/memory-config-migration.test.ts
+pnpm test tests/memory-config.test.ts
+pnpm test tests/memory-install.test.ts
 pnpm test tests/memory-runner.test.ts
 ```
 

@@ -34,7 +34,7 @@
 按改动选择入口。
 
 - `bash scripts/verify/h-project-agents.sh` 覆盖 Project / Agent 的领域 API 与真实 Chromium 路径。默认端口 3142，可用 `SPROUT_VERIFY_PROJECT_AGENTS_PORT` 调整。
-- `bash scripts/verify/p8c-removal-integration.sh` 覆盖强制移除的接线约束与组合场景（活动 run、挂靠中的租约、DM Task、owner 职责同时存在，另加一笔指向被移除分身的 pending handoff）。单场景细节看 [p8c-removal.sh](../../scripts/verify/p8c-removal.sh) 的四个 scenario。
+- `bash scripts/verify/p8c-removal-integration.sh` 覆盖强制移除的接线约束与组合场景（活动 run、挂靠中的租约、DM Task、owner 职责同时存在，另加一笔指向被移除分身的 pending handoff）。
 - `bash scripts/verify/g-identity-data.sh` 用于身份、用户数据与隔离变化。认证基础变化再查 [c-data-auth.sh](../../scripts/verify/c-data-auth.sh) 和 [c-auth-rate-limit.sh](../../scripts/verify/c-auth-rate-limit.sh)。
 - 已有专用实例时，可用 `BASE_URL=http://localhost:3142 node scripts/browser/h-project-agents-flow.mjs` 驱动同一 UI 路径。先确认实例、账号与数据隔离；driver 不负责 production build 或服务端越权断言。
 

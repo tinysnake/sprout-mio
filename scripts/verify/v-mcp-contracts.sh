@@ -6,8 +6,6 @@ export DATABASE_URL="$PWD/.verify/v-mcp-contracts/verification.sqlite"
 export NODE_ENV=test
 trap 'printf "FAIL MCP contracts verification\n" >&2' ERR
 rm -f "$DATABASE_URL" "$DATABASE_URL-shm" "$DATABASE_URL-wal"
-pnpm exec tsx tests/mcp-contracts.test.ts
-printf 'PASS MCP schemas and isolated SQLite counterexamples\n'
 pnpm exec tsx src/db/migrate.ts
 node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';

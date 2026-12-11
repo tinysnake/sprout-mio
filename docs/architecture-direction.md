@@ -57,7 +57,7 @@ Effect 的目标范围是常驻服务与远程 I/O，不覆盖展示层与纯数
 
 领域时间已经查清，不是欠账。`src/` 里 `Date.now()` 只出现两处：`src/server/rate-limit.ts` 是 `now = Date.now` 形式的注入默认值，`src/domain/project.ts` 把时间戳截断到整秒后落库，不参与分支。其余 `new Date()` 都是单纯的记录值。真正参与判断的只有滑动窗口限流器，它收 `now` 参数，`tests/rate-limit.test.ts` 已经在不等待的情况下快进窗口。
 
-这条规则现在由 `tests/tooling.test.ts` 守卫，就地读 `Date.now()` 的文件集合必须恰好是 `domain/project.ts` 一个。新增一处会让测试失败并报出文件名。`TestClock` 不重定向 `Date.now()`，所以参与判断的时间只有两条路，注入参数或走 `Clock`。
+这条规则现在由 `tests/tooling.test.ts` 守卫，就地读 `Date.now()` 的调用会使检查失败。新增一处会让测试失败并报出文件名。`TestClock` 不重定向 `Date.now()`，所以参与判断的时间只有两条路，注入参数或走 `Clock`。
 
 可观测性做到一半。`runtimeSnapshot()` 的 `activeBackgroundTasks` 现在数真实的活跃 run，`/api/health` 也带这个字段，`scripts/verify/o-turn-semantics.sh` 会在一个 run 活着时断言它不小于 1。Effect 自己的 `Logger`、`LogLevel`、`Tracer` 没有接入，因为仓库固定用 `[tag]` 前缀的 `console` 约定，换掉它是整个仓库的表示法决策，不随这个字段一起做。
 

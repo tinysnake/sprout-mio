@@ -22,15 +22,15 @@ Machine 运维者显式登记 MCP server，Agent 在 Pi 工具面发现并调用
 
 前置条件是已登记 Machine、可用 worker / extension 构建产物，以及配置对应的 stdio 命令或 HTTP server。模型工具面验证需要实际 Pi session；仅直接调用 relay 无法证明模型看得见工具。
 
-| 改动或要证明的行为          | 验证入口                                                          | 证据边界                                                                                                 |
-| --------------------------- | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| MCP 数据与协议契约          | [v-mcp-contracts.sh](../../scripts/verify/v-mcp-contracts.sh)     | 领域契约、合法及非法输入                                                                                 |
-| 原生 extension 与远程 relay | `bash scripts/verify/x2-mcp-extension.sh`                         | 真实 extension 接入与响应，证据在 `.verify/x2-mcp-extension-*`                                           |
-| 模型工具面及内容类型        | `bash scripts/verify/x3-mcp-extension-surface.sh`                 | 验证工具实际进入模型面，检查图片、文本和 structured content；证据在 `.verify/x3-mcp-extension-surface-*` |
-| stdio worker                | `bash scripts/verify/y-mcp-worker.sh`                             | 领域定向测试与本机 MCP fixture 的实际 worker 行为                                                        |
-| HTTP worker                 | `bash scripts/verify/y2-mcp-http-worker.sh`                       | 实际 HTTP 传输、worker 与服务生命周期；该脚本包含 worker build                                           |
-| 端到端 relay 集成           | `bash scripts/verify/z2-mcp-integration.sh`                       | extension / server / worker 链路；独立临时目录和端口，关闭 Pi 模型运行                                   |
-| MCP 交付候选的独立验收      | [z3-mcp-acceptance.sh](../../scripts/verify/z3-mcp-acceptance.sh) | 较广的源码、契约和运行证据校验，按交付节点选择                                                           |
+| 改动或要证明的行为          | 验证入口                                                                         | 证据边界                                                                                                 |
+| --------------------------- | -------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| MCP 数据与协议契约          | [v-mcp-contracts.sh](../../scripts/verify/v-mcp-contracts.sh)                    | 领域契约、合法及非法输入                                                                                 |
+| 原生 extension 与远程 relay | `bash scripts/verify/x2-mcp-extension.sh`                                        | 真实 extension 接入与响应，证据在 `.verify/x2-mcp-extension-*`                                           |
+| 模型工具面及内容类型        | `bash scripts/verify/x3-mcp-extension-surface.sh`                                | 验证工具实际进入模型面，检查图片、文本和 structured content；证据在 `.verify/x3-mcp-extension-surface-*` |
+| stdio worker                | `pnpm exec vp test run tests/mcp-worker.test.ts tests/mcp-worker-domain.test.ts` | 领域定向测试与本机 MCP fixture 的实际 worker 行为                                                        |
+| HTTP worker                 | `bash scripts/verify/y2-mcp-http-worker.sh`                                      | 实际 HTTP 传输、worker 与服务生命周期；该脚本包含 worker build                                           |
+| 端到端 relay 集成           | `bash scripts/verify/z2-mcp-integration.sh`                                      | extension / server / worker 链路；独立临时目录和端口，关闭 Pi 模型运行                                   |
+| MCP 交付候选的独立验收      | [z3-mcp-acceptance.sh](../../scripts/verify/z3-mcp-acceptance.sh)                | 较广的源码、契约和运行证据校验，按交付节点选择                                                           |
 
 每次执行记录实际 registration、传输类型、工具名、调用参数、返回内容、目标副作用和退出结果。配置及证据中的私密字段按现有脚本处理。具体运行及断言来源见 [mcp-extension-live.ts](../../tests/fixtures/mcp-extension-live.ts) 与 [mcp-extension-surface.ts](../../tests/fixtures/mcp-extension-surface.ts)。
 

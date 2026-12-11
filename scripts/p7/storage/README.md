@@ -10,7 +10,7 @@ node --import tsx scripts/p7/storage/snapshot.ts backup \
   --out /absolute/new/dir/sprout-$(date -u +%Y%m%dT%H%M%SZ).sqlite
 ```
 
-- 用 SQLite `VACUUM INTO` 生成单文件快照。它在一个读事务里写出新库，包含 WAL 中**已提交但尚未 checkpoint** 的事务；直接 `cp` 主库文件会漏掉这些事务，反证在 `tests/storage-snapshot.test.ts`。
+- 用 SQLite `VACUUM INTO` 生成单文件快照。它在一个读事务里写出新库，包含 WAL 中**已提交但尚未 checkpoint** 的事务；直接 `cp` 主库文件会漏掉这些事务，反证在 `scripts/p7/storage/verify-recovery.ts`。
 - 目标路径必须不存在；脚本不覆盖任何既有文件。输出 JSON 含大小、sha256、`integrity_check`、`foreign_key_check`、迁移数与各表行数。
 - 不需要同时复制 `-wal` / `-shm`。快照创建后是独立文件。
 

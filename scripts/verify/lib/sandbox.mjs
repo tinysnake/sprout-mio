@@ -22,9 +22,7 @@ const gates = new Set([
   "b-tooling",
   "c-data-auth",
   "d-runtime",
-  "ad-execution-log-ui",
   "as-p5b-task-pages",
-  "p7-client-states",
   "bf-p6b-pages",
   "y-lease-ui",
   "t-machine-worker",
@@ -367,13 +365,9 @@ export async function runSandbox(args) {
       if (existsSync(join(originalAgent, name))) copy(join(originalAgent, name), join(agent, name));
     }
     environment.PI_CODING_AGENT_DIR = agent;
-    for (const [prefix, id] of [
-      ["SPROUT_EXECUTION_SCENES", "ad-execution-log-ui"],
-      ["SPROUT_LEASE_SCENES", "y-lease-ui"],
-    ]) {
-      if (gate !== id) continue;
-      environment[`${prefix}_LOG_DIR`] = join(root, ".verify", gate);
-      environment[`${prefix}_EVIDENCE`] = join(root, ".verify", gate, "evidence");
+    if (gate === "y-lease-ui") {
+      environment.SPROUT_LEASE_SCENES_LOG_DIR = join(root, ".verify", gate);
+      environment.SPROUT_LEASE_SCENES_EVIDENCE = join(root, ".verify", gate, "evidence");
     }
     await cloneDependencies(original, root, environment, run);
     if (!interrupted) {

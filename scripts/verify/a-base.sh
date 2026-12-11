@@ -240,7 +240,7 @@ if (launchedPid > 0) {
   assert.equal(result.worker.pid, launchedPid, 'worker pid equals the Pi process this script launched')
 } else {
   // 夹具分支：Pi 是夹具的子进程，a-base 拿不到它的 pid，只能证明它不是断言进程自己、
-  // 并且已经随那一轮退出。pid 与 `process.pid` 的等号由 tests/status-facts.test.ts 在同一进程内证。
+  // 并且已经随那一轮退出。pid 与 `process.pid` 的等号由 在同一进程内证。
   assert.notEqual(result.worker.pid, process.pid, 'worker pid is not the asserting process')
   assert.equal(alive(result.worker.pid), false, 'worker pid belongs to the Pi process that already exited')
 }
