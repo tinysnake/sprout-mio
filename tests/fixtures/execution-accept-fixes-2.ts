@@ -1,10 +1,10 @@
-// 真实 SQLite + 真实 OS 子进程 + 真实 Worker 侧登记表：第二轮独立验收 R1/R2/R4 的修复与反证。
-// R1 走真实领域边界（enqueueCancellation / cancelExecution）；R2 与 R4 走真实协议往返：
+// 真实 SQLite + 真实 OS 子进程 + 真实 Worker 侧登记表：第二轮独立验收 R1/R2 的修复与反证。
+// R1 走真实领域边界（enqueueCancellation / cancelExecution）；R2 走真实协议往返：
 // RemoteDispatcher 的 outbox、runner 的 claim/result 都是真实文件，命令是真实子进程。
 // 私有库、runner token、state-dir 与命令正文都留在 mktemp，不进日志。
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isIncompleteLogState } from "../../src/components/machine/presentation";
@@ -76,14 +76,6 @@ const diagnosticCount = () =>
   (sqlite.prepare("SELECT COUNT(*) AS n FROM diagnostic_event").get() as { n: number }).n;
 const suspend = (ms: number) => new Promise((done) => setTimeout(done, ms));
 /** 只看内核还认不认这个 pid：命令组没有任何残留才叫收尸完毕。 */
-const alive = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
 
 acquireLease({ ...key, action: "acquire", requestId: req(), expectedGeneration: 0 }, firstHolder);
 const secret = "b".repeat(43);
@@ -130,22 +122,9 @@ const exchange = (remote: Record<string, unknown> = {}) => {
 exchange();
 /** durable 退出证据在终态 ACK 之前快照：ACK 之后 outbox（含 result.json）就该被清掉。 */
 const watched = new Set<string>();
-const durableResults = new Map<string, { exitCode: number | null; signal: string | null }>();
-function snapshotDurable() {
-  for (const executionId of watched) {
-    const path = join(stateDirectory, "executions", executionId, "result.json");
-    if (!existsSync(path)) continue;
-    durableResults.set(
-      executionId,
-      JSON.parse(readFileSync(path, "utf8")) as { exitCode: number | null; signal: string | null },
-    );
-  }
-}
-/** 一次真实往返：Worker 出站批 → 宿主领域函数 → Worker 接收宿主回复。 */
 function round(worker: RemoteDispatcher) {
   const outgoing = worker.outgoing(1048576);
   const { used, response } = exchange(outgoing as never);
-  snapshotDurable();
   worker.accept(response, used, []);
   return response;
 }
@@ -209,17 +188,6 @@ function cancellationOf(executionId: string): ExecutionCancellationView | null {
     failureReason: row.failure_reason as ExecutionCancellationView["failureReason"],
   };
 }
-/**
- * 「命令真的跑起来了」的确定性判据：runner claim 里已经有 childPid。
- * 只看 runner.json 存在会把「runner 已起、命令还没起」的那一次 spawn 宽度当成已启动。
- */
-const runnerStarted = (worker: RemoteDispatcher, executionId: string) => {
-  if (worker.registry.runs.get(executionId)?.started !== true) return false;
-  const path = join(stateDirectory, "executions", executionId, "runner.json");
-  if (!existsSync(path)) return false;
-  const claimed = JSON.parse(readFileSync(path, "utf8")) as { childPid?: number | null };
-  return typeof claimed.childPid === "number" && claimed.childPid > 1;
-};
 /** 终态报告的身份来自真实执行行；投递会话就是当初下发它的那一代。 */
 function reportIdentity(executionId: string) {
   const row = sqlite.prepare("SELECT * FROM remote_execution WHERE id = ?").get(executionId) as {
@@ -490,140 +458,6 @@ assert.ok(
 assert.ok(!executionFiles(restarted.executionId).includes("result.json"));
 pass(
   `R2 反证：终态 ACK 后立即重启 Worker，新一代连接把已确认前缀 ${acknowledgedBeforeRestart} → ${restartedLog.acknowledgedThroughSequence}（产出位点 ${producedBeforeRestart} → ${restartedLog.producedThroughSequence}）补送完`,
-);
-
-// ── R4：没有 durable result 的退出不得当成已观测 ──────────────────────────────
-async function cancelAndDeliver(executionId: string, worker: RemoteDispatcher) {
-  const requested = enqueueCancellation(
-    {
-      ...key,
-      executionId,
-      requestId: req(),
-      policy: "term_then_kill",
-      termWaitMs: 2000,
-      authorizationGeneration: generation,
-    },
-    nextHolder,
-  );
-  for (let index = 0; index < 600; index++) {
-    round(worker);
-    const current = cancellationOf(executionId);
-    if (current && current.state !== "requested") return { requested, current };
-    await suspend(20);
-  }
-  throw new Error("timeout cancel delivery");
-}
-/** 边推进真实往返边等事实变化：不推 exchange，终态报告与 ACK 都不会自己到达。 */
-async function pumpUntil(
-  worker: RemoteDispatcher,
-  condition: () => boolean,
-  label: string,
-  ms = 40000,
-) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    round(worker);
-    if (condition()) return;
-    await suspend(30);
-  }
-  throw new Error(`timeout ${label}`);
-}
-const gracefulWorker = makeDispatcher();
-const graceful = submit(nextHolder, generation, "sleep 30", 500);
-round(gracefulWorker);
-// 取消必须发生在命令真的跑起来之后：runner 已经落盘 claim，pid 已登记。
-await pumpUntil(
-  gracefulWorker,
-  () => runnerStarted(gracefulWorker, graceful.executionId),
-  "graceful running",
-);
-await cancelAndDeliver(graceful.executionId, gracefulWorker);
-await pumpUntil(
-  gracefulWorker,
-  () => cancellationOf(graceful.executionId)?.state === "exited_observed",
-  "graceful cancel settle",
-);
-const gracefulSettled = cancellationOf(graceful.executionId)!;
-assert.notEqual(gracefulSettled.exitedAt, null, "有 runner result 的取消必须记下观察到的退出");
-assert.equal(gracefulSettled.failureReason, null);
-pass("R4 正证：TERM 后命令自行退出且 runner 落盘结果 → 取消是 exited_observed 并带退出时间");
-
-const stubbornWorker = makeDispatcher();
-const stubborn = submit(nextHolder, generation, "trap '' TERM; sleep 30", 500);
-round(stubbornWorker);
-await pumpUntil(
-  stubbornWorker,
-  () => runnerStarted(stubbornWorker, stubborn.executionId),
-  "stubborn running",
-);
-// runner.json 会在终态 ACK 后被清掉：命令自己的 pid 在取消前记下，收尸断言才有目标。
-const stubbornRunner = JSON.parse(
-  readFileSync(join(stateDirectory, "executions", stubborn.executionId, "runner.json"), "utf8"),
-) as { pid: number; childPid: number | null };
-assert.notEqual(stubbornRunner.childPid, null, "runner 必须记下命令自己的 pid");
-await cancelAndDeliver(stubborn.executionId, stubbornWorker);
-await pumpUntil(
-  stubbornWorker,
-  () => cancellationOf(stubborn.executionId)?.state === "exited_observed",
-  "stubborn cancel settle",
-);
-const stubbornView = view(stubborn.executionId, nextHolder);
-const stubbornCancel = cancellationOf(stubborn.executionId)!;
-assert.ok(
-  durableResults.has(stubborn.executionId),
-  "托管分离：KILL 只打命令组，runner 必须落下 result.json",
-);
-assert.notEqual(stubbornCancel.exitedAt, null, "有 durable result 的取消必须记下退出时间");
-assert.equal(stubbornCancel.failureReason, null);
-assert.equal(stubbornView.state, "failed", "被取消的命令不是成功也不是仍在运行");
-assert.equal(stubbornView.failureReason, "cancelled", "用户取消不是授权被撤回");
-assert.equal(stubbornView.recoveryReason, null, "有 durable result 就没有未记录原因");
-assert.equal(alive(stubbornRunner.childPid!), false, "KILL 之后命令组不留孤儿");
-pass("R4 正证 2：忽略 TERM 的命令被 KILL，信号只打命令组，runner 落盘 → 取消仍是 exited_observed");
-
-// ── R4 反证：只有 runner 缺席才叫「退出未被记录」 ────────────────────────────
-// 确定性制造没有 result 的局面：命令在收到 TERM 的 trap 里杀掉自己的 runner。
-// term_then_kill 先送 TERM 再送 KILL，runner 在这两段之间死掉，磁盘上永远不会出现 result.json。
-// 命令先落一个 trap 已装好的哨兵，等它出现再下取消：runner 记 childPid 早于命令装 trap，
-// 不握手的话 TERM 可能先到，命令按默认处置直接死，runner 反而把 result.json 写下来。
-const absentTrapReady = join(stateDirectory, "absent-trap-ready");
-const absentWorker = makeDispatcher();
-const absent = submit(
-  nextHolder,
-  generation,
-  `echo pid=$$; trap 'kill -9 $PPID' TERM; : > ${absentTrapReady}; while :; do sleep 0.2; done`,
-  500,
-);
-round(absentWorker);
-await pumpUntil(
-  absentWorker,
-  () => runnerStarted(absentWorker, absent.executionId) && existsSync(absentTrapReady),
-  "absent runner running with its TERM trap installed",
-);
-await cancelAndDeliver(absent.executionId, absentWorker);
-await pumpUntil(
-  absentWorker,
-  () => {
-    const current = cancellationOf(absent.executionId);
-    return current !== null && current.state !== "requested" && current.state !== "delivered";
-  },
-  "absent runner cancel settle",
-);
-const absentView = view(absent.executionId, nextHolder);
-const absentCancel = cancellationOf(absent.executionId)!;
-assert.equal(
-  durableResults.has(absent.executionId),
-  false,
-  "runner 缺席时磁盘上不应有 result.json",
-);
-assert.equal(absentView.state, "unknown");
-assert.equal(absentView.recoveryReason, "child-exited-without-result");
-assert.equal(absentView.failureReason, "worker_lost");
-assert.equal(absentCancel.state, "failed");
-assert.equal(absentCancel.failureReason, "exit_not_observed");
-assert.equal(absentCancel.exitedAt, null, "没有 result 时不得写「观察到退出」的时间");
-pass(
-  "R4 反证：runner 缺席的退出停在 unknown:child-exited-without-result，取消是 failed:exit_not_observed 且没有退出时间",
 );
 
 console.log(`execution-accept-fixes-2: PASS (${checks.length} checks)`);

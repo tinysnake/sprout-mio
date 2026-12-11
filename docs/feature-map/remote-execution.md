@@ -30,22 +30,16 @@ Agent 使用远程工具操作 Machine，用户从项目、Chat 或 Machine 租�
 
 真实链路的前置条件是已配对 worker、测试根目录、项目绑定、有效 Lease 和可用 AgentInstance。Agent 端工具路径还需当前 extension 构建产物。UI 分支若没有真实执行记录，先通过远程工具产生记录，再沿实际页面打开。
 
-| 改动或要证明的行为       | 验证入口                                            | 证明标准                                                                 |
-| ------------------------ | --------------------------------------------------- | ------------------------------------------------------------------------ |
-| 远程工具路由与权限       | `bash scripts/verify/x-remote-tools.sh`             | 返回值与目标 Machine 的实际文件或命令副作用一致，宿主未代替远端执行      |
-| 执行日志契约             | `bash scripts/verify/aa-execution-log-contracts.sh` | 合法记录与 cursor 行为通过，非法输入被拒绝                               |
-| worker 长命令            | `bash scripts/verify/ab-worker-long-command.sh`     | 命令进程、输出、结束与超时事实一致                                       |
-| 恢复与日志               | `bash scripts/verify/ac-execution-recovery-log.sh`  | 重启或恢复后的状态与保留日志相符，不把未知结果报告为成功                 |
-| Agent 工具取消与日志链路 | `bash scripts/verify/ae-remote-tools-cancel-log.sh` | 工具请求、worker 动作、日志及取消后的结果对应同一执行                    |
-| UI 状态、日志和取消呈现  | `bash scripts/verify/ad-execution-log-ui.sh`        | 开发场景的按钮、日志、错误和状态转换符合 fixture；不据此判断真实取消成功 |
+| 改动或要证明的行为 | 验证入口                                           | 证明标准                                                            |
+| ------------------ | -------------------------------------------------- | ------------------------------------------------------------------- |
+| 远程工具路由与权限 | `bash scripts/verify/x-remote-tools.sh`            | 返回值与目标 Machine 的实际文件或命令副作用一致，宿主未代替远端执行 |
+| 恢复与日志         | `bash scripts/verify/ac-execution-recovery-log.sh` | 重启或恢复后的状态与保留日志相符，不把未知结果报告为成功            |
 
-浏览器呈现路径在 [p4c-execution-scenes.mjs](../../scripts/browser/p4c-execution-scenes.mjs)，通过 `machine-executions-link` 进入 `executions-scene`。真实 Chat 中的记录以 `chat-executions` 为入口，单条记录的状态、日志与取消控件由 [remote-execution-panel.tsx](../../src/components/machine/remote-execution-panel.tsx) 的 `testId` 前缀生成，按当前记录的执行标识定位。
-
-AD 脚本自己启动 dev server，默认端口 3098，可用 `SPROUT_EXECUTION_SCENES_PORT` 调整；默认截图在 `.verify/p4c-ui/evidence`，日志在 `.verify/p4c-ui`。AE 在 `.verify/ae-remote-tools-cancel-log-*` 保存 `evidence.json`。其他领域脚本使用各自 `.verify/` 目录，运行前核对脚本的路径与依赖。
+真实 Chat 中的记录以 `chat-executions` 为入口。单条记录的状态、日志与取消控件由 [remote-execution-panel.tsx](../../src/components/machine/remote-execution-panel.tsx) 的 `testId` 前缀生成，可按 execution ID 定位。
 
 证据保存命令开始、输出、取消动作、最终状态、执行标识以及目标目录中的副作用。涉及日志恢复时，保存断开前后的 cursor 与读取结果。
 
-阻塞等待和本地 sleep 的边界由 `tests/execution-wait.test.ts`、`tests/sleep-tool.test.ts`、`tests/remote-tools.test.ts` 覆盖；`bash scripts/verify/x-remote-tools.sh` 同时检查真实 runner / Pi SDK 注册及宿主 sleep、等待取消接线。
+阻塞等待和本地 sleep 的边界由 `tests/execution-wait.test.ts`、`tests/remote-tools.test.ts` 覆盖；`bash scripts/verify/x-remote-tools.sh` 同时检查真实 runner / Pi SDK 注册及宿主 sleep、等待取消接线。
 
 ## Gotchas
 

@@ -8,7 +8,6 @@ import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
-import ts from "typescript";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import type { McpCatalogView, McpConfig } from "../../src/contracts/mcp";
 import type { WorkerExchangeRemoteInput } from "../../src/contracts/worker";
@@ -19,7 +18,7 @@ import { mcpToolName } from "../../src/extension/mcp-tools";
 import { createRemoteClient } from "../../src/extension/remote-client";
 import { readResponseForProbe } from "./mcp-extension-probe";
 import { mcpHoldCount, mcpSessionExchange } from "../../src/server/mcp-relay";
-import { createMachine } from "../../src/domain/machine";
+import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
 import { enrollWorker, openWorker, exchangeWorker } from "../../src/server/worker-gateway";
 import { McpRuntime } from "../../src/worker/mcp";
 import { RemoteDispatcher } from "../../src/worker/remote";
@@ -73,15 +72,9 @@ const workerContext = {
 };
 const machine = createMachine({ name: "Integration MCP" }, workerContext);
 const machineId = machine.detail.machine.id;
-insert(
-  "INSERT INTO project_machine(project_id,machine_id,created_by,revision,created_at,updated_at) VALUES (?,?,'owner',1,1,1)",
-  projectId,
-  machineId,
-);
-insert(
-  "INSERT INTO project_machine_membership(project_id,machine_id,epoch,state,joined_at) VALUES (?,?,1,'active',1)",
-  projectId,
-  machineId,
+saveProjectMachineBinding(
+  { projectId, machineId, description: "", expectedRevision: null },
+  workerContext,
 );
 const workerSecret = randomBytes(32).toString("base64url");
 const wire = {
@@ -422,45 +415,28 @@ assert(attached.protocol_version !== null);
 pass("真实 Pi McpClient 通过 Sprout 通道完成 initialize 与 tools/list");
 
 const rawToolNames = connection.tools.map((tool) => tool.name).sort();
-// z2 owns the pinned server's expected names. Read its JavaScript assertion without
-// executing the shell script, so x2 and z2 cannot silently drift to different lists.
-const integrationScript = readFileSync(resolve("scripts/verify/z2-mcp-integration.sh"), "utf8");
-const integrationJs = integrationScript.split("<<'NODE'\n")[1]?.split("\nNODE")[0];
-assert(integrationJs, "z2 必须提供 NODE 验收脚本");
-const integrationAst = ts.createSourceFile(
-  "z2.mjs",
-  integrationJs,
-  ts.ScriptTarget.Latest,
-  true,
-  ts.ScriptKind.JS,
-);
-const expectedArrays: ts.ArrayLiteralExpression[] = [];
-const visitExpectedTools = (node: ts.Node): void => {
-  if (
-    ts.isVariableDeclaration(node) &&
-    ts.isIdentifier(node.name) &&
-    node.name.text === "expectedEverythingTools"
-  ) {
-    const initializer = node.initializer;
-    assert(
-      initializer &&
-        ts.isCallExpression(initializer) &&
-        ts.isPropertyAccessExpression(initializer.expression),
-    );
-    assert.equal(initializer.expression.name.text, "sort");
-    assert(ts.isArrayLiteralExpression(initializer.expression.expression));
-    expectedArrays.push(initializer.expression.expression);
-  }
-  ts.forEachChild(node, visitExpectedTools);
-};
-visitExpectedTools(integrationAst);
-assert.equal(expectedArrays.length, 1, "z2 必须有唯一 expectedEverythingTools 数组");
-const expectedToolNames = expectedArrays[0]!.elements
-  .map((element) => {
-    assert(ts.isStringLiteral(element), "z2 预期工具名必须为字符串字面量");
-    return element.text;
-  })
-  .sort();
+const expectedToolNames = [
+  "echo",
+  "get-annotated-message",
+  "get-env",
+  "get-header-params",
+  "get-resource-links",
+  "get-resource-reference",
+  "get-roots-list",
+  "get-structured-content",
+  "get-sum",
+  "get-tiny-image",
+  "gzip-file-as-resource",
+  "toggle-simulated-logging",
+  "toggle-subscriber-updates",
+  "trigger-elicitation-request",
+  "trigger-list-changed",
+  "trigger-log-messages",
+  "trigger-long-running-operation",
+  "trigger-multi-step-elicitation",
+  "trigger-resource-update",
+  "trigger-sampling-request",
+].sort();
 const toolsListMatchesExpected = isDeepStrictEqual(rawToolNames, expectedToolNames);
 if (gateRawPath) {
   const bytes = Buffer.from(JSON.stringify({ rawToolNames, expectedToolNames }));
@@ -503,7 +479,7 @@ const drainStart = Date.now();
 await mcpSessionExchange(
   {
     projectId,
-    machineId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
     authorizationGeneration: 1,
     sessionId: connection.transport.sessionId!,
     frames: [],

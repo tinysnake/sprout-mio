@@ -548,16 +548,31 @@ try {
 
     const restoredDirectory = join(directory, "restored");
     const restoredDatabase = join(restoredDirectory, "sprout.sqlite");
-    const restoreReport = JSON.parse(
+    const restore = (source: string, target: string) =>
       runNode([
         "scripts/p7/storage/snapshot.ts",
         "restore",
         "--backup",
-        backup,
+        source,
         "--database",
-        restoredDatabase,
-      ]),
-    ) as { path: string; tables: Record<string, number>; restoredFrom: string };
+        target,
+      ]);
+    const restoreReport = JSON.parse(restore(backup, restoredDatabase)) as {
+      path: string;
+      tables: Record<string, number>;
+      restoredFrom: string;
+    };
+    const restoredBytes = readFileSync(restoredDatabase);
+    assert.throws(() => restore(backup, restoredDatabase), /已存在/);
+    assert.deepEqual(readFileSync(restoredDatabase), restoredBytes);
+
+    const corruptBackup = join(directory, "corrupt.sqlite");
+    const rejectedTarget = join(directory, "rejected", "sprout.sqlite");
+    writeFileSync(corruptBackup, "not a sqlite database");
+    assert.throws(() => restore(corruptBackup, rejectedTarget), /file is not a database/);
+    assert.equal(existsSync(rejectedTarget), false);
+    pass("restore rejects existing targets and corrupt backups");
+
     assert.equal(restoreReport.path, restoredDatabase);
     assert.equal(restoreReport.tables.message, backupReport.tables.message);
     assert.equal(restoreReport.tables.project, backupReport.tables.project);

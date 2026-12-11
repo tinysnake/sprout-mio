@@ -93,7 +93,7 @@ operator 想改成全量格式时，删掉 `vite.config.ts` 的 `fmt.ignorePatte
 
 `vp test` 可用，不需要改用直接调用 vitest。`pnpm test` 实际执行 `vp test run`，跑 Vitest 5，2 个测试文件 10 个测试通过，退出 0。`package.json` 的 `test` 脚本保持原样。
 
-新增 `tests/tooling.test.ts`，断言三件事。`APP_VERSION` 与 `package.json` 的 `version` 一致，保证 Worker 与 extension 的 `--version` 输出不会漂移。`CONTRACT_VERSION` 是正整数。`APP_ERROR_CODES` 的每个码经 `toAppError` 后保留码值，`internal` 与未知码统一归为安全的 `内部错误` 文案，且传入的旧 `requestId` 被替换为当前值。
+新增 [当时的 tooling 测试](https://github.com/tinysnake/sprout-mio/blob/cd59230aa567e9c002c091fb26c2758e1c85faba/tests/tooling.test.ts)，断言三件事。`APP_VERSION` 与 `package.json` 的 `version` 一致，保证 Worker 与 extension 的 `--version` 输出不会漂移。`CONTRACT_VERSION` 是正整数。`APP_ERROR_CODES` 的每个码经 `toAppError` 后保留码值，`internal` 与未知码统一归为安全的 `内部错误` 文案，且传入的旧 `requestId` 被替换为当前值。
 
 测试门禁非空有红绿证据。该文件第一版把 `internal` 码也期望保留原 message，`pnpm test` 退出 1，`TEST_EXIT=1`，Vitest 报 `expected { code: 'internal' }` 与 `message: '内部错误'` 不一致。改对期望值后退出 0。格式门禁同样，对 `.verify/` 下一个人为写坏的文件运行 `vp fmt --check`，退出 1。
 

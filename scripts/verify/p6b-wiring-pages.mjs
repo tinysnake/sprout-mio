@@ -401,10 +401,7 @@ try {
     assert.equal(/合并\s*\d+\s*条/.test(body), false, "不得把 changes.length 当合并次数展示");
     pass("turn_block_prepared_has_no_injection_claim", {
       injection,
-      // submitted 的渲染事实由 bf-p6b-pages 的 `${width}_submitted_has_receipt` 组与
-      // tests/fixtures/p6b-turn-context.ts 的 confirmTurnContext 用例证明：本门禁不启动 pi host，
-      // 页面不可能自己造出 SDK 提交收据。
-      submittedCase: "bf-p6b-pages:submitted_has_receipt + p6b-turn-context:confirm",
+      submittedCase: "bf-p6b-pages:submitted_has_receipt",
     });
 
     // (6) Project settings 也只挂一个 owner：首读之后，推送连着的安全间隔内不再轮询。

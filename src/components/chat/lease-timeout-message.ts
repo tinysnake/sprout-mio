@@ -6,7 +6,7 @@
  * `"agent"`，`senderId` 用保留值 `sprout.lease-timeout`。
  *
  * UI 侧不 import 域层（`src/domain/lease-timeout.ts` 会经 db 把 sqlite 拖进浏览器包），
- * 所以这里重声明一次；`tests/p8b-timeout-ui.test.ts` 读域层源文本守住这条一致性。
+ * 所以这里重声明一次。
  */
 export const LEASE_TIMEOUT_SENDER_ID = "sprout.lease-timeout";
 

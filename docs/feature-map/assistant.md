@@ -14,7 +14,6 @@ Human 在 Agents 创建 purpose 为 Assistant 的独立 profile，配置自己�
 
 ```sh
 bash scripts/verify/assistant-core.sh
-bash scripts/verify/assistant-browser.sh
 ```
 
-Browser 使用 production app、真实已安装 Pi 和 loopback 模型，保存 `.verify/assistant-<timestamp>` 证据，零付费调用。具体边界见[原生助理契约](../assistant-core.md)。Human UI 体验仍未确认。Feishu、语音及外部 channel 不属于此单元。
+真实 Pi 的摘要请求由 `pnpm exec vp test run tests/assistant-watch-summary-pi.test.ts` 验证。具体边界见[原生助理契约](../assistant-core.md)。

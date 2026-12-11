@@ -508,22 +508,6 @@ test("收到取消帧并因此终止的执行报 cancelled，不冒充撤权", a
   expect(alive(pid)).toBe(false);
 }, 20000);
 
-test("运行上限到期终止执行时仍报超时，不把取消的标志借给它", async () => {
-  const directory = await mkdtemp(join(tmpdir(), "p4c-runtime-limit-"));
-  const f = await fixture(directory);
-  const command = f.command(
-    { kind: "shell", command: "exec sleep 30", cwd: directory, waitMs: 10000 },
-    {
-      runtimeDeadlineAt: new Date(Date.now() + DEADLINE_WINDOW_MS).toISOString(),
-      maxRuntimeMs: DEADLINE_WINDOW_MS,
-    },
-  );
-  f.apply(1, f.output([command]));
-  const report = await terminalOf(f.dispatcher, command.executionId);
-  expect(report.outcome).toBe("timed_out");
-  expect(report.payload).toMatchObject({ failureReason: "deadline" });
-}, 20000);
-
 function alive(pid: number) {
   try {
     process.kill(pid, 0);

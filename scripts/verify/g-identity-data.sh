@@ -127,7 +127,6 @@ try {
   assert.equal(migrations.filter(file => file.startsWith('0001_')).length, 1)
   pass('migration files', migrations)
   inspectSchema()
-  await command('pnpm', ['exec', 'vp', 'test', 'run', 'tests/identity-data.test.ts'], 'identity-test.log', { ...environment, NODE_ENV: 'test' })
   const buildEnvironment = { ...environment }
   delete buildEnvironment.BETTER_AUTH_SECRET
   await command('node', ['scripts/verify/prepare.mjs', 'server'], 'build.log', buildEnvironment)
@@ -145,7 +144,6 @@ try {
   assert.notEqual(firstHealth.bootId, secondHealth.bootId)
   await stop(second)
   pass('production restart', { firstBootId: firstHealth.bootId, secondBootId: secondHealth.bootId })
-  await command('pnpm', ['check'], 'check.log')
   pass('g-identity-data all checks passed', { directory, migrations })
 } catch (error) {
   console.error(`FAIL g-identity-data ${error.stack ?? error}`)

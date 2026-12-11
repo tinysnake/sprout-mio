@@ -432,10 +432,7 @@ export function ChatDetails({
           </div>
         </details>
         {/* 租约是「当前事实」，不是历史记录：它不能跟着活动折叠一起默认收起。收起时
-            `chat-machine-facts` 整块 hidden，而这两条门禁正是在**真实会话页**上等它可见：
-            `tests/fixtures/execution-wiring-ui.ts`（ag-execution-wiring-ui）与
-            `scripts/verify/z-lease-integration.sh`。（p8a / p4b 的 chat-inspector 场景走的是
-            `src/components/info-hub/chat-inspector.tsx` 演示实现，与本组件无关。）
+            `chat-machine-facts` 整块 hidden，`scripts/verify/z-lease-integration.sh` 会在真实会话页等待它可见。
             没有租约、也没读失败时这里什么都不渲染（hideEmpty 的判据提前到这里），
             右栏在无租约时与折叠版完全一致。 */}
         {((machineFacts && visibleLeases(machineFacts.leases, machineFacts.projectId).length > 0) ||

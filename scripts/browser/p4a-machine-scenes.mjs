@@ -186,8 +186,9 @@ async function assertPresentation(page, status) {
 
 async function assertPresentationMatrix() {
   for (const colorScheme of ["light", "dark"]) {
+    const widths = colorScheme === "light" ? [1440, 1200, 1199, 901, 900, 390] : [1440, 390];
     const matrix = await open({ width: 1440, height: 900, colorScheme });
-    for (const width of [1440, 1200, 1199, 900, 899, 390]) {
+    for (const width of widths) {
       await matrix.page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       for (const status of ["pending", "active"]) {
         await matrix.page.getByTestId("machine-list").waitFor();

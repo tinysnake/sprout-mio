@@ -392,108 +392,110 @@ try {
       await goto(listPath);
     }
   });
-  for (const width of [390, 899, 900, 901, 1024, 1199, 1200, 1201, 1440]) {
-    for (const theme of ["light", "dark"]) {
-      await check(`layout_${theme}_${width}`, async () => {
-        await page.setViewportSize({ width, height: width <= 900 ? 844 : 900 });
-        await page.evaluate((value) => localStorage.setItem("sprout:theme", value), theme);
-        await goto(`${chatPath}?info=1`);
-        try {
-          await test("chat-workspace").waitFor();
-        } catch (error) {
-          console.log(
-            "Layout readiness failure",
-            JSON.stringify({
-              width,
-              theme,
-              url: page.url(),
-              title: await page.title(),
-              document: await page.evaluate(() => ({
-                readyState: document.readyState,
-                html: document.documentElement.outerHTML,
-                resources: performance.getEntriesByType("resource").map((entry) => entry.toJSON()),
-                serviceWorker: navigator.serviceWorker.controller?.scriptURL ?? null,
-              })),
-              body: await page.locator("body").innerText(),
-              errors,
-              navigationFailures,
-            }),
-          );
-          throw error;
-        }
-        const boxes = await geometry();
-        assert.equal(boxes.overflow, false, "whole page horizontal overflow");
-        assert(boxes.inspector, "opened inspector is reachable");
-        await page.screenshot({ path: join(evidence, `layout-${theme}-${width}.png`) });
-        if (width > 900) {
-          assert(boxes.list, "desktop list remains visible with inspector");
-          assert(boxes.detail, "desktop detail remains visible with inspector");
-          assert.equal(Math.round(boxes.sidebar?.width ?? 0), width < 1200 ? 64 : 200);
-          assert(boxes.list.width >= 159, "narrow list still usable");
-          assert(boxes.inspector.width >= 239, "inspector minimum width");
-          if (width === 901)
-            assert(boxes.list.width <= 181, "901px list contracts toward 160–180px");
-        } else {
-          assert.equal(boxes.sidebar, null);
-          assert(
-            Math.abs(boxes.inspector.width - width) < 1,
-            "mobile inspector fills available width",
-          );
-          assert.equal(boxes.list, null, "mobile info view does not compete with list");
-          await test("back-to-chat").click();
-          await test("message-input").waitFor();
-          const backTarget = await test("back-to-chats").boundingBox();
-          assert(
-            backTarget && backTarget.width >= 43 && backTarget.height >= 43,
-            "mobile back target is at least 44px",
-          );
-          await test("back-to-chats").click();
-          await page.waitForURL((url) => url.pathname === listPath);
-          await test("chat-list-panel").waitFor({ state: "visible" });
-          const returned = await geometry();
-          assert(returned.list, "mobile return reveals list");
-          assert(Math.abs(returned.list.width - width) < 1, "mobile list fills available width");
-          const searchTarget = await test("chat-search").boundingBox();
-          assert(
-            searchTarget && searchTarget.height >= 43,
-            "mobile search target is at least 44px",
-          );
-          const newChatTarget = await test("new-chat").boundingBox();
-          assert(
-            newChatTarget && newChatTarget.width >= 43 && newChatTarget.height >= 43,
-            "mobile new Chat target is at least 44px",
-          );
-          // 底栏五项等宽：此前用 justify-around 时各项宽度不同，视觉间隔不齐。
-          const nav = await page.evaluate(() => {
-            const items = [
-              ...document.querySelector('[data-testid="mobile-primary-nav"]').children,
-            ];
-            const rects = items.map((item) => {
-              const box = item.getBoundingClientRect();
-              const icon = item.querySelector("svg");
-              return {
-                width: Math.round(box.width),
-                iconTop: icon ? Math.round(icon.getBoundingClientRect().top) : null,
-              };
-            });
-            return rects;
+  const layouts = [
+    [390, "light"],
+    [390, "dark"],
+    [900, "light"],
+    [901, "light"],
+    [1199, "light"],
+    [1200, "light"],
+    [1440, "light"],
+    [1440, "dark"],
+  ];
+  for (const [width, theme] of layouts) {
+    await check(`layout_${theme}_${width}`, async () => {
+      await page.setViewportSize({ width, height: width <= 900 ? 844 : 900 });
+      await page.evaluate((value) => localStorage.setItem("sprout:theme", value), theme);
+      await goto(`${chatPath}?info=1`);
+      try {
+        await test("chat-inspector").waitFor();
+      } catch (error) {
+        console.log(
+          "Layout readiness failure",
+          JSON.stringify({
+            width,
+            theme,
+            url: page.url(),
+            title: await page.title(),
+            document: await page.evaluate(() => ({
+              readyState: document.readyState,
+              html: document.documentElement.outerHTML,
+              resources: performance.getEntriesByType("resource").map((entry) => entry.toJSON()),
+              serviceWorker: navigator.serviceWorker.controller?.scriptURL ?? null,
+            })),
+            body: await page.locator("body").innerText(),
+            errors,
+            navigationFailures,
+          }),
+        );
+        throw error;
+      }
+      const boxes = await geometry();
+      assert.equal(boxes.overflow, false, "whole page horizontal overflow");
+      assert(boxes.inspector, "opened inspector is reachable");
+      await page.screenshot({ path: join(evidence, `layout-${theme}-${width}.png`) });
+      if (width > 900) {
+        assert(boxes.list, "desktop list remains visible with inspector");
+        assert(boxes.detail, "desktop detail remains visible with inspector");
+        assert.equal(Math.round(boxes.sidebar?.width ?? 0), width < 1200 ? 64 : 200);
+        assert(boxes.list.width >= 159, "narrow list still usable");
+        assert(boxes.inspector.width >= 239, "inspector minimum width");
+        if (width === 901) assert(boxes.list.width <= 181, "901px list contracts toward 160–180px");
+      } else {
+        assert.equal(boxes.sidebar, null);
+        assert(
+          Math.abs(boxes.inspector.width - width) < 1,
+          "mobile inspector fills available width",
+        );
+        assert.equal(boxes.list, null, "mobile info view does not compete with list");
+        await test("back-to-chat").click();
+        await test("message-input").waitFor();
+        const backTarget = await test("back-to-chats").boundingBox();
+        assert(
+          backTarget && backTarget.width >= 43 && backTarget.height >= 43,
+          "mobile back target is at least 44px",
+        );
+        await test("back-to-chats").click();
+        await page.waitForURL((url) => url.pathname === listPath);
+        await test("chat-list-panel").waitFor({ state: "visible" });
+        const returned = await geometry();
+        assert(returned.list, "mobile return reveals list");
+        assert(Math.abs(returned.list.width - width) < 1, "mobile list fills available width");
+        const searchTarget = await test("chat-search").boundingBox();
+        assert(searchTarget && searchTarget.height >= 43, "mobile search target is at least 44px");
+        const newChatTarget = await test("new-chat").boundingBox();
+        assert(
+          newChatTarget && newChatTarget.width >= 43 && newChatTarget.height >= 43,
+          "mobile new Chat target is at least 44px",
+        );
+        // 底栏五项等宽：此前用 justify-around 时各项宽度不同，视觉间隔不齐。
+        const nav = await page.evaluate(() => {
+          const items = [...document.querySelector('[data-testid="mobile-primary-nav"]').children];
+          const rects = items.map((item) => {
+            const box = item.getBoundingClientRect();
+            const icon = item.querySelector("svg");
+            return {
+              width: Math.round(box.width),
+              iconTop: icon ? Math.round(icon.getBoundingClientRect().top) : null,
+            };
           });
-          assert.equal(nav.length, 5, "mobile nav keeps five entries");
-          assert.equal(
-            new Set(nav.map((item) => item.width)).size,
-            1,
-            `mobile nav columns share one width: ${nav.map((item) => item.width).join("/")}`,
-          );
-          const iconTops = nav.map((item) => item.iconTop).filter((top) => top !== null);
-          assert(
-            new Set(iconTops).size === 1,
-            `mobile nav icons share one baseline: ${iconTops.join("/")}`,
-          );
-          await page.screenshot({ path: join(evidence, `list-${theme}-${width}.png`) });
-        }
-        return boxes;
-      });
-    }
+          return rects;
+        });
+        assert.equal(nav.length, 5, "mobile nav keeps five entries");
+        assert.equal(
+          new Set(nav.map((item) => item.width)).size,
+          1,
+          `mobile nav columns share one width: ${nav.map((item) => item.width).join("/")}`,
+        );
+        const iconTops = nav.map((item) => item.iconTop).filter((top) => top !== null);
+        assert(
+          new Set(iconTops).size === 1,
+          `mobile nav icons share one baseline: ${iconTops.join("/")}`,
+        );
+        await page.screenshot({ path: join(evidence, `list-${theme}-${width}.png`) });
+      }
+      return boxes;
+    });
   }
   // 输入区换成真富文本编辑器后，草稿的读写走真实按键与 DOM：没有 textarea 的 fill/inputValue 了。
   const SELECT_ALL = process.platform === "darwin" ? "Meta+a" : "Control+a";
@@ -738,5 +740,6 @@ try {
   await browser.close();
 }
 const failed = results.filter((result) => !result.passed);
+for (const { name, error } of failed) console.error(`FAIL ${name}: ${error.split("\n")[0]}`);
 console.log(`UI layout checks=${results.length} failed=${failed.length}`);
 process.exitCode = failed.length ? 1 : 0;

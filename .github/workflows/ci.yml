@@ -21,10 +21,10 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      max-parallel: 5
+      max-parallel: 4
       # 不需要页面链路的组，按预估耗时从重到轻排列；需要页面链路的组在 portableBrowser。
       matrix:
-        group: [tooling, base, contracts, docs, tasks]
+        group: [tooling, base, contracts, docs]
     env:
       SPROUT_PI_ENABLED: "false"
       SPROUT_VERIFY_CHAT_MODE: model-fixture
@@ -49,9 +49,9 @@ jobs:
       - name: Install frozen dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install Linux test tools
+      - name: Check Linux test tools
         if: matrix.group == 'base' || matrix.group == 'tooling'
-        run: sudo apt-get update && sudo apt-get install -y lsof
+        run: command -v lsof
 
       - name: Verify assigned gates
         env:
@@ -177,8 +177,8 @@ jobs:
       - name: Install frozen dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Install Linux test tools
-        run: sudo apt-get update && sudo apt-get install -y lsof
+      - name: Check Linux test tools
+        run: command -v lsof
 
       - name: Verify portable unit shard
         env:

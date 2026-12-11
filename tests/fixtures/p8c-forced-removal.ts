@@ -2,7 +2,7 @@
  * P8c 强制移除验收：Human 一次确认后自动中止 runs、转接 owner、退回 DM Task、处置租约。
  *
  * 一个 scenario 一个进程：`setup()` 会插入固定 user 行，同进程重复调用会撞主键；每个
- * scenario 也因此拿到干净的库（见 scripts/verify/p8c-removal.sh）。
+ * scenario 也因此拿到干净的库（见 tests/p8c-forced-removal.test.ts）。
  */
 import { and, eq } from "drizzle-orm";
 

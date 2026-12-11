@@ -258,12 +258,18 @@ const requireCommits = (commits, label) => {
   }
   totals.commits += commits.length;
 };
+// Phase One evidence can reference gates retired from the working tree.
+const phaseOneGateSnapshot = 'cd59230aa567e9c002c091fb26c2758e1c85faba';
+const historicalGatePaths = historicalCommits.has(phaseOneGateSnapshot)
+  ? new Set(git('ls-tree', '-r', '--name-only', phaseOneGateSnapshot, '--', 'scripts/verify').split('\n'))
+  : new Set();
 const commandsInBody = (body, label) => {
   const commands = [...body.matchAll(commandPattern)].map((match) => match[1]);
   check(commands.length > 0, `${label}: evidence section lacks a rerun command`);
   for (const command of commands) {
     totals.commands++;
-    check(fs.existsSync(command.slice(5)), `${label}: missing command ${command}`);
+    const path = command.slice(5);
+    check(fs.existsSync(path) || historicalGatePaths.has(path), `${label}: missing command ${command}`);
   }
 };
 const evidenceIn = (body, label) => {

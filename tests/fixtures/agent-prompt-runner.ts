@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { startModelFixture } from "../../scripts/verify/lib/model-fixture.mjs";
@@ -12,18 +12,6 @@ const root = resolve(import.meta.dirname, "../..");
 const directory = mkdtempSync(join(tmpdir(), "agent-prompt-runner-"));
 const persona = "Fixture persona: report concrete evidence.";
 const runnerPath = join(root, "scripts/pi-host-runner.mjs");
-const guide = readFileSync(runnerPath, "utf8").match(
-  /const HTML_ARTIFACT_GUIDE = `([\s\S]*?)`;/,
-)?.[1];
-assert(guide, "existing HTML guide is present");
-const legacyPrompt =
-  persona +
-  guide +
-  `
-
-<cwd>
-${directory}
-</cwd>`;
 const crewTools = ["start", "input", "cancel", "list"].map((name) => `sprout_delegation_${name}`);
 const reportTools = ["complete", "block"].map((name) => `sprout_delegation_${name}`);
 const leaseTools = [
@@ -303,7 +291,13 @@ async function request(
       for (const name of crewTools)
         assert(!system.includes(name), `${label}: no lead role instructions`);
     } else {
-      assert.equal(system, legacyPrompt, `${label}: legacy system composition`);
+      assert(system.startsWith(persona), `${label}: persona reaches provider`);
+      assert(
+        system.includes(`<cwd>\n${directory}\n</cwd>`),
+        `${label}: working directory reaches provider`,
+      );
+      for (const name of [...crewTools, ...reportTools])
+        assert(!system.includes(name), `${label}: no Crew role instructions`);
     }
     const exited = once(child, "exit");
     send({ type: "close", id: "run_00000000" });

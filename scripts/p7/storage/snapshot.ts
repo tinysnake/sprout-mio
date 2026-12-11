@@ -18,7 +18,7 @@ import { pathToFileURL } from "node:url";
 
 /**
  * 在线 SQLite 快照。`VACUUM INTO` 在一个读事务里写出新库，包含 WAL 中已提交但未 checkpoint
- * 的事务；直接复制主库文件会漏掉它们，见 tests/storage-snapshot.test.ts 的反证。
+ * 的事务；直接复制主库文件会漏掉它们，见 scripts/p7/storage/verify-recovery.ts 的反证。
  *
  * 备份是单文件，不需要同时复制 `-wal`/`-shm` 侧车。恢复只接受新目标路径，先完整校验再
  * 原子改名，避免把半写文件放到服务会打开的位置。
