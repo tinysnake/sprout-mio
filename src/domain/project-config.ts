@@ -54,7 +54,7 @@ export function getProjectProfile(projectId: string, ctx: ProjectContext): Proje
     : {
         projectId,
         defaultBranch: "main",
-        environmentKind: "remote_machine",
+        environmentKind: "localmachine",
         updatedAt: project.updatedAt,
       };
 }
@@ -81,7 +81,7 @@ export function updateProjectProfile(
         .from(projectProfile)
         .where(eq(projectProfile.projectId, projectId))
         .get();
-      const nextKind = input.environmentKind ?? current?.kind ?? "remote_machine";
+      const nextKind = input.environmentKind ?? current?.kind ?? "localmachine";
       const nextGitRemote = input.gitRemote === undefined ? current?.gitRemote : input.gitRemote;
       const nextWorkDirectory =
         input.workDirectory === undefined ? current?.workDirectory : input.workDirectory;
