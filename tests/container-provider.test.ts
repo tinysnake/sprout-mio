@@ -23,6 +23,7 @@ const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
 const { ensureContainerEnvironment } = await import("../src/domain/environment");
+const { getProjectProfile, updateProjectProfile } = await import("../src/domain/project-config");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { containerHealth, containerProcessList } = await import("../src/server/container-provider");
 const { getExecution, requestExecution } = await import("../src/server/remote");
@@ -398,6 +399,32 @@ test("container create uses labels, pinned image, non-root and no host surface",
   );
 
   release(value, generation);
+});
+
+test("Project 配置保存容器镜像并在局部更新时保留", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "container-profile-image");
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  const image = `${IMAGE}@sha256:${"c".repeat(64)}`;
+  updateProjectProfile(projectId, { environmentKind: "container", containerImage: image }, ctx);
+  assert.equal(getProjectProfile(projectId, ctx).containerImage, image);
+  updateProjectProfile(projectId, { defaultBranch: "release" }, ctx);
+  assert.equal(getProjectProfile(projectId, ctx).containerImage, image);
+  updateProjectProfile(projectId, { containerImage: null }, ctx);
+  assert.equal(getProjectProfile(projectId, ctx).containerImage, undefined);
+});
+
+test("Project 容器镜像覆盖服务器默认镜像", () => {
+  const value = seed("container-project-image");
+  const image = `${IMAGE}@sha256:${"b".repeat(64)}`;
+  sqlite
+    .prepare("UPDATE project_profile SET environment_settings_json=? WHERE project_id=?")
+    .run(JSON.stringify({ kind: "container", image }), value.projectId);
+  acquire(value, 0);
+  assert.equal(JSON.parse(resource(value.environmentId)!.providerRef).image, image);
+  release(value, 1);
 });
 
 test("tag-only and mismatched images fail closed", () => {

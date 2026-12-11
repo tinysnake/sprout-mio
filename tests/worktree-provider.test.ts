@@ -16,6 +16,7 @@ const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
 const { ensureWorktreeEnvironment } = await import("../src/domain/environment");
+const { updateProjectProfile } = await import("../src/domain/project-config");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth } = await import("../src/server/local-runtime");
 const { containmentStatus } = await import("../src/server/local-sandbox");
@@ -171,6 +172,22 @@ function seed(name: string): Seed {
     target: { projectId, environmentId, ctx },
   };
 }
+
+test("worktree 需要先配置 Git 仓库", () => {
+  const projectId = newId(ID_PREFIXES.project);
+  sqlite
+    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
+    .run(projectId, "worktree-no-source");
+  assert.throws(
+    () =>
+      updateProjectProfile(
+        projectId,
+        { environmentKind: "worktree" },
+        { userId: "owner", requestId: newId(ID_PREFIXES.request) },
+      ),
+    /必须配置 Git remote 或工作目录/,
+  );
+});
 
 function extraTarget(seed: Seed, slotKey: string): Focus {
   const environmentId = ensureWorktreeEnvironment({ projectId: seed.projectId, now, slotKey });

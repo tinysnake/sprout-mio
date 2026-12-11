@@ -15,6 +15,7 @@ import {
   randomUuid,
   toAppError,
 } from "../src/contracts";
+import { updateProjectProfileInput } from "../src/contracts/project-config";
 import { parseConfig } from "../src/lib/config";
 import { isTrustedOrigin, originMatchesPattern } from "../src/lib/origin";
 
@@ -300,5 +301,21 @@ describe("配置边界", () => {
     );
     expect(isTrustedOrigin(null, "http://192.168.1.10:3210", patterns)).toBe(false);
     expect(isTrustedOrigin("", "http://192.168.1.10:3210", patterns)).toBe(false);
+  });
+});
+
+describe("Project 配置契约", () => {
+  it("容器镜像只接受固定 digest", () => {
+    expect(
+      updateProjectProfileInput.safeParse({
+        containerImage: `registry.example.test/runtime@sha256:${"a".repeat(64)}`,
+      }).success,
+    ).toBe(true);
+    expect(
+      updateProjectProfileInput.safeParse({
+        containerImage: "registry.example.test/runtime:latest",
+      }).success,
+    ).toBe(false);
+    expect(updateProjectProfileInput.safeParse({ containerImage: "" }).success).toBe(true);
   });
 });

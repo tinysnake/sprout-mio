@@ -19,6 +19,7 @@ export type ProjectConfigDraft = {
   defaultBranch: string;
   workDirectory: string;
   environmentKind: EnvironmentKind;
+  containerImage: string;
 };
 
 function draftFrom(profile: ProjectProfile): ProjectConfigDraft {
@@ -27,6 +28,7 @@ function draftFrom(profile: ProjectProfile): ProjectConfigDraft {
     defaultBranch: profile.defaultBranch,
     workDirectory: profile.workDirectory ?? "",
     environmentKind: profile.environmentKind,
+    containerImage: profile.containerImage ?? "",
   };
 }
 
@@ -61,7 +63,8 @@ export function ProjectConfigForm({
       synced.current.draft.gitRemote === next.gitRemote &&
       synced.current.draft.defaultBranch === next.defaultBranch &&
       synced.current.draft.workDirectory === next.workDirectory &&
-      synced.current.draft.environmentKind === next.environmentKind;
+      synced.current.draft.environmentKind === next.environmentKind &&
+      synced.current.draft.containerImage === next.containerImage;
     if (sameObject && unchanged) return;
     synced.current = { id: profile.projectId, draft: next };
     setDraft(next);
@@ -76,7 +79,12 @@ export function ProjectConfigForm({
     draft.gitRemote !== initial.gitRemote ||
     draft.defaultBranch !== initial.defaultBranch ||
     draft.workDirectory !== initial.workDirectory ||
-    draft.environmentKind !== initial.environmentKind;
+    draft.environmentKind !== initial.environmentKind ||
+    draft.containerImage !== initial.containerImage;
+  const missingWorktreeSource =
+    draft.environmentKind === "worktree" &&
+    draft.gitRemote.trim().length === 0 &&
+    draft.workDirectory.trim().length === 0;
 
   function change<K extends keyof ProjectConfigDraft>(field: K, value: ProjectConfigDraft[K]) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -86,7 +94,7 @@ export function ProjectConfigForm({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || !dirty) return;
+    if (pending || !dirty || missingWorktreeSource) return;
     setPending(true);
     setError(null);
     setSaved(false);
@@ -146,6 +154,32 @@ export function ProjectConfigForm({
             保存后会在新类型下创建环境。旧环境资源不会自动删除；仍有租约时不能切换。
           </p>
         )}
+        {draft.environmentKind === "container" && (
+          <Field
+            label="容器镜像"
+            htmlFor="config-container-image"
+            hint="必须固定到 sha256 digest；留空使用服务器 SPROUT_CONTAINER_IMAGE。"
+            error={fieldErrors.containerImage}
+          >
+            <Input
+              id="config-container-image"
+              data-testid="config-container-image"
+              placeholder="name@sha256:..."
+              value={draft.containerImage}
+              maxLength={500}
+              disabled={pending}
+              onChange={(event) => change("containerImage", event.target.value)}
+            />
+          </Field>
+        )}
+        {draft.environmentKind === "worktree" && missingWorktreeSource && (
+          <p
+            className="text-xs leading-6 text-destructive"
+            data-testid="config-worktree-requires-repo"
+          >
+            使用 worktree 前必须配置 Git remote 或工作目录，并获取仓库工作副本。
+          </p>
+        )}
         <Field
           label="Git remote"
           htmlFor="config-git-remote"
@@ -189,7 +223,12 @@ export function ProjectConfigForm({
         </div>
         {error && <ResultError error={error} testId="config-form-error" />}
         <div className="flex items-center gap-3.5">
-          <Button type="submit" data-testid="config-save" loading={pending} disabled={!dirty}>
+          <Button
+            type="submit"
+            data-testid="config-save"
+            loading={pending}
+            disabled={!dirty || missingWorktreeSource}
+          >
             {pending ? "正在保存…" : "保存配置"}
           </Button>
           {saved && (

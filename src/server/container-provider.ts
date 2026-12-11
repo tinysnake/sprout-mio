@@ -2,6 +2,10 @@ import { randomBytes } from "node:crypto";
 import { posix } from "node:path";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
+import {
+  PINNED_CONTAINER_IMAGE,
+  PINNED_CONTAINER_IMAGE_MESSAGE,
+} from "../contracts/container-image";
 import type { EnvironmentHealth } from "../contracts/environment";
 import type { RemoteOperation, RemoteResultPayload } from "../contracts/remote";
 import type { REMOTE_FAILURE_REASONS } from "../contracts/remote";
@@ -70,6 +74,7 @@ export type ContainerProvision = {
 
 export type ContainerSettings = {
   release: ContainerReleasePolicy;
+  image: string | null;
   uid: number;
   gid: number;
   pidsLimit: number;
@@ -80,6 +85,10 @@ export type ContainerSettings = {
 const containerSettingsSchema = z.object({
   kind: z.literal("container"),
   release: z.enum(["keep", "stop", "remove"]).optional(),
+  image: z
+    .string()
+    .regex(PINNED_CONTAINER_IMAGE, { message: PINNED_CONTAINER_IMAGE_MESSAGE })
+    .optional(),
   container: z
     .object({
       uid: z.number().int().min(1).max(2_000_000_000).optional(),
@@ -145,6 +154,7 @@ export function readContainerSettings(projectId: string): ContainerSettings {
   const workDirectory = containerRelativePath(container?.workDirectory ?? ".");
   return {
     release: result.data.release ?? "stop",
+    image: result.data.image ?? null,
     uid: container?.uid ?? 1000,
     gid: container?.gid ?? 1000,
     pidsLimit: container?.pidsLimit ?? 256,
@@ -305,7 +315,7 @@ function markResourceState(resource: Resource, state: Resource["state"], now: Da
 export function provisionContainerTarget(key: TargetKey, now: Date): ContainerProvision {
   const target = targetFor(key);
   const settings = readContainerSettings(key.projectId);
-  const image = containerImage();
+  const image = containerImage(settings.image);
   const digest = imageDigestOf(image);
   const actual = inspectImage(image);
   if (actual !== digest) {

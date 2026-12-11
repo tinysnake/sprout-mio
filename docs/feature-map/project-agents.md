@@ -6,7 +6,7 @@
 
 - `identity-session` 注册、登录与会话隔离。
 - `project-create` 创建后进入项目，并能从项目选择器再次打开。
-- `project-config` 保存 Git remote、默认分支和工作目录，刷新后保持。
+- `project-config` 保存 Git remote、默认分支、工作目录、环境类型和容器镜像；刷新后保持。使用 worktree 前必须配置 Git remote 或工作目录。
 - `agent-profile` 新建与编辑人设，保持同一 Profile 标识。
 - `project-members` 添加和移除成员，刷新后关系保持一致。
 - `project-member-removal` 常规移除被四类责任阻塞（活动运行、Machine 租约、Chat 负责人、DM 已分配 Task）；一次确认的强制移除自动中止运行、收回能确认撤销的租约、转接负责人、把 Task 退回 `proposed`。
@@ -23,13 +23,13 @@
 
 前置条件是专用验收实例、可注册的测试用户和唯一的项目及 Agent 名称。身份越权检查需要第二位测试用户。下列领域脚本自行建立验收数据库与用户。
 
-| 操作               | 稳定定位                                                                                                                                       | 可观察结果                                                                |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
-| 创建项目并重新打开 | `project-selector`、`new-project-trigger`、`project-name-input`、`project-submit`                                                              | 当前 URL 指向新项目 Chats，项目选择器可再次打开同一项目                   |
-| 修改配置后刷新     | `tab-settings`、`config-git-remote`、`config-default-branch`、`config-work-directory`、`config-save`                                           | 三个字段保持保存值，URL 仍指向同一项目设置                                |
-| 创建并编辑 Profile | `nav-agents`、`new-agent-trigger`、`agent-name-input`、`agent-persona-input`、`agent-submit`；详情用 `agent-edit-persona` 和 `agent-edit-save` | 列表出现新 Agent；编辑并刷新后人设更新，`agent-detail-id` 与详情 URL 不变 |
-| 添加并移除成员     | `add-member-trigger`、`add-member-select`、`add-member-submit`，成员行按名称定位                                                               | 添加后成员存在；移除并刷新后该成员消失                                    |
-| 换用户访问同一资源 | 使用第二用户会话访问原 URL，并检查对应 API                                                                                                     | 页面和服务端都拒绝越权，响应不泄露原用户数据                              |
+| 操作               | 稳定定位                                                                                                                                                  | 可观察结果                                                                      |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| 创建项目并重新打开 | `project-selector`、`new-project-trigger`、`project-name-input`、`project-submit`                                                                         | 当前 URL 指向新项目 Chats，项目选择器可再次打开同一项目                         |
+| 修改配置后刷新     | `tab-settings`、`config-git-remote`、`config-default-branch`、`config-work-directory`、`config-environment-kind`、`config-container-image`、`config-save` | 字段保持保存值，URL 仍指向同一项目设置；worktree 未配置仓库来源时保存按钮不可用 |
+| 创建并编辑 Profile | `nav-agents`、`new-agent-trigger`、`agent-name-input`、`agent-persona-input`、`agent-submit`；详情用 `agent-edit-persona` 和 `agent-edit-save`            | 列表出现新 Agent；编辑并刷新后人设更新，`agent-detail-id` 与详情 URL 不变       |
+| 添加并移除成员     | `add-member-trigger`、`add-member-select`、`add-member-submit`，成员行按名称定位                                                                          | 添加后成员存在；移除并刷新后该成员消失                                          |
+| 换用户访问同一资源 | 使用第二用户会话访问原 URL，并检查对应 API                                                                                                                | 页面和服务端都拒绝越权，响应不泄露原用户数据                                    |
 
 按改动选择入口。
 

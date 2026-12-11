@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { PINNED_CONTAINER_IMAGE, PINNED_CONTAINER_IMAGE_MESSAGE } from "./container-image";
 import { environmentKindSchema } from "./environment";
 import { appIdPattern, ID_PREFIXES } from "./ids";
 
@@ -19,12 +20,22 @@ const workDirectory = z
       !value.split("/").includes(".."),
     "工作目录必须是相对路径，不能包含 ..、反斜杠、冒号或用户目录缩写",
   );
+const containerImage = z
+  .string()
+  .trim()
+  .max(500)
+  .refine((value) => value.length === 0 || PINNED_CONTAINER_IMAGE.test(value), {
+    message: PINNED_CONTAINER_IMAGE_MESSAGE,
+  })
+  .nullable()
+  .optional();
 
 export const updateProjectProfileInput = z.object({
   gitRemote: gitRemote.nullable().optional(),
   defaultBranch: defaultBranch.optional(),
   workDirectory: workDirectory.nullable().optional(),
   environmentKind: environmentKindSchema.optional(),
+  containerImage: containerImage,
 });
 export type UpdateProjectProfileInput = z.infer<typeof updateProjectProfileInput>;
 
@@ -34,6 +45,7 @@ export const projectProfileSchema = z.object({
   defaultBranch,
   workDirectory: workDirectory.optional(),
   environmentKind: environmentKindSchema,
+  containerImage: z.string().optional(),
   updatedAt: z.iso.datetime(),
 });
 export type ProjectProfile = z.infer<typeof projectProfileSchema>;

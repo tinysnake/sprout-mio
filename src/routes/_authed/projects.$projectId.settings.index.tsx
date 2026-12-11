@@ -223,6 +223,7 @@ function ProjectSettingsView() {
                       defaultBranch: draft.defaultBranch,
                       workDirectory: draft.workDirectory.trim() || null,
                       environmentKind: draft.environmentKind,
+                      containerImage: draft.containerImage.trim() || null,
                     },
                   })
                 }
