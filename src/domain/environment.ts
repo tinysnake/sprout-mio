@@ -189,6 +189,71 @@ export function ensureLocalEnvironment(input: {
 }
 
 /**
+ * A container Project can own several independent targets. Without `slotKey` this is the
+ * Project's first container target (idempotent); callers that want another one pass their
+ * own slot key. The Docker container and volume are provisioned later by acquire.
+ */
+export function ensureContainerEnvironment(input: {
+  projectId: string;
+  now: Date;
+  slotKey?: string;
+  description?: string;
+}): string {
+  const profile = db
+    .select()
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, input.projectId))
+    .get();
+  if (!profile || profile.environmentKind !== "container") {
+    throw new Error("Project 当前环境类型不是 container");
+  }
+  const slotKey = input.slotKey ?? "container";
+  const existing = db
+    .select({ id: projectEnvironment.environmentId })
+    .from(projectEnvironment)
+    .where(
+      and(
+        eq(projectEnvironment.projectId, input.projectId),
+        eq(projectEnvironment.kind, "container"),
+        eq(projectEnvironment.slotKey, slotKey),
+        isNull(projectEnvironment.retiredAt),
+      ),
+    )
+    .get();
+  if (existing) return existing.id;
+  const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
+  if (!projectRow) throw new Error("Project 不存在");
+  const hostId = ensureLocalHost(input.now);
+  const environmentId = newId(ID_PREFIXES.environment);
+  db.insert(environment)
+    .values({
+      id: environmentId,
+      kind: "container",
+      hostId,
+      hostScope: "local",
+      createdAt: input.now,
+    })
+    .run();
+  db.insert(projectEnvironment)
+    .values({
+      projectId: input.projectId,
+      environmentId,
+      kind: "container",
+      activeKind: "container",
+      slotKey,
+      createdBy: projectRow.createdBy,
+      description: input.description ?? "Container 环境",
+      revision: 1,
+      config: {},
+      attachedAt: input.now,
+      retiredAt: null,
+      updatedAt: input.now,
+    })
+    .run();
+  return environmentId;
+}
+
+/**
  * A worktree Project can own several independent targets. Without `slotKey` this is the
  * Project's first worktree target (idempotent); a caller that wants another one passes its
  * own slot key, which keeps earlier targets alive and independent.

@@ -1,0 +1,362 @@
+import { spawn, spawnSync } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import type { AppErrorCode } from "../contracts/result";
+
+/**
+ * Docker CLI adapter for the container provider. Every failure is one of the three
+ * provider-level facts the lease can act on: runtime unreachable, object missing, or a
+ * conflicting object. There is deliberately no host-execution fallback.
+ */
+export class ContainerProviderError extends Error {
+  constructor(
+    readonly code: AppErrorCode,
+    message = code as string,
+  ) {
+    super(message);
+    this.name = "ContainerProviderError";
+  }
+}
+
+const DEFAULT_TIMEOUT_MS = 30_000;
+const EXEC_MAX_BUFFER = 4 * 1024 * 1024;
+const PINNED_IMAGE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*@sha256:[0-9a-f]{64}$/;
+const SAFE_OBJECT_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+export type DockerExecOptions = {
+  workdir?: string;
+  stdin?: string | Buffer;
+  timeoutMs?: number;
+  maxBuffer?: number;
+};
+
+export type DockerResult = {
+  status: number;
+  stdout: string;
+  stderr: string;
+};
+
+export type ContainerInspection = {
+  Id: string;
+  Name: string;
+  Config: {
+    Labels?: Record<string, string>;
+    Image?: string;
+    User?: string;
+  };
+  State: {
+    Status: string;
+    Running: boolean;
+    ExitCode: number;
+  };
+  Mounts?: Array<{ Type?: string; Name?: string; Destination?: string }>;
+};
+
+export type ContainerSpec = {
+  name: string;
+  image: string;
+  labels: Record<string, string>;
+  uid: number;
+  gid: number;
+  pidsLimit: number;
+  network: "none" | "egress";
+  volumeName: string;
+};
+
+export function dockerBin(): string {
+  return process.env.SPROUT_DOCKER_BIN || "docker";
+}
+
+export function containerImage(): string {
+  const image = process.env.SPROUT_CONTAINER_IMAGE?.trim() ?? "";
+  if (!PINNED_IMAGE.test(image)) {
+    throw new ContainerProviderError(
+      "conflict",
+      "SPROUT_CONTAINER_IMAGE 必须固定到 sha256 digest（name@sha256:...），拒绝 tag-only 镜像",
+    );
+  }
+  return image;
+}
+
+export function imageDigestOf(image: string): string {
+  const at = image.indexOf("@");
+  if (at < 0) throw new ContainerProviderError("conflict", "镜像未固定到 digest");
+  return image.slice(at + 1);
+}
+
+function isUnreachable(detail: string): boolean {
+  return /cannot connect to the docker daemon|is the docker daemon running|error during connect|permission denied while trying to connect|docker daemon is not running|connect: no such file or directory/i.test(
+    detail,
+  );
+}
+
+function isMissing(detail: string): boolean {
+  return /no such (?:object|container|volume|image)|not found/i.test(detail);
+}
+
+function failure(detail: string): never {
+  if (isUnreachable(detail)) {
+    throw new ContainerProviderError("machine_unavailable", detail.slice(0, 500));
+  }
+  if (isMissing(detail)) {
+    throw new ContainerProviderError("directory_unavailable", detail.slice(0, 500));
+  }
+  throw new ContainerProviderError("conflict", detail.slice(0, 500));
+}
+
+function runDocker(args: string[], timeoutMs = DEFAULT_TIMEOUT_MS): DockerResult {
+  const result = spawnSync(dockerBin(), args, {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: EXEC_MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, DOCKER_CLI_HINTS: "false" },
+  });
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      throw new ContainerProviderError("machine_unavailable", `找不到 Docker CLI：${dockerBin()}`);
+    }
+    if (code === "ETIMEDOUT") {
+      throw new ContainerProviderError("machine_unavailable", "Docker CLI 超时");
+    }
+    throw new ContainerProviderError("machine_unavailable", result.error.message);
+  }
+  const status = result.status ?? 1;
+  const stdout = result.stdout ?? "";
+  const stderr = result.stderr ?? "";
+  if (status !== 0) failure(`${stderr}\n${stdout}`.trim());
+  return { status, stdout, stderr };
+}
+
+function runDockerResult(args: string[], timeoutMs = DEFAULT_TIMEOUT_MS): DockerResult {
+  const result = spawnSync(dockerBin(), args, {
+    encoding: "utf8",
+    timeout: timeoutMs,
+    maxBuffer: EXEC_MAX_BUFFER,
+    stdio: ["ignore", "pipe", "pipe"],
+    env: { ...process.env, DOCKER_CLI_HINTS: "false" },
+  });
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      throw new ContainerProviderError("machine_unavailable", `找不到 Docker CLI：${dockerBin()}`);
+    }
+    throw new ContainerProviderError("machine_unavailable", result.error.message);
+  }
+  return {
+    status: result.status ?? 1,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
+export function assertSafeObjectName(name: string): void {
+  if (!SAFE_OBJECT_NAME.test(name)) {
+    throw new ContainerProviderError("conflict", "Docker 对象名含非法字符");
+  }
+}
+
+/** Pinned image digest verification: the local image must be exactly the requested digest. */
+export function inspectImage(image: string): string {
+  const result = runDocker(["image", "inspect", "--format", "{{.Id}}", image]);
+  const id = result.stdout.trim();
+  if (!/^sha256:[0-9a-f]{64}$/.test(id)) {
+    throw new ContainerProviderError("conflict", "Docker 返回了无法识别的 image id");
+  }
+  return id;
+}
+
+export function createVolume(name: string, labels: Record<string, string>): void {
+  assertSafeObjectName(name);
+  const args = ["volume", "create"];
+  for (const [key, value] of Object.entries(labels)) args.push("--label", `${key}=${value}`);
+  args.push(name);
+  runDocker(args);
+}
+
+export function removeVolume(name: string): void {
+  assertSafeObjectName(name);
+  const result = runDockerResult(["volume", "rm", "-f", name]);
+  if (result.status !== 0 && !isMissing(`${result.stderr}\n${result.stdout}`)) {
+    failure(`${result.stderr}\n${result.stdout}`.trim());
+  }
+}
+
+export function inspectContainer(id: string): ContainerInspection | null {
+  const result = runDockerResult(["inspect", "--format", "{{json .}}", id]);
+  if (result.status !== 0) {
+    const detail = `${result.stderr}\n${result.stdout}`.trim();
+    if (isMissing(detail)) return null;
+    failure(detail);
+  }
+  try {
+    return JSON.parse(result.stdout) as ContainerInspection;
+  } catch {
+    throw new ContainerProviderError("conflict", "Docker inspect 返回了无效 JSON");
+  }
+}
+
+function assertSafeCreateArgs(args: string[]): void {
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index] ?? "";
+    if (
+      arg === "--privileged" ||
+      arg === "-v" ||
+      arg === "--volume" ||
+      arg.startsWith("--volume=") ||
+      arg === "--device" ||
+      arg.startsWith("--device=") ||
+      arg === "--cap-add" ||
+      arg.startsWith("--cap-add=") ||
+      arg === "--pid" ||
+      arg.startsWith("--pid=") ||
+      arg === "--ipc" ||
+      arg.startsWith("--ipc=") ||
+      arg === "--userns" ||
+      arg.startsWith("--userns=") ||
+      arg.includes("/var/run/docker.sock")
+    ) {
+      throw new ContainerProviderError("conflict", `拒绝不安全的 Docker 参数：${arg}`);
+    }
+    if (arg === "--network" && args[index + 1] === "host") {
+      throw new ContainerProviderError("conflict", "拒绝 host network");
+    }
+    if (arg === "--mount") {
+      const mount = args[index + 1] ?? "";
+      if (!/^type=volume,source=[^,]+,target=\/workspace$/.test(mount)) {
+        throw new ContainerProviderError("conflict", "只允许私有 volume 挂载到 /workspace");
+      }
+    }
+  }
+}
+
+export function createContainer(spec: ContainerSpec): string {
+  assertSafeObjectName(spec.name);
+  assertSafeObjectName(spec.volumeName);
+  if (!Number.isSafeInteger(spec.uid) || spec.uid <= 0) {
+    throw new ContainerProviderError("conflict", "容器 uid 必须是非零整数");
+  }
+  if (!Number.isSafeInteger(spec.gid) || spec.gid <= 0) {
+    throw new ContainerProviderError("conflict", "容器 gid 必须是非零整数");
+  }
+  if (!Number.isSafeInteger(spec.pidsLimit) || spec.pidsLimit < 16) {
+    throw new ContainerProviderError("conflict", "pids limit 过小");
+  }
+  const args = [
+    "create",
+    "--name",
+    spec.name,
+    ...Object.entries(spec.labels).flatMap(([key, value]) => ["--label", `${key}=${value}`]),
+    "--user",
+    `${spec.uid}:${spec.gid}`,
+    "--read-only",
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,size=64m",
+    "--network",
+    spec.network === "none" ? "none" : "bridge",
+    "--cap-drop",
+    "ALL",
+    "--security-opt",
+    "no-new-privileges",
+    "--pids-limit",
+    String(spec.pidsLimit),
+    "--workdir",
+    "/workspace",
+    "--mount",
+    `type=volume,source=${spec.volumeName},target=/workspace`,
+    "--entrypoint",
+    "/bin/sh",
+    spec.image,
+    "-c",
+    "trap 'exit 0' TERM INT; while :; do sleep 3600; done",
+  ];
+  assertSafeCreateArgs(args);
+  const result = runDocker(["container", ...args]);
+  const id = result.stdout.trim().split("\n").at(-1) ?? "";
+  if (!/^[0-9a-f]{12,64}$/.test(id)) {
+    throw new ContainerProviderError("conflict", "Docker create 未返回容器 id");
+  }
+  return id;
+}
+
+export function startContainer(id: string): void {
+  runDocker(["start", id]);
+}
+
+export function stopContainer(id: string): void {
+  const inspection = inspectContainer(id);
+  if (!inspection || !inspection.State.Running) return;
+  runDocker(["stop", "--time", "5", id]);
+}
+
+export function removeContainer(id: string): void {
+  const result = runDockerResult(["rm", "-f", id]);
+  if (result.status !== 0 && !isMissing(`${result.stderr}\n${result.stdout}`)) {
+    failure(`${result.stderr}\n${result.stdout}`.trim());
+  }
+}
+
+export function execContainer(
+  id: string,
+  command: string[],
+  options: DockerExecOptions = {},
+): DockerResult {
+  const args = ["exec"];
+  if (options.stdin !== undefined) args.push("-i");
+  if (options.workdir !== undefined) args.push("--workdir", options.workdir);
+  args.push(id, ...command);
+  const result = spawnSync(dockerBin(), args, {
+    encoding: "utf8",
+    input: options.stdin,
+    timeout: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+    maxBuffer: options.maxBuffer ?? EXEC_MAX_BUFFER,
+    stdio: ["pipe", "pipe", "pipe"],
+    env: { ...process.env, DOCKER_CLI_HINTS: "false" },
+  });
+  if (result.error) {
+    const code = (result.error as NodeJS.ErrnoException).code;
+    if (code === "ENOENT") {
+      throw new ContainerProviderError("machine_unavailable", `找不到 Docker CLI：${dockerBin()}`);
+    }
+    if (code === "ETIMEDOUT") {
+      throw new ContainerProviderError("machine_unavailable", "docker exec 超时");
+    }
+    throw new ContainerProviderError("machine_unavailable", result.error.message);
+  }
+  return {
+    status: result.status ?? 1,
+    stdout: result.stdout ?? "",
+    stderr: result.stderr ?? "",
+  };
+}
+
+export function spawnContainerExec(
+  id: string,
+  command: string[],
+  options: { workdir?: string } = {},
+): ChildProcess {
+  const args = ["exec"];
+  if (options.workdir !== undefined) args.push("--workdir", options.workdir);
+  args.push(id, ...command);
+  return spawn(dockerBin(), args, {
+    stdio: ["ignore", "pipe", "pipe"],
+    detached: true,
+    env: { ...process.env, DOCKER_CLI_HINTS: "false" },
+  });
+}
+
+/** `docker top` is exposed for diagnostics; execution uses /proc inside the container. */
+export function containerTop(id: string): string {
+  return runDocker(["top", id]).stdout;
+}
+
+/** Names of containers matching a label filter, used by diagnostics and tests. */
+export function containerListNames(labelFilters: string[]): string[] {
+  const args = ["ps", "-a"];
+  for (const filter of labelFilters) args.push("--filter", `label=${filter}`);
+  args.push("--format", "{{.Names}}");
+  return runDocker(args)
+    .stdout.split("\n")
+    .map((line) => line.trim())
+    .filter((line) => line.length > 0);
+}
