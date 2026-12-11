@@ -17,6 +17,7 @@
  * 比较结果。探针自己的布尔不是证据：它只断言，不签发结论。
  */
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -106,6 +107,7 @@ const registration = {
   registrationId: newId(ID_PREFIXES.mcpRegistration),
   registrationRevision: 1,
   projectId: x3ProjectId,
+  environmentId: remoteEnvironmentId(x3ProjectId, x3MachineId),
   machineId: x3MachineId,
   name: "everything",
   transport: "stdio" as const,
@@ -464,7 +466,7 @@ const surfaced = await registerSproutMcp(
         };
       },
     },
-    machineId: x3MachineId,
+    environmentId: remoteEnvironmentId(x3ProjectId, x3MachineId),
     authorizationGeneration: () => 1,
   },
 );
@@ -530,7 +532,7 @@ const positiveLoader = new sdk.DefaultResourceLoader({
               };
             },
           },
-          machineId: x3MachineId,
+          environmentId: remoteEnvironmentId(x3ProjectId, x3MachineId),
           authorizationGeneration: () => 1,
         });
       },

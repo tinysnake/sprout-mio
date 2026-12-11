@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
+import { ensureTestEnvironment } from "./environment";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import {
   mcpCatalogViewSchema,
@@ -140,6 +142,7 @@ function actor(targetProject: string): AgentRemoteContext {
       "INSERT OR IGNORE INTO project_machine_membership(project_id,machine_id,epoch,state,joined_at) VALUES (?,?,1,'active',1)",
     )
     .run(targetProject, machineId);
+  ensureTestEnvironment(sqlite, { projectId: targetProject, machineId, createdBy: "owner" });
   return {
     userId: "owner",
     projectId: targetProject,
@@ -156,14 +159,14 @@ function actor(targetProject: string): AgentRemoteContext {
 function holdLease(project: string, instance: string, generation: number) {
   sqlite
     .prepare(
-      "INSERT INTO machine_lease(project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,?,'held','instance',?,?)",
+      "INSERT INTO environment_lease(project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,?,'held','instance',?,?)",
     )
-    .run(project, machineId, generation, instance, Date.now());
+    .run(project, remoteEnvironmentId(project, machineId), generation, instance, Date.now());
   sqlite
     .prepare(
-      "INSERT INTO lease_authorization(project_id,machine_id,generation,owner_kind,holder_instance_id,state,issued_at,reason) VALUES (?,?,?,'instance',?,'active',?,'acquire')",
+      "INSERT INTO lease_authorization(project_id,environment_id,generation,owner_kind,holder_instance_id,state,issued_at,reason) VALUES (?,?,?,'instance',?,'active',?,'acquire')",
     )
-    .run(project, machineId, generation, instance, Date.now());
+    .run(project, remoteEnvironmentId(project, machineId), generation, instance, Date.now());
 }
 
 function register(
@@ -234,7 +237,14 @@ const denied = (code: string) => (error: unknown) =>
   error instanceof Error && "code" in error && (error as { code: string }).code === code;
 
 // catalog：只返回本 Project 的显式登记，且不泄露命令/参数。
-const catalog = mcpCatalogGet({ projectId, machineId, authorizationGeneration: 1 }, ctx);
+const catalog = mcpCatalogGet(
+  {
+    projectId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
+    authorizationGeneration: 1,
+  },
+  ctx,
+);
 assert(mcpCatalogViewSchema.safeParse(catalog).success);
 assert.equal(catalog.registrations.length, 1);
 assert.equal(catalog.registrations[0]!.name, "everything");
@@ -245,11 +255,27 @@ pass("catalog 返回显式登记摘要，不含命令/参数/secret 引用");
 // 未持有租约 → lease_not_holder；旧代次 → lease_stale_generation。
 const waiting = actor(projectId);
 assert.throws(
-  () => mcpCatalogGet({ projectId, machineId, authorizationGeneration: 1 }, waiting),
+  () =>
+    mcpCatalogGet(
+      {
+        projectId,
+        environmentId: remoteEnvironmentId(projectId, machineId),
+        authorizationGeneration: 1,
+      },
+      waiting,
+    ),
   denied("lease_not_holder"),
 );
 assert.throws(
-  () => mcpCatalogGet({ projectId, machineId, authorizationGeneration: 2 }, ctx),
+  () =>
+    mcpCatalogGet(
+      {
+        projectId,
+        environmentId: remoteEnvironmentId(projectId, machineId),
+        authorizationGeneration: 2,
+      },
+      ctx,
+    ),
   denied("lease_stale_generation"),
 );
 pass("反证：未持租约得 lease_not_holder，旧代次得 lease_stale_generation");
@@ -263,7 +289,7 @@ assert.throws(
     mcpSessionOpen(
       {
         projectId: otherProjectId,
-        machineId,
+        environmentId: remoteEnvironmentId(otherProjectId, machineId),
         authorizationGeneration: 1,
         requestId: newId(ID_PREFIXES.request),
         registrationId: foreign.registrationId,
@@ -276,14 +302,22 @@ assert.throws(
   denied("not_found"),
 );
 assert.throws(
-  () => mcpCatalogGet({ projectId: otherProjectId, machineId, authorizationGeneration: 1 }, ctx),
+  () =>
+    mcpCatalogGet(
+      {
+        projectId: otherProjectId,
+        environmentId: remoteEnvironmentId(otherProjectId, machineId),
+        authorizationGeneration: 1,
+      },
+      ctx,
+    ),
   denied("not_found"),
 );
 pass("反证：跨 Project 的 mcp_session_open 与 catalog 被拒（not_found）");
 
 const openInput = {
   projectId,
-  machineId,
+  environmentId: remoteEnvironmentId(projectId, machineId),
   authorizationGeneration: 1,
   requestId: newId(ID_PREFIXES.request),
   registrationId: everything.registrationId,
@@ -315,7 +349,7 @@ pass("mcp_session_open 幂等；同 requestId 异内容得 remote_request_confli
 const sessionId = opened.session.id;
 const exchangeInput = {
   projectId,
-  machineId,
+  environmentId: remoteEnvironmentId(projectId, machineId),
   authorizationGeneration: 1,
   sessionId,
   frames: [],
@@ -409,7 +443,7 @@ assert.equal(second.session.state, "connecting");
 // close 幂等：两次都成功，且只 detach（不触碰进程行）。
 const closeInput = {
   projectId,
-  machineId,
+  environmentId: remoteEnvironmentId(projectId, machineId),
   authorizationGeneration: 1,
   sessionId: second.session.id,
   requestId: newId(ID_PREFIXES.request),

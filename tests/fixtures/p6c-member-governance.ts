@@ -5,7 +5,9 @@ import { chromium } from "playwright";
 import { and, eq, ne } from "drizzle-orm";
 import { db, sqlite } from "../../src/db";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
-import { agentRun, chat, chatEffectiveMember, machineLease } from "../../src/db/schema";
+import { environmentTarget } from "../../src/server/environment-target";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
+import { agentRun, chat, chatEffectiveMember, environmentLease } from "../../src/db/schema";
 import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
 import { addCrewMember, createDirectChat, ensureInstance, getChat } from "../../src/domain/chat";
 
@@ -99,10 +101,16 @@ try {
   const machineCtx = { ...ctx, bootId, now: new Date() };
   const makeMachine = () => {
     const machine = createMachine({ name: "Handoff Machine" }, machineCtx).detail.machine;
-    const key = { projectId: project.id, machineId: machine.id };
-    saveProjectMachineBinding({ ...key, description: "", expectedRevision: null }, machineCtx);
-    openInitialMembership(db, { ...key, now: machineCtx.now });
-    return key;
+    const machineKey = { projectId: project.id, machineId: machine.id };
+    saveProjectMachineBinding(
+      { ...machineKey, description: "", expectedRevision: null },
+      machineCtx,
+    );
+    openInitialMembership(db, { ...machineKey, now: machineCtx.now });
+    return {
+      projectId: project.id,
+      environmentId: remoteEnvironmentId(project.id, machine.id),
+    };
   };
   const fixture = {
     ctx,
@@ -170,7 +178,9 @@ try {
   assert.ok(links.includes(`${projectPath}/tasks/${taskId}`));
   assert.ok(
     links.some((href) =>
-      href?.startsWith(`/machines/${lease.key.machineId}/lease?projectId=${project.id}`),
+      href?.startsWith(
+        `/machines/${environmentTarget(project.id, lease.key.environmentId)!.machineId}/lease?projectId=${project.id}`,
+      ),
     ),
   );
   pass("blocker_object_links", "Chat、Task、Machine 链接指向实际阻塞对象");
@@ -190,8 +200,8 @@ try {
   const runBefore = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
   const leaseBefore = db
     .select()
-    .from(machineLease)
-    .where(eq(machineLease.machineId, lease.key.machineId))
+    .from(environmentLease)
+    .where(eq(environmentLease.environmentId, lease.key.environmentId))
     .get();
   async function reassignLead(chatId: string, candidates = [agent.id, helper.id, removable.id]) {
     await visitChat(chatId);
@@ -216,7 +226,11 @@ try {
   pass("crew_lead_candidates", "Human owner 可改任，候选只有有效 Agent 成员");
   assert.deepEqual(db.select().from(agentRun).where(eq(agentRun.id, runId)).get(), runBefore);
   assert.deepEqual(
-    db.select().from(machineLease).where(eq(machineLease.machineId, lease.key.machineId)).get(),
+    db
+      .select()
+      .from(environmentLease)
+      .where(eq(environmentLease.environmentId, lease.key.environmentId))
+      .get(),
     leaseBefore,
   );
   pass("crew_lead_updated", "改任 lead 后 run 与租约保持原值");
@@ -281,9 +295,9 @@ try {
   sqlite.prepare("DELETE FROM lease_mutation WHERE id = ?").run(lease.pendingMutationId);
   sqlite
     .prepare(
-      "UPDATE machine_lease SET state = 'free', holder_instance_id = NULL, owner_kind = NULL, holder_crew_chat_id = NULL WHERE machine_id = ?",
+      "UPDATE environment_lease SET state = 'free', holder_instance_id = NULL, owner_kind = NULL, holder_crew_chat_id = NULL WHERE environment_id = ?",
     )
-    .run(lease.key.machineId);
+    .run(lease.key.environmentId);
   const assigned = sqlite.prepare("SELECT revision FROM task WHERE id = ?").get(taskId) as {
     revision: number;
   };

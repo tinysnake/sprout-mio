@@ -26,6 +26,7 @@ import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worke
 import type { MachineContext } from "../../src/domain/machine";
 import { toDomainAppError } from "../../src/server/functions/domain-errors";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const checks: string[] = [];
@@ -65,7 +66,7 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "fixture", expectedRevision: null },
   holder,
 );
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const req = () => newId(ID_PREFIXES.request);
 const fail = (code: string) => (error: unknown) =>
   error instanceof Error && "code" in error && error.code === code;
@@ -196,7 +197,11 @@ pass("F1 正证：人类（Project 创建者）读取执行与日志不受 holde
 assert.throws(
   () =>
     getExecution(
-      { projectId: foreign.projectId, machineId, executionId: owned.executionId },
+      {
+        projectId: foreign.projectId,
+        environmentId: remoteEnvironmentId(foreign.projectId, machineId),
+        executionId: owned.executionId,
+      },
       foreign,
     ),
   fail("not_found"),
@@ -245,9 +250,9 @@ exchange({
 });
 const afterHandoff = sqlite
   .prepare(
-    "SELECT generation, state, holder_instance_id FROM machine_lease WHERE project_id = ? AND machine_id = ?",
+    "SELECT generation, state, holder_instance_id FROM environment_lease WHERE project_id = ? AND environment_id = ?",
   )
-  .get(projectId, machineId) as {
+  .get(projectId, key.environmentId) as {
   generation: number;
   state: string;
   holder_instance_id: string | null;

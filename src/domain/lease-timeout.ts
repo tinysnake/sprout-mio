@@ -7,6 +7,7 @@ import {
   type LeaseTimeouts,
 } from "../contracts/lease-timeout";
 import { db, sqlite } from "../db";
+import { environmentTarget } from "../server/environment-target";
 import {
   agentInstance,
   agentProfile,
@@ -174,9 +175,11 @@ type ReminderContext = {
 };
 
 function reminderContext(row: LeaseEscrowRow): ReminderContext {
-  const machineName =
-    db.select({ name: machine.name }).from(machine).where(eq(machine.id, row.machineId)).get()
-      ?.name ?? row.machineId;
+  const machineId = environmentTarget(row.projectId, row.environmentId)?.machineId;
+  const machineName = machineId
+    ? (db.select({ name: machine.name }).from(machine).where(eq(machine.id, machineId)).get()
+        ?.name ?? machineId)
+    : row.environmentId;
   const chatRow = db.select({ title: chat.title }).from(chat).where(eq(chat.id, row.chatId)).get();
   const initiator = db
     .select({ name: agentProfile.name })

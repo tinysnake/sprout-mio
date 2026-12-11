@@ -29,6 +29,7 @@ import {
 } from "../src/contracts/remote";
 import { workerExchangeInput, workerExchangeResponseSchema } from "../src/contracts/worker";
 import * as humanContracts from "../src/contracts";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);
@@ -36,7 +37,7 @@ const instanceId = newId(ID_PREFIXES.instance);
 const requestId = newId(ID_PREFIXES.request);
 const executionId = newId(ID_PREFIXES.execution);
 const mutationId = newId(ID_PREFIXES.leaseMutation);
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const at = "2026-10-24T00:00:00.000Z";
 const session = {
   machineId,
@@ -46,6 +47,7 @@ const session = {
 };
 const identity = {
   ...key,
+  machineId,
   executionId,
   authorizationGeneration: 1,
   holderInstanceId: instanceId,
@@ -75,8 +77,8 @@ describe("P4b shared contracts", () => {
   it("requires explicit targets/generations and distinguishes reclaim from Agent actions", () => {
     const acquire = { ...key, action: "acquire", requestId, expectedGeneration: 0 };
     expect(leaseMutationInputSchema.safeParse(acquire).success).toBe(true);
-    const { machineId: _machine, ...missingMachine } = acquire;
-    expect(leaseMutationInputSchema.safeParse(missingMachine).success).toBe(false);
+    const { environmentId: _environment, ...missingTarget } = acquire;
+    expect(leaseMutationInputSchema.safeParse(missingTarget).success).toBe(false);
     for (const expectedGeneration of [0, -1, 1.5, 9007199254740992, undefined]) {
       expect(
         leaseMutationInputSchema.safeParse({ ...acquire, action: "release", expectedGeneration })
@@ -113,6 +115,7 @@ describe("P4b shared contracts", () => {
   it("enforces lease/tombstone and pending/completed receipt invariants", () => {
     const lease = {
       ...key,
+      machineId,
       generation: 0,
       state: "free",
       holderInstanceId: null,
@@ -276,14 +279,14 @@ describe("P4b shared contracts", () => {
     ] as const)
       expect(
         remoteToolInputSchemas[name].parse({
-          machineId,
+          environmentId: key.environmentId,
           requestId,
           authorizationGeneration: 1,
           ...input,
         }),
       ).toMatchObject(expected);
     const shell = {
-      machineId,
+      environmentId: key.environmentId,
       requestId,
       authorizationGeneration: 1,
       command: "界".repeat(21845) + "a",
@@ -295,7 +298,7 @@ describe("P4b shared contracts", () => {
       ).toBe(false);
     expect(
       remoteToolInputSchemas.sprout_remote_file_read.safeParse({
-        machineId,
+        environmentId: key.environmentId,
         requestId,
         authorizationGeneration: 1,
         path: "relative",
@@ -352,6 +355,7 @@ describe("P4b shared contracts", () => {
     ).toBe(false);
     const view = {
       ...key,
+      machineId,
       executionId,
       authorizationGeneration: 1,
       holderInstanceId: instanceId,

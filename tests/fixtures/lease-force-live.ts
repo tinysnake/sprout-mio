@@ -18,6 +18,7 @@ import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import type { ExecutionView, RemoteToolGrant } from "../../src/contracts/remote";
 import type { LeaseMutationView, LeaseView } from "../../src/contracts/lease";
 import type { AppResult } from "../../src/contracts/result";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 assert.equal(process.platform, "darwin", "real macOS Worker required");
 assert(
@@ -191,8 +192,11 @@ try {
   const now = () => ({ ...actor, now: new Date(), requestId: newId(ID_PREFIXES.request) });
   const machine = createMachine({ name: "Live macOS remote" }, now());
   const machineId = machine.detail.machine.id,
-    key = { projectId, machineId };
-  saveProjectMachineBinding({ ...key, description: "acceptance", expectedRevision: null }, now());
+    key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
+  saveProjectMachineBinding(
+    { projectId, machineId, description: "acceptance", expectedRevision: null },
+    now(),
+  );
   saveProjectMachineBinding(
     { projectId: projectB, machineId, description: "independent lease", expectedRevision: null },
     now(),
@@ -450,16 +454,16 @@ try {
     () =>
       (
         sqlite
-          .prepare("SELECT state FROM machine_lease WHERE project_id=? AND machine_id=?")
-          .get(projectId, machineId) as { state: string }
+          .prepare("SELECT state FROM environment_lease WHERE project_id=? AND environment_id=?")
+          .get(projectId, key.environmentId) as { state: string }
       ).state === "free",
     "Human UI force commits",
   );
   assert.equal(
     (
       sqlite
-        .prepare("SELECT generation FROM machine_lease WHERE project_id=? AND machine_id=?")
-        .get(projectId, machineId) as { generation: number }
+        .prepare("SELECT generation FROM environment_lease WHERE project_id=? AND environment_id=?")
+        .get(projectId, key.environmentId) as { generation: number }
     ).generation,
     2,
   );

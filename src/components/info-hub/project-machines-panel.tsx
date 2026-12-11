@@ -87,13 +87,17 @@ export function ProjectMachinesPanel({
         holderNames={holderNames}
         escrowNames={escrowNames}
         dense
-        manageLink={(lease) => (
-          <LeaseManageLink
-            projectId={projectId}
-            machineId={lease.machineId}
-            machineName={machines.find((item) => item.machine.id === lease.machineId)?.machine.name}
-          />
-        )}
+        manageLink={(lease) =>
+          lease.machineId ? (
+            <LeaseManageLink
+              projectId={projectId}
+              machineId={lease.machineId}
+              machineName={
+                machines.find((item) => item.machine.id === lease.machineId)?.machine.name
+              }
+            />
+          ) : null
+        }
         testId="info-hub-leases"
       />
     </section>

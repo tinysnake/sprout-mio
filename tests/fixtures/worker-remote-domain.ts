@@ -24,6 +24,7 @@ import { seedRemoteActor } from "./remote-actors";
 import { LeaseError } from "../../src/server/lease";
 import { RemoteError } from "../../src/server/remote";
 import { toDomainAppError } from "../../src/server/functions/domain-errors";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const bootId = newId(ID_PREFIXES.boot),
@@ -53,7 +54,7 @@ for (const projectId of [ctx.projectId, another.projectId])
     { projectId, machineId, description: "fixture", expectedRevision: null },
     ctx,
   );
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const req = () => newId(ID_PREFIXES.request);
 const fail = (code: string) => (error: unknown) =>
   error instanceof Error && "code" in error && error.code === code;
@@ -74,7 +75,7 @@ assert.throws(() => getLease(key, another), fail("not_found"));
 const otherLease = acquireLease(
   {
     projectId: otherProjectId,
-    machineId,
+    environmentId: remoteEnvironmentId(otherProjectId, machineId),
     action: "acquire",
     requestId: req(),
     expectedGeneration: 0,
@@ -248,7 +249,13 @@ assert.equal(
   ).completedGeneration,
   5,
 );
-assert.equal(getLease({ projectId: otherProjectId, machineId }, another).lease.generation, 1);
+assert.equal(
+  getLease(
+    { projectId: otherProjectId, environmentId: remoteEnvironmentId(otherProjectId, machineId) },
+    another,
+  ).lease.generation,
+  1,
+);
 // Drain carries genuine terminal facts without issuing any new command or heartbeat.
 acquireLease({ ...key, action: "acquire", expectedGeneration: 5, requestId: req() }, ctx);
 const drainedExecution = requestExecution(

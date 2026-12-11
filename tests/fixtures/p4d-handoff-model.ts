@@ -29,6 +29,7 @@ import type {
 } from "../../src/contracts/remote";
 import type { LeaseView } from "../../src/contracts/lease";
 import type { AppResult } from "../../src/contracts/result";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 if (!existsSync(join(agentDir, "auth.json"))) {
@@ -346,7 +347,11 @@ try {
     "After the calls, reply with one short line naming the returned states. Do not release the lease.",
   ].join("\n");
   await call("sendMessageFn", { chatId, body });
-  const lease = () => call<{ lease: LeaseView }>("getLeaseFn", { projectId, machineId });
+  const lease = () =>
+    call<{ lease: LeaseView }>("getLeaseFn", {
+      projectId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
+    });
   let holderA = "";
   await until(
     async () => {

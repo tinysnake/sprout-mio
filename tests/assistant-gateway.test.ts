@@ -216,7 +216,7 @@ describe("assistant/worker gateway purpose and Human authority matrix", () => {
   });
   it("denies every ordinary gateway call with assistant grants and assistant calls with worker grants", async () => {
     const projectScope = { projectId: project.id };
-    const leaseScope = { ...projectScope, machineId: "mch_11111111" };
+    const leaseScope = { ...projectScope, environmentId: "env_1111111111111111" };
     const executionScope = { ...leaseScope, executionId: "exe_11111111" };
     const mcpScope = { ...leaseScope, authorizationGeneration: 1 };
     const forbidden: Record<string, unknown> = {

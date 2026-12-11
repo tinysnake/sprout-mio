@@ -1,6 +1,7 @@
 // Production HTTP + private SQLite + the installed Pi SDK/runner + a real Worker.
 // The observer only delays original bytes. It never synthesizes runner events or domain results.
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { provisionCrewResource } from "./crew-resource.mjs";
 import { createCrewFixture } from "./crew-live.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
@@ -424,7 +425,7 @@ async function finish() {
       "task_checklist_item",
       "agent_run_input",
       "machine",
-      "machine_lease",
+      "environment_lease",
       "message",
     ])
       facts[table] = rows(`SELECT * FROM ${table}`);
@@ -709,10 +710,16 @@ try {
   assert.equal(grants.length, 1, "real Crew grant issued to the lead run");
   assert.equal(grants[0].generation, leased.generation);
   // 授权随 run 终态回收：等机器侧静默后再比较，只观察 Human 完成 Task 的影响。
-  let leaseBefore = rows("SELECT * FROM machine_lease WHERE machine_id=?", machineId);
+  let leaseBefore = rows(
+    "SELECT * FROM environment_lease WHERE environment_id=?",
+    remoteEnvironmentId(project.id, machineId),
+  );
   for (let round = 0; round < 60; round++) {
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 250));
-    const observed = rows("SELECT * FROM machine_lease WHERE machine_id=?", machineId);
+    const observed = rows(
+      "SELECT * FROM environment_lease WHERE environment_id=?",
+      remoteEnvironmentId(project.id, machineId),
+    );
     if (JSON.stringify(observed) === JSON.stringify(leaseBefore)) break;
     leaseBefore = observed;
   }
@@ -721,7 +728,13 @@ try {
   assert.equal(current.task.status, "finished");
   assert.equal(current.completionRecord.body, "member final result");
   assert.equal(current.completionRecord.seq, Math.max(...current.records.map((r: any) => r.seq)));
-  assert.deepEqual(rows("SELECT * FROM machine_lease WHERE machine_id=?", machineId), leaseBefore);
+  assert.deepEqual(
+    rows(
+      "SELECT * FROM environment_lease WHERE environment_id=?",
+      remoteEnvironmentId(project.id, machineId),
+    ),
+    leaseBefore,
+  );
   assert.deepEqual(rows("SELECT * FROM machine WHERE id=?", machineId), machineBefore);
   const firstComplete = rows(
     "SELECT * FROM task_event WHERE task_id=? AND action='complete'",

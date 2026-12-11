@@ -6,6 +6,7 @@
 // and (for one request) delays original bytes; it never synthesizes runner events,
 // domain results or tool payloads.
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { createCrewFixture } from "./crew-live.mjs";
 import { spawn, type ChildProcess } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -159,7 +160,7 @@ if (process.argv[2] === "--service") {
           message.projectId,
         ),
         leases: rows(
-          "SELECT machine_id, generation, state, holder_instance_id, changed_at FROM machine_lease WHERE project_id=? ORDER BY machine_id",
+          "SELECT environment_id, generation, state, holder_instance_id, changed_at FROM environment_lease WHERE project_id=? ORDER BY environment_id",
           message.projectId,
         ),
       },
@@ -347,7 +348,7 @@ if (process.argv[2] === "--service") {
       agent_run: rowMap("agent_run"),
       agent_run_input: rowMap("agent_run_input", "rowid"),
       agent_instance: rowMap("agent_instance"),
-      machine_lease: rowMap("machine_lease", "rowid"),
+      environment_lease: rowMap("environment_lease", "rowid"),
       chat: rowMap("chat"),
       chat_member: rowMap("chat_member", "rowid"),
       task: rowMap("task"),
@@ -525,7 +526,7 @@ process.on('SIGTERM', () => child.kill('SIGTERM'));
             messages: rows(
               "SELECT id, chat_id, task_record_kind, created_at FROM message ORDER BY rowid",
             ),
-            leases: rows("SELECT * FROM machine_lease"),
+            leases: rows("SELECT * FROM environment_lease"),
             tasks: rows("SELECT * FROM task ORDER BY rowid"),
             turnContexts: rows(
               "SELECT run_id, delivery_state, content_hash, submitted_at, length(serialized_text) AS bytes FROM turn_context ORDER BY rowid",
@@ -1028,9 +1029,9 @@ process.on('SIGTERM', () => child.kill('SIGTERM'));
 
     // The lease acquisition above is a real Worker round trip; carry it as evidence.
     const leaseRow = rows(
-      "SELECT * FROM machine_lease WHERE project_id=? AND machine_id=?",
+      "SELECT * FROM environment_lease WHERE project_id=? AND environment_id=?",
       projectId,
-      machineId,
+      remoteEnvironmentId(projectId, machineId),
     )[0];
     A(leaseRow, "the real Worker must have acquired the lease");
     A.equal(leaseRow.state, "held");
@@ -1187,7 +1188,7 @@ process.on('SIGTERM', () => child.kill('SIGTERM'));
       "facts changed in another Chat never enter this run's hint",
     );
     A(Buffer.byteLength(JSON.stringify(firstHint.hint)) <= 1024, "hint stays inside budget");
-    for (const table of ["message", "agent_run", "agent_run_input", "machine_lease"])
+    for (const table of ["message", "agent_run", "agent_run_input", "environment_lease"])
       A.deepEqual(
         firstHintDiff[table],
         { added: [], removed: [], changed: [] },
@@ -1255,7 +1256,7 @@ process.on('SIGTERM', () => child.kill('SIGTERM'));
       "message",
       "agent_run",
       "agent_run_input",
-      "machine_lease",
+      "environment_lease",
       "chat_member",
       "chat",
       "task",
@@ -1320,9 +1321,9 @@ process.on('SIGTERM', () => child.kill('SIGTERM'));
     const run3Row = rows("SELECT * FROM agent_run WHERE chat_id=?", sideDm.chat.id)[0];
     A.equal(run3Row.status, "completed", JSON.stringify(run3Row));
     const sideLease = rows(
-      "SELECT * FROM machine_lease WHERE project_id=? AND machine_id=?",
+      "SELECT * FROM environment_lease WHERE project_id=? AND environment_id=?",
       sideProjectId,
-      machineId,
+      remoteEnvironmentId(sideProjectId, machineId),
     )[0];
     A(sideLease, "the side Project must hold its own lease on the same Machine");
     A.equal(sideLease.state, "held");

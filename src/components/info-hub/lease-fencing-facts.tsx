@@ -152,7 +152,7 @@ export function LeaseFencingFacts({
       const result = await submit({
         action: "reclaim",
         projectId: lease.projectId,
-        machineId: lease.machineId,
+        environmentId: lease.environmentId,
         expectedGeneration: lease.generation,
         requestId: newId(ID_PREFIXES.request),
         confirm: true,

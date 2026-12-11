@@ -75,7 +75,7 @@ export function ExecutionsScene({ go }: { go: (to: string) => void }) {
     const next: ExecutionCancellationView = {
       ...demoCancellationStates[nextState],
       projectId: base.projectId,
-      machineId: base.machineId,
+      environmentId: base.environmentId,
       executionId,
     };
     setCancellations((current) => ({ ...current, [executionId]: next }));

@@ -4,6 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
 import { newId, ID_PREFIXES } from "../src/contracts/ids";
+import { remoteEnvironmentId } from "../src/contracts/environment";
+import { ensureTestEnvironment } from "./fixtures/environment";
 import {
   detachMachineInputSchema,
   membershipViewSchema,
@@ -166,27 +168,51 @@ function seedScope(sqlite: Database.Database, project: string, machine: string):
     created_at: 100,
     updated_at: 100,
   });
-  insert(sqlite, "machine_lease", {
-    project_id: project,
-    machine_id: machine,
-    generation: 1,
-    state: "free",
-    holder_instance_id: null,
-    changed_at: 100,
-  });
-  insert(sqlite, "lease_authorization", {
-    project_id: project,
-    machine_id: machine,
-    generation: 1,
-    holder_instance_id: null,
-    state: "free",
-    issued_at: 100,
-    reason: "initial",
-  });
+  if (tableColumns(sqlite, "machine_lease").length > 0) {
+    insert(sqlite, "machine_lease", {
+      project_id: project,
+      machine_id: machine,
+      generation: 1,
+      state: "free",
+      holder_instance_id: null,
+      changed_at: 100,
+    });
+    insert(sqlite, "lease_authorization", {
+      project_id: project,
+      machine_id: machine,
+      generation: 1,
+      holder_instance_id: null,
+      state: "free",
+      issued_at: 100,
+      reason: "initial",
+    });
+  } else {
+    ensureTestEnvironment(sqlite, { projectId: project, machineId: machine, createdBy: "owner" });
+    const environmentId = remoteEnvironmentId(project, machine);
+    insert(sqlite, "environment_lease", {
+      project_id: project,
+      environment_id: environmentId,
+      generation: 1,
+      state: "free",
+      holder_instance_id: null,
+      changed_at: 100,
+    });
+    insert(sqlite, "lease_authorization", {
+      project_id: project,
+      environment_id: environmentId,
+      generation: 1,
+      holder_instance_id: null,
+      state: "free",
+      issued_at: 100,
+      reason: "initial",
+    });
+  }
   insert(sqlite, "lease_mutation", {
     id: `lmu-${project}`,
     project_id: project,
-    machine_id: machine,
+    ...(tableColumns(sqlite, "machine_lease").length > 0
+      ? { machine_id: machine }
+      : { environment_id: remoteEnvironmentId(project, machine) }),
     actor_kind: "human",
     actor_id: "owner",
     request_id: `reclaim-${project}`,
@@ -727,6 +753,7 @@ describe("P4d 共享契约", () => {
   it("executionView 的授权角色与当前代次必须成对且与 origin 相符", () => {
     const view = {
       projectId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
       machineId,
       executionId: newId(ID_PREFIXES.execution),
       authorizationGeneration: 2,

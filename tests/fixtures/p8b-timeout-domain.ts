@@ -2,6 +2,7 @@
 // 真实 SQLite、真实 Project/Group/分身身份与真实租约；时限用项目级覆盖压到秒级，
 // 所以这里验证的是同一套产品代码路径，而不是另写的测试替身。
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { randomBytes } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 
@@ -14,7 +15,7 @@ import {
   chatMember,
   leaseAuthorization,
   leaseEscrow,
-  machineLease,
+  environmentLease,
   message,
 } from "../../src/db/schema";
 import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
@@ -187,10 +188,13 @@ const NOW = new Date(Date.now() - 600_000);
 const machineCtx = { userId: projectOwner, bootId: boot(), requestId: req(), now: NOW };
 const keys = [0, 1, 2, 3, 4].map((index) => {
   const enrolled = createMachine({ name: `P8b Machine ${index}` }, machineCtx);
-  const key = { projectId: project.id, machineId: enrolled.detail.machine.id };
-  saveProjectMachineBinding({ ...key, description: "", expectedRevision: null }, machineCtx);
-  openInitialMembership(db, { ...key, now: NOW });
-  return key;
+  const machineKey = { projectId: project.id, machineId: enrolled.detail.machine.id };
+  saveProjectMachineBinding({ ...machineKey, description: "", expectedRevision: null }, machineCtx);
+  openInitialMembership(db, { ...machineKey, now: NOW });
+  return {
+    projectId: project.id,
+    environmentId: remoteEnvironmentId(project.id, machineKey.machineId),
+  };
 });
 
 // Project 级覆盖：把两个时限压到秒/分钟级。产品没有写这个字段的界面，测试直接落库。
@@ -264,7 +268,7 @@ function authoritySnapshot(key: (typeof keys)[number], escrowId: string) {
     ...escrow
   } = escrowRow(escrowId);
   return JSON.stringify({
-    lease: db.select().from(machineLease).where(leaseWhere(key)).get(),
+    lease: db.select().from(environmentLease).where(leaseWhere(key)).get(),
     authorizations: db
       .select()
       .from(leaseAuthorization)
@@ -338,7 +342,7 @@ assert.equal(
   "超时提醒不改租约、授权与挂靠行",
 );
 assert.equal(
-  db.select().from(machineLease).where(leaseWhere(keys[0])).get()!.holderInstanceId,
+  db.select().from(environmentLease).where(leaseWhere(keys[0])).get()!.holderInstanceId,
   escorer.instanceId,
   "挂靠期间租约仍是原持有者的",
 );
@@ -414,7 +418,7 @@ assert.equal(
 );
 assert.equal(runsFor(groupOwner.id, ownerInstance.id).length, 1, "升级后不再为该 owner 重投唤醒");
 assert.equal(
-  db.select().from(machineLease).where(leaseWhere(keys[0])).get()!.holderInstanceId,
+  db.select().from(environmentLease).where(leaseWhere(keys[0])).get()!.holderInstanceId,
   escorer.instanceId,
   "升级仍然不是自动收回",
 );

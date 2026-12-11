@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "lease-grant-")), "grant.sqlite");
 const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
@@ -130,8 +131,11 @@ sqlite
 const human = { userId: "owner", bootId, now, requestId: newId(ID_PREFIXES.request) };
 const machine = createMachine({ name: "Grant machine" }, human);
 const machineId = machine.detail.machine.id;
-const key = { projectId, machineId };
-saveProjectMachineBinding({ ...key, description: "grant", expectedRevision: null }, human);
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
+saveProjectMachineBinding(
+  { projectId, machineId, description: "grant", expectedRevision: null },
+  human,
+);
 sqlite
   .prepare(
     "INSERT OR IGNORE INTO project_machine_membership(project_id,machine_id,epoch,state,joined_at) VALUES (?,?,1,'active',?)",
@@ -179,7 +183,7 @@ test("Crew agents cannot use the legacy lease mutation entry", () => {
 test("grant receipts accept targetInstanceId in the client schema", () => {
   const parsed = leaseMutationViewSchema.safeParse({
     projectId,
-    machineId: key.machineId,
+    environmentId: key.environmentId,
     mutationId: newId(ID_PREFIXES.leaseMutation),
     action: "grant",
     state: "completed",

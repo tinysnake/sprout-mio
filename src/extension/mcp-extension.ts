@@ -14,8 +14,8 @@ type SessionEvents = {
 
 export interface SproutMcpExtensionOptions {
   remote: RemoteToolClient;
-  /** 显式指定的 Machine；本扩展不选择默认 Machine。 */
-  machineId: string | (() => string | null);
+  /** 显式指定的 Environment；本扩展不选择默认 Environment。 */
+  environmentId: string | (() => string | null);
   /** 当前租约的授权代次；由调用方在拿到租约后传入。 */
   authorizationGeneration: () => number | null;
   handlers?: SproutMcpHandlers;
@@ -154,15 +154,16 @@ export async function registerSproutMcp(
   const syncConnection = async (
     connection: SproutMcpConnection,
     generation: number,
-    machineId: string,
+    environmentId: string,
   ): Promise<void> => {
     connection.tools = await connection.client.listTools();
     registerMcpTools(pi, piMcp, connection, {
       // 每次调用前复核当前授权是否仍指向同一条连接。
       stillAllowed: async () =>
         options.authorizationGeneration() === generation &&
-        (typeof options.machineId === "function" ? options.machineId() : options.machineId) ===
-          machineId,
+        (typeof options.environmentId === "function"
+          ? options.environmentId()
+          : options.environmentId) === environmentId,
     });
   };
   const closeAll = async () => {
@@ -182,15 +183,15 @@ export async function registerSproutMcp(
   const refresh = async (): Promise<SproutMcpRefreshResult> => {
     state.lastError = null;
     surfaceDiagnostics.lastError = null;
-    const machineId =
-      typeof options.machineId === "function" ? options.machineId() : options.machineId;
+    const environmentId =
+      typeof options.environmentId === "function" ? options.environmentId() : options.environmentId;
     const generation = options.authorizationGeneration();
-    if (machineId === null || generation === null) {
+    if (environmentId === null || generation === null) {
       await closeAll();
       return { outcome: "idle", reason: "未持有可用的 Machine 租约代次" };
     }
     try {
-      const view = await catalog(options.remote, machineId, generation);
+      const view = await catalog(options.remote, environmentId, generation);
       const wanted = options.serverNames ? new Set(options.serverNames) : null;
       const desired = view.registrations.filter(
         (registration) =>
@@ -210,7 +211,7 @@ export async function registerSproutMcp(
         if (existing) {
           kept.add(existing);
           existing.registration = registration;
-          await syncConnection(existing, generation, machineId);
+          await syncConnection(existing, generation, environmentId);
           continue;
         }
         const connection = await connectSproutMcp(piMcp, options.remote, {
@@ -220,12 +221,12 @@ export async function registerSproutMcp(
           ...(options.handlers === undefined ? {} : { handlers: options.handlers }),
           ...(options.holdMs === undefined ? {} : { holdMs: options.holdMs }),
         });
-        await syncConnection(connection, generation, machineId);
+        await syncConnection(connection, generation, environmentId);
         kept.add(connection);
         // 订阅目录变化：只发通知、不重列的 server 也必须在下一轮被看到。
         state.unsubscribes.push(
           connection.client.onNotification("notifications/tools/list_changed", () => {
-            void syncConnection(connection, generation, machineId)
+            void syncConnection(connection, generation, environmentId)
               .then(() => {
                 settle();
               })

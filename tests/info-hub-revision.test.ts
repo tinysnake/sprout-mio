@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, it, vi } from "vite-plus/test";
+import { ensureTestEnvironment } from "./fixtures/environment";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -62,12 +64,17 @@ function machine(projectId: string, name: string, holderInstanceId?: string) {
       "INSERT INTO project_machine(project_id,machine_id,created_by,revision,created_at,updated_at) VALUES (?,?,?,1,1,1)",
     )
     .run(projectId, id, base.userId);
+  const environmentId = ensureTestEnvironment(sqlite, {
+    projectId,
+    machineId: id,
+    createdBy: base.userId,
+  });
   if (holderInstanceId)
     sqlite
       .prepare(
-        "INSERT INTO machine_lease(project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
+        "INSERT INTO environment_lease(project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
       )
-      .run(projectId, id, holderInstanceId);
+      .run(projectId, environmentId, holderInstanceId);
   return id;
 }
 /** 同一个测试库里每个用例都会建一整套 fixture：名字带序号，否则第二个用例撞 owner 内唯一的 agent_profile.name。 */
@@ -193,8 +200,8 @@ describe("Info Hub revision is the identity of one section payload", () => {
     const f = fixture();
     const initial = machinesOf(f);
     sqlite
-      .prepare("UPDATE machine_lease SET generation = generation + 1 WHERE machine_id = ?")
-      .run(f.first);
+      .prepare("UPDATE environment_lease SET generation = generation + 1 WHERE environment_id = ?")
+      .run(remoteEnvironmentId(f.project.id, f.first));
     const fenced = machinesOf(f);
     expect(machineOf(fenced.data, f.first).lease).toMatchObject({
       generation: 2,
@@ -202,8 +209,8 @@ describe("Info Hub revision is the identity of one section payload", () => {
     });
     expect(fenced.revision).not.toBe(initial.revision);
     sqlite
-      .prepare("UPDATE machine_lease SET holder_instance_id = ? WHERE machine_id = ?")
-      .run(f.betaInstance.id, f.first);
+      .prepare("UPDATE environment_lease SET holder_instance_id = ? WHERE environment_id = ?")
+      .run(f.betaInstance.id, remoteEnvironmentId(f.project.id, f.first));
     const handed = machinesOf(f);
     expect(machineOf(handed.data, f.first).lease).toMatchObject({
       holderInstanceId: f.betaInstance.id,

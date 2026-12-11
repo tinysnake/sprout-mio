@@ -2,6 +2,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { leaseKeySchema } from "../../contracts/lease";
+import { machineIdSchema } from "../../contracts/machine";
 import {
   executionCancelRequestSchema,
   executionLogReadInputSchema,
@@ -12,11 +13,17 @@ import type { AppResult } from "../../contracts/result";
 import type { MachineContext } from "../../domain/machine";
 import { getRequestContext } from "../request-context";
 import { toDomainAppError } from "./domain-errors";
+import { fromMachineTarget } from "./machine-target";
 
 type Domain = typeof import("../remote");
-const listInput = leaseKeySchema
-  .partial({ machineId: true })
-  .extend({ limit: z.number().int().min(1).max(100).optional() });
+const listInput = fromMachineTarget(
+  z.strictObject({
+    projectId: leaseKeySchema.shape.projectId,
+    environmentId: leaseKeySchema.shape.environmentId.optional(),
+    machineId: machineIdSchema.optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
+);
 async function boundary<I, O>(
   raw: unknown,
   headers: Headers,
@@ -53,11 +60,13 @@ async function boundary<I, O>(
   }
 }
 export const getExecutionBoundary = (raw: unknown, headers: Headers, requestId: string) =>
-  boundary(raw, headers, requestId, executionReadInputSchema, (d, i, c) => d.getExecution(i, c));
+  boundary(raw, headers, requestId, fromMachineTarget(executionReadInputSchema), (d, i, c) =>
+    d.getExecution(i, c),
+  );
 export const listProjectExecutionsBoundary = (raw: unknown, headers: Headers, requestId: string) =>
   boundary(raw, headers, requestId, listInput, (d, i, c) => d.listProjectExecutions(i, c));
 export const readExecutionLogBoundary = (raw: unknown, headers: Headers, requestId: string) =>
-  boundary(raw, headers, requestId, executionLogReadInputSchema, (d, i, c) =>
+  boundary(raw, headers, requestId, fromMachineTarget(executionLogReadInputSchema), (d, i, c) =>
     d.readExecutionLog(i, c),
   );
 // 幂等键取自 body：客户端重试复用同一个 requestId，请求头只做日志关联。

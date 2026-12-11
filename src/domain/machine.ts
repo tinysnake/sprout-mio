@@ -15,6 +15,8 @@ import { WORKER_ENROLLMENT_TTL_MS, WORKER_STALE_AFTER_MS } from "../contracts/wo
 import { publishProjectChange } from "./change-feed";
 import { machineActivityDigest } from "./machine-activity";
 import { db, sqlite } from "../db";
+import { ensureRemoteEnvironment, ensureRemoteHost } from "./environment";
+import { environmentTargetForMachine } from "../server/environment-target";
 import {
   diagnosticEvent,
   directoryObservation,
@@ -24,7 +26,7 @@ import {
   machineConnection,
   machineConnectionCounter,
   machineCredential,
-  machineLease,
+  environmentLease,
   project,
   projectMachine,
   projectMachineMembership,
@@ -257,11 +259,20 @@ export function machineActivityRevision(machineId: string, projectId?: string): 
       )
       .all();
     const scope = [...new Set(bindings.map((binding) => binding.projectId))].sort();
-    const leases: (typeof machineLease.$inferSelect)[] = scope.length
+    const environmentIds = bindings
+      .map((binding) => environmentTargetForMachine(binding.projectId, machineId)?.environmentId)
+      .filter((id): id is string => id !== undefined);
+    const leaseScope = environmentIds.length ? environmentIds : [""];
+    const leases: (typeof environmentLease.$inferSelect)[] = leaseScope.length
       ? db
           .select()
-          .from(machineLease)
-          .where(and(eq(machineLease.machineId, machineId), inArray(machineLease.projectId, scope)))
+          .from(environmentLease)
+          .where(
+            and(
+              inArray(environmentLease.projectId, scope),
+              inArray(environmentLease.environmentId, leaseScope),
+            ),
+          )
           .all()
       : [];
     // 页面显示的是「本租约唯一的 pending 动作收据」，所以按 Project 聚合并排序拼接。
@@ -271,7 +282,7 @@ export function machineActivityRevision(machineId: string, projectId?: string): 
           .from(leaseMutation)
           .where(
             and(
-              eq(leaseMutation.machineId, machineId),
+              inArray(leaseMutation.environmentId, leaseScope),
               eq(leaseMutation.state, "pending"),
               inArray(leaseMutation.projectId, scope),
             ),
@@ -341,7 +352,7 @@ export function machineActivityRevision(machineId: string, projectId?: string): 
         revision: binding.revision,
       })),
       leases: leases.map((lease) => ({
-        key: `${lease.projectId}:${lease.machineId}`,
+        key: `${lease.projectId}:${lease.environmentId}`,
         generation: lease.generation,
         state: lease.state,
         pendingMutationId: (pendingByProject.get(lease.projectId) ?? []).sort().join(",") || null,
@@ -423,6 +434,7 @@ export function createMachine(
         })
         .run();
       db.insert(machineConnectionCounter).values({ machineId: id, highWater: 0 }).run();
+      ensureRemoteHost(id, ctx.now);
       const result = ticket(id, ctx);
       diagnostic("machine.created", ctx, hooks);
       return result;
@@ -518,6 +530,13 @@ export function saveProjectMachineBinding(
       else {
         db.insert(projectMachine).values(values).run();
         openInitialMembership(db, { ...input, now: ctx.now });
+        ensureRemoteEnvironment({
+          projectId: input.projectId,
+          machineId: input.machineId,
+          createdBy: ctx.userId,
+          description: input.description,
+          now: ctx.now,
+        });
       }
       if (old) invalidateDirectoryObservations(db, input);
       diagnostic("machine.binding_saved", ctx, hooks, input.projectId);

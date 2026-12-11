@@ -11,6 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { remoteToolInputSchemas } from "../../src/contracts/remote.ts";
 import { taskToolInputSchemas } from "../../src/contracts/task.ts";
 import { infoHubToolInputSchemas } from "../../src/contracts/info-hub-query.ts";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 /**
  * 真实 Pi host runner + 真实 extension 注册流程，验证取消与日志两个新工具：
@@ -30,7 +31,7 @@ const otherExecutionId = "exe_11111111";
 const time = "2026-10-24T00:00:00.000Z";
 const secret = randomBytes(32).toString("base64url");
 
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const cancelView = (state, overrides = {}) => ({
   ...key,
   cancelId,

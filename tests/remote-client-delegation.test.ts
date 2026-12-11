@@ -73,7 +73,7 @@ describe("remote server rejection and delegation success", () => {
         { ok: false, error, requestId: error.requestId },
         async (client) => {
           const response = await tools(client).get("sprout_lease_acquire")!.execute("acquire", {
-            machineId: "mch_00000000",
+            environmentId: "env_0000000000000000",
             requestId: "req_00000000",
             expectedGeneration: 0,
           });

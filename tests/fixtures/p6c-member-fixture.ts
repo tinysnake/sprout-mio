@@ -17,6 +17,7 @@ export const assert: typeof nodeAssert = new Proxy(nodeAssert, {
 });
 import { and, eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { db, sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import {
@@ -24,7 +25,7 @@ import {
   chat,
   leaseAuthorization,
   leaseMutation,
-  machineLease,
+  environmentLease,
   task,
 } from "../../src/db/schema";
 import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
@@ -105,10 +106,16 @@ export function setup({ stayingLead = false } = {}) {
   const machineCtx = { ...ctx, bootId, now: new Date() };
   const makeMachine = () => {
     const result = createMachine({ name: "P6c Machine" }, machineCtx);
-    const key = { projectId: project.id, machineId: result.detail.machine.id };
-    saveProjectMachineBinding({ ...key, description: "", expectedRevision: null }, machineCtx);
-    openInitialMembership(db, { ...key, now: machineCtx.now });
-    return key;
+    const machineKey = { projectId: project.id, machineId: result.detail.machine.id };
+    saveProjectMachineBinding(
+      { ...machineKey, description: "", expectedRevision: null },
+      machineCtx,
+    );
+    openInitialMembership(db, { ...machineKey, now: machineCtx.now });
+    return {
+      projectId: project.id,
+      environmentId: remoteEnvironmentId(project.id, machineKey.machineId),
+    };
   };
   return {
     ctx,
@@ -182,7 +189,7 @@ export function seedLease(
   targetInstanceId?: string,
 ) {
   const key = f.makeMachine();
-  db.insert(machineLease)
+  db.insert(environmentLease)
     .values({
       ownerKind: "instance",
       ...key,

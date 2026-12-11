@@ -134,7 +134,8 @@ export function captureTurnContext(
         .filter((row) =>
           hub.leases.items.some(
             (lease) =>
-              lease.machineId === row.machineId && lease.holderInstanceId === scope.instanceId,
+              lease.environmentId === row.environmentId &&
+              lease.holderInstanceId === scope.instanceId,
           ),
         )
         .filter(
@@ -195,7 +196,7 @@ export function captureTurnContext(
         ),
         pendingLeaseRequests: pending.map((row) => ({
           projectId: row.projectId,
-          machineId: row.machineId,
+          environmentId: row.environmentId,
           mutationId: row.id,
           action: row.action as "release" | "handoff" | "reclaim",
           state: "pending" as const,

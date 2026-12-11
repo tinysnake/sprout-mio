@@ -24,6 +24,7 @@ import { performance } from "node:perf_hooks";
 import { and, eq } from "drizzle-orm";
 
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import {
   projectMemberRemovalBlockedErrorSchema,
   projectMemberRemovalBlockersSchema,
@@ -37,7 +38,7 @@ import {
   diagnosticEvent,
   leaseAuthorization,
   leaseMutation,
-  machineLease,
+  environmentLease,
   projectMember,
   remoteToolGrant,
   task,
@@ -277,10 +278,13 @@ function seedRun(instanceId: string, chatId: string, status: "running" | "queued
 }
 function makeMachine(name: string) {
   const created = createMachine({ name }, machineCtx);
-  const key = { projectId: project.id, machineId: created.detail.machine.id };
-  saveProjectMachineBinding({ ...key, description: "", expectedRevision: null }, machineCtx);
-  openInitialMembership(db, { ...key, now: machineCtx.now });
-  return key;
+  const machineKey = { projectId: project.id, machineId: created.detail.machine.id };
+  saveProjectMachineBinding({ ...machineKey, description: "", expectedRevision: null }, machineCtx);
+  openInitialMembership(db, { ...machineKey, now: machineCtx.now });
+  return {
+    projectId: project.id,
+    environmentId: remoteEnvironmentId(project.id, machineKey.machineId),
+  };
 }
 
 const dmTaskA = createTask(dm.id, "DM 任务 A");
@@ -306,10 +310,10 @@ const spawnWorker = () => {
 
 /** 机器侧已持有的租约（fixture 直写，见文件头边界 a）：没有真实 Worker 进程可跑出这一行。 */
 function seedHeldLease(
-  machine: { projectId: string; machineId: string },
+  machine: { projectId: string; environmentId: string },
   holderInstanceId: string,
 ) {
-  db.insert(machineLease)
+  db.insert(environmentLease)
     .values({
       ownerKind: "instance",
       ...machine,
@@ -337,11 +341,11 @@ function seedHeldLease(
  * 所以要直接种出这个真实存在的中间状态。
  */
 function seedFencingHandoff(
-  machine: { projectId: string; machineId: string },
+  machine: { projectId: string; environmentId: string },
   holderInstanceId: string,
   targetInstanceId: string,
 ) {
-  db.insert(machineLease)
+  db.insert(environmentLease)
     .values({
       ownerKind: "instance",
       ...machine,
@@ -411,12 +415,13 @@ try {
     "active_runs 必须包含 A 的全部活跃 run，并按 runId 升序",
   );
   equal(
-    leaseFacts.items.map((item) => item.key.machineId),
-    ascend(machineHeld.machineId, machineHandoff.machineId),
-    "leases 必须包含 A 持有的租约（holder）与指向它的待交接目标（handoff_target），按 machineId 升序",
+    leaseFacts.items.map((item) => item.key.environmentId),
+    ascend(machineHeld.environmentId, machineHandoff.environmentId),
+    "leases 必须包含 A 持有的租约（holder）与指向它的待交接目标（handoff_target），按 environmentId 升序",
   );
   const heldFirst =
-    ascend(machineHeld.machineId, machineHandoff.machineId)[0] === machineHeld.machineId;
+    ascend(machineHeld.environmentId, machineHandoff.environmentId)[0] ===
+    machineHeld.environmentId;
   equal(
     leaseFacts.items.map((item) => item.relation),
     heldFirst ? ["holder", "handoff_target"] : ["handoff_target", "holder"],
@@ -513,7 +518,7 @@ try {
   equal(transferred.items.length, 2, "交接完成后租约项数不变（责任转移，不是清空）");
   // 机器侧释放这两台机器（没有真实 Worker 去跑 release，按文件头边界 a 直写）。
   for (const key of [machineHeld, machineHandoff])
-    db.update(machineLease)
+    db.update(environmentLease)
       .set({
         state: "free",
         holderInstanceId: null,
@@ -522,7 +527,10 @@ try {
         changedAt: new Date(),
       })
       .where(
-        and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId)),
+        and(
+          eq(environmentLease.projectId, key.projectId),
+          eq(environmentLease.environmentId, key.environmentId),
+        ),
       )
       .run();
   const afterLeases = collect();
@@ -790,11 +798,11 @@ try {
   equal(collect(), [], "把交接撤掉（Human 强制收回）之后必须解除");
   const settledLease = db
     .select()
-    .from(machineLease)
+    .from(environmentLease)
     .where(
       and(
-        eq(machineLease.projectId, project.id),
-        eq(machineLease.machineId, machineTarget.machineId),
+        eq(environmentLease.projectId, project.id),
+        eq(environmentLease.environmentId, machineTarget.environmentId),
       ),
     )
     .get()!;
@@ -1010,8 +1018,8 @@ try {
   );
   equal(membership(group.id), undefined, "并发移除之后 Group 成员行必须消失");
   equal(
-    tableSnapshot("machine_lease"),
-    beforeRace.find((table) => table.name === "machine_lease"),
+    tableSnapshot("environment_lease"),
+    beforeRace.find((table) => table.name === "environment_lease"),
     "移除不得改动任何租约行（三处一致的另一半：租约保持原样）",
   );
   equal(

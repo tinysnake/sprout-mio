@@ -42,8 +42,9 @@ import {
   machine,
   machineConnection,
   machineConnectionCounter,
-  machineLease,
+  environmentLease,
   project,
+  projectEnvironment,
   projectMachine,
   remoteExecution,
   remoteToolGrant,
@@ -52,6 +53,7 @@ import { readChatEffectiveMembers } from "../domain/chat-members";
 import { leaseTimeoutFacts, projectLeaseTimeouts } from "../domain/lease-timeout";
 import type { MachineContext } from "../domain/machine";
 import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } from "./membership";
+import { environmentTarget } from "./environment-target";
 import { hasNoticeCause, insertRevokeNotice } from "./notices";
 import type { RevokedExecution } from "./notices";
 import { membershipCauseId } from "../contracts/notice";
@@ -96,48 +98,60 @@ export function payloadHash(value: unknown): string {
   return createHash("sha256").update(canonical(value)).digest("hex");
 }
 export const leaseWhere = (key: LeaseKey) =>
-  and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId));
+  and(
+    eq(environmentLease.projectId, key.projectId),
+    eq(environmentLease.environmentId, key.environmentId),
+  );
 export const authorizationWhere = (key: LeaseKey, generation: number) =>
   and(
     eq(leaseAuthorization.projectId, key.projectId),
-    eq(leaseAuthorization.machineId, key.machineId),
+    eq(leaseAuthorization.environmentId, key.environmentId),
     eq(leaseAuthorization.generation, generation),
   );
 export const escrowWhere = (key: LeaseKey) =>
-  and(eq(leaseEscrow.projectId, key.projectId), eq(leaseEscrow.machineId, key.machineId));
+  and(eq(leaseEscrow.projectId, key.projectId), eq(leaseEscrow.environmentId, key.environmentId));
 export function assertRemoteScope(key: LeaseKey, ctx: MachineContext | AgentRemoteContext) {
   if (!ctx.userId) throw new LeaseError("unauthorized");
+  const target = environmentTarget(key.projectId, key.environmentId);
   if (
     ("projectId" in ctx && key.projectId !== ctx.projectId) ||
+    !target ||
     !db
       .select()
       .from(project)
       .where(and(eq(project.id, key.projectId), eq(project.createdBy, ctx.userId)))
-      .get() ||
-    !db
-      .select()
-      .from(machine)
-      .where(and(eq(machine.id, key.machineId), eq(machine.createdBy, ctx.userId)))
-      .get() ||
-    !db
-      .select()
-      .from(projectMachine)
-      .where(
-        and(
-          eq(projectMachine.projectId, key.projectId),
-          eq(projectMachine.machineId, key.machineId),
-        ),
-      )
       .get()
   )
     throw new LeaseError("not_found");
+  // Worker-backed environments still require the backing Machine to be owned and attached.
+  // Local and container environments have no Machine and are scoped by the Project alone.
+  if (target.machineId) {
+    if (
+      !db
+        .select()
+        .from(machine)
+        .where(and(eq(machine.id, target.machineId), eq(machine.createdBy, ctx.userId)))
+        .get() ||
+      !db
+        .select()
+        .from(projectMachine)
+        .where(
+          and(
+            eq(projectMachine.projectId, key.projectId),
+            eq(projectMachine.machineId, target.machineId),
+          ),
+        )
+        .get()
+    )
+      throw new LeaseError("not_found");
+  }
   if ("instanceId" in ctx) assertRunIdentity(key, ctx);
 }
 export const assertRemoteAccess = assertRemoteScope;
 
 /** Read-only projection; never creates a lease or repairs authorization history. */
 export function authorityNow(key: LeaseKey): AuthorityNow | undefined {
-  const lease = db.select().from(machineLease).where(leaseWhere(key)).get();
+  const lease = db.select().from(environmentLease).where(leaseWhere(key)).get();
   if (!lease) return;
   const authorization = db
     .select()
@@ -156,7 +170,8 @@ export function authorityNow(key: LeaseKey): AuthorityNow | undefined {
 }
 
 export function assertActiveMembership(key: LeaseKey) {
-  assertMembershipOperable(key.projectId, key.machineId);
+  const machineId = environmentTarget(key.projectId, key.environmentId)?.machineId;
+  if (machineId) assertMembershipOperable(key.projectId, machineId);
 }
 
 export function assertExecutionContinuity(
@@ -167,7 +182,9 @@ export function assertExecutionContinuity(
   if (!("instanceId" in ctx)) return;
   // 执行读只看执行连续性：任何非 active 关系（detaching/removed/缺行）都是
   // lease_not_holder；membership_removed 留给 request/cancel 等操作路径。
-  if (latestMembership(execution)?.state !== "active") throw new LeaseError("lease_not_holder");
+  const machineId = environmentTarget(execution.projectId, execution.environmentId)?.machineId;
+  if (machineId && latestMembership({ ...execution, machineId })?.state !== "active")
+    throw new LeaseError("lease_not_holder");
   const authority = authorityNow(execution);
   if (
     !authority ||
@@ -277,15 +294,15 @@ function assertRunIdentity(key: LeaseKey, ctx: AgentRemoteContext) {
   if (run.status !== "running") throw new LeaseError("remote_run_inactive");
 }
 export function ensureLease(key: LeaseKey, now: Date) {
-  let row = db.select().from(machineLease).where(leaseWhere(key)).get();
+  let row = db.select().from(environmentLease).where(leaseWhere(key)).get();
   if (!row) {
-    db.insert(machineLease)
+    db.insert(environmentLease)
       .values({ ...key, generation: 0, state: "free", changedAt: now })
       .run();
     db.insert(leaseAuthorization)
       .values({ ...key, generation: 0, state: "free", reason: "initial", issuedAt: now })
       .run();
-    row = db.select().from(machineLease).where(leaseWhere(key)).get()!;
+    row = db.select().from(environmentLease).where(leaseWhere(key)).get()!;
   }
   return row;
 }
@@ -303,7 +320,7 @@ export function expireExecutions(key: LeaseKey, now: Date, bootId?: string) {
     .where(
       and(
         eq(remoteExecution.projectId, key.projectId),
-        eq(remoteExecution.machineId, key.machineId),
+        eq(remoteExecution.environmentId, key.environmentId),
         isNull(remoteExecution.terminalAt),
       ),
     )
@@ -399,7 +416,7 @@ function mutationView(row: typeof leaseMutation.$inferSelect): LeaseMutationView
         .where(
           and(
             eq(leaseMutation.projectId, row.projectId),
-            eq(leaseMutation.machineId, row.machineId),
+            eq(leaseMutation.environmentId, row.environmentId),
             eq(leaseMutation.actorKind, "human"),
             eq(leaseMutation.requestId, forceRequestId(row.id)),
           ),
@@ -408,7 +425,7 @@ function mutationView(row: typeof leaseMutation.$inferSelect): LeaseMutationView
   return {
     mutationId: row.id,
     projectId: row.projectId,
-    machineId: row.machineId,
+    environmentId: row.environmentId,
     action: row.action,
     state: row.state,
     expectedGeneration: row.expectedGeneration,
@@ -428,14 +445,15 @@ function mutationView(row: typeof leaseMutation.$inferSelect): LeaseMutationView
       : {}),
   };
 }
-function leaseView(row: typeof machineLease.$inferSelect): LeaseView {
+function leaseView(row: typeof environmentLease.$inferSelect): LeaseView {
+  const { incarnation: _incarnation, ...base } = row;
   const pending = db
     .select()
     .from(leaseMutation)
     .where(
       and(
         eq(leaseMutation.projectId, row.projectId),
-        eq(leaseMutation.machineId, row.machineId),
+        eq(leaseMutation.environmentId, row.environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -445,14 +463,15 @@ function leaseView(row: typeof machineLease.$inferSelect): LeaseView {
     .from(leaseGrant)
     .where(
       and(
-        leaseGrantWhere({ projectId: row.projectId, machineId: row.machineId }),
+        leaseGrantWhere({ projectId: row.projectId, environmentId: row.environmentId }),
         eq(leaseGrant.generation, row.generation),
         eq(leaseGrant.state, "active"),
       ),
     )
     .get();
   return {
-    ...row,
+    ...base,
+    machineId: environmentTarget(row.projectId, row.environmentId)?.machineId ?? null,
     changedAt: row.changedAt.toISOString(),
     pendingMutationId: pending?.id ?? null,
     escrow: liveLeaseEscrow(row),
@@ -474,7 +493,7 @@ export function leaseEscrowView(
 ): LeaseEscrowView {
   return {
     projectId: row.projectId,
-    machineId: row.machineId,
+    environmentId: row.environmentId,
     escrowId: row.id,
     state: row.state,
     chatId: row.chatId,
@@ -509,7 +528,7 @@ function escrowRowById(key: LeaseKey, escrowId: string) {
  */
 export function liveLeaseEscrow(row: {
   projectId: string;
-  machineId: string;
+  environmentId: string;
 }): LeaseEscrowView | null {
   const authority = authorityNow(row);
   if (!authority || authority.state !== "escrowed" || !authority.holderInstanceId) return null;
@@ -533,7 +552,7 @@ function affectedExecutions(key: LeaseKey, generation: number): RevokedExecution
     .where(
       and(
         eq(remoteExecution.projectId, key.projectId),
-        eq(remoteExecution.machineId, key.machineId),
+        eq(remoteExecution.environmentId, key.environmentId),
         lte(remoteExecution.authorizationGeneration, generation),
         or(
           isNull(remoteExecution.terminalAt),
@@ -565,15 +584,14 @@ function revokeNotice(
   if (mutation.action === "release" && mutation.actorKind === "agent" && executions.length === 0) {
     return;
   }
-  const key = { projectId: mutation.projectId, machineId: mutation.machineId };
-  const member = latestMembership(key);
+  const key = { projectId: mutation.projectId, environmentId: mutation.environmentId };
+  const machineId = environmentTarget(key.projectId, key.environmentId)?.machineId;
+  if (!machineId) return;
+  const member = latestMembership({ ...key, machineId });
   if (
     member?.removalMutationId === mutation.id ||
     (member &&
-      hasNoticeCause(
-        "machine_removed",
-        membershipCauseId(key.projectId, key.machineId, member.epoch),
-      ))
+      hasNoticeCause("machine_removed", membershipCauseId(key.projectId, machineId, member.epoch)))
   )
     return;
   const kind =
@@ -585,6 +603,7 @@ function revokeNotice(
   if (hasNoticeCause(kind, mutation.id)) return;
   insertRevokeNotice(db, {
     key,
+    machineId,
     kind,
     causeId: mutation.id,
     generation: mutation.expectedGeneration,
@@ -646,7 +665,10 @@ function handoffTargetOperable(key: LeaseKey, targetInstanceId: string | null): 
   );
 }
 function leaseGrantWhere(key: LeaseKey) {
-  return and(eq(leaseGrant.projectId, key.projectId), eq(leaseGrant.machineId, key.machineId));
+  return and(
+    eq(leaseGrant.projectId, key.projectId),
+    eq(leaseGrant.environmentId, key.environmentId),
+  );
 }
 function revokeGrants(key: LeaseKey, generation: number, now: Date) {
   db.update(leaseGrant)
@@ -743,7 +765,7 @@ function recordStrandedHandoff(
   now: Date,
 ): void {
   const data = JSON.stringify({
-    machineId: key.machineId,
+    environmentId: key.environmentId,
     pendingMutationId: pending.id,
     targetInstanceId: pending.targetInstanceId,
   });
@@ -779,7 +801,7 @@ export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = tru
     .where(
       and(
         eq(leaseMutation.projectId, key.projectId),
-        eq(leaseMutation.machineId, key.machineId),
+        eq(leaseMutation.environmentId, key.environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -815,7 +837,7 @@ export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = tru
       .where(
         and(
           eq(remoteExecution.projectId, key.projectId),
-          eq(remoteExecution.machineId, key.machineId),
+          eq(remoteExecution.environmentId, key.environmentId),
           lte(remoteExecution.authorizationGeneration, pending.expectedGeneration),
           isNull(remoteExecution.drainedAt),
         ),
@@ -852,7 +874,7 @@ export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = tru
       issuedAt: now,
     })
     .run();
-  db.update(machineLease)
+  db.update(environmentLease)
     .set({
       generation,
       state: holderInstanceId ? "held" : "free",
@@ -974,7 +996,7 @@ function mutateLeaseInTransaction(
     if (existing.payloadHash !== hash) throw new LeaseError("remote_request_conflict");
     return mutationView(existing);
   }
-  const key = { projectId: input.projectId, machineId: input.machineId };
+  const key = { projectId: input.projectId, environmentId: input.environmentId };
   const row = ensureLease(key, ctx.now);
   const executions = affectedExecutions(key, row.generation);
   expireExecutions(key, ctx.now, ctx.bootId);
@@ -1086,7 +1108,7 @@ function mutateLeaseInTransaction(
         issuedAt: ctx.now,
       })
       .run();
-    db.update(machineLease)
+    db.update(environmentLease)
       .set({
         generation,
         state: "held",
@@ -1129,7 +1151,7 @@ function mutateLeaseInTransaction(
     .run();
   if (!completed) {
     {
-      db.update(machineLease)
+      db.update(environmentLease)
         .set({ state: "fencing", changedAt: ctx.now })
         .where(leaseWhere(key))
         .run();
@@ -1143,7 +1165,7 @@ function mutateLeaseInTransaction(
         .where(
           and(
             eq(remoteExecution.projectId, key.projectId),
-            eq(remoteExecution.machineId, key.machineId),
+            eq(remoteExecution.environmentId, key.environmentId),
             lte(remoteExecution.authorizationGeneration, row.generation),
             isNull(remoteExecution.terminalAt),
           ),
@@ -1243,7 +1265,7 @@ export function forceReclaimLease(raw: ForceReclaimLeaseInput, ctx: MachineConte
         if (existing.payloadHash !== hash) throw new LeaseError("remote_request_conflict");
         return mutationView(existing);
       }
-      const key = { projectId: input.projectId, machineId: input.machineId };
+      const key = { projectId: input.projectId, environmentId: input.environmentId };
       const row = ensureLease(key, ctx.now);
       if (row.generation !== input.expectedGeneration)
         throw new LeaseError("lease_stale_generation");
@@ -1257,7 +1279,7 @@ export function forceReclaimLease(raw: ForceReclaimLeaseInput, ctx: MachineConte
         !pending ||
         pending.state !== "pending" ||
         pending.projectId !== key.projectId ||
-        pending.machineId !== key.machineId ||
+        pending.environmentId !== key.environmentId ||
         pending.expectedGeneration !== row.generation
       )
         throw new LeaseError("conflict");
@@ -1270,7 +1292,7 @@ export function forceReclaimLease(raw: ForceReclaimLeaseInput, ctx: MachineConte
         .where(
           and(
             eq(remoteExecution.projectId, key.projectId),
-            eq(remoteExecution.machineId, key.machineId),
+            eq(remoteExecution.environmentId, key.environmentId),
             lte(remoteExecution.authorizationGeneration, row.generation),
             isNull(remoteExecution.drainedAt),
           ),
@@ -1301,7 +1323,7 @@ export function forceReclaimLease(raw: ForceReclaimLeaseInput, ctx: MachineConte
           issuedAt: ctx.now,
         })
         .run();
-      db.update(machineLease)
+      db.update(environmentLease)
         .set({
           generation,
           state: "free",
@@ -1383,7 +1405,7 @@ export function getLease(raw: LeaseReadInput, ctx: MachineContext | AgentRemoteC
               and(
                 eq(leaseMutation.id, input.mutationId),
                 eq(leaseMutation.projectId, input.projectId),
-                eq(leaseMutation.machineId, input.machineId),
+                eq(leaseMutation.environmentId, input.environmentId),
               ),
             )
             .get()
@@ -1407,10 +1429,16 @@ export function listProjectLeases(input: { projectId: string }, ctx: MachineCont
         throw new LeaseError("not_found");
       return db
         .select()
-        .from(projectMachine)
-        .where(eq(projectMachine.projectId, input.projectId))
+        .from(projectEnvironment)
+        .where(
+          and(
+            eq(projectEnvironment.projectId, input.projectId),
+            isNull(projectEnvironment.retiredAt),
+          ),
+        )
         .all()
-        .map((key: typeof projectMachine.$inferSelect) => {
+        .map((binding: typeof projectEnvironment.$inferSelect) => {
+          const key = { projectId: binding.projectId, environmentId: binding.environmentId };
           assertRemoteAccess(key, ctx);
           expireExecutions(key, ctx.now, ctx.bootId);
           return leaseView(ensureLease(key, ctx.now));
@@ -1479,7 +1507,7 @@ function assertLeaseCommandActor(ctx: AgentRemoteContext) {
 }
 /** 三个命令共用的事实门：代次、fencing、代次上限。挂靠不碰执行行，所以不跑 expireExecutions。 */
 function escrowCommandRow(
-  input: { projectId: string; machineId: string; expectedGeneration: number },
+  input: { projectId: string; environmentId: string; expectedGeneration: number },
   ctx: AgentRemoteContext,
 ) {
   assertLeaseCommandActor(ctx);
@@ -1490,12 +1518,12 @@ function escrowCommandRow(
   return row;
 }
 function escrowResult(escrowRow: typeof leaseEscrow.$inferSelect): LeaseEscrowResult {
-  const row = db.select().from(machineLease).where(leaseWhere(escrowRow)).get()!;
+  const row = db.select().from(environmentLease).where(leaseWhere(escrowRow)).get()!;
   return { lease: leaseView(row), escrow: leaseEscrowView(escrowRow) };
 }
 function escrowLeaseInTransaction(input: LeaseEscrowInput, ctx: AgentRemoteContext) {
   assertAgentContext(input, ctx);
-  const key = { projectId: input.projectId, machineId: input.machineId };
+  const key = { projectId: input.projectId, environmentId: input.environmentId };
   const hash = payloadHash(input);
   const existing = db
     .select()
@@ -1534,7 +1562,7 @@ function escrowLeaseInTransaction(input: LeaseEscrowInput, ctx: AgentRemoteConte
       issuedAt: ctx.now,
     })
     .run();
-  db.update(machineLease)
+  db.update(environmentLease)
     .set({ generation, state: "held", holderInstanceId: ctx.instanceId, changedAt: ctx.now })
     .where(leaseWhere(key))
     .run();
@@ -1567,7 +1595,7 @@ function escrowLeaseInTransaction(input: LeaseEscrowInput, ctx: AgentRemoteConte
 }
 function claimLeaseInTransaction(input: LeaseClaimInput, ctx: AgentRemoteContext) {
   assertAgentContext(input, ctx);
-  const key = { projectId: input.projectId, machineId: input.machineId };
+  const key = { projectId: input.projectId, environmentId: input.environmentId };
   const hash = payloadHash(input);
   const existing = escrowRowById(key, input.escrowId);
   if (!existing) throw new LeaseError("not_found");
@@ -1601,7 +1629,7 @@ function claimLeaseInTransaction(input: LeaseClaimInput, ctx: AgentRemoteContext
       issuedAt: ctx.now,
     })
     .run();
-  db.update(machineLease)
+  db.update(environmentLease)
     .set({ generation, state: "held", holderInstanceId: ctx.instanceId, changedAt: ctx.now })
     .where(leaseWhere(key))
     .run();
@@ -1632,7 +1660,7 @@ function claimLeaseInTransaction(input: LeaseClaimInput, ctx: AgentRemoteContext
 }
 function cancelLeaseEscrowInTransaction(input: LeaseEscrowCancelInput, ctx: AgentRemoteContext) {
   assertAgentContext(input, ctx);
-  const key = { projectId: input.projectId, machineId: input.machineId };
+  const key = { projectId: input.projectId, environmentId: input.environmentId };
   const existing = escrowRowById(key, input.escrowId);
   if (!existing) throw new LeaseError("not_found");
   if (existing.state === "claimed" || existing.state === "superseded")
@@ -1667,7 +1695,7 @@ function cancelLeaseEscrowInTransaction(input: LeaseEscrowCancelInput, ctx: Agen
       issuedAt: ctx.now,
     })
     .run();
-  db.update(machineLease)
+  db.update(environmentLease)
     .set({ generation, state: "held", holderInstanceId: ctx.instanceId, changedAt: ctx.now })
     .where(leaseWhere(key))
     .run();

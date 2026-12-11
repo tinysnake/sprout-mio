@@ -1842,11 +1842,12 @@ export const directoryObservation = sqliteTable(
   ],
 );
 
-export const machineLease = sqliteTable(
-  "machine_lease",
+export const environmentLease = sqliteTable(
+  "environment_lease",
   {
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
+    incarnation: integer("incarnation").notNull().default(1),
     generation: integer("generation").notNull(),
     state: text("state", { enum: ["free", "held", "fencing"] }).notNull(),
     holderInstanceId: text("holder_instance_id"),
@@ -1856,26 +1857,30 @@ export const machineLease = sqliteTable(
   },
   (t) => [
     check(
-      "machine_lease_check_1",
+      "environment_lease_check_1",
       sql`typeof(generation)='integer' AND generation BETWEEN 0 AND 9007199254740991`,
     ),
-    check("machine_lease_check_2", sql`state IN ('free','held','fencing')`),
-    check("machine_lease_check_3", sql`typeof(changed_at)='integer' AND changed_at>=0`),
-    primaryKey({ columns: [t.projectId, t.machineId] }),
+    check("environment_lease_check_2", sql`state IN ('free','held','fencing')`),
+    check("environment_lease_check_3", sql`typeof(changed_at)='integer' AND changed_at>=0`),
+    check(
+      "environment_lease_incarnation_check",
+      sql`typeof(incarnation)='integer' AND incarnation >= 1`,
+    ),
+    primaryKey({ columns: [t.projectId, t.environmentId] }),
     foreignKey({
-      columns: [t.projectId, t.machineId],
-      foreignColumns: [projectMachine.projectId, projectMachine.machineId],
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [projectEnvironment.projectId, projectEnvironment.environmentId],
     }),
     foreignKey({
       columns: [t.holderInstanceId, t.projectId],
       foreignColumns: [agentInstance.id, agentInstance.projectId],
     }),
     check(
-      "machine_lease_check_7",
+      "environment_lease_check_7",
       sql`(state='free' AND holder_instance_id IS NULL AND owner_kind IS NULL AND holder_crew_chat_id IS NULL) OR
         (state IN ('held','fencing') AND owner_kind IS NOT NULL AND ((owner_kind='instance' AND holder_instance_id IS NOT NULL AND holder_crew_chat_id IS NULL) OR (owner_kind='crew' AND holder_instance_id IS NULL AND holder_crew_chat_id IS NOT NULL)))`,
     ),
-    check("machine_lease_check_8", sql`state='free' OR generation>0`),
+    check("environment_lease_check_8", sql`state='free' OR generation>0`),
     foreignKey({
       columns: [t.holderCrewChatId, t.projectId],
       foreignColumns: [chat.id, chat.projectId],
@@ -1887,7 +1892,7 @@ export const leaseAuthorization = sqliteTable(
   "lease_authorization",
   {
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     generation: integer("generation").notNull(),
     holderInstanceId: text("holder_instance_id"),
     ownerKind: text("owner_kind", { enum: ["instance", "crew"] }),
@@ -1929,13 +1934,13 @@ export const leaseAuthorization = sqliteTable(
       "lease_authorization_check_4",
       sql`reason IN ('initial','acquire','release','handoff','reclaim','escrow','claim','escrow_cancel','grant','revoke_grant')`,
     ),
-    primaryKey({ columns: [t.projectId, t.machineId, t.generation] }),
+    primaryKey({ columns: [t.projectId, t.environmentId, t.generation] }),
     uniqueIndex(
-      "lease_authorization_project_id_machine_id_generation_holder_instance_id_unique",
-    ).on(t.projectId, t.machineId, t.generation, t.holderInstanceId),
+      "lease_authorization_project_id_environment_id_generation_holder_instance_id_unique",
+    ).on(t.projectId, t.environmentId, t.generation, t.holderInstanceId),
     foreignKey({
-      columns: [t.projectId, t.machineId],
-      foreignColumns: [machineLease.projectId, machineLease.machineId],
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [environmentLease.projectId, environmentLease.environmentId],
     }),
     foreignKey({
       columns: [t.holderInstanceId, t.projectId],
@@ -1958,7 +1963,7 @@ export const leaseAuthorization = sqliteTable(
     }),
     // 挂靠中仍是「这一代唯一的活跃授权」：唯一约束的语义不变，只是多了一个活跃授权态。
     uniqueIndex("lease_one_live_authorization")
-      .on(t.projectId, t.machineId)
+      .on(t.projectId, t.environmentId)
       .where(sql`state IN ('free','active','draining','escrowed')`),
   ],
 );
@@ -1968,7 +1973,7 @@ export const leaseMutation = sqliteTable(
   {
     id: text("id").primaryKey().notNull(),
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     actorKind: text("actor_kind", { enum: ["agent", "human"] }).notNull(),
     actorId: text("actor_id").notNull(),
     requestId: text("request_id").notNull(),
@@ -2011,14 +2016,14 @@ export const leaseMutation = sqliteTable(
       t.requestId,
     ),
     foreignKey({
-      columns: [t.projectId, t.machineId],
-      foreignColumns: [machineLease.projectId, machineLease.machineId],
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [environmentLease.projectId, environmentLease.environmentId],
     }),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.expectedGeneration],
+      columns: [t.projectId, t.environmentId, t.expectedGeneration],
       foreignColumns: [
         leaseAuthorization.projectId,
-        leaseAuthorization.machineId,
+        leaseAuthorization.environmentId,
         leaseAuthorization.generation,
       ],
     }),
@@ -2027,10 +2032,10 @@ export const leaseMutation = sqliteTable(
       foreignColumns: [agentInstance.id, agentInstance.projectId],
     }),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.completedGeneration],
+      columns: [t.projectId, t.environmentId, t.completedGeneration],
       foreignColumns: [
         leaseAuthorization.projectId,
-        leaseAuthorization.machineId,
+        leaseAuthorization.environmentId,
         leaseAuthorization.generation,
       ],
     }),
@@ -2055,7 +2060,7 @@ export const leaseMutation = sqliteTable(
         (action='acquire' AND completed_generation=expected_generation)`,
     ),
     uniqueIndex("lease_one_pending_mutation")
-      .on(t.projectId, t.machineId)
+      .on(t.projectId, t.environmentId)
       .where(sql`state='pending'`),
   ],
 );
@@ -2323,7 +2328,7 @@ export const leaseGrant = sqliteTable(
   {
     id: text("id").primaryKey().notNull(),
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     generation: integer("generation").notNull(),
     crewChatId: text("crew_chat_id").notNull(),
     crewEpoch: integer("crew_epoch").notNull(),
@@ -2355,19 +2360,19 @@ export const leaseGrant = sqliteTable(
     ),
     uniqueIndex("lease_grant_generation_grantee_unique").on(
       t.projectId,
-      t.machineId,
+      t.environmentId,
       t.generation,
       t.granteeInstanceId,
     ),
     uniqueIndex("lease_grant_grantor_request_unique").on(t.grantorInstanceId, t.requestId),
-    uniqueIndex("lease_grant_one_active_per_machine")
-      .on(t.projectId, t.machineId)
+    uniqueIndex("lease_grant_one_active_per_environment")
+      .on(t.projectId, t.environmentId)
       .where(sql`state = 'active'`),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.generation, t.granteeInstanceId],
+      columns: [t.projectId, t.environmentId, t.generation, t.granteeInstanceId],
       foreignColumns: [
         leaseAuthorization.projectId,
-        leaseAuthorization.machineId,
+        leaseAuthorization.environmentId,
         leaseAuthorization.generation,
         leaseAuthorization.holderInstanceId,
       ],
@@ -2396,7 +2401,7 @@ export const leaseEscrow = sqliteTable(
   {
     id: text("id").primaryKey().notNull(),
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     state: text("state", {
       enum: ["escrowed", "claimed", "cancelled", "superseded"],
     }).notNull(),
@@ -2463,8 +2468,8 @@ export const leaseEscrow = sqliteTable(
         (timeout_notice_attempt IS NULL OR timeout_notified_at IS NOT NULL)`,
     ),
     foreignKey({
-      columns: [t.projectId, t.machineId],
-      foreignColumns: [machineLease.projectId, machineLease.machineId],
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [environmentLease.projectId, environmentLease.environmentId],
     }),
     foreignKey({
       columns: [t.chatId, t.projectId],
@@ -2482,7 +2487,7 @@ export const leaseEscrow = sqliteTable(
     uniqueIndex("lease_escrow_id_project_unique").on(t.id, t.projectId),
     // 同一个租约同一时刻只有一个活跃挂靠；结束的行保留为历史，不被覆盖。
     uniqueIndex("lease_one_live_escrow")
-      .on(t.projectId, t.machineId)
+      .on(t.projectId, t.environmentId)
       .where(sql`state='escrowed'`),
     // 幂等键：同一发起者的同一 requestId 只对应一次挂靠 / 领取。
     uniqueIndex("lease_escrow_escrow_request_unique").on(t.escrowedByInstanceId, t.escrowRequestId),
@@ -2495,6 +2500,9 @@ export const remoteExecution = sqliteTable(
   {
     id: text("id").primaryKey().notNull(),
     projectId: text("project_id").notNull(),
+    environmentId: text("environment_id").notNull(),
+    incarnation: integer("incarnation").notNull().default(1),
+    /** Transport only: the worker machine that runs this execution. The lease key is the environment. */
     machineId: text("machine_id").notNull(),
     authorizationGeneration: integer("authorization_generation").notNull(),
     holderInstanceId: text("holder_instance_id").notNull(),
@@ -2543,6 +2551,10 @@ export const remoteExecution = sqliteTable(
       sql`CASE WHEN json_valid(operation_json) THEN json_type(operation_json)='object' ELSE 0 END`,
     ),
     check(
+      "remote_execution_incarnation_check",
+      sql`typeof(incarnation)='integer' AND incarnation >= 1`,
+    ),
+    check(
       "remote_execution_check_4",
       sql`directory_revision IS NULL OR (typeof(directory_revision)='integer' AND directory_revision BETWEEN 1 AND 9007199254740991)`,
     ),
@@ -2564,15 +2576,15 @@ export const remoteExecution = sqliteTable(
       t.requestId,
     ),
     uniqueIndex(
-      "remote_execution_id_project_id_machine_id_authorization_generation_holder_instance_id_unique",
-    ).on(t.id, t.projectId, t.machineId, t.authorizationGeneration, t.holderInstanceId),
-    // 本阶段对 remote_execution 的唯一 DDL：按 scope 的稳定分页索引，不重建表。
-    index("remote_execution_scope_idx").on(t.projectId, t.machineId, t.createdAt, t.id),
+      "remote_execution_id_project_id_environment_id_authorization_generation_holder_instance_id_unique",
+    ).on(t.id, t.projectId, t.environmentId, t.authorizationGeneration, t.holderInstanceId),
+    // 按 environment scope 的稳定分页索引。
+    index("remote_execution_scope_idx").on(t.projectId, t.environmentId, t.createdAt, t.id),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.authorizationGeneration, t.holderInstanceId],
+      columns: [t.projectId, t.environmentId, t.authorizationGeneration, t.holderInstanceId],
       foreignColumns: [
         leaseAuthorization.projectId,
-        leaseAuthorization.machineId,
+        leaseAuthorization.environmentId,
         leaseAuthorization.generation,
         leaseAuthorization.holderInstanceId,
       ],
@@ -2661,7 +2673,7 @@ export const executionLogFrame = sqliteTable(
     executionId: text("execution_id").notNull(),
     sequence: integer("sequence").notNull(),
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     authorizationGeneration: integer("authorization_generation").notNull(),
     holderInstanceId: text("holder_instance_id").notNull(),
     stream: text("stream", { enum: ["stdout", "stderr"] }).notNull(),
@@ -2704,14 +2716,14 @@ export const executionLogFrame = sqliteTable(
       columns: [
         t.executionId,
         t.projectId,
-        t.machineId,
+        t.environmentId,
         t.authorizationGeneration,
         t.holderInstanceId,
       ],
       foreignColumns: [
         remoteExecution.id,
         remoteExecution.projectId,
-        remoteExecution.machineId,
+        remoteExecution.environmentId,
         remoteExecution.authorizationGeneration,
         remoteExecution.holderInstanceId,
       ],
@@ -2727,6 +2739,8 @@ export const executionCancellation = sqliteTable(
     executionId: text("execution_id").notNull(),
     requestId: text("request_id").notNull(),
     projectId: text("project_id").notNull(),
+    environmentId: text("environment_id").notNull(),
+    /** Transport only: the worker machine that receives the cancel intent. */
     machineId: text("machine_id").notNull(),
     authorizationGeneration: integer("authorization_generation").notNull(),
     holderInstanceId: text("holder_instance_id").notNull(),
@@ -2793,17 +2807,17 @@ export const executionCancellation = sqliteTable(
       t.requestId,
     ),
     uniqueIndex(
-      "execution_cancellation_id_project_id_machine_id_authorization_generation_holder_instance_id_unique",
-    ).on(t.id, t.projectId, t.machineId, t.authorizationGeneration, t.holderInstanceId),
+      "execution_cancellation_id_project_id_environment_id_authorization_generation_holder_instance_id_unique",
+    ).on(t.id, t.projectId, t.environmentId, t.authorizationGeneration, t.holderInstanceId),
     foreignKey({
       columns: [t.executionId],
       foreignColumns: [remoteExecution.id],
     }),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.authorizationGeneration, t.holderInstanceId],
+      columns: [t.projectId, t.environmentId, t.authorizationGeneration, t.holderInstanceId],
       foreignColumns: [
         leaseAuthorization.projectId,
-        leaseAuthorization.machineId,
+        leaseAuthorization.environmentId,
         leaseAuthorization.generation,
         leaseAuthorization.holderInstanceId,
       ],
@@ -2816,7 +2830,7 @@ export const executionResult = sqliteTable(
   {
     executionId: text("execution_id").primaryKey().notNull(),
     projectId: text("project_id").notNull(),
-    machineId: text("machine_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     authorizationGeneration: integer("authorization_generation").notNull(),
     holderInstanceId: text("holder_instance_id").notNull(),
     payloadHash: text("payload_hash").notNull(),
@@ -2842,14 +2856,14 @@ export const executionResult = sqliteTable(
       columns: [
         t.executionId,
         t.projectId,
-        t.machineId,
+        t.environmentId,
         t.authorizationGeneration,
         t.holderInstanceId,
       ],
       foreignColumns: [
         remoteExecution.id,
         remoteExecution.projectId,
-        remoteExecution.machineId,
+        remoteExecution.environmentId,
         remoteExecution.authorizationGeneration,
         remoteExecution.holderInstanceId,
       ],
@@ -3077,6 +3091,8 @@ export const mcpSession = sqliteTable(
     id: text("id").primaryKey().notNull(),
     processId: text("process_id").notNull(),
     projectId: text("project_id").notNull(),
+    environmentId: text("environment_id").notNull(),
+    /** Transport and registration scope: MCP processes stay keyed by Machine. */
     machineId: text("machine_id").notNull(),
     registrationId: text("registration_id").notNull(),
     registrationRevision: integer("registration_revision").notNull(),
@@ -3145,10 +3161,10 @@ export const mcpSession = sqliteTable(
       ],
     }),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.authorizationGeneration],
+      columns: [t.projectId, t.environmentId, t.authorizationGeneration],
       foreignColumns: [
         leaseAuthorization.projectId,
-        leaseAuthorization.machineId,
+        leaseAuthorization.environmentId,
         leaseAuthorization.generation,
       ],
     }),

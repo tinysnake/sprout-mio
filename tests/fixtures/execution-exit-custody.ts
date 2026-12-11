@@ -27,6 +27,7 @@ import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worke
 import { ExecutionRegistry, ExecutionStore } from "../../src/worker/executions";
 import { RemoteDispatcher } from "../../src/worker/remote";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const checks: string[] = [];
@@ -57,7 +58,7 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "fixture", expectedRevision: null },
   holder,
 );
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const req = () => newId(ID_PREFIXES.request);
 const suspend = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const stateDirectory = mkdtempSync(join(tmpdir(), "p4c-exit-custody-state-"));
@@ -189,7 +190,7 @@ function cancellationOf(executionId: string): ExecutionCancellationView | null {
   const stamp = (value: unknown) => (value === null ? null : new Date(Number(value)).toISOString());
   return {
     projectId: row.project_id as string,
-    machineId: row.machine_id as string,
+    environmentId: row.environment_id as string,
     cancelId: row.id as ExecutionCancellationView["cancelId"],
     executionId: row.execution_id as ExecutionCancellationView["executionId"],
     state: row.state as ExecutionCancellationView["state"],

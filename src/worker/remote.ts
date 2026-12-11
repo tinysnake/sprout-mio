@@ -379,7 +379,7 @@ export class RemoteDispatcher {
       const wire: ExecutionLogFrame = {
         executionId: run.claim.executionId,
         projectId: run.claim.projectId,
-        machineId: run.claim.machineId,
+        environmentId: run.claim.environmentId,
         authorizationGeneration: run.claim.authorizationGeneration,
         holderInstanceId: run.claim.holderInstanceId,
         dispatchSession: this.session,
@@ -416,7 +416,6 @@ export class RemoteDispatcher {
     this.registry.releaseAllInflight();
     this.frames = [];
     for (const fence of frame.remote.fences) {
-      if (fence.machineId !== this.session.machineId) throw new AdmissionError("stale_generation");
       const old = this.authorizations.get(fence.projectId);
       if (old && old.generation === fence.authorizationGeneration)
         this.authorizations.set(fence.projectId, { ...old, state: "draining" });
@@ -437,7 +436,6 @@ export class RemoteDispatcher {
           entry.controller.abort();
     }
     for (const auth of frame.remote.authorizations) {
-      if (auth.machineId !== this.session.machineId) throw new AdmissionError("stale_generation");
       const old = this.authorizations.get(auth.projectId);
       if (
         old &&

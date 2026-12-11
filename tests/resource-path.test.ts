@@ -27,12 +27,16 @@ const calls = [
   },
   {
     name: "sprout_lease_acquire",
-    input: { machineId: "mch_00000000", requestId: "req_00000000", expectedGeneration: 0 },
+    input: {
+      environmentId: "env_0000000000000000",
+      requestId: "req_00000000",
+      expectedGeneration: 0,
+    },
   },
   {
     name: "sprout_remote_shell",
     input: {
-      machineId: "mch_00000000",
+      environmentId: "env_0000000000000000",
       requestId: "req_00000000",
       authorizationGeneration: 1,
       command: "pwd",

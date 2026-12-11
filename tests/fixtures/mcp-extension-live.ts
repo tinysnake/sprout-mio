@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { once } from "node:events";
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -165,16 +166,16 @@ grantId = (
 assert.equal(grant.projectId, projectId);
 
 insert(
-  "INSERT INTO machine_lease(project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,?)",
+  "INSERT INTO environment_lease(project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,?)",
   projectId,
-  machineId,
+  remoteEnvironmentId(projectId, machineId),
   instanceId,
   Date.now(),
 );
 insert(
-  "INSERT INTO lease_authorization(project_id,machine_id,generation,owner_kind,holder_instance_id,state,issued_at,reason) VALUES (?,?,1,'instance',?,'active',?,'acquire')",
+  "INSERT INTO lease_authorization(project_id,environment_id,generation,owner_kind,holder_instance_id,state,issued_at,reason) VALUES (?,?,1,'instance',?,'active',?,'acquire')",
   projectId,
-  machineId,
+  remoteEnvironmentId(projectId, machineId),
   instanceId,
   Date.now(),
 );
@@ -352,7 +353,14 @@ const remote = createRemoteClient({
 // ---------------------------------------------------------------- catalog 走真实 HTTP
 const catalog = (await readResponseForProbe(remote, {
   version: 2,
-  call: { type: "mcp_catalog_get", input: { projectId, machineId, authorizationGeneration: 1 } },
+  call: {
+    type: "mcp_catalog_get",
+    input: {
+      projectId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
+      authorizationGeneration: 1,
+    },
+  },
 })) as McpCatalogView;
 assert.equal(catalog.registrations.length, 1);
 assert.equal(catalog.registrations[0]!.name, "everything");

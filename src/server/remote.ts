@@ -51,9 +51,12 @@ import {
   machine,
   machineConnection,
   machineConnectionCounter,
-  machineLease,
+  environment,
+  environmentHost,
+  environmentLease,
   mcpFrame,
   project,
+  projectEnvironment,
   remoteExecution,
   workerExchangeFrame,
 } from "../db/schema";
@@ -71,6 +74,7 @@ import {
   payloadHash,
 } from "./lease";
 import type { AgentRemoteContext } from "./lease";
+import { environmentTarget } from "./environment-target";
 import { wakeMcpSession } from "./mcp-relay";
 import { membershipActive } from "./membership";
 
@@ -157,6 +161,7 @@ function executionView(
   return {
     executionId: row.id,
     projectId: row.projectId,
+    environmentId: row.environmentId,
     machineId: row.machineId,
     authorizationGeneration: row.authorizationGeneration,
     holderInstanceId: row.holderInstanceId,
@@ -207,7 +212,7 @@ function executionView(
     cancellation: cancellation ? cancellationView(cancellation) : null,
   };
 }
-type LeaseClaim = { projectId: string; machineId: string; authorizationGeneration: number };
+type LeaseClaim = { projectId: string; environmentId: string; authorizationGeneration: number };
 function liveLease(input: LeaseClaim, ctx: AgentRemoteContext) {
   return assertExecutionWrite(input, input.authorizationGeneration, ctx);
 }
@@ -234,7 +239,7 @@ function runnerOnline(machineId: string, now: Date) {
     now.getTime() - row.lastSeenAt.getTime() < WORKER_STALE_AFTER_MS,
   );
 }
-function executionByKey(executionId: string, key: Pick<LeaseClaim, "projectId" | "machineId">) {
+function executionByKey(executionId: string, key: Pick<LeaseClaim, "projectId" | "environmentId">) {
   return db
     .select()
     .from(remoteExecution)
@@ -242,7 +247,7 @@ function executionByKey(executionId: string, key: Pick<LeaseClaim, "projectId" |
       and(
         eq(remoteExecution.id, executionId),
         eq(remoteExecution.projectId, key.projectId),
-        eq(remoteExecution.machineId, key.machineId),
+        eq(remoteExecution.environmentId, key.environmentId),
       ),
     )
     .get();
@@ -350,7 +355,6 @@ function applyLogFrames(
 ): Map<string, Execution> {
   const touched = new Set<string>();
   for (const frame of frames) {
-    if (frame.machineId !== ctx.session.machineId) throw new RemoteError("not_found");
     const row = executionByKey(frame.executionId, frame);
     if (!row) throw new RemoteError("not_found");
     // 帧有两类合法发送方：真正承载那次下发的会话，以及同一台 Machine 之后的连接。
@@ -363,7 +367,7 @@ function applyLogFrames(
       row.dispatchConnectionGeneration !== null &&
       row.dispatchConnectionGeneration < ctx.session.generation;
     if (
-      row.machineId !== frame.machineId ||
+      row.machineId !== ctx.session.machineId ||
       row.projectId !== frame.projectId ||
       row.authorizationGeneration !== frame.authorizationGeneration ||
       row.holderInstanceId !== frame.holderInstanceId ||
@@ -382,7 +386,7 @@ function applyLogFrames(
           executionId: row.id,
           sequence: frame.sequence,
           projectId: row.projectId,
-          machineId: row.machineId,
+          environmentId: row.environmentId,
           authorizationGeneration: row.authorizationGeneration,
           holderInstanceId: row.holderInstanceId,
           stream: frame.stream,
@@ -402,7 +406,7 @@ function applyLogFrames(
           executionId: row.id,
           sequence: frame.sequence,
           projectId: row.projectId,
-          machineId: row.machineId,
+          environmentId: row.environmentId,
           authorizationGeneration: row.authorizationGeneration,
           holderInstanceId: row.holderInstanceId,
           stream: frame.stream,
@@ -475,7 +479,6 @@ function applyLogFacts(
 ): Map<string, Execution> {
   const rows = new Map<string, Execution>();
   for (const fact of facts) {
-    if (fact.machineId !== ctx.session.machineId) throw new RemoteError("not_found");
     const row = executionByKey(fact.executionId, fact);
     if (!row) throw new RemoteError("not_found");
     const dispatchedHere =
@@ -485,7 +488,7 @@ function applyLogFacts(
       row.dispatchConnectionGeneration !== null &&
       row.dispatchConnectionGeneration < ctx.session.generation;
     if (
-      row.machineId !== fact.machineId ||
+      row.machineId !== ctx.session.machineId ||
       row.projectId !== fact.projectId ||
       row.authorizationGeneration !== fact.authorizationGeneration ||
       row.holderInstanceId !== fact.holderInstanceId ||
@@ -675,7 +678,7 @@ export function applyExecutionRecovery(
         .values({
           executionId: row.id,
           projectId: row.projectId,
-          machineId: row.machineId,
+          environmentId: row.environmentId,
           authorizationGeneration: row.authorizationGeneration,
           holderInstanceId: row.holderInstanceId,
           payloadHash: payloadHash(payload),
@@ -744,7 +747,9 @@ export function requestExecution(
         );
       }
       liveLease(input, ctx);
-      const conn = connection(input.machineId, ctx);
+      const transportMachineId = environmentTarget(input.projectId, input.environmentId)?.machineId;
+      if (!transportMachineId) throw new RemoteError("machine_unavailable");
+      const conn = connection(transportMachineId, ctx);
       if (!conn.capability!.remoteOperations.includes(input.operation.kind))
         throw new RemoteError("machine_unavailable");
       let operation = input.operation;
@@ -753,13 +758,13 @@ export function requestExecution(
         if (!conn.capability!.shells.some((shell: ShellFact) => shell.probe.kind === "success"))
           throw new RemoteError("machine_unavailable");
         if (operation.cwd === undefined) {
-          const root = db.select().from(machine).where(eq(machine.id, input.machineId)).get()!;
+          const root = db.select().from(machine).where(eq(machine.id, transportMachineId)).get()!;
           const observation = db
             .select()
             .from(directoryObservation)
             .where(
               and(
-                eq(directoryObservation.machineId, input.machineId),
+                eq(directoryObservation.machineId, transportMachineId),
                 eq(directoryObservation.projectId, input.projectId),
                 eq(directoryObservation.generation, conn.generation),
                 eq(directoryObservation.revision, root.rootRevision),
@@ -796,7 +801,7 @@ export function requestExecution(
           .where(
             and(
               eq(remoteExecution.projectId, input.projectId),
-              eq(remoteExecution.machineId, input.machineId),
+              eq(remoteExecution.environmentId, input.environmentId),
               // `unknown` 已不再收窄终态：可恢复行仍占一个活跃名额，避免失联行堆积。
               or(isNull(remoteExecution.terminalAt), eq(remoteExecution.state, "unknown")),
             ),
@@ -809,7 +814,8 @@ export function requestExecution(
         .values({
           id,
           projectId: input.projectId,
-          machineId: input.machineId,
+          environmentId: input.environmentId,
+          machineId: transportMachineId,
           authorizationGeneration: input.authorizationGeneration,
           holderInstanceId: ctx.instanceId,
           runId: ctx.runId,
@@ -860,7 +866,7 @@ export function getExecution(
           and(
             eq(remoteExecution.id, input.executionId),
             eq(remoteExecution.projectId, input.projectId),
-            eq(remoteExecution.machineId, input.machineId),
+            eq(remoteExecution.environmentId, input.environmentId),
           ),
         )
         .get();
@@ -894,7 +900,7 @@ export function listHolderExecutions(
             decoded.toString("base64url") !== input.before ||
             !value ||
             value.projectId !== input.projectId ||
-            value.machineId !== input.machineId ||
+            value.environmentId !== input.environmentId ||
             !Number.isSafeInteger(value.createdAt) ||
             value.createdAt < 0 ||
             !executionReadInputSchema.shape.executionId.safeParse(value.id).success
@@ -913,7 +919,7 @@ export function listHolderExecutions(
         .where(
           and(
             eq(remoteExecution.projectId, input.projectId),
-            eq(remoteExecution.machineId, input.machineId),
+            eq(remoteExecution.environmentId, input.environmentId),
             lte(remoteExecution.authorizationGeneration, authority.generation),
             before
               ? or(
@@ -938,7 +944,7 @@ export function listHolderExecutions(
             ? Buffer.from(
                 JSON.stringify({
                   projectId: input.projectId,
-                  machineId: input.machineId,
+                  environmentId: input.environmentId,
                   createdAt: last.createdAt.getTime(),
                   id: last.id,
                 }),
@@ -950,7 +956,7 @@ export function listHolderExecutions(
 }
 
 export function listProjectExecutions(
-  input: { projectId: string; machineId?: string; limit?: number },
+  input: { projectId: string; environmentId?: string; limit?: number },
   ctx: MachineContext,
 ): ExecutionView[] {
   return sqlite
@@ -964,15 +970,17 @@ export function listProjectExecutions(
           .get()
       )
         throw new RemoteError("not_found");
-      if (input.machineId)
-        assertRemoteScope({ projectId: input.projectId, machineId: input.machineId }, ctx);
+      if (input.environmentId)
+        assertRemoteScope({ projectId: input.projectId, environmentId: input.environmentId }, ctx);
       const rows = db
         .select()
         .from(remoteExecution)
         .where(
           and(
             eq(remoteExecution.projectId, input.projectId),
-            input.machineId ? eq(remoteExecution.machineId, input.machineId) : undefined,
+            input.environmentId
+              ? eq(remoteExecution.environmentId, input.environmentId)
+              : undefined,
           ),
         )
         .orderBy(desc(remoteExecution.createdAt))
@@ -1085,7 +1093,7 @@ export function readExecutionLog(
           .get() !== undefined;
       return {
         projectId: row.projectId,
-        machineId: row.machineId,
+        environmentId: row.environmentId,
         executionId: row.id,
         frames,
         nextCursor: { executionId: row.id, nextSequence },
@@ -1103,7 +1111,7 @@ export function readExecutionLog(
 function cancellationView(row: Cancellation): ExecutionCancellationView {
   return {
     projectId: row.projectId,
-    machineId: row.machineId,
+    environmentId: row.environmentId,
     cancelId: row.id,
     executionId: row.executionId,
     state: row.state,
@@ -1172,6 +1180,7 @@ export function enqueueCancellation(
           executionId: row.id,
           requestId: key,
           projectId: row.projectId,
+          environmentId: row.environmentId,
           machineId: row.machineId,
           authorizationGeneration: authority.generation,
           holderInstanceId: authority.holderInstanceId!,
@@ -1226,10 +1235,10 @@ export function cancelExecution(
         .get();
       // 不区分「不存在」与「别人的」：两者都是 not_found。
       if (!found) throw new RemoteError("not_found");
-      assertRemoteScope({ projectId: found.projectId, machineId: found.machineId }, ctx);
+      assertRemoteScope({ projectId: found.projectId, environmentId: found.environmentId }, ctx);
       assertActiveMembership(found);
       expireExecutions(
-        { projectId: found.projectId, machineId: found.machineId },
+        { projectId: found.projectId, environmentId: found.environmentId },
         ctx.now,
         ctx.bootId,
       );
@@ -1275,6 +1284,7 @@ export function cancelExecution(
           executionId: row.id,
           requestId: key,
           projectId: row.projectId,
+          environmentId: row.environmentId,
           machineId: row.machineId,
           authorizationGeneration: authority.generation,
           holderInstanceId: authority.holderInstanceId!,
@@ -1375,7 +1385,7 @@ function drainCancellationIntents(machineId: string, now: Date): ExecutionCancel
       cancelId: delivered.id,
       executionId: delivered.executionId,
       projectId: delivered.projectId,
-      machineId: delivered.machineId,
+      environmentId: delivered.environmentId,
       authorizationGeneration: delivered.authorizationGeneration,
       runnerToken: execution.runnerToken,
       policy: delivered.policy,
@@ -1467,6 +1477,7 @@ function delivery(report: RemoteReport, ctx: AuthenticatedWorkerContext) {
     row.machineId !== ctx.session.machineId ||
     !sameSession(report.dispatchSession, ctx.session) ||
     row.projectId !== report.projectId ||
+    row.environmentId !== report.environmentId ||
     row.machineId !== report.machineId ||
     row.authorizationGeneration !== report.authorizationGeneration ||
     row.holderInstanceId !== report.holderInstanceId ||
@@ -1501,7 +1512,7 @@ function delivery(report: RemoteReport, ctx: AuthenticatedWorkerContext) {
   );
   if (report.phase === "terminal" && report.payload.kind !== row.operationJson.kind)
     throw new RemoteError("remote_request_conflict");
-  const current = db.select().from(machineLease).where(leaseWhere(row)).get();
+  const current = db.select().from(environmentLease).where(leaseWhere(row)).get();
   return {
     row,
     proven: proven && current !== undefined && row.authorizationGeneration <= current.generation,
@@ -1523,6 +1534,30 @@ function remoteExchangeBytes(remote: RemoteWireOutput, ctx: AuthenticatedWorkerC
     JSON.stringify({ mode: ctx.mode, session: ctx.session, seq: ctx.seq, configuration, remote }),
   );
 }
+function leasesForMachine(machineId: string) {
+  return db
+    .select({ lease: environmentLease })
+    .from(environmentLease)
+    .innerJoin(
+      projectEnvironment,
+      and(
+        eq(projectEnvironment.projectId, environmentLease.projectId),
+        eq(projectEnvironment.environmentId, environmentLease.environmentId),
+      ),
+    )
+    .innerJoin(environment, eq(environment.id, projectEnvironment.environmentId))
+    .innerJoin(
+      environmentHost,
+      and(
+        eq(environmentHost.id, environment.hostId),
+        eq(environmentHost.scope, environment.hostScope),
+      ),
+    )
+    .where(and(eq(environmentHost.machineId, machineId), eq(environment.kind, "remote_machine")))
+    .all()
+    .map((row: { lease: typeof environmentLease.$inferSelect }) => row.lease);
+}
+
 /** Called only inside the gateway's authenticated immediate transaction; never awaits. */
 export function applyRemoteExchange(
   input: WorkerExchangeRemoteInput,
@@ -1547,11 +1582,7 @@ export function applyRemoteExchange(
     mcp: [],
     mcpCursors: [],
   };
-  const leases = db
-    .select()
-    .from(machineLease)
-    .where(eq(machineLease.machineId, ctx.session.machineId))
-    .all();
+  const leases = leasesForMachine(ctx.session.machineId);
   for (const key of leases) expireExecutions(key, ctx.now, ctx.bootId);
   for (const report of input.results) {
     const { row, proven } = delivery(report, ctx);
@@ -1621,7 +1652,7 @@ export function applyRemoteExchange(
       const values = {
         executionId: row.id,
         projectId: row.projectId,
-        machineId: row.machineId,
+        environmentId: row.environmentId,
         authorizationGeneration: row.authorizationGeneration,
         holderInstanceId: row.holderInstanceId,
         payloadHash: hash,
@@ -1669,9 +1700,9 @@ export function applyRemoteExchange(
     if (
       !mutation ||
       !sameSession(ack.dispatchSession, ctx.session) ||
-      ack.machineId !== ctx.session.machineId ||
       mutation.projectId !== ack.projectId ||
-      mutation.machineId !== ack.machineId ||
+      !sameSession(ack.dispatchSession, ctx.session) ||
+      mutation.environmentId !== ack.environmentId ||
       mutation.expectedGeneration !== ack.authorizationGeneration
     )
       throw new RemoteError("not_found");
@@ -1681,7 +1712,8 @@ export function applyRemoteExchange(
       if (
         !row ||
         row.projectId !== ack.projectId ||
-        row.machineId !== ack.machineId ||
+        row.environmentId !== ack.environmentId ||
+        row.machineId !== ctx.session.machineId ||
         row.authorizationGeneration > ack.authorizationGeneration ||
         row.dispatchConnectionGeneration !== ctx.session.generation
       )
@@ -1703,18 +1735,14 @@ export function applyRemoteExchange(
     output.fenceAcks.push({ mutationId: ack.mutationId, executionIds: ack.executionIds });
   }
   for (const key of leases) completeLeaseMutation(key, ctx.now);
-  for (const lease of db
-    .select()
-    .from(machineLease)
-    .where(eq(machineLease.machineId, ctx.session.machineId))
-    .all()) {
+  for (const lease of leasesForMachine(ctx.session.machineId)) {
     const current = authorityNow(lease);
     const revoked =
-      current?.state === "active" && !membershipActive(lease.projectId, lease.machineId);
+      current?.state === "active" && !membershipActive(lease.projectId, ctx.session.machineId);
     if (ctx.mode === "normal")
       output.authorizations.push({
         projectId: lease.projectId,
-        machineId: lease.machineId,
+        environmentId: lease.environmentId,
         generation: lease.generation,
         holderInstanceId: revoked ? null : (current?.holderInstanceId ?? null),
         state: revoked ? "free" : (current?.state ?? "free"),
@@ -1726,7 +1754,7 @@ export function applyRemoteExchange(
         .where(
           and(
             eq(leaseMutation.projectId, lease.projectId),
-            eq(leaseMutation.machineId, lease.machineId),
+            eq(leaseMutation.environmentId, lease.environmentId),
             eq(leaseMutation.state, "pending"),
           ),
         )
@@ -1737,7 +1765,7 @@ export function applyRemoteExchange(
         .where(
           and(
             eq(remoteExecution.projectId, lease.projectId),
-            eq(remoteExecution.machineId, lease.machineId),
+            eq(remoteExecution.environmentId, lease.environmentId),
             lte(remoteExecution.authorizationGeneration, lease.generation),
             eq(remoteExecution.dispatchConnectionGeneration, ctx.session.generation),
             isNull(remoteExecution.drainedAt),
@@ -1748,7 +1776,7 @@ export function applyRemoteExchange(
         output.fences.push({
           mutationId: mutation.id,
           projectId: lease.projectId,
-          machineId: lease.machineId,
+          environmentId: lease.environmentId,
           authorizationGeneration: lease.generation,
           executionIds: executions.map((row: Execution) => row.id),
         });
@@ -1869,6 +1897,7 @@ export function applyRemoteExchange(
       const command: RemoteCommand = {
         executionId: row.id,
         projectId: row.projectId,
+        environmentId: row.environmentId,
         machineId: row.machineId,
         authorizationGeneration: row.authorizationGeneration,
         holderInstanceId: row.holderInstanceId,

@@ -5,7 +5,7 @@ import {
   agentRun,
   agentRunInput,
   chatMember,
-  machineLease,
+  environmentLease,
   leaseMutation,
   message,
 } from "../../src/db/schema";
@@ -43,8 +43,11 @@ blocked(remove);
 assert.deepEqual(snapshot(), beforeHandoff);
 completeLeaseMutation(pending.key, new Date(), false);
 assert.equal(
-  db.select().from(machineLease).where(eq(machineLease.machineId, pending.key.machineId)).get()
-    ?.holderInstanceId,
+  db
+    .select()
+    .from(environmentLease)
+    .where(eq(environmentLease.environmentId, pending.key.environmentId))
+    .get()?.holderInstanceId,
   f.instance.id,
 );
 reclaimLease(
@@ -58,8 +61,11 @@ reclaimLease(
   { ...f.machineCtx, now: new Date() },
 );
 assert.equal(
-  db.select().from(machineLease).where(eq(machineLease.machineId, pending.key.machineId)).get()
-    ?.state,
+  db
+    .select()
+    .from(environmentLease)
+    .where(eq(environmentLease.environmentId, pending.key.environmentId))
+    .get()?.state,
   "free",
 );
 pass("revoke.handoff-target.resolved-before-removal");
@@ -339,12 +345,16 @@ assert.throws(
 assert.deepEqual(snapshot(), beforeRejoinedHandoff);
 const released = db
   .select()
-  .from(machineLease)
-  .where(eq(machineLease.machineId, pending.key.machineId))
+  .from(environmentLease)
+  .where(eq(environmentLease.environmentId, pending.key.environmentId))
   .get()!;
 completeLeaseMutation(pending.key, new Date(), false);
 assert.deepEqual(
-  db.select().from(machineLease).where(eq(machineLease.machineId, pending.key.machineId)).get(),
+  db
+    .select()
+    .from(environmentLease)
+    .where(eq(environmentLease.environmentId, pending.key.environmentId))
+    .get(),
   released,
 );
 assert.equal(

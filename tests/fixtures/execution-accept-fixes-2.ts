@@ -27,6 +27,7 @@ import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worke
 import { ExecutionRegistry, ExecutionStore } from "../../src/worker/executions";
 import { RemoteDispatcher } from "../../src/worker/remote";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const checks: string[] = [];
@@ -65,7 +66,7 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "fixture", expectedRevision: null },
   firstHolder,
 );
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const req = () => newId(ID_PREFIXES.request);
 const fail = (code: string) => (error: unknown) =>
   error instanceof Error && "code" in error && error.code === code;
@@ -197,7 +198,7 @@ function cancellationOf(executionId: string): ExecutionCancellationView | null {
   const stamp = (value: unknown) => (value === null ? null : new Date(Number(value)).toISOString());
   return {
     projectId: row.project_id as string,
-    machineId: row.machine_id as string,
+    environmentId: row.environment_id as string,
     cancelId: row.id as ExecutionCancellationView["cancelId"],
     executionId: row.execution_id as ExecutionCancellationView["executionId"],
     state: row.state as ExecutionCancellationView["state"],
@@ -223,6 +224,7 @@ const runnerStarted = (worker: RemoteDispatcher, executionId: string) => {
 function reportIdentity(executionId: string) {
   const row = sqlite.prepare("SELECT * FROM remote_execution WHERE id = ?").get(executionId) as {
     project_id: string;
+    environment_id: string;
     machine_id: string;
     authorization_generation: number;
     holder_instance_id: string;
@@ -232,6 +234,7 @@ function reportIdentity(executionId: string) {
   return {
     executionId,
     projectId: row.project_id,
+    environmentId: row.environment_id,
     machineId: row.machine_id,
     authorizationGeneration: row.authorization_generation,
     holderInstanceId: row.holder_instance_id,

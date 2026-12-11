@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { migrateDatabase } from "../../src/db/migrate";
 import { openDatabase } from "../../src/db/connection";
+import { ensureTestEnvironment } from "./environment";
 
 const databaseUrl = process.env.DATABASE_URL;
 assert(databaseUrl && databaseUrl !== ":memory:", "isolated DATABASE_URL is required");
@@ -107,10 +108,15 @@ try {
     response_json: "{}",
     created_at: 10,
   });
-  insert("machine_lease", {
+  const environmentId = ensureTestEnvironment(sqlite, {
+    projectId: "a",
+    machineId: "machine",
+    createdBy: "owner",
+  });
+  insert("environment_lease", {
     owner_kind: "instance",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentId,
     generation: 1,
     state: "held",
     holder_instance_id: "instance-a",
@@ -119,7 +125,7 @@ try {
   const authorization = {
     owner_kind: "instance",
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentId,
     generation: 1,
     holder_instance_id: "instance-a",
     state: "active",
@@ -132,6 +138,7 @@ try {
   const execution = {
     id: "execution",
     project_id: "a",
+    environment_id: environmentId,
     machine_id: "machine",
     authorization_generation: 1,
     holder_instance_id: "instance-a",
@@ -280,7 +287,7 @@ try {
     execution_id: "execution",
     sequence: 1,
     project_id: "a",
-    machine_id: "machine",
+    environment_id: environmentId,
     authorization_generation: 1,
     holder_instance_id: "instance-a",
     stream: "stdout",
@@ -302,7 +309,7 @@ try {
   rejects("execution_log_frame", { ...frame, sequence: 12, project_id: "b" }, /FOREIGN KEY/);
   rejects(
     "execution_log_frame",
-    { ...frame, sequence: 13, machine_id: "other-machine" },
+    { ...frame, sequence: 13, environment_id: "env_other" },
     /FOREIGN KEY/,
   );
   rejects(
@@ -349,6 +356,7 @@ try {
     execution_id: "execution",
     request_id: "cancel:instance-a:req_11111111",
     project_id: "a",
+    environment_id: environmentId,
     machine_id: "machine",
     authorization_generation: 1,
     holder_instance_id: "instance-a",
@@ -401,7 +409,7 @@ try {
     {
       ...cancellation,
       id: "cross-machine",
-      machine_id: "other-machine",
+      environment_id: "env_other",
       request_id: "cancel:a:req_cross2",
     },
     /FOREIGN KEY/,
@@ -443,13 +451,13 @@ try {
       sqlite
         .prepare(
           `INSERT INTO execution_cancellation
-             (id, execution_id, request_id, project_id, machine_id, authorization_generation,
+             (id, execution_id, request_id, project_id, environment_id, machine_id, authorization_generation,
               holder_instance_id, actor_kind, actor_id, state, signal_outcome, policy, term_wait_ms,
               requested_at, delivered_at, exited_at, failure_reason)
-           VALUES (?, 'execution', ?, 'a', 'machine', 1, 'instance-a', 'agent', 'instance-a',
+           VALUES (?, 'execution', ?, 'a', ?, 'machine', 1, 'instance-a', 'agent', 'instance-a',
                    'requested', 'none', 'term_then_kill', 2000, 20, NULL, NULL, NULL)`,
         )
-        .run(id, requestId);
+        .run(id, requestId, environmentId);
     // 内部命名空间可落库。
     insertCancellation("namespace-probe", "cancel:instance-a:operation-request");
     // 同一 holder 下把公开 req_ 值当取消键会被 CHECK 拒绝。

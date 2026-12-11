@@ -1,6 +1,5 @@
 import { and, asc, desc, eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
-import type { LeaseKey } from "../contracts/lease";
 import { publishProjectChange } from "../domain/change-feed";
 import {
   detachMachineInputSchema,
@@ -27,23 +26,31 @@ import {
   leaseMutation,
   machineConnection,
   machineConnectionCounter,
-  machineLease,
+  environmentLease,
   projectMachine,
   projectMachineMembership,
   remoteExecution,
 } from "../db/schema";
 import type { MachineContext } from "../domain/machine";
 import { assertRemoteAccess, LeaseError, payloadHash, reclaimLeaseInTransaction } from "./lease";
+import { environmentTarget, environmentTargetForMachine } from "./environment-target";
 import { insertRevokeNotice, oldestUndeliveredNotice } from "./notices";
 
 export type MembershipRow = typeof projectMachineMembership.$inferSelect;
+/** Membership is the Machine relationship; leases and executions are keyed by Environment. */
+export type MachineKey = { projectId: string; machineId: string };
+
+function environmentKeyFor(key: MachineKey) {
+  const target = environmentTargetForMachine(key.projectId, key.machineId);
+  return target ? { projectId: key.projectId, environmentId: target.environmentId } : null;
+}
 export type MembershipTx = Pick<typeof db, "select" | "insert" | "update" | "delete">;
 /** 完成钩子只需要收据里的事实，调用方可以直接传自己的 `lease_mutation` 行。 */
 export type CompletedLeaseMutation = Pick<
   typeof leaseMutation.$inferSelect,
   | "id"
   | "projectId"
-  | "machineId"
+  | "environmentId"
   | "action"
   | "state"
   | "expectedGeneration"
@@ -54,7 +61,7 @@ export type CompletedLeaseMutation = Pick<
 const FORCE_RECEIPT_PREFIX = "force-reclaim:";
 const MEMBERSHIP_MAX_EPOCH = Number.MAX_SAFE_INTEGER;
 
-export const membershipWhere = (key: LeaseKey) =>
+export const membershipWhere = (key: MachineKey) =>
   and(
     eq(projectMachineMembership.projectId, key.projectId),
     eq(projectMachineMembership.machineId, key.machineId),
@@ -65,7 +72,7 @@ export const membershipWhere = (key: LeaseKey) =>
  * 旧观测立即失效。观测表没有绑定 revision 列，因此以删除旧行表达“不再属于当前关系”；
  * 接收与读取仍分别核对 wire 绑定 revision 和最新 active。
  */
-export function invalidateDirectoryObservations(tx: MembershipTx, key: LeaseKey) {
+export function invalidateDirectoryObservations(tx: MembershipTx, key: MachineKey) {
   tx.delete(directoryObservation)
     .where(
       and(
@@ -77,7 +84,7 @@ export function invalidateDirectoryObservations(tx: MembershipTx, key: LeaseKey)
 }
 
 /** 最新一段加入生命周期。缺行返回 undefined，调用方一律当作不成立。 */
-export function latestMembership(key: LeaseKey): MembershipRow | undefined {
+export function latestMembership(key: MachineKey): MembershipRow | undefined {
   return db
     .select()
     .from(projectMachineMembership)
@@ -152,17 +159,18 @@ export function projectPendingFact(input: PendingFactInput, now: Date): PendingF
 }
 
 /** 匹配本 scope 的唯一 pending 收据才允许 Human 强制收回，和 pending 年龄无关。 */
-function matchingFencingReceipt(key: LeaseKey, receiptId: string | null) {
+function matchingFencingReceipt(key: MachineKey, receiptId: string | null) {
   if (!receiptId) return null;
-  const lease = db.select().from(machineLease).where(membershipLeaseWhere(key)).get();
+  const lease = db.select().from(environmentLease).where(membershipLeaseWhere(key)).get();
   if (!lease || lease.state !== "fencing") return null;
+  const environmentId = lease.environmentId;
   const pending = db
     .select()
     .from(leaseMutation)
     .where(
       and(
         eq(leaseMutation.projectId, key.projectId),
-        eq(leaseMutation.machineId, key.machineId),
+        eq(leaseMutation.environmentId, environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -171,8 +179,13 @@ function matchingFencingReceipt(key: LeaseKey, receiptId: string | null) {
   return pending;
 }
 
-const membershipLeaseWhere = (key: LeaseKey) =>
-  and(eq(machineLease.projectId, key.projectId), eq(machineLease.machineId, key.machineId));
+const membershipLeaseWhere = (key: MachineKey) => {
+  const environmentId = environmentKeyFor(key)?.environmentId ?? "";
+  return and(
+    eq(environmentLease.projectId, key.projectId),
+    eq(environmentLease.environmentId, environmentId),
+  );
+};
 
 export interface PendingFactOptions {
   /** 只有 Human 调用方为 true；租约与移出待处理仍要匹配 fencing receipt。 */
@@ -184,7 +197,7 @@ export interface PendingFactOptions {
  * 三者都只读现有事实，不建行、不推进状态。
  */
 export function pendingFactFor(
-  key: LeaseKey,
+  key: MachineKey,
   now: Date,
   options: PendingFactOptions = {},
 ): PendingFactView | null {
@@ -203,13 +216,14 @@ export function pendingFactFor(
       now,
     );
   }
+  const environmentId = environmentKeyFor(key)?.environmentId ?? "";
   const pending = db
     .select()
     .from(leaseMutation)
     .where(
       and(
         eq(leaseMutation.projectId, key.projectId),
-        eq(leaseMutation.machineId, key.machineId),
+        eq(leaseMutation.environmentId, environmentId),
         eq(leaseMutation.state, "pending"),
       ),
     )
@@ -242,18 +256,19 @@ export function pendingFactFor(
 
 /** `revocation` 由关联 receipt 派生：force override 记录在原收据的收据里，不写进 membership 行。 */
 function receiptRevocation(
-  key: LeaseKey,
+  key: MachineKey,
   mutationId: string | null,
   fallback: MembershipRevocation,
 ): MembershipRevocation {
   if (!mutationId) return fallback;
+  const environmentId = environmentKeyFor(key)?.environmentId ?? "";
   const forced = db
     .select({ id: leaseMutation.id })
     .from(leaseMutation)
     .where(
       and(
         eq(leaseMutation.projectId, key.projectId),
-        eq(leaseMutation.machineId, key.machineId),
+        eq(leaseMutation.environmentId, environmentId),
         eq(leaseMutation.actorKind, "human"),
         eq(leaseMutation.requestId, `${FORCE_RECEIPT_PREFIX}${mutationId}`),
       ),
@@ -272,7 +287,7 @@ export function membershipViewAt(
   now: Date,
   options: PendingFactOptions = {},
 ): MembershipView {
-  const key: LeaseKey = { projectId: row.projectId, machineId: row.machineId };
+  const key: MachineKey = { projectId: row.projectId, machineId: row.machineId };
   const base = {
     projectId: row.projectId,
     machineId: row.machineId,
@@ -315,7 +330,7 @@ export function membershipViewAt(
 
 /** 最新关系视图；缺行返回 null，调用方不得把它当成 active。 */
 export function membershipViewFor(
-  key: LeaseKey,
+  key: MachineKey,
   now: Date,
   options: PendingFactOptions = {},
 ): MembershipView | null {
@@ -339,15 +354,16 @@ function receiptRow(mutationId: string) {
   return db.select().from(leaseMutation).where(eq(leaseMutation.id, mutationId)).get();
 }
 
-function affectedExecutions(key: LeaseKey, generation: number) {
+function affectedExecutions(key: MachineKey, generation: number) {
   if (generation === 0) return [];
+  const environmentId = environmentKeyFor(key)?.environmentId ?? "";
   const rows: (typeof remoteExecution.$inferSelect)[] = db
     .select()
     .from(remoteExecution)
     .where(
       and(
         eq(remoteExecution.projectId, key.projectId),
-        eq(remoteExecution.machineId, key.machineId),
+        eq(remoteExecution.environmentId, environmentId),
         eq(remoteExecution.authorizationGeneration, generation),
       ),
     )
@@ -358,15 +374,16 @@ function affectedExecutions(key: LeaseKey, generation: number) {
     .map((row) => ({ executionId: row.id, runId: row.runId, state: row.state }));
 }
 
-function holderAt(key: LeaseKey, generation: number): string | null {
+function holderAt(key: MachineKey, generation: number): string | null {
   if (generation === 0) return null;
+  const environmentId = environmentKeyFor(key)?.environmentId ?? "";
   const authorization = db
     .select()
     .from(leaseAuthorization)
     .where(
       and(
         eq(leaseAuthorization.projectId, key.projectId),
-        eq(leaseAuthorization.machineId, key.machineId),
+        eq(leaseAuthorization.environmentId, environmentId),
         eq(leaseAuthorization.generation, generation),
       ),
     )
@@ -374,7 +391,7 @@ function holderAt(key: LeaseKey, generation: number): string | null {
   return authorization?.holderInstanceId ?? null;
 }
 
-function diagnostic(ctx: MachineContext, key: LeaseKey, event: string, level: "info" | "warn") {
+function diagnostic(ctx: MachineContext, key: MachineKey, event: string, level: "info" | "warn") {
   db.insert(diagnosticEvent)
     .values({
       id: newId(ID_PREFIXES.diagnostic),
@@ -400,8 +417,10 @@ export function detachMachine(raw: DetachInput, ctx: MachineContext): Membership
   if ("instanceId" in ctx) throw new LeaseError("forbidden");
   return sqlite
     .transaction(() => {
-      assertRemoteAccess(input, ctx);
-      const key: LeaseKey = { projectId: input.projectId, machineId: input.machineId };
+      const key: MachineKey = { projectId: input.projectId, machineId: input.machineId };
+      const environmentKey = environmentKeyFor(key);
+      if (!environmentKey) throw new LeaseError("not_found");
+      assertRemoteAccess(environmentKey, ctx);
       const replay = db
         .select()
         .from(projectMachineMembership)
@@ -417,7 +436,7 @@ export function detachMachine(raw: DetachInput, ctx: MachineContext): Membership
           throw new LeaseError("remote_request_conflict");
         return membershipViewAt(replay, ctx.now, { canForceReclaim: true });
       }
-      const lease = db.select().from(machineLease).where(membershipLeaseWhere(key)).get();
+      const lease = db.select().from(environmentLease).where(membershipLeaseWhere(key)).get();
       const generation = lease?.generation ?? 0;
       if (generation !== input.expectedGeneration) throw new LeaseError("lease_stale_generation");
       const current = latestMembership(key);
@@ -460,7 +479,8 @@ export function detachMachine(raw: DetachInput, ctx: MachineContext): Membership
           .run();
         invalidateDirectoryObservations(db, key);
         insertRevokeNotice(db, {
-          key,
+          key: environmentKeyFor(key)!,
+          machineId: key.machineId,
           kind: "machine_removed",
           causeId,
           generation,
@@ -486,7 +506,7 @@ export function detachMachine(raw: DetachInput, ctx: MachineContext): Membership
       const holder = holderAt(key, generation);
       const receipt = reclaimLeaseInTransaction(
         {
-          ...key,
+          ...environmentKey,
           requestId: input.requestId,
           action: "reclaim",
           expectedGeneration: input.expectedGeneration,
@@ -509,7 +529,8 @@ export function detachMachine(raw: DetachInput, ctx: MachineContext): Membership
         .run();
       invalidateDirectoryObservations(db, key);
       insertRevokeNotice(db, {
-        key,
+        key: environmentKeyFor(key)!,
+        machineId: key.machineId,
         kind: "machine_removed",
         causeId,
         generation: row.expectedGeneration,
@@ -543,8 +564,10 @@ export function rejoinProjectMachine(raw: RejoinInput, ctx: MachineContext): Mem
   if ("instanceId" in ctx) throw new LeaseError("forbidden");
   return sqlite
     .transaction(() => {
-      assertRemoteAccess(input, ctx);
-      const key: LeaseKey = { projectId: input.projectId, machineId: input.machineId };
+      const key: MachineKey = { projectId: input.projectId, machineId: input.machineId };
+      const environmentKey = environmentKeyFor(key);
+      if (!environmentKey) throw new LeaseError("not_found");
+      assertRemoteAccess(environmentKey, ctx);
       const current = latestMembership(key);
       if (!current) throw new LeaseError("not_found");
       if (current.state === "active" && current.epoch === input.expectedEpoch + 1)
@@ -604,7 +627,9 @@ export function onLeaseMutationCompleted(
 ): boolean {
   if (mutation.state !== "completed" || mutation.action !== "reclaim") return false;
   if (mutation.completedGeneration === null || mutation.completedAt === null) return false;
-  const key: LeaseKey = { projectId: mutation.projectId, machineId: mutation.machineId };
+  const target = environmentTarget(mutation.projectId, mutation.environmentId);
+  if (!target?.machineId) return false;
+  const key: MachineKey = { projectId: mutation.projectId, machineId: target.machineId };
   const member = tx
     .select()
     .from(projectMachineMembership)
@@ -617,7 +642,7 @@ export function onLeaseMutationCompleted(
     )
     .get();
   if (!member) return false;
-  const lease = tx.select().from(machineLease).where(membershipLeaseWhere(key)).get();
+  const lease = tx.select().from(environmentLease).where(membershipLeaseWhere(key)).get();
   if (
     !lease ||
     lease.state !== "free" ||
@@ -653,7 +678,7 @@ export function openInitialMembership(
   tx: MembershipTx,
   input: { projectId: string; machineId: string; now: Date },
 ): MembershipRow {
-  const key: LeaseKey = { projectId: input.projectId, machineId: input.machineId };
+  const key: MachineKey = { projectId: input.projectId, machineId: input.machineId };
   const existing = tx.select().from(projectMachineMembership).where(membershipWhere(key)).get();
   if (existing) return existing;
   tx.insert(projectMachineMembership)

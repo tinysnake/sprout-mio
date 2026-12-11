@@ -23,6 +23,7 @@ import type { ExecutionView, RemoteToolGrant } from "../../src/contracts/remote"
 import type { LeaseView } from "../../src/contracts/lease";
 import type { ExecutionLogReadView } from "../../src/contracts/remote";
 import type { AppResult } from "../../src/contracts/result";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 assert.equal(process.platform, "darwin", "real macOS Worker required");
 assert(
@@ -195,9 +196,9 @@ try {
   const now = () => ({ ...actorA, now: new Date(), requestId: newId(ID_PREFIXES.request) });
   const machine = createMachine({ name: "P4d handoff macOS" }, now());
   const machineId = machine.detail.machine.id;
-  const key = { projectId, machineId };
+  const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
   saveProjectMachineBinding(
-    { ...key, description: "handoff acceptance", expectedRevision: null },
+    { projectId, machineId, description: "handoff acceptance", expectedRevision: null },
     now(),
   );
   const grantA = (await control("issue", actorA.runId))!;
@@ -619,7 +620,8 @@ try {
   const generationBeforeDetach = (await lease()).lease.generation;
   const detached = detachMachine(
     {
-      ...key,
+      projectId,
+      machineId,
       requestId: newId(ID_PREFIXES.request),
       expectedEpoch: membership.epoch,
       expectedRevision: binding.revision,

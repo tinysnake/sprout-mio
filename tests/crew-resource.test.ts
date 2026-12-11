@@ -3,6 +3,7 @@ import { test } from "vite-plus/test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "crew-resource-")), "test.sqlite");
 const { db, sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
@@ -138,7 +139,7 @@ function fixture() {
       "INSERT INTO directory_observation(machine_id,generation,project_id,revision,seq,checked_at,kind,real_path) VALUES (?,1,?,1,1,1,'accessible','/workspace')",
     )
     .run(machineId, projectId);
-  const key = { projectId, machineId };
+  const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
   function input(w: ReturnType<typeof worker>) {
     return {
       crewChatId,
@@ -162,7 +163,7 @@ function fixture() {
       lead,
     );
   }
-  return { projectId, crewChatId, lead, human, key, worker, input, approved };
+  return { projectId, machineId, crewChatId, lead, human, key, worker, input, approved };
 }
 function row(id: string) {
   return db.select().from(crewResourceRequest).where(eq(crewResourceRequest.id, id)).get()!;
@@ -178,15 +179,16 @@ function dispatched(
     .prepare(
       "INSERT INTO worker_exchange_frame(machine_id,connection_generation,seq,payload_hash,response_json,created_at) VALUES (?,1,1,?,'{}',?)",
     )
-    .run(f.key.machineId, "a".repeat(64), now);
+    .run(f.machineId, "a".repeat(64), now);
   sqlite
     .prepare(
-      "INSERT INTO remote_execution(id,project_id,machine_id,authorization_generation,holder_instance_id,run_id,chat_id,request_id,payload_hash,operation_json,state,created_at,dispatch_deadline_at,dispatch_connection_generation,dispatch_seq,dispatched_at) VALUES (?,?,?,?,?,?,?,?,?,'{}','dispatched',?,?,1,1,?)",
+      "INSERT INTO remote_execution(id,project_id,environment_id,machine_id,authorization_generation,holder_instance_id,run_id,chat_id,request_id,payload_hash,operation_json,state,created_at,dispatch_deadline_at,dispatch_connection_generation,dispatch_seq,dispatched_at) VALUES (?,?,?,?,?,?,?,?,?,?,'{}','dispatched',?,?,1,1,?)",
     )
     .run(
       id,
       f.projectId,
-      f.key.machineId,
+      f.key.environmentId,
+      f.machineId,
       generation,
       w.instanceId,
       w.runId,
@@ -407,20 +409,18 @@ test("directory approval cannot reuse observations from an earlier connection or
   advanceCrewResources();
   sqlite
     .prepare("UPDATE machine_connection SET status='closed',closed_at=? WHERE machine_id=?")
-    .run(Date.now(), f.key.machineId);
+    .run(Date.now(), f.machineId);
   sqlite
     .prepare(
       "INSERT INTO machine_connection(machine_id,generation,attempt_id,boot_id,status,opened_at,last_seen_at) VALUES (?,2,?,?,'open',?,?)",
     )
-    .run(f.key.machineId, crypto.randomUUID(), bootId, Date.now(), Date.now());
+    .run(f.machineId, crypto.randomUUID(), bootId, Date.now(), Date.now());
   assert.throws(() => assertCrewExecutionScope(f.key, row(r.id).generation!, w));
   reconcileCrewResources();
   assert.equal(row(r.id).state, "released");
   const f2 = fixture(),
     w2 = f2.worker();
-  sqlite
-    .prepare("UPDATE machine SET root_revision=root_revision+1 WHERE id=?")
-    .run(f2.key.machineId);
+  sqlite.prepare("UPDATE machine SET root_revision=root_revision+1 WHERE id=?").run(f2.machineId);
   assert.throws(() => requestCrewResource(f2.input(w2), w2), /directory/);
 });
 test("two workers share one Crew owner in FIFO order; grant binds run, attempt, operation and directory", () => {
@@ -569,7 +569,7 @@ test("lead receives the full request scope and can allocate to its own exact run
     .get(r.id) as { payload_json: string; bound_run_id: string };
   assert.equal(delivery.bound_run_id, f.lead.runId);
   assert.deepEqual(JSON.parse(delivery.payload_json).operations, ["shell"]);
-  assert.equal(JSON.parse(delivery.payload_json).machineId, f.key.machineId);
+  assert.equal(JSON.parse(delivery.payload_json).machineId, f.machineId);
   assert.equal(JSON.parse(delivery.payload_json).runId, w.runId);
   assert.equal(crewResourcesReady(w.runId), false);
   releaseCrewResource(r.id, w);
@@ -630,13 +630,17 @@ test("0066 enforces owner, grant, active/released and composite identity CHECK/F
   advanceCrewResources();
   assert.throws(() =>
     sqlite
-      .prepare("UPDATE machine_lease SET holder_instance_id=? WHERE project_id=? AND machine_id=?")
-      .run(w.instanceId, f.projectId, f.key.machineId),
+      .prepare(
+        "UPDATE environment_lease SET holder_instance_id=? WHERE project_id=? AND environment_id=?",
+      )
+      .run(w.instanceId, f.projectId, f.key.environmentId),
   );
   assert.throws(() =>
     sqlite
-      .prepare("UPDATE machine_lease SET holder_crew_chat_id=? WHERE project_id=? AND machine_id=?")
-      .run(newId(ID_PREFIXES.chat), f.projectId, f.key.machineId),
+      .prepare(
+        "UPDATE environment_lease SET holder_crew_chat_id=? WHERE project_id=? AND environment_id=?",
+      )
+      .run(newId(ID_PREFIXES.chat), f.projectId, f.key.environmentId),
   );
   assert.throws(() =>
     sqlite.prepare("UPDATE crew_resource_request SET grant_id=NULL WHERE id=?").run(r.id),
@@ -779,14 +783,14 @@ test("external lease release releases the active request and admits the next wor
   const generation = row(r.id).generation!;
   sqlite
     .prepare(
-      "UPDATE machine_lease SET state='free', owner_kind=NULL, holder_crew_chat_id=NULL, generation=generation+1 WHERE project_id=? AND machine_id=?",
+      "UPDATE environment_lease SET state='free', owner_kind=NULL, holder_crew_chat_id=NULL, generation=generation+1 WHERE project_id=? AND environment_id=?",
     )
-    .run(f.projectId, f.key.machineId);
+    .run(f.projectId, f.key.environmentId);
   sqlite
     .prepare(
-      "UPDATE lease_authorization SET state='revoked', revoked_at=issued_at+1 WHERE project_id=? AND machine_id=? AND generation=?",
+      "UPDATE lease_authorization SET state='revoked', revoked_at=issued_at+1 WHERE project_id=? AND environment_id=? AND generation=?",
     )
-    .run(f.projectId, f.key.machineId, generation);
+    .run(f.projectId, f.key.environmentId, generation);
   reconcileCrewResources();
   assert.equal(row(r.id).state, "released");
 });
@@ -998,14 +1002,14 @@ test("reconcile recovers a held Crew lease that has no owning request", () => {
     .run(r.id);
   reconcileCrewResources();
   const lease = sqlite
-    .prepare("SELECT state FROM machine_lease WHERE project_id=? AND machine_id=?")
-    .get(f.projectId, f.key.machineId) as { state: string };
+    .prepare("SELECT state FROM environment_lease WHERE project_id=? AND environment_id=?")
+    .get(f.projectId, f.key.environmentId) as { state: string };
   assert.equal(lease.state, "free");
   const mutation = sqlite
     .prepare(
-      "SELECT action,state,expected_generation FROM lease_mutation WHERE project_id=? AND machine_id=? ORDER BY created_at DESC",
+      "SELECT action,state,expected_generation FROM lease_mutation WHERE project_id=? AND environment_id=? ORDER BY created_at DESC",
     )
-    .get(f.projectId, f.key.machineId) as {
+    .get(f.projectId, f.key.environmentId) as {
     action: string;
     state: string;
     expected_generation: number;
@@ -1016,8 +1020,8 @@ test("reconcile recovers a held Crew lease that has no owning request", () => {
   );
   const auth = sqlite
     .prepare(
-      "SELECT state FROM lease_authorization WHERE project_id=? AND machine_id=? AND generation=1",
+      "SELECT state FROM lease_authorization WHERE project_id=? AND environment_id=? AND generation=1",
     )
-    .get(f.projectId, f.key.machineId) as { state: string };
+    .get(f.projectId, f.key.environmentId) as { state: string };
   assert.equal(auth.state, "revoked");
 });

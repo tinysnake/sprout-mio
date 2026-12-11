@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, it } from "vite-plus/test";
+import { ensureRemoteEnvironment } from "../../src/domain/environment";
 import { mkdtempSync, rmSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
@@ -88,11 +89,18 @@ function lease(
       updatedAt: now,
     })
     .run();
-  db.insert(s.machineLease)
+  const environmentId = ensureRemoteEnvironment({
+    projectId: f.project.id,
+    machineId,
+    createdBy: ctx.userId,
+    description: "",
+    now,
+  });
+  db.insert(s.environmentLease)
     .values({
       ownerKind: "instance",
       projectId: f.project.id,
-      machineId,
+      environmentId,
       generation: 1,
       state,
       holderInstanceId,
@@ -104,7 +112,7 @@ function lease(
       .values({
         ownerKind: "instance",
         projectId: f.project.id,
-        machineId,
+        environmentId,
         generation: 1,
         holderInstanceId,
         state: "draining",
@@ -116,7 +124,7 @@ function lease(
       .values({
         id: newId(ID_PREFIXES.leaseMutation),
         projectId: f.project.id,
-        machineId,
+        environmentId,
         actorKind: "agent",
         actorId: holderInstanceId,
         requestId: randomUUID(),
@@ -130,10 +138,10 @@ function lease(
       .run();
   }
   return () => {
-    db.delete(s.leaseMutation).where(eq(s.leaseMutation.machineId, machineId)).run();
-    db.update(s.machineLease)
+    db.delete(s.leaseMutation).where(eq(s.leaseMutation.environmentId, environmentId)).run();
+    db.update(s.environmentLease)
       .set({ state: "free", holderInstanceId: null, ownerKind: null })
-      .where(eq(s.machineLease.machineId, machineId))
+      .where(eq(s.environmentLease.environmentId, environmentId))
       .run();
   };
 }

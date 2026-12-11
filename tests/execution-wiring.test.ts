@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vite-plus/test";
 import type { ExecutionLogReadInput } from "../src/contracts/remote";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import type { ExecutionCancellationView, ExecutionLogReadView } from "../src/contracts/remote";
 import {
   EXECUTION_LOG_PAGE_BYTES,
@@ -12,10 +13,11 @@ import { demoExecutionRecords } from "../src/dev/scenes/machine/lease-fixtures";
 
 const projectId = "prj_00000000";
 const machineId = "mch_00000000";
+const environmentId = remoteEnvironmentId(projectId, machineId);
 
 const logView = (executionId: string): ExecutionLogReadView => ({
   projectId,
-  machineId,
+  environmentId,
   executionId,
   frames: [],
   nextCursor: { executionId, nextSequence: 1 },
@@ -33,7 +35,7 @@ const cancellation = (
   overrides: Partial<ExecutionCancellationView> = {},
 ): ExecutionCancellationView => ({
   projectId,
-  machineId,
+  environmentId,
   cancelId: "cnl_00000000",
   executionId,
   state: "requested",
@@ -55,11 +57,11 @@ describe("日志读取请求映射", () => {
           limitBytes: 65536,
         },
         projectId,
-        machineId,
+        remoteEnvironmentId(projectId, machineId),
       ),
     ).toEqual({
       projectId,
-      machineId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
       executionId: "exe_00000000",
       cursor: null,
       limitBytes: 32768,
@@ -105,7 +107,7 @@ describe("日志读取入口接真实服务端形状", () => {
     const read = executionLogReader(
       {
         projectId,
-        machineIdOf: (executionId) => (executionId === view.executionId ? machineId : null),
+        environmentIdOf: (executionId) => (executionId === view.executionId ? machineId : null),
       },
       async (input) => {
         calls.push(input);
@@ -114,14 +116,14 @@ describe("日志读取入口接真实服务端形状", () => {
     );
     const result = await read({ executionId: view.executionId, cursor: null, limitBytes: 65536 });
     expect(calls).toHaveLength(1);
-    expect(calls[0]?.machineId).toBe(machineId);
+    expect(calls[0]?.environmentId).toBe(machineId);
     expect(calls[0]?.limitBytes).toBe(EXECUTION_LOG_PAGE_BYTES);
     expect(result.ok && result.data).toEqual(view);
   });
 
   it("反证：页面没有这条执行的归属时不发请求，返回 not_found 而不是空页", async () => {
     let calls = 0;
-    const read = executionLogReader({ projectId, machineIdOf: () => undefined }, async () => {
+    const read = executionLogReader({ projectId, environmentIdOf: () => undefined }, async () => {
       calls += 1;
       return { ok: true, data: logView("exe_x"), requestId: "req_test" };
     });

@@ -22,7 +22,11 @@ export const projectMemberRemovalRunRefSchema = z.object({
   chat: projectMemberRemovalChatRefSchema,
 });
 export const projectMemberRemovalLeaseRefSchema = z.object({
-  key: z.object({ projectId: id(ID_PREFIXES.project), machineId: id(ID_PREFIXES.machine) }),
+  key: z.object({
+    projectId: id(ID_PREFIXES.project),
+    environmentId: id(ID_PREFIXES.environment),
+  }),
+  machineId: id(ID_PREFIXES.machine),
   machineName: z.string(),
   generation: z.number().int().min(0).max(Number.MAX_SAFE_INTEGER),
   state: z.enum(["held", "fencing"]),

@@ -4,6 +4,7 @@ export function executionWaitView(state: ExecutionView["state"] = "running"): Ex
   const terminal = isTerminalExecutionState(state);
   return {
     projectId: "prj_00000000",
+    environmentId: "env_0000000000000000",
     machineId: "mch_00000000",
     executionId: "exe_00000000",
     requestId: "req_00000000",

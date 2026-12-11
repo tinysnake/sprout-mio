@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
@@ -36,7 +37,7 @@ for (const actor of [a!, b!]) {
   acquireLease(
     {
       projectId: actor.projectId,
-      machineId,
+      environmentId: remoteEnvironmentId(actor.projectId, machineId),
       action: "acquire",
       requestId: req(),
       expectedGeneration: 0,
@@ -68,13 +69,19 @@ exchangeWorker(
   },
   a!,
 );
-const keyA = { projectId: a!.projectId, machineId };
-const keyB = { projectId: b!.projectId, machineId };
+const keyA = {
+  projectId: a!.projectId,
+  environmentId: remoteEnvironmentId(a!.projectId, machineId),
+};
+const keyB = {
+  projectId: b!.projectId,
+  environmentId: remoteEnvironmentId(b!.projectId, machineId),
+};
 const submit = (actor: typeof a, now = actor!.now) =>
   requestExecution(
     {
       projectId: actor!.projectId,
-      machineId,
+      environmentId: remoteEnvironmentId(actor!.projectId, machineId),
       requestId: req(),
       authorizationGeneration: 1,
       operation: { kind: "file_read", path: "/tmp/quota-fixture-never-read", maxBytes: 64 },

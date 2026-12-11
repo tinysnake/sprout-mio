@@ -9,6 +9,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import { chromium } from "playwright";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import type { ExecutionView } from "../../src/contracts/remote";
 import type { WorkerSession } from "../../src/contracts/worker-session";
 import { sqlite } from "../../src/db";
@@ -139,13 +140,14 @@ try {
     { userId: owner.id, requestId: req(), bootId, now: new Date() },
   );
   const machineId = machine.detail.machine.id;
+  const environmentId = remoteEnvironmentId(projectId, machineId);
   saveProjectMachineBinding(
     { machineId, projectId, description: "execution wiring gate", expectedRevision: null },
     { userId: owner.id, requestId: req(), bootId, now: new Date() },
   );
   const actor = seedRemoteActor(sqlite, owner.id, projectId, bootId);
   acquireLease(
-    { projectId, machineId, action: "acquire", requestId: req(), expectedGeneration: 0 },
+    { projectId, environmentId, action: "acquire", requestId: req(), expectedGeneration: 0 },
     actor,
   );
   const secret = randomBytes(32).toString("base64url");
@@ -202,7 +204,7 @@ try {
     requestExecution(
       {
         projectId,
-        machineId,
+        environmentId,
         requestId: req(),
         authorizationGeneration: 1,
         operation: { kind: "shell", command: "printf wiring", cwd: "/tmp", waitMs: 1000 },
@@ -227,7 +229,7 @@ try {
   ) => ({
     executionId: execution.executionId,
     projectId,
-    machineId,
+    environmentId,
     authorizationGeneration: execution.authorizationGeneration,
     holderInstanceId: execution.holderInstanceId,
     dispatchSession: command.dispatchSession,
@@ -247,7 +249,7 @@ try {
   ) => ({
     executionId: execution.executionId,
     projectId,
-    machineId,
+    environmentId,
     authorizationGeneration: execution.authorizationGeneration,
     holderInstanceId: execution.holderInstanceId,
     dispatchSession: command.dispatchSession,
@@ -266,7 +268,7 @@ try {
         {
           executionId: execution.executionId,
           projectId,
-          machineId,
+          environmentId,
           authorizationGeneration: execution.authorizationGeneration,
           holderInstanceId: execution.holderInstanceId,
           producedThroughSequence,
@@ -277,6 +279,7 @@ try {
         {
           executionId: execution.executionId,
           projectId,
+          environmentId,
           machineId,
           authorizationGeneration: execution.authorizationGeneration,
           holderInstanceId: execution.holderInstanceId,
@@ -344,7 +347,10 @@ try {
   exchange();
   // 反证「一看到新连接就立刻 unknown」：恢复宽限期没走完之前，旧连接上的执行仍是 dispatched。
   // 这条事实由生产读取入口取证，页面稍后再断言服务端归约出的 unknown（不是夹具写库）。
-  const beforeGrace = getExecution({ projectId, machineId, executionId: lost.executionId }, actor);
+  const beforeGrace = getExecution(
+    { projectId, environmentId, executionId: lost.executionId },
+    actor,
+  );
   assert.equal(
     beforeGrace.state,
     "dispatched",
@@ -514,7 +520,7 @@ try {
       // 夹具不写库、也不替服务端下结论；这里只等生产读取入口把过期判定跑出来。
       await until(
         async () =>
-          getExecution({ projectId, machineId, executionId: lost.executionId }, actor).state ===
+          getExecution({ projectId, environmentId, executionId: lost.executionId }, actor).state ===
           "unknown",
         "server-side unknown after recovery grace",
       );

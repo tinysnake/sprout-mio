@@ -10,6 +10,9 @@ import type { MachineDetail } from "../../../contracts/machine";
 import { demoMachineDetails, demoProject, secondProject } from "./fixtures";
 import { ID_PREFIXES, newId } from "@/contracts/ids";
 
+const demoEnvironmentId = (projectId: string, machineId: string) =>
+  `env_${machineId.slice(4, 12)}${projectId.slice(4, 12)}`;
+
 /**
  * 租约与远端操作的演示数据。冻结样例，不做时间推进；正式模块不导入本目录。
  * 代次与状态必须满足 `leaseViewSchema` / `executionViewSchema` 的交叉约束。
@@ -33,6 +36,7 @@ export const demoLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[0].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[0].machine.id),
     generation: 4,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -45,6 +49,7 @@ export const demoLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[2].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[2].machine.id),
     generation: 2,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -57,6 +62,7 @@ export const demoLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[3].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[3].machine.id),
     generation: 7,
     state: "fencing",
     holderInstanceId: demoInstanceIds.sibling,
@@ -69,6 +75,7 @@ export const demoLeases: LeaseView[] = [
   {
     projectId: secondProject.id,
     machineId: demoMachineDetails[0].machine.id,
+    environmentId: demoEnvironmentId(secondProject.id, demoMachineDetails[0].machine.id),
     generation: 1,
     state: "held",
     holderInstanceId: demoInstanceIds.foreign,
@@ -84,6 +91,7 @@ export const demoLeases: LeaseView[] = [
 export const demoFreeLease: LeaseView = {
   projectId: demoProject.id,
   machineId: demoMachineDetails[1].machine.id,
+  environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[1].machine.id),
   generation: 0,
   state: "free",
   holderInstanceId: null,
@@ -191,7 +199,7 @@ const demoEscrowBase = {
 export const demoGroupEscrow: LeaseEscrowView = {
   ...demoEscrowBase,
   projectId: demoProject.id,
-  machineId: demoMachineDetails[4].machine.id,
+  environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[4].machine.id),
   escrowId: "les_11111111",
   chatId: demoEscrowTargets.group.chatId,
   targetAgentProfileId: null,
@@ -203,7 +211,7 @@ export const demoGroupEscrow: LeaseEscrowView = {
 export const demoChannelEscrow: LeaseEscrowView = {
   ...demoEscrowBase,
   projectId: demoProject.id,
-  machineId: demoMachineDetails[0].machine.id,
+  environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[0].machine.id),
   escrowId: "les_22222222",
   chatId: demoEscrowTargets.channel.chatId,
   targetAgentProfileId: demoEscrowProfiles.writer,
@@ -219,6 +227,7 @@ export const demoChannelEscrow: LeaseEscrowView = {
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[4].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[4].machine.id),
     generation: 5,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -231,6 +240,7 @@ export const demoChannelEscrow: LeaseEscrowView = {
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[0].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[0].machine.id),
     generation: 4,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -251,7 +261,7 @@ export const demoEscrowSceneLeases: LeaseView[] = [
     (lease) =>
       !demoEscrowLeases.some(
         (escrowed) =>
-          escrowed.projectId === lease.projectId && escrowed.machineId === lease.machineId,
+          escrowed.projectId === lease.projectId && escrowed.environmentId === lease.environmentId,
       ),
   ),
   ...demoEscrowLeases,
@@ -264,7 +274,7 @@ export const demoEscrowResult: Record<string, LeaseEscrowView> = {
   les_33333333: {
     ...demoEscrowBase,
     projectId: demoProject.id,
-    machineId: demoMachineDetails[2].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[2].machine.id),
     escrowId: "les_33333333",
     state: "claimed",
     chatId: demoEscrowTargets.group.chatId,
@@ -293,7 +303,7 @@ export const demoTimeoutEscrows: Record<
   humanOwner: {
     ...demoEscrowBase,
     projectId: demoProject.id,
-    machineId: demoMachineDetails[0].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[0].machine.id),
     escrowId: "les_44444444",
     chatId: demoEscrowTargets.group.chatId,
     targetAgentProfileId: null,
@@ -315,7 +325,7 @@ export const demoTimeoutEscrows: Record<
   agentOwner: {
     ...demoEscrowBase,
     projectId: demoProject.id,
-    machineId: demoMachineDetails[1].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[1].machine.id),
     escrowId: "les_55555555",
     chatId: demoEscrowTargets.group.chatId,
     targetAgentProfileId: demoEscrowProfiles.writer,
@@ -334,7 +344,7 @@ export const demoTimeoutEscrows: Record<
   escalated: {
     ...demoEscrowBase,
     projectId: demoProject.id,
-    machineId: demoMachineDetails[2].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[2].machine.id),
     escrowId: "les_66666666",
     chatId: demoEscrowTargets.group.chatId,
     targetAgentProfileId: null,
@@ -353,7 +363,7 @@ export const demoTimeoutEscrows: Record<
   waiting: {
     ...demoEscrowBase,
     projectId: demoProject.id,
-    machineId: demoMachineDetails[3].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[3].machine.id),
     escrowId: "les_77777777",
     chatId: demoEscrowTargets.channel.chatId,
     targetAgentProfileId: demoEscrowProfiles.writer,
@@ -378,6 +388,7 @@ export const demoTimeoutSceneLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[0].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[0].machine.id),
     generation: 6,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -390,6 +401,7 @@ export const demoTimeoutSceneLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[1].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[1].machine.id),
     generation: 6,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -402,6 +414,7 @@ export const demoTimeoutSceneLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[2].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[2].machine.id),
     generation: 6,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -414,6 +427,7 @@ export const demoTimeoutSceneLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[3].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[3].machine.id),
     generation: 6,
     state: "held",
     holderInstanceId: demoInstanceIds.primary,
@@ -426,6 +440,7 @@ export const demoTimeoutSceneLeases: LeaseView[] = [
   {
     projectId: demoProject.id,
     machineId: demoMachineDetails[4].machine.id,
+    environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[4].machine.id),
     generation: 8,
     state: "held",
     holderInstanceId: demoInstanceIds.sibling,
@@ -448,7 +463,7 @@ export function applyEscrowCommand(
 ): { leases: LeaseView[]; receipt: LeaseEscrowView } | { error: string } {
   const now = actor.now ?? "2026-10-18T09:30:00.000Z";
   const index = leases.findIndex(
-    (lease) => lease.projectId === input.projectId && lease.machineId === input.machineId,
+    (lease) => lease.projectId === input.projectId && lease.environmentId === input.environmentId,
   );
   const lease = leases[index];
   if (!lease) return { error: "not_found" };
@@ -461,7 +476,7 @@ export function applyEscrowCommand(
     const receipt: LeaseEscrowView = {
       ...demoEscrowBase,
       projectId: lease.projectId,
-      machineId: lease.machineId,
+      environmentId: lease.environmentId,
       escrowId: newId(ID_PREFIXES.leaseEscrow),
       chatId: input.chatId,
       targetAgentProfileId: input.targetAgentProfileId ?? null,
@@ -507,6 +522,7 @@ export function applyEscrowCommand(
 const executionBase = {
   projectId: demoProject.id,
   machineId: demoMachineDetails[0].machine.id,
+  environmentId: demoEnvironmentId(demoProject.id, demoMachineDetails[0].machine.id),
   authorizationGeneration: 4,
   holderInstanceId: demoInstanceIds.primary,
   authority: "history" as const,
@@ -618,14 +634,16 @@ export function applyLeaseMutation(
   holderInstanceId: string,
 ): LeaseView[] {
   const index = leases.findIndex(
-    (lease) => lease.projectId === mutation.projectId && lease.machineId === mutation.machineId,
+    (lease) =>
+      lease.projectId === mutation.projectId && lease.environmentId === mutation.environmentId,
   );
   const base: LeaseView =
     index >= 0
       ? leases[index]!
       : {
           projectId: mutation.projectId,
-          machineId: mutation.machineId,
+          machineId: null,
+          environmentId: mutation.environmentId,
           generation: 0,
           state: "free",
           holderInstanceId: null,
@@ -671,7 +689,7 @@ export function completedReceipt(
 ): LeaseMutationView {
   return {
     projectId: input.projectId,
-    machineId: input.machineId,
+    environmentId: input.environmentId,
     mutationId: newId(ID_PREFIXES.leaseMutation),
     action: input.action,
     state: "completed",
@@ -845,7 +863,7 @@ function frame(
  */
 export const demoLogPage: ExecutionLogReadView = {
   projectId: demoProject.id,
-  machineId: demoLongExecution.machineId,
+  environmentId: demoEnvironmentId(demoProject.id, demoLongExecution.machineId),
   executionId: demoLongExecution.executionId,
   frames: [
     frame(16, "stdout", 0),
@@ -882,7 +900,6 @@ export const demoLogPageResumed: ExecutionLogReadView = {
 export const demoTruncatedLogPage: ExecutionLogReadView = {
   ...demoLogPage,
   executionId: demoTruncatedExecution.executionId,
-  machineId: demoTruncatedExecution.machineId,
   frames: [frame(31, "stdout", 0), frame(32, "stdout", 13)],
   nextCursor: { executionId: demoTruncatedExecution.executionId, nextSequence: 33 },
   availableFromSequence: 31,
@@ -898,7 +915,6 @@ export const demoTruncatedLogPage: ExecutionLogReadView = {
 export const demoGapLogPage: ExecutionLogReadView = {
   ...demoLogPage,
   executionId: demoGapExecution.executionId,
-  machineId: demoGapExecution.machineId,
   frames: [frame(50, "stdout", 0), frame(51, "stdout", 13)],
   nextCursor: { executionId: demoGapExecution.executionId, nextSequence: 53 },
   availableFromSequence: 1,
@@ -920,7 +936,7 @@ export const demoLogPages: Record<string, ExecutionLogReadView> = {
 export const demoCancellations: Record<string, ExecutionCancellationView> = {
   [demoLongExecution.executionId]: {
     projectId: demoProject.id,
-    machineId: demoLongExecution.machineId,
+    environmentId: demoLongExecution.environmentId,
     cancelId: "cnl_11111111",
     executionId: demoLongExecution.executionId,
     state: "delivered",
@@ -932,7 +948,7 @@ export const demoCancellations: Record<string, ExecutionCancellationView> = {
   },
   [demoTruncatedExecution.executionId]: {
     projectId: demoProject.id,
-    machineId: demoTruncatedExecution.machineId,
+    environmentId: demoTruncatedExecution.environmentId,
     cancelId: "cnl_22222222",
     executionId: demoTruncatedExecution.executionId,
     state: "requested",
@@ -944,7 +960,7 @@ export const demoCancellations: Record<string, ExecutionCancellationView> = {
   },
   [demoGapExecution.executionId]: {
     projectId: demoProject.id,
-    machineId: demoGapExecution.machineId,
+    environmentId: demoGapExecution.environmentId,
     cancelId: "cnl_33333333",
     executionId: demoGapExecution.executionId,
     state: "unknown",

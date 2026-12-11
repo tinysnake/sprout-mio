@@ -75,7 +75,7 @@ const { sqlite } = await import("../src/db");
 const { db } = await import("../src/db");
 const { and, eq } = await import("drizzle-orm");
 const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
-const { agentRun, agentRunInput, leaseEscrow, machineLease, message } =
+const { agentRun, agentRunInput, leaseEscrow, environmentLease, message } =
   await import("../src/db/schema");
 const { createProject } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
@@ -83,6 +83,7 @@ const { ensureInstance } = await import("../src/domain/chat");
 
 const { createMachine, hashCredential, saveProjectMachineBinding } =
   await import("../src/domain/machine");
+const { remoteEnvironmentId } = await import("../src/domain/environment");
 const { openInitialMembership } = await import("../src/server/membership");
 const { acquireLease, escrowLease, getLease, leaseWhere } = await import("../src/server/lease");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
@@ -234,10 +235,13 @@ const groupQuiet = createCrewChat(
 const machineCtx = { userId: projectOwner, bootId: boot(), requestId: req(), now: NOW };
 const keys = [0, 1, 2, 3].map((index) => {
   const enrolled = createMachine({ name: `P8b Integration Machine ${index}` }, machineCtx);
-  const key = { projectId: project.id, machineId: enrolled.detail.machine.id };
-  saveProjectMachineBinding({ ...key, description: "", expectedRevision: null }, machineCtx);
-  openInitialMembership(db, { ...key, now: NOW });
-  return key;
+  const machineKey = { projectId: project.id, machineId: enrolled.detail.machine.id };
+  saveProjectMachineBinding({ ...machineKey, description: "", expectedRevision: null }, machineCtx);
+  openInitialMembership(db, { ...machineKey, now: NOW });
+  return {
+    projectId: project.id,
+    environmentId: remoteEnvironmentId(project.id, machineKey.machineId),
+  };
 });
 
 sqlite
@@ -305,9 +309,8 @@ registerRemoteTools(
 
 describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
   it("等待到点返回失败加原因，全程只读、不抢占不释放、持有者不可见", async () => {
-    const machineId = keys[0]!.machineId;
     const leaseBefore = JSON.stringify(
-      db.select().from(machineLease).where(leaseWhere(keys[0]!)).get(),
+      db.select().from(environmentLease).where(leaseWhere(keys[0]!)).get(),
     );
     const escrowBefore = JSON.stringify(escrowRow(main.escrow.escrowId));
     const messagesBefore = reminders(groupOwner.id).length;
@@ -317,7 +320,7 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     const started = Date.now();
     const result = await remoteTools
       .get("sprout_lease_wait")!
-      .execute("call", { machineId, waitMs: 1_000 });
+      .execute("call", { environmentId: keys[0]!.environmentId, waitMs: 1_000 });
     const elapsed = Date.now() - started;
 
     // 到点：失败 + 原因，交给申请方自己决定是否结束 run。
@@ -343,7 +346,7 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     assert.equal(runsInChat(groupOwner.id).length, runsBefore);
     assert.equal(JSON.stringify(escrowRow(main.escrow.escrowId)), escrowBefore);
     assert.equal(
-      JSON.stringify(db.select().from(machineLease).where(leaseWhere(keys[0]!)).get()),
+      JSON.stringify(db.select().from(environmentLease).where(leaseWhere(keys[0]!)).get()),
       leaseBefore,
     );
   }, 30_000);
@@ -353,7 +356,7 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     const started = Date.now();
     const result = await remoteTools
       .get("sprout_lease_wait")!
-      .execute("call", { machineId: keys[2]!.machineId, waitMs: 1_000 });
+      .execute("call", { environmentId: keys[2]!.environmentId, waitMs: 1_000 });
     expect(result.isError, JSON.stringify(result.details)).toBe(false);
     expect(result.details).toMatchObject({ outcome: "succeeded" });
     expect(Date.now() - started).toBeLessThan(1_000);

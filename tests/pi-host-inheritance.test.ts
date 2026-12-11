@@ -263,7 +263,7 @@ describe("sprout_status 的诊断通道", () => {
       },
       {
         remote,
-        machineId: newId(ID_PREFIXES.machine),
+        environmentId: newId(ID_PREFIXES.environment),
         authorizationGeneration: () => 1,
         piMcp: {} as PiMcpModule,
       },
@@ -295,7 +295,7 @@ describe("sprout_status 的诊断通道", () => {
       { registerTool: () => undefined, on: (event, handler) => void events.set(event, handler) },
       {
         remote,
-        machineId: () => null,
+        environmentId: () => null,
         authorizationGeneration: () => null,
         piMcp: {} as PiMcpModule,
       },

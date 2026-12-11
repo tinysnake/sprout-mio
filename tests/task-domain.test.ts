@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { and, eq, inArray } from "drizzle-orm";
 import type { ProjectContext } from "../src/domain/access";
 import type { TaskDetail } from "../src/contracts/task";
+import { ensureTestEnvironment } from "./fixtures/environment";
 
 // Same real-row fixture pattern as tests/fixtures/group-chat.ts: seed Humans, use domain
 // Project/Profile/Chat creation, and seed only the run identity which a host normally creates.
@@ -276,12 +277,19 @@ describe("Task lifecycle, result boundaries and atomic writes", () => {
         "INSERT INTO project_machine(project_id,machine_id,created_by,revision,created_at,updated_at) VALUES (?,?,?,1,1,1)",
       )
       .run(project.id, machineId, ctx.userId);
+    const environmentId = ensureTestEnvironment(sqlite, {
+      projectId: project.id,
+      machineId,
+      createdBy: ctx.userId,
+    });
     sqlite
       .prepare(
-        "INSERT INTO machine_lease(project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
+        "INSERT INTO environment_lease(project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,1)",
       )
-      .run(project.id, machineId, first.agent!.instanceId);
-    const held = sqlite.prepare("SELECT * FROM machine_lease WHERE machine_id=?").get(machineId);
+      .run(project.id, environmentId, first.agent!.instanceId);
+    const held = sqlite
+      .prepare("SELECT * FROM environment_lease WHERE environment_id=?")
+      .get(environmentId);
     for (const status of ["failed", "aborted", "interrupted", "completed"] as const) {
       const execution = agentContext(target.id, alpha.id);
       if (status === "completed") {
@@ -322,7 +330,7 @@ describe("Task lifecycle, result boundaries and atomic writes", () => {
       expect(current.task).toMatchObject({ status: "assigned", revision: detail.task.revision });
       expect(current.records).toEqual([]);
       expect(
-        sqlite.prepare("SELECT * FROM machine_lease WHERE machine_id=?").get(machineId),
+        sqlite.prepare("SELECT * FROM environment_lease WHERE environment_id=?").get(environmentId),
       ).toEqual(held);
     }
     detail = domain.completeTask(
@@ -334,9 +342,9 @@ describe("Task lifecycle, result boundaries and atomic writes", () => {
     domain.cancelTask(input(otherTask), ctx);
     const reassigned = assigned(target.id);
     domain.reassignTask({ ...input(reassigned), targetChatId: group().id }, ctx);
-    expect(sqlite.prepare("SELECT * FROM machine_lease WHERE machine_id=?").get(machineId)).toEqual(
-      held,
-    );
+    expect(
+      sqlite.prepare("SELECT * FROM environment_lease WHERE environment_id=?").get(environmentId),
+    ).toEqual(held);
   });
 
   it("reopens cancellation only into a valid retained or explicit initial Chat", () => {

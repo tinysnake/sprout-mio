@@ -12,6 +12,7 @@ import type { RemoteCommand } from "../../src/contracts/remote";
 import { migrateDatabase } from "../../src/db/migrate";
 import { db, sqlite } from "../../src/db";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { eq } from "drizzle-orm";
 import { remoteExecution } from "../../src/db/schema";
 import { acquireLease, expireExecutions, LeaseError } from "../../src/server/lease";
@@ -66,7 +67,7 @@ for (const id of [ctx.projectId, another.projectId]) {
     ctx,
   );
 }
-const key = { projectId, machineId };
+const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
 const req = () => newId(ID_PREFIXES.request);
 const fail = (code: string) => (error: unknown) =>
   error instanceof Error && "code" in error && error.code === code;
@@ -121,6 +122,7 @@ const shellInput = (requestId = req()) => ({
 const submit = (input: ReturnType<typeof shellInput>) => requestExecution(input, ctx);
 type CommandIdentity = {
   projectId: string;
+  environmentId: string;
   machineId: string;
   executionId: string;
   authorizationGeneration: number;
@@ -511,7 +513,7 @@ assert.throws(
     readExecutionLog(
       {
         projectId: another.projectId,
-        machineId,
+        environmentId: remoteEnvironmentId(another.projectId, machineId),
         executionId: second.executionId,
         cursor: null,
         limitBytes: 65536,
@@ -523,7 +525,13 @@ assert.throws(
 assert.throws(
   () =>
     readExecutionLog(
-      { projectId, machineId, executionId: second.executionId, cursor: null, limitBytes: 65536 },
+      {
+        projectId,
+        environmentId: key.environmentId,
+        executionId: second.executionId,
+        cursor: null,
+        limitBytes: 65536,
+      },
       { ...ctx, userId: "" },
     ),
   fail("unauthorized"),
@@ -533,7 +541,7 @@ assert.throws(
     readExecutionLog(
       {
         projectId: otherProjectId,
-        machineId,
+        environmentId: remoteEnvironmentId(otherProjectId, machineId),
         executionId: second.executionId,
         cursor: null,
         limitBytes: 65536,

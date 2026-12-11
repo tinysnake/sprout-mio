@@ -99,8 +99,9 @@ export const workerExchangeInput = z
     }
     for (const item of [...value.remote.results, ...value.remote.fenceAcks]) {
       const session: WorkerSession = item.dispatchSession;
+      const resultMachineId = "machineId" in item ? item.machineId : value.session.machineId;
       if (
-        item.machineId !== value.session.machineId ||
+        resultMachineId !== value.session.machineId ||
         session.machineId !== value.session.machineId ||
         session.generation !== value.session.generation ||
         session.bootId !== value.session.bootId ||
@@ -112,7 +113,6 @@ export const workerExchangeInput = z
     (value.remote.logFrames ?? []).forEach((frame, index) => {
       const dedupe = `${frame.executionId}:${frame.sequence}`;
       if (
-        frame.machineId !== value.session.machineId ||
         frame.dispatchSession.machineId !== value.session.machineId ||
         frame.dispatchSession.generation !== value.session.generation ||
         frame.dispatchSession.bootId !== value.session.bootId ||
@@ -128,7 +128,7 @@ export const workerExchangeInput = z
     });
     const seenFacts = new Map<string, ExecutionLogFact>();
     (value.remote.logFacts ?? []).forEach((fact, index) => {
-      if (fact.machineId !== value.session.machineId || seenFacts.has(fact.executionId))
+      if (seenFacts.has(fact.executionId))
         ctx.addIssue({
           code: "custom",
           path: ["remote", "logFacts", index],
@@ -152,14 +152,6 @@ export const workerExchangeInput = z
           message: "同一执行的日志位点事实不得低于本批帧覆盖的序号",
         });
     });
-    for (const recovery of value.remote.recoveries ?? []) {
-      if (recovery.machineId !== value.session.machineId)
-        ctx.addIssue({
-          code: "custom",
-          path: ["remote", "recoveries"],
-          message: "恢复事实必须属于本 Machine",
-        });
-    }
     for (const item of [...value.remote.mcp, ...value.remote.mcpCursors]) {
       const session = "workerSession" in item ? item.workerSession : null;
       const machineId =
@@ -297,11 +289,7 @@ export const workerExchangeResponseSchema = z.union([
             (value.remote.authorizations.length > 0 || value.remote.commands.length > 0))
         )
           ctx.addIssue({ code: "custom", message: "drain 不能获取配置、授权或命令" });
-        for (const item of [
-          ...value.remote.authorizations,
-          ...value.remote.commands,
-          ...value.remote.fences,
-        ]) {
+        for (const item of value.remote.commands) {
           if (item.machineId !== value.session.machineId)
             ctx.addIssue({
               code: "custom",

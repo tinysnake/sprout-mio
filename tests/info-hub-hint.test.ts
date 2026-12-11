@@ -1,3 +1,4 @@
+import { ensureTestEnvironment } from "./fixtures/environment";
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -70,11 +71,17 @@ sqlite
     "INSERT INTO project_machine (project_id,machine_id,created_by,description,revision,created_at,updated_at) VALUES (?,?,?,'',1,?,?)",
   )
   .run(project.id, machineId, ctx.userId, base, base);
+const environmentId = ensureTestEnvironment(sqlite, {
+  projectId: project.id,
+  machineId,
+  createdBy: ctx.userId,
+  now: base,
+});
 sqlite
   .prepare(
-    "INSERT INTO machine_lease (project_id,machine_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,?)",
+    "INSERT INTO environment_lease (project_id,environment_id,generation,state,owner_kind,holder_instance_id,changed_at) VALUES (?,?,1,'held','instance',?,?)",
   )
-  .run(project.id, machineId, instance.id, base);
+  .run(project.id, environmentId, instance.id, base);
 const CAPABILITY = JSON.stringify({
   version: 1,
   platform: "darwin",

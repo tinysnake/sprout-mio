@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import { randomUUID } from "node:crypto";
 import { mkdtemp, readFile, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -13,11 +14,16 @@ import { RemoteDispatcher } from "../src/worker/remote";
 
 type RemoteWireOutput = Extract<WorkerExchangeResponse, { ok: true }>["data"]["remote"];
 
-const id = () => ({
-  projectId: newId(ID_PREFIXES.project),
-  machineId: newId(ID_PREFIXES.machine),
-  holderInstanceId: newId(ID_PREFIXES.instance),
-});
+const id = () => {
+  const projectId = newId(ID_PREFIXES.project);
+  const machineId = newId(ID_PREFIXES.machine);
+  return {
+    projectId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
+    machineId,
+    holderInstanceId: newId(ID_PREFIXES.instance),
+  };
+};
 function fixture() {
   const key = id();
   const session = {

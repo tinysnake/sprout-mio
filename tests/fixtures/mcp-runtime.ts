@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
@@ -63,6 +64,7 @@ export function sessionFor(
   return mcpSessionSchema.parse({
     id: newId(ID_PREFIXES.mcpSession),
     projectId: process.projectId,
+    environmentId: remoteEnvironmentId(process.projectId, process.machineId),
     machineId: process.machineId,
     processId: process.id,
     registrationId: process.registrationId,
@@ -124,7 +126,7 @@ export function clientFrame(
 }
 export const authorization = (session: McpSession) => ({
   projectId: session.projectId,
-  machineId: session.machineId,
+  environmentId: session.environmentId,
   generation: session.authorizationGeneration,
   state: "active" as const,
   holderInstanceId: session.holderInstanceId,

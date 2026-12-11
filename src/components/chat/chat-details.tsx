@@ -465,16 +465,17 @@ export function ChatDetails({
                     hideEmpty
                     browseLink={
                       onBrowseMachine
-                        ? (lease) => (
-                            <button
-                              type="button"
-                              data-testid={`lease-browse-${lease.machineId}`}
-                              onClick={() => onBrowseMachine(lease.machineId)}
-                              className="underline underline-offset-2 hover:text-foreground"
-                            >
-                              浏览文件
-                            </button>
-                          )
+                        ? (lease) =>
+                            lease.machineId ? (
+                              <button
+                                type="button"
+                                data-testid={`lease-browse-${lease.machineId}`}
+                                onClick={() => onBrowseMachine(lease.machineId!)}
+                                className="underline underline-offset-2 hover:text-foreground"
+                              >
+                                浏览文件
+                              </button>
+                            ) : null
                         : undefined
                     }
                     testId="chat-leases"

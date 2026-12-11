@@ -110,7 +110,14 @@ describe("0037 webhook migration: populated upgrade and SQL counterexamples", ()
         expect(
           (triggers as { name: string }[])
             .map((row) => row.name)
-            .filter((name) => !afterTriggerNames.includes(name)),
+            .filter((name) => !afterTriggerNames.includes(name))
+            .filter(
+              (name) =>
+                !(
+                  name === "machine_lease_generation_monotone" &&
+                  afterTriggerNames.includes("environment_lease_generation_monotone")
+                ),
+            ),
         ).toEqual([]);
         expect(() =>
           after.sqlite.prepare("UPDATE message SET body='corrupt' WHERE id='progress'").run(),

@@ -12,6 +12,7 @@
  *   P8D_INTEGRATION_SMOKE=1 node p8d-windows-integration.mjs → 末尾 `P8D_INTEGRATION_SMOKE_OK`。
  */
 import { spawn, spawnSync } from "node:child_process";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -165,7 +166,8 @@ const capability = await probeCapability(now());
 const projectId = newId(ID_PREFIXES.project);
 const machineId = newId(ID_PREFIXES.machine);
 const holderInstanceId = newId(ID_PREFIXES.instance);
-const key = { projectId, machineId, holderInstanceId };
+const environmentId = remoteEnvironmentId(projectId, machineId);
+const key = { projectId, environmentId, machineId, holderInstanceId };
 const session: WorkerSession = {
   machineId,
   generation: 1,

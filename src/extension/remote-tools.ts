@@ -46,44 +46,44 @@ const descriptions: Record<ToolName, string> = {
   sprout_resource_takeover:
     "当前 Crew lead 在不经原 worker 同意的情况下把 Machine 资源改派给自己或另一名同 Crew 运行中的 worker。旧授权先冻结，待远端执行排空后新目标才获得授权；重复调用按 clientRequestId 去重。",
   sprout_lease_acquire:
-    "申请当前 Project 内显式指定的远端 Machine 租约。machineId 必填；expectedGeneration 来自 lease_get。空闲分身也可持有。",
+    "申请当前 Project 内显式指定的远端 Machine 租约。environmentId 必填；expectedGeneration 来自 lease_get。空闲分身也可持有。",
   sprout_lease_release:
-    "释放显式指定的远端 Machine 租约。必给 machineId 与当前 expectedGeneration；pending=旧操作仍在排空。不终止进程/不删文件。",
+    "释放显式指定的远端 Machine 租约。必给 environmentId 与当前 expectedGeneration；pending=旧操作仍在排空。不终止进程/不删文件。",
   sprout_lease_handoff:
-    "把显式指定的远端 Machine 租约交接给同 Project/Chat 的 targetInstanceId。必给 machineId 与当前 expectedGeneration；pending=未完成。不终止进程/不删文件。",
+    "把显式指定的远端 Machine 租约交接给同 Project/Chat 的 targetInstanceId。必给 environmentId 与当前 expectedGeneration；pending=未完成。不终止进程/不删文件。",
   sprout_lease_grant:
     "把当前 Crew 持有的显式 Machine 租约授予同 Crew 内运行中的 targetInstanceId。lead 必须是当前持有者；授予同样 fencing，旧执行排空后生效，worker 成为新代次持有者。不终止进程/不删文件。",
   sprout_lease_revoke_grant:
-    "撤销本 Crew 授出的显式 Machine 租约，收回给 lead。原授予者或当前 Crew lead 可撤销；须 machineId+当前 expectedGeneration，并等旧执行排空。worker 离线保持 fencing，需 Human 强制收回，绝不假装已排空。",
+    "撤销本 Crew 授出的显式 Machine 租约，收回给 lead。原授予者或当前 Crew lead 可撤销；须 environmentId+当前 expectedGeneration，并等旧执行排空。worker 离线保持 fencing，需 Human 强制收回，绝不假装已排空。",
   sprout_lease_escrow:
-    "把自持的显式 Machine 租约挂靠到当前 Project 的 Crew（chatId），可加 targetAgentProfileId 限定内的 Agent；须 machineId+当前 expectedGeneration。挂靠后自己立即失去操作权、代次+1（旧代次操作被拒 lease_stale_generation，刷新仍 lease_not_holder），仅目标 Crew 内分身领取才改变持有者。不能挂靠到 DM。不终止进程/不删文件。",
+    "把自持的显式 Machine 租约挂靠到当前 Project 的 Crew（chatId），可加 targetAgentProfileId 限定内的 Agent；须 environmentId+当前 expectedGeneration。挂靠后自己立即失去操作权、代次+1（旧代次操作被拒 lease_stale_generation，刷新仍 lease_not_holder），仅目标 Crew 内分身领取才改变持有者。不能挂靠到 DM。不终止进程/不删文件。",
   sprout_lease_claim:
-    "领取一条挂靠中的显式 Machine 租约，须 machineId、当前 expectedGeneration、escrowId。仅对挂靠目标 Crew 内分身有效（限定 Agent 时必须就是它），先到先得。成功后成为新持有者、代次+1；不能领取已领取/已撤销的挂靠。",
+    "领取一条挂靠中的显式 Machine 租约，须 environmentId、当前 expectedGeneration、escrowId。仅对挂靠目标 Crew 内分身有效（限定 Agent 时必须就是它），先到先得。成功后成为新持有者、代次+1；不能领取已领取/已撤销的挂靠。",
   sprout_lease_escrow_cancel:
-    "撤销自己发起、尚未被领取的挂靠，须 machineId、当前 expectedGeneration、escrowId。操作权回到发起者、代次+1；已领取/已收回的挂靠不能再撤销。重复撤销同一条返回原收据、不推进代次，便于响应丢失后重试。不终止进程/不删文件。",
+    "撤销自己发起、尚未被领取的挂靠，须 environmentId、当前 expectedGeneration、escrowId。操作权回到发起者、代次+1；已领取/已收回的挂靠不能再撤销。重复撤销同一条返回原收据、不推进代次，便于响应丢失后重试。不终止进程/不删文件。",
   sprout_lease_get:
-    "查询当前 Project 内显式指定的远端 Machine 租约及可选 mutationId 的交接/释放进度。machineId 必填。不选择默认 Machine。",
+    "查询当前 Project 内显式指定的远端 Machine 租约及可选 mutationId 的交接/释放进度。environmentId 必填。不选择默认 Machine。",
   sprout_lease_wait:
-    "阻塞等待显式指定的远端 Machine 租约变可用：machineId 必填；waitMs=愿意等多久（建议 300000，上限 3600000）。等待只反复读租约：不抢占/不释放/不通知持有者，对其完全不可见。ok=已可继续；到点返回 failed+reason=timed_out；同一身份并发等待返回 reason=identity_busy。",
+    "阻塞等待显式指定的远端 Machine 租约变可用：environmentId 必填；waitMs=愿意等多久（建议 300000，上限 3600000）。等待只反复读租约：不抢占/不释放/不通知持有者，对其完全不可见。ok=已可继续；到点返回 failed+reason=timed_out；同一身份并发等待返回 reason=identity_busy。",
   sprout_remote_shell:
-    "在显式指定的远端 Machine 执行 shell，绝非宿主 shell。machineId+当前租约 authorizationGeneration 必填；以 Worker 用户权限执行，cwd 不是安全边界；省略 cwd 用已确认的项目目录。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "在显式指定的远端 Machine 执行 shell，绝非宿主 shell。environmentId+当前租约 authorizationGeneration 必填；以 Worker 用户权限执行，cwd 不是安全边界；省略 cwd 用已确认的项目目录。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_file_read:
-    "读取显式指定的远端 Machine 上的绝对路径文件，绝非宿主文件。machineId+当前租约 authorizationGeneration+maxBytes 必填。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，读取未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "读取显式指定的远端 Machine 上的绝对路径文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration+maxBytes 必填。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，读取未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_file_write:
-    "写入显式指定的远端 Machine 上的绝对路径文件，绝非宿主文件。machineId+当前租约 authorizationGeneration 必填；mode=overwrite/append；requestId 相同=同一次请求。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，写入未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "写入显式指定的远端 Machine 上的绝对路径文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration 必填；mode=overwrite/append；requestId 相同=同一次请求。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，写入未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_process_list:
-    "列出显式指定的远端 Machine 上的进程，绝非宿主进程。machineId+当前租约 authorizationGeneration 必填；limit 限制返回条数。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "列出显式指定的远端 Machine 上的进程，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；limit 限制返回条数。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_process_signal:
-    "向显式指定的远端 Machine 上的 pid 发 TERM/INT/KILL，绝非宿主进程。machineId+当前租约 authorizationGeneration 必填；租约释放/交接不会自动调用。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，信号未被撤销，绝不重发，继续等用 sprout_remote_execution_wait。",
-  sprout_remote_execution_wait: `对已存在的执行续等：machineId+executionId 必填。默认续等 ${EXECUTION_WAIT_DEFAULT_MS / 60_000} 分钟，最多 ${EXECUTION_WAIT_MAX_MS / 60_000} 分钟，blockMs=愿意等多久，不足 1 秒按 1 秒算；data=最后一次读到的 ExecutionView。timed_out 分两种：带 requestedMs+waitedMs 的是自己等待预算到点、执行可能仍在跑、未被取消，不要据此重试有副作用的操作；只带 requestId 的是 execution 自身以 timed_out 终态结束。等待期间可用取消中断。`,
+    "向显式指定的远端 Machine 上的 pid 发 TERM/INT/KILL，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；租约释放/交接不会自动调用。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，信号未被撤销，绝不重发，继续等用 sprout_remote_execution_wait。",
+  sprout_remote_execution_wait: `对已存在的执行续等：environmentId+executionId 必填。默认续等 ${EXECUTION_WAIT_DEFAULT_MS / 60_000} 分钟，最多 ${EXECUTION_WAIT_MAX_MS / 60_000} 分钟，blockMs=愿意等多久，不足 1 秒按 1 秒算；data=最后一次读到的 ExecutionView。timed_out 分两种：带 requestedMs+waitedMs 的是自己等待预算到点、执行可能仍在跑、未被取消，不要据此重试有副作用的操作；只带 requestId 的是 execution 自身以 timed_out 终态结束。等待期间可用取消中断。`,
   sprout_remote_execution_get:
-    "查询显式指定的远端 Machine 上一次 executionId 的当前快照，立刻读一次，不等待。machineId 必填。queued/dispatched/running/draining≠执行成功；unknown≠没有执行，勿自动重试有副作用的操作。要继续等用 sprout_remote_execution_wait。",
+    "查询显式指定的远端 Machine 上一次 executionId 的当前快照，立刻读一次，不等待。environmentId 必填。queued/dispatched/running/draining≠执行成功；unknown≠没有执行，勿自动重试有副作用的操作。要继续等用 sprout_remote_execution_wait。",
   sprout_remote_execution_list:
-    "列出当前 holder 可接续读取的远端执行，按 createdAt/id 倒序分页；machineId 必填，limit 默认 20/最多 100，before 用原样 nextCursor。authority=holder 是本分身在当前代次发起；inherited 是继承历史执行，不能声称是自己刚执行的。取消必须用 currentAuthorizationGeneration。",
+    "列出当前 holder 可接续读取的远端执行，按 createdAt/id 倒序分页；environmentId 必填，limit 默认 20/最多 100，before 用原样 nextCursor。authority=holder 是本分身在当前代次发起；inherited 是继承历史执行，不能声称是自己刚执行的。取消必须用 currentAuthorizationGeneration。",
   sprout_remote_execution_cancel:
-    "显式取消显式指定的远端 Machine 上一次执行，绝非宿主进程。machineId、executionId、当前租约 authorizationGeneration 必填；authorizationGeneration 必须取 execution_get/list 的 currentAuthorizationGeneration，不得取原始值。requestId=同一次取消请求，重试沿用。policy=term_then_kill/kill，termWaitMs≤10000。delivered 只说明 Worker 收到意图，不表示进程已停；failed/unknown/停在 requested 都不得当作已停止，仍需 execution_get 确认。取消不释放租约/不删文件。",
+    "显式取消显式指定的远端 Machine 上一次执行，绝非宿主进程。environmentId、executionId、当前租约 authorizationGeneration 必填；authorizationGeneration 必须取 execution_get/list 的 currentAuthorizationGeneration，不得取原始值。requestId=同一次取消请求，重试沿用。policy=term_then_kill/kill，termWaitMs≤10000。delivered 只说明 Worker 收到意图，不表示进程已停；failed/unknown/停在 requested 都不得当作已停止，仍需 execution_get 确认。取消不释放租约/不删文件。",
   sprout_remote_execution_log:
-    "按游标增量读取显式指定的远端 Machine 上一次执行的日志，绝非宿主文件。machineId 必填；cursor={executionId,nextSequence} 或 null 从起点读；别的执行的游标会被 execution_log_cursor_stale 拒绝；limitBytes≤65536。frames 空=该范围无帧。gapRanges 非空或 logState=gap/truncated 表示日志不完整，必须当作不完整展示；logState=none 才是确知无输出；workerOnline=false 时未收到部分仍是 unknown。",
+    "按游标增量读取显式指定的远端 Machine 上一次执行的日志，绝非宿主文件。environmentId 必填；cursor={executionId,nextSequence} 或 null 从起点读；别的执行的游标会被 execution_log_cursor_stale 拒绝；limitBytes≤65536。frames 空=该范围无帧。gapRanges 非空或 logState=gap/truncated 表示日志不完整，必须当作不完整展示；logState=none 才是确知无输出；workerOnline=false 时未收到部分仍是 unknown。",
 };
 
 /** 五个「创建 execution」的工具：提交成功后默认阻塞等终态。 */
@@ -99,20 +99,20 @@ interface BuiltRequest {
   request: RemoteAgentRequest;
   /** 工具面 `blockMs`，只用于本地等待，绝不进入线协议。 */
   blockMs?: number;
-  machineId?: string;
+  environmentId?: string;
 }
 
 function buildRequest(name: ToolName, parameters: unknown, projectId: string): BuiltRequest {
   let call: unknown;
   let blockMs: number | undefined;
-  let machineId: string | undefined;
+  let environmentId: string | undefined;
   if (name === "sprout_remote_execution_cancel") {
     const input = cancelToolInputSchema.parse(parameters) as Record<string, unknown>;
-    if (typeof input.machineId === "string") machineId = input.machineId;
+    if (typeof input.environmentId === "string") environmentId = input.environmentId;
     call = { type: "execution_cancel", input: { ...input, projectId } };
   } else if (name === "sprout_remote_execution_log") {
     const input = logReadToolInputSchema.parse(parameters) as Record<string, unknown>;
-    if (typeof input.machineId === "string") machineId = input.machineId;
+    if (typeof input.environmentId === "string") environmentId = input.environmentId;
     call = { type: "execution_log_read", input: { ...input, projectId } };
   } else {
     const parsed = remoteToolInputSchemas[name as keyof typeof remoteToolInputSchemas].parse(
@@ -121,7 +121,7 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
     // blockMs 是工具面的等待预算，不是线协议字段；去掉它，operation 里不得出现。
     const { blockMs: requestedBlockMs, ...input } = parsed;
     if (typeof requestedBlockMs === "number") blockMs = requestedBlockMs;
-    if (typeof input.machineId === "string") machineId = input.machineId;
+    if (typeof input.environmentId === "string") environmentId = input.environmentId;
     if (name.startsWith("sprout_resource_")) {
       call = {
         type: "crew_resource",
@@ -139,12 +139,12 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
         input: { ...input, projectId, action: name.slice("sprout_lease_".length) },
       };
     } else if ("authorizationGeneration" in input) {
-      const { machineId: target, requestId, authorizationGeneration, ...operation } = input;
+      const { environmentId: target, requestId, authorizationGeneration, ...operation } = input;
       call = {
         type: "execution_submit",
         input: {
           projectId,
-          machineId: target,
+          environmentId: target,
           requestId,
           authorizationGeneration,
           operation: { kind: name.slice("sprout_remote_".length), ...operation },
@@ -157,7 +157,7 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
   return {
     request: remoteAgentRequestSchema.parse({ version: 2, call }),
     blockMs,
-    machineId,
+    environmentId,
   };
 }
 
@@ -282,7 +282,7 @@ function result(request: RemoteAgentRequest, response: RemoteToolResponse): Spro
       parsed.data.executions.some(
         (view) =>
           view.projectId !== input.projectId ||
-          view.machineId !== input.machineId ||
+          view.environmentId !== input.environmentId ||
           view.authority === "history",
       )
     ) {
@@ -329,7 +329,7 @@ function validationFailure(message: string): SproutToolResult {
  */
 function toolInputFailure(
   error: unknown,
-  fallbackMessage = "远端工具参数无效；必须显式提供合法 machineId，且不得声明调用者身份。",
+  fallbackMessage = "远端工具参数无效；必须显式提供合法 environmentId，且不得声明调用者身份。",
 ): SproutToolResult {
   const leakedWaitMs =
     error instanceof z.ZodError &&
@@ -352,10 +352,10 @@ class LeaseWaitReadFailed extends Error {
   }
 }
 
-function leaseWaitRequest(machineId: string, projectId: string): RemoteAgentRequest {
+function leaseWaitRequest(environmentId: string, projectId: string): RemoteAgentRequest {
   return remoteAgentRequestSchema.parse({
     version: 2,
-    call: { type: "lease_get", input: { projectId, machineId } },
+    call: { type: "lease_get", input: { projectId, environmentId } },
   });
 }
 
@@ -408,11 +408,11 @@ function leaseWaitResult(
  */
 async function runLeaseWait(
   client: RemoteToolClient,
-  machineId: string,
+  environmentId: string,
   requestedMs: number | undefined,
   signal?: AbortSignal,
 ): Promise<SproutToolResult> {
-  let lastRequest = leaseWaitRequest(machineId, client.projectId);
+  let lastRequest = leaseWaitRequest(environmentId, client.projectId);
   let lastResponse: RemoteToolResponse = { outcome: "unknown", reason: "transport_error" };
   let lastLease: LeaseView | undefined;
   try {
@@ -422,7 +422,7 @@ async function runLeaseWait(
       requestedMs,
       deps: {
         readLease: async () => {
-          lastRequest = leaseWaitRequest(machineId, client.projectId);
+          lastRequest = leaseWaitRequest(environmentId, client.projectId);
           lastResponse = await client.request(lastRequest, signal);
           const lease = readLeaseView(lastResponse);
           lastLease = lease;
@@ -449,7 +449,7 @@ class ExecutionWaitReadFailed extends Error {
 function readExecutionView(
   response: RemoteToolResponse,
   projectId: string,
-  machineId: string,
+  environmentId: string,
   executionId: string,
 ): ExecutionView {
   if (response.outcome !== "response" || !response.result.ok)
@@ -458,7 +458,7 @@ function readExecutionView(
   if (
     !parsed.success ||
     parsed.data.projectId !== projectId ||
-    parsed.data.machineId !== machineId ||
+    parsed.data.environmentId !== environmentId ||
     parsed.data.executionId !== executionId
   ) {
     throw new ExecutionWaitReadFailed({ outcome: "unknown", reason: "invalid_response" });
@@ -470,13 +470,14 @@ function readExecutionView(
 function readExecutionViewLoose(
   response: RemoteToolResponse,
   projectId: string,
-  machineId: string,
+  environmentId: string,
   executionId: string | undefined,
 ): ExecutionView | undefined {
   if (response.outcome !== "response" || !response.result.ok) return undefined;
   const parsed = executionViewSchema.safeParse(response.result.data);
   if (!parsed.success) return undefined;
-  if (parsed.data.projectId !== projectId || parsed.data.machineId !== machineId) return undefined;
+  if (parsed.data.projectId !== projectId || parsed.data.environmentId !== environmentId)
+    return undefined;
   if (executionId !== undefined && parsed.data.executionId !== executionId) return undefined;
   return parsed.data;
 }
@@ -487,7 +488,7 @@ function readExecutionViewLoose(
  */
 function executionPendingResult(input: {
   reason: "not_waited" | "wait_budget_exhausted" | "aborted";
-  machineId: string;
+  environmentId: string;
   executionId: string | undefined;
   view: ExecutionView | undefined;
   requestedMs: number;
@@ -503,7 +504,7 @@ function executionPendingResult(input: {
   const details = {
     outcome: "pending",
     reason: input.reason,
-    machineId: input.machineId,
+    environmentId: input.environmentId,
     executionId: input.executionId ?? null,
     data: input.view ?? null,
     requestedMs: input.requestedMs,
@@ -511,7 +512,7 @@ function executionPendingResult(input: {
     waitedMs: input.waitedMs,
     continueWith: {
       tool: "sprout_remote_execution_wait",
-      arguments: { machineId: input.machineId, executionId: input.executionId },
+      arguments: { environmentId: input.environmentId, executionId: input.executionId },
     },
     message,
   };
@@ -527,7 +528,7 @@ async function runExecutionBlocking(
   client: RemoteToolClient,
   options: {
     request: RemoteAgentRequest;
-    machineId: string;
+    environmentId: string;
     requestedBlockMs?: number;
     defaultBlockMs: number;
     signal?: AbortSignal;
@@ -550,7 +551,12 @@ async function runExecutionBlocking(
   } catch {
     response = { outcome: "unknown", reason: "transport_error" };
   }
-  let lastView = readExecutionViewLoose(response, client.projectId, options.machineId, undefined);
+  let lastView = readExecutionViewLoose(
+    response,
+    client.projectId,
+    options.environmentId,
+    undefined,
+  );
   // 没有可信视图时退回单次提交的既有结果语义（失败、断联、不可信响应）。
   if (!lastView) return result(request, response);
   const executionId = lastView.executionId;
@@ -559,7 +565,7 @@ async function runExecutionBlocking(
   ): SproutToolResult =>
     executionPendingResult({
       reason,
-      machineId: options.machineId,
+      environmentId: options.environmentId,
       executionId,
       view: lastView,
       requestedMs,
@@ -583,13 +589,18 @@ async function runExecutionBlocking(
             throw new ExecutionWaitReadFailed({ outcome: "unknown", reason: "cancelled" });
           request = buildRequest(
             "sprout_remote_execution_get",
-            { machineId: options.machineId, executionId },
+            { environmentId: options.environmentId, executionId },
             client.projectId,
           ).request;
           response = await client.request(request, options.signal);
           if (options.signal?.aborted)
             throw new ExecutionWaitReadFailed({ outcome: "unknown", reason: "cancelled" });
-          lastView = readExecutionView(response, client.projectId, options.machineId, executionId);
+          lastView = readExecutionView(
+            response,
+            client.projectId,
+            options.environmentId,
+            executionId,
+          );
           return lastView;
         },
         sleep: (ms) => sleepUntilAborted(ms, options.signal),
@@ -616,7 +627,7 @@ async function runExecutionBlocking(
  */
 async function runExecutionWait(
   client: RemoteToolClient,
-  machineId: string,
+  environmentId: string,
   executionId: string,
   blockMs: number | undefined,
   signal?: AbortSignal,
@@ -624,7 +635,7 @@ async function runExecutionWait(
 ): Promise<SproutToolResult> {
   const request = buildRequest(
     "sprout_remote_execution_get",
-    { machineId, executionId },
+    { environmentId, executionId },
     client.projectId,
   ).request;
   let response: RemoteToolResponse = { outcome: "unknown", reason: "transport_error" };
@@ -644,7 +655,7 @@ async function runExecutionWait(
           response = await client.request(request, signal);
           if (signal?.aborted)
             throw new ExecutionWaitReadFailed({ outcome: "unknown", reason: "cancelled" });
-          return readExecutionView(response, client.projectId, machineId, executionId);
+          return readExecutionView(response, client.projectId, environmentId, executionId);
         },
         sleep: (ms) => sleepUntilAborted(ms, signal),
         now: () => new Date(now()),
@@ -694,14 +705,14 @@ export function registerRemoteTools(
           return toolInputFailure(error);
         }
         // 五个创建工具默认阻塞到终态；`execution_get` 保持立刻读一次当前快照。
-        // machineId 只在这里要求：创建工具的 schema 必填 machineId，阻塞路径需要这个窄化。
+        // environmentId 只在这里要求：创建工具的 schema 必填 environmentId，阻塞路径需要这个窄化。
         if (EXECUTION_CREATE_TOOLS.has(name)) {
-          const machineId = built.machineId;
-          if (!machineId)
-            return validationFailure("远端工具参数无效；必须显式提供合法 machineId。");
+          const environmentId = built.environmentId;
+          if (!environmentId)
+            return validationFailure("远端工具参数无效；必须显式提供合法 environmentId。");
           return runExecutionBlocking(client, {
             request: built.request,
-            machineId,
+            environmentId,
             requestedBlockMs: built.blockMs,
             defaultBlockMs: EXECUTION_BLOCK_DEFAULT_MS,
             signal,
@@ -728,10 +739,10 @@ export function registerRemoteTools(
         input = leaseWaitToolInputSchema.parse(parameters);
       } catch {
         return validationFailure(
-          "等待工具参数无效；必须显式提供合法 machineId（waitMs 可选，正整数），且不得声明调用者身份。",
+          "等待工具参数无效；必须显式提供合法 environmentId（waitMs 可选，正整数），且不得声明调用者身份。",
         );
       }
-      return runLeaseWait(client, input.machineId, input.waitMs, signal);
+      return runLeaseWait(client, input.environmentId, input.waitMs, signal);
     },
   });
   pi.registerTool({
@@ -748,10 +759,16 @@ export function registerRemoteTools(
       if (!parsed.success)
         return toolInputFailure(
           parsed.error,
-          "等待工具参数无效；必须提供合法 machineId、executionId，blockMs 可选且为正整数，不得声明调用者身份或授权代次。",
+          "等待工具参数无效；必须提供合法 environmentId、executionId，blockMs 可选且为正整数，不得声明调用者身份或授权代次。",
         );
       const input = parsed.data;
-      return runExecutionWait(client, input.machineId, input.executionId, input.blockMs, signal);
+      return runExecutionWait(
+        client,
+        input.environmentId,
+        input.executionId,
+        input.blockMs,
+        signal,
+      );
     },
   });
 }

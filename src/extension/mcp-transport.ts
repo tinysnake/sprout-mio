@@ -26,7 +26,7 @@ const MAX_QUEUED_CLIENT_FRAMES = 32;
 export interface SproutRelayBinding {
   /** 既有受认证客户端；transport 不自建 HTTP 层。 */
   remote: RemoteToolClient;
-  machineId: string;
+  environmentId: string;
   authorizationGeneration: number;
   registrationId: string;
   registrationRevision: number;
@@ -106,7 +106,7 @@ export class SproutRelayTransport implements McpTransport {
   private base() {
     return {
       projectId: this.binding.remote.projectId,
-      machineId: this.binding.machineId,
+      environmentId: this.binding.environmentId,
       authorizationGeneration: this.binding.authorizationGeneration,
     };
   }

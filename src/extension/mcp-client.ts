@@ -48,7 +48,7 @@ export function relayBinding(
   const { registration, process } = binding;
   return {
     remote,
-    machineId: registration.machineId,
+    environmentId: registration.environmentId,
     authorizationGeneration: binding.authorizationGeneration,
     registrationId: registration.registrationId,
     registrationRevision: registration.registrationRevision,
@@ -134,14 +134,14 @@ export async function connectSproutMcp(
  */
 export async function catalog(
   remote: RemoteToolClient,
-  machineId: string,
+  environmentId: string,
   authorizationGeneration: number,
 ): Promise<McpCatalogView> {
   const request = remoteAgentRequestSchema.parse({
     version: 2,
     call: {
       type: "mcp_catalog_get",
-      input: { projectId: remote.projectId, machineId, authorizationGeneration },
+      input: { projectId: remote.projectId, environmentId, authorizationGeneration },
     },
   });
   const response: RemoteToolResponse = await remote.request(request);

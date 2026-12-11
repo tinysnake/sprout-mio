@@ -53,10 +53,10 @@ const requestId = () => newId(ID_PREFIXES.request);
 const projectId = createProject({ name: "directory recovery" }, human()).id;
 const created = createMachine({ name: "directory recovery" }, human());
 const machineId = created.detail.machine.id;
-const key = { projectId, machineId };
+const machineKey = { projectId, machineId };
 mkdirSync(join(root, projectId), { recursive: true });
 saveMachineRootDirectory({ machineId, expectedRevision: 1, directory: root }, human());
-saveProjectMachineBinding({ ...key, description: "first", expectedRevision: null }, human());
+saveProjectMachineBinding({ ...machineKey, description: "first", expectedRevision: null }, human());
 const identity = {
   version: 1 as const,
   server: "http://r2.invalid",
@@ -93,7 +93,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
     if (operation === "exchange" && input.mode === "normal" && input.observations.length > 0) {
       if (phase === 1) {
         saveProjectMachineBinding(
-          { ...key, description: "changed while probing", expectedRevision: 1 },
+          { ...machineKey, description: "changed while probing", expectedRevision: 1 },
           human(),
         );
         assert.equal(current(), null);
@@ -101,7 +101,7 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
       } else if (phase === 3) {
         const removed = detachMachine(
           {
-            ...key,
+            ...machineKey,
             requestId: requestId(),
             expectedEpoch: 1,
             expectedRevision: 2,
@@ -117,7 +117,13 @@ globalThis.fetch = (async (url: string | URL | Request, init?: RequestInit) => {
           (error: any) => error.code === "conflict",
         );
         rejoinProjectMachine(
-          { ...key, requestId: requestId(), expectedEpoch: 1, expectedRevision: 2, confirm: true },
+          {
+            ...machineKey,
+            requestId: requestId(),
+            expectedEpoch: 1,
+            expectedRevision: 2,
+            confirm: true,
+          },
           human(),
         );
         assert.equal(current(), null);

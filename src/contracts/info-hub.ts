@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { leaseViewSchema } from "./lease";
+import { environmentIdSchema } from "./environment";
 import { machineConnectionViewSchema, machineIdSchema } from "./machine";
 import { AGENT_RUN_STATUSES, runIdSchema } from "./agent-run";
 import { agentProfileIdSchema } from "./agent";
@@ -377,7 +378,7 @@ export type InfoHubTurnTaskSummary = z.infer<typeof infoHubTurnTaskSummarySchema
 
 export const infoHubPendingLeaseRequestSchema = z.strictObject({
   projectId,
-  machineId: machineIdSchema,
+  environmentId: environmentIdSchema,
   mutationId: z.string().regex(appIdPattern(ID_PREFIXES.leaseMutation)),
   action: z.enum(["release", "handoff", "reclaim"]),
   state: z.literal("pending"),

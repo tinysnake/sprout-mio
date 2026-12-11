@@ -13,6 +13,7 @@ import type { RemoteAgentRequest, RemoteToolGrant } from "../src/contracts/remot
 import type { LeaseView } from "../src/contracts/lease";
 import type { RemoteToolClient, RemoteToolResponse } from "../src/extension/remote-client";
 import type { SproutExtensionAPI } from "../src/extension/types";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 
 const projectId = "prj_00000000";
 const machineId = "mch_00000000";
@@ -20,8 +21,10 @@ const requestId = "req_00000000";
 const instanceId = "ins_00000000";
 const executionId = "exe_00000000";
 const time = "2026-10-24T00:00:00.000Z";
+const environmentId = remoteEnvironmentId(projectId, machineId);
 const free = {
   projectId,
+  environmentId,
   machineId,
   generation: 0,
   state: "free",
@@ -52,31 +55,31 @@ function tools(client: RemoteToolClient) {
   );
   return registered;
 }
-const base = { machineId, requestId, authorizationGeneration: 1 };
+const base = { environmentId, requestId, authorizationGeneration: 1 };
 const cases = {
-  sprout_lease_acquire: { machineId, requestId, expectedGeneration: 0 },
-  sprout_lease_release: { machineId, requestId, expectedGeneration: 1 },
+  sprout_lease_acquire: { environmentId, requestId, expectedGeneration: 0 },
+  sprout_lease_release: { environmentId, requestId, expectedGeneration: 1 },
   sprout_lease_handoff: {
-    machineId,
+    environmentId,
     requestId,
     expectedGeneration: 1,
     targetInstanceId: instanceId,
   },
-  sprout_lease_get: { machineId },
+  sprout_lease_get: { environmentId },
   sprout_lease_escrow: {
-    machineId,
+    environmentId,
     requestId,
     expectedGeneration: 1,
     chatId: "cnv_00000000",
   },
   sprout_lease_claim: {
-    machineId,
+    environmentId,
     requestId,
     expectedGeneration: 2,
     escrowId: "les_00000000",
   },
   sprout_lease_escrow_cancel: {
-    machineId,
+    environmentId,
     requestId,
     expectedGeneration: 2,
     escrowId: "les_00000000",
@@ -86,11 +89,11 @@ const cases = {
   sprout_remote_file_write: { ...base, path: "/tmp/file", content: "fixture" },
   sprout_remote_process_list: base,
   sprout_remote_process_signal: { ...base, pid: 1234, signal: "TERM" },
-  sprout_remote_execution_get: { machineId, executionId },
+  sprout_remote_execution_get: { environmentId, executionId },
   sprout_remote_execution_cancel: { ...base, executionId },
-  sprout_remote_execution_log: { machineId, executionId, cursor: null },
-  sprout_lease_wait: { machineId },
-  sprout_remote_execution_wait: { machineId, executionId },
+  sprout_remote_execution_log: { environmentId, executionId, cursor: null },
+  sprout_lease_wait: { environmentId },
+  sprout_remote_execution_wait: { environmentId, executionId },
 };
 
 describe("远端 execution 阻塞等待工具", () => {
@@ -123,14 +126,17 @@ describe("远端 execution 阻塞等待工具", () => {
           type: "execution_submit",
           input: {
             projectId,
-            machineId,
+            environmentId,
             requestId,
             authorizationGeneration: 1,
             operation: { kind: "shell", command: "true", waitMs: 1000 },
           },
         },
       },
-      { version: 2, call: { type: "execution_get", input: { projectId, machineId, executionId } } },
+      {
+        version: 2,
+        call: { type: "execution_get", input: { projectId, environmentId, executionId } },
+      },
     ]);
     expect(requests.filter(({ call }) => call.type === "execution_submit")).toHaveLength(1);
     expect(JSON.stringify(requests)).not.toContain("blockMs");
@@ -178,7 +184,7 @@ describe("远端 execution 阻塞等待工具", () => {
     expect(outcome.details).toMatchObject({
       outcome: "pending",
       reason: "wait_budget_exhausted",
-      machineId,
+      environmentId,
       executionId,
       data: executionWaitView("draining"),
       requestedMs: 2_000,
@@ -186,7 +192,7 @@ describe("远端 execution 阻塞等待工具", () => {
       waitedMs: 2_000,
       continueWith: {
         tool: "sprout_remote_execution_wait",
-        arguments: { machineId, executionId },
+        arguments: { environmentId, executionId },
       },
       message: expect.stringContaining("没有被取消"),
     });
@@ -251,7 +257,7 @@ describe("远端 execution 阻塞等待工具", () => {
         return response("succeeded");
       },
     }).get("sprout_remote_execution_wait")!;
-    const pending = tool.execute("probe", { machineId, executionId });
+    const pending = tool.execute("probe", { environmentId, executionId });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await pending).toMatchObject({
       isError: false,
@@ -260,7 +266,7 @@ describe("远端 execution 阻塞等待工具", () => {
     expect(requests).toEqual([
       {
         version: 2,
-        call: { type: "execution_get", input: { projectId, machineId, executionId } },
+        call: { type: "execution_get", input: { projectId, environmentId, executionId } },
       },
     ]);
   });
@@ -275,7 +281,7 @@ describe("远端 execution 阻塞等待工具", () => {
         return response(reads === 1 ? "running" : "succeeded");
       },
     }).get("sprout_remote_execution_wait")!;
-    const pending = tool.execute("probe", { machineId, executionId, blockMs: 5_000 });
+    const pending = tool.execute("probe", { environmentId, executionId, blockMs: 5_000 });
     await vi.advanceTimersByTimeAsync(1_000);
     expect(await pending).toMatchObject({
       isError: false,
@@ -295,7 +301,7 @@ describe("远端 execution 阻塞等待工具", () => {
         return response("running");
       },
     }).get("sprout_remote_execution_wait")!;
-    const pending = tool.execute("probe", { machineId, executionId });
+    const pending = tool.execute("probe", { environmentId, executionId });
     await vi.advanceTimersByTimeAsync(EXECUTION_WAIT_DEFAULT_MS);
     expect(await pending).toMatchObject({
       isError: true,
@@ -321,7 +327,7 @@ describe("远端 execution 阻塞等待工具", () => {
         return denied;
       },
     }).get("sprout_remote_execution_wait")!;
-    expect(await tool.execute("probe", { machineId, executionId })).toMatchObject({
+    expect(await tool.execute("probe", { environmentId, executionId })).toMatchObject({
       isError: true,
       details: { outcome: "failed" },
     });
@@ -338,7 +344,7 @@ describe("远端 execution 阻塞等待工具", () => {
         return response("running");
       },
     }).get("sprout_remote_execution_wait")!;
-    const pending = tool.execute("probe", { machineId, executionId }, controller.signal);
+    const pending = tool.execute("probe", { environmentId, executionId }, controller.signal);
     controller.abort();
     expect(await pending).toMatchObject({
       isError: false,
@@ -356,12 +362,14 @@ describe("远端 execution 阻塞等待工具", () => {
         return response("running");
       },
     }).get("sprout_remote_execution_get")!;
-    expect(await tool.execute("probe", { machineId, executionId })).toMatchObject({
+    expect(await tool.execute("probe", { environmentId, executionId })).toMatchObject({
       isError: false,
       details: { outcome: "running", data: executionWaitView("running"), requestId },
     });
     expect(requests).toHaveLength(1);
-    expect(await tool.execute("probe", { machineId, executionId, blockMs: 5_000 })).toMatchObject({
+    expect(
+      await tool.execute("probe", { environmentId, executionId, blockMs: 5_000 }),
+    ).toMatchObject({
       isError: true,
       details: { outcome: "failed", error: { code: "validation_failed" } },
     });
@@ -415,7 +423,7 @@ describe("远端 execution 阻塞等待工具", () => {
     controller.abort();
     expect(await pending).toMatchObject({
       isError: false,
-      details: { outcome: "pending", reason: "aborted", machineId, executionId },
+      details: { outcome: "pending", reason: "aborted", environmentId, executionId },
     });
     expect(requests.every(({ call }) => call.type !== "execution_cancel")).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
@@ -498,12 +506,12 @@ describe("远端 Pi 工具边界", () => {
     let accepted = 0;
     for (const [name, parameters] of Object.entries(cases)) {
       const tool = registered.get(name)!;
-      expect(tool.parameters.required).toContain("machineId");
+      expect(tool.parameters.required).toContain("environmentId");
       expect(tool.parameters.additionalProperties).toBe(false);
-      const { machineId: _machine, ...missing } = parameters;
+      const { environmentId: _environment, ...missing } = parameters;
       for (const bad of [
         missing,
-        { ...parameters, machineId: "bad" },
+        { ...parameters, environmentId: "bad" },
         { ...parameters, instanceId },
         { ...parameters, projectId: "prj_11111111" },
       ]) {
@@ -517,7 +525,10 @@ describe("远端 Pi 工具边界", () => {
       expect(requests).toHaveLength(accepted);
       await tool.execute("probe", parameters);
       accepted += 1;
-      expect(requests.at(-1)?.call.input).toMatchObject({ projectId, machineId });
+      expect(requests.at(-1)?.call.input).toMatchObject({
+        projectId,
+        environmentId: remoteEnvironmentId(projectId, machineId),
+      });
       expect(requests.at(-1)?.call.input).not.toHaveProperty("instanceId");
     }
     expect(requests.map(({ call }) => call.type)).toEqual([
@@ -610,17 +621,17 @@ describe("远端 Pi 工具边界", () => {
           },
         },
       };
-      const result = await tool.execute("probe", { machineId, executionId });
+      const result = await tool.execute("probe", { environmentId, executionId });
       expect(result.details.outcome).toBe(state);
       expect(result.isError).toBe(["failed", "rejected", "timed_out", "unknown"].includes(state));
     }
     response = denied;
-    expect(await tool.execute("probe", { machineId, executionId })).toMatchObject({
+    expect(await tool.execute("probe", { environmentId, executionId })).toMatchObject({
       isError: true,
       details: { outcome: "failed", error: { code: "lease_not_holder" } },
     });
     response = { outcome: "unknown", reason: "transport_timeout" };
-    expect(await tool.execute("probe", { machineId, executionId })).toMatchObject({
+    expect(await tool.execute("probe", { environmentId, executionId })).toMatchObject({
       isError: true,
       details: { outcome: "unknown", reason: "transport_timeout" },
     });
@@ -629,7 +640,7 @@ describe("远端 Pi 工具边界", () => {
   it("释放或交接的 pending 回执仍表示未完成", async () => {
     const data = {
       projectId,
-      machineId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
       mutationId: "lmu_00000000",
       action: "release" as const,
       state: "pending" as const,
@@ -652,7 +663,7 @@ describe("远端 Pi 工具边界", () => {
   it("挂靠、领取、撤销挂靠按挂靠契约解码，不冒充 mutation 收据", async () => {
     const escrow = {
       projectId,
-      machineId,
+      environmentId,
       escrowId: "les_00000000",
       state: "escrowed" as const,
       chatId: "cnv_00000000",
@@ -695,7 +706,7 @@ describe("远端 Pi 工具边界", () => {
         },
       });
       // 跨 Machine 的挂靠收据不可冒充本次结果。
-      reply = { lease, escrow: { ...escrow, machineId: "mch_11111111" } };
+      reply = { lease, escrow: { ...escrow, environmentId: "env_11111111" } };
       expect(await tool.execute("probe", cases.sprout_lease_escrow)).toMatchObject({
         isError: true,
         details: { outcome: "unknown" },
@@ -711,7 +722,7 @@ describe("远端 Pi 工具边界", () => {
       overrides: Partial<ExecutionCancellationView> = {},
     ): ExecutionCancellationView => ({
       projectId,
-      machineId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
       cancelId: "cnl_00000000",
       executionId,
       state,
@@ -727,7 +738,7 @@ describe("远端 Pi 工具边界", () => {
       overrides: Partial<ExecutionLogReadView> = {},
     ): ExecutionLogReadView => ({
       projectId,
-      machineId,
+      environmentId: remoteEnvironmentId(projectId, machineId),
       executionId,
       frames: [],
       nextCursor: { executionId, nextSequence: 1 },
@@ -870,7 +881,10 @@ function grant(endpoint: string): RemoteToolGrant {
 }
 const read: RemoteAgentRequest = {
   version: 2,
-  call: { type: "lease_get", input: { projectId, machineId } },
+  call: {
+    type: "lease_get",
+    input: { projectId, environmentId: remoteEnvironmentId(projectId, machineId) },
+  },
 };
 
 describe("真实 HTTP transport", () => {
@@ -896,7 +910,7 @@ describe("真实 HTTP transport", () => {
     try {
       const client = createRemoteClient(grant(http.endpoint));
       const tool = tools(client).get("sprout_lease_get")!;
-      expect(await tool.execute("probe", { machineId })).toMatchObject({
+      expect(await tool.execute("probe", { environmentId })).toMatchObject({
         isError: false,
         details: { outcome: "succeeded", data: { lease: free } },
       });
@@ -1070,7 +1084,7 @@ describe("真实 HTTP transport", () => {
     try {
       const tool = tools(createRemoteClient(grant(http.endpoint))).get("sprout_lease_get")!;
       for (status of [200, 401])
-        expect(await tool.execute("probe", { machineId })).toMatchObject({
+        expect(await tool.execute("probe", { environmentId })).toMatchObject({
           isError: true,
           details: { outcome: "rejected", status, error: { code: "lease_not_holder" } },
         });
@@ -1082,6 +1096,7 @@ describe("真实 HTTP transport", () => {
   it("真实 HTTP 执行超时保持 timed_out，其他 execution 的响应不可冒充本次结果", async () => {
     const data = {
       projectId,
+      environmentId,
       machineId,
       executionId,
       requestId,
@@ -1119,12 +1134,12 @@ describe("真实 HTTP transport", () => {
       const tool = tools(createRemoteClient(grant(http.endpoint))).get(
         "sprout_remote_execution_get",
       )!;
-      expect(await tool.execute("probe", { machineId, executionId })).toMatchObject({
+      expect(await tool.execute("probe", { environmentId, executionId })).toMatchObject({
         isError: true,
         details: { outcome: "timed_out" },
       });
       data.executionId = "exe_11111111";
-      expect(await tool.execute("probe", { machineId, executionId })).toMatchObject({
+      expect(await tool.execute("probe", { environmentId, executionId })).toMatchObject({
         isError: true,
         details: { outcome: "unknown", reason: "invalid_response" },
       });
@@ -1207,6 +1222,7 @@ describe("真实 HTTP transport", () => {
 const holderInstanceId = "ins_11111111";
 const freeLease: LeaseView = {
   projectId,
+  environmentId: remoteEnvironmentId(projectId, machineId),
   machineId,
   generation: 0,
   state: "free",
@@ -1219,6 +1235,7 @@ const freeLease: LeaseView = {
 };
 const escrowedLease: LeaseView = {
   projectId,
+  environmentId: remoteEnvironmentId(projectId, machineId),
   machineId,
   generation: 1,
   state: "held",
@@ -1229,7 +1246,7 @@ const escrowedLease: LeaseView = {
   pendingMutationId: null,
   escrow: {
     projectId,
-    machineId,
+    environmentId: remoteEnvironmentId(projectId, machineId),
     escrowId: "les_00000000",
     state: "escrowed",
     chatId: "cnv_00000000",
@@ -1267,7 +1284,7 @@ describe("阻塞式等待工具（sprout_lease_wait）", () => {
         return leaseResponse(freeLease);
       },
     });
-    const result = await tool.execute("probe", { machineId });
+    const result = await tool.execute("probe", { environmentId });
     expect(result.isError).toBe(false);
     expect(result.details).toMatchObject({ outcome: "succeeded" });
     expect(requests.map(({ call }) => call.type)).toEqual(["lease_get"]);
@@ -1284,7 +1301,7 @@ describe("阻塞式等待工具（sprout_lease_wait）", () => {
       },
     });
     const started = Date.now();
-    const result = await tool.execute("probe", { machineId, waitMs: 1_000 });
+    const result = await tool.execute("probe", { environmentId, waitMs: 1_000 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(1_000);
     expect(result.isError).toBe(true);
     expect(result.details).toMatchObject({
@@ -1301,14 +1318,14 @@ describe("阻塞式等待工具（sprout_lease_wait）", () => {
   it("同一身份并发等待得到 identity_busy，结束后锁会释放", async () => {
     let view: LeaseView = escrowedLease;
     const tool = waitTool({ projectId, instanceId, request: async () => leaseResponse(view) });
-    const first = tool.execute("probe", { machineId, waitMs: 1_000 });
+    const first = tool.execute("probe", { environmentId, waitMs: 1_000 });
     // 第一处等待的下一轮会读到空闲，避免测试再多等一秒。
     view = freeLease;
-    const second = await tool.execute("probe", { machineId });
+    const second = await tool.execute("probe", { environmentId });
     expect(second.isError).toBe(true);
     expect(second.details).toMatchObject({ outcome: "identity_busy", reason: "identity_busy" });
     expect(await first).toMatchObject({ isError: false });
-    const third = await tool.execute("probe", { machineId });
+    const third = await tool.execute("probe", { environmentId });
     expect(third.isError).toBe(false);
     expect(third.details).toMatchObject({ outcome: "succeeded" });
   });
@@ -1319,7 +1336,7 @@ describe("阻塞式等待工具（sprout_lease_wait）", () => {
       instanceId,
       request: async () => ({ outcome: "unknown", reason: "transport_error" }),
     });
-    const result = await tool.execute("probe", { machineId, waitMs: 30_000 });
+    const result = await tool.execute("probe", { environmentId, waitMs: 30_000 });
     expect(result.isError).toBe(true);
     expect(result.details).toMatchObject({ outcome: "unknown", reason: "transport_error" });
   });

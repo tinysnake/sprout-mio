@@ -28,6 +28,7 @@ import {
 } from "../../src/server/remote";
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
+import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
 const req = () => newId(ID_PREFIXES.request);
@@ -55,8 +56,12 @@ a.now = b.now = new Date();
 const human = { userId: "owner", bootId, now: a.now, requestId: req() };
 const created = createMachine({ name: "Authority fixture" }, human);
 const machineId = created.detail.machine.id;
-const key = { projectId, machineId };
-saveProjectMachineBinding({ ...key, description: "fixture", expectedRevision: null }, human);
+const environmentId = remoteEnvironmentId(projectId, machineId);
+const key = { projectId, environmentId };
+saveProjectMachineBinding(
+  { projectId, machineId, description: "fixture", expectedRevision: null },
+  human,
+);
 // This fixture builds a relational authority snapshot; live binding creation is covered by w/z.
 sqlite
   .prepare(
@@ -107,29 +112,29 @@ const input = {
 // Authority holder comes exclusively from machine_lease, even if authorization history disagrees.
 sqlite
   .prepare(
-    "UPDATE lease_authorization SET holder_instance_id=? WHERE project_id=? AND machine_id=? AND generation=1",
+    "UPDATE lease_authorization SET holder_instance_id=? WHERE project_id=? AND environment_id=? AND generation=1",
   )
-  .run(b.instanceId, projectId, machineId);
+  .run(b.instanceId, projectId, environmentId);
 assert.equal(authorityNow(key)?.holderInstanceId, a.instanceId);
 assert.equal(assertExecutionWrite(key, 1, a).holderInstanceId, a.instanceId);
 assert.throws(() => assertExecutionWrite(key, 1, b), fail("lease_not_holder"));
 sqlite
   .prepare(
-    "UPDATE lease_authorization SET holder_instance_id=? WHERE project_id=? AND machine_id=? AND generation=1",
+    "UPDATE lease_authorization SET holder_instance_id=? WHERE project_id=? AND environment_id=? AND generation=1",
   )
-  .run(a.instanceId, projectId, machineId);
+  .run(a.instanceId, projectId, environmentId);
 sqlite
   .prepare(
-    "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND machine_id=? AND generation=1",
+    "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND environment_id=? AND generation=1",
   )
-  .run(human.now.getTime(), projectId, machineId);
+  .run(human.now.getTime(), projectId, environmentId);
 assert.equal(authorityNow(key), undefined);
 assert.throws(() => assertExecutionWrite(key, 1, a), fail("lease_not_holder"));
 sqlite
   .prepare(
-    "UPDATE lease_authorization SET state='active',revoked_at=NULL WHERE project_id=? AND machine_id=? AND generation=1",
+    "UPDATE lease_authorization SET state='active',revoked_at=NULL WHERE project_id=? AND environment_id=? AND generation=1",
   )
-  .run(projectId, machineId);
+  .run(projectId, environmentId);
 const first = requestExecution(input, a);
 const command = exchange().remote.commands[0]!;
 function terminal(command: RemoteCommand): RemoteReport {
@@ -183,10 +188,13 @@ const handoff = handoffLease(
 assert.equal(handoff.state, "pending");
 assert.equal(get(first.executionId).state, "draining");
 assert.equal(log(first.executionId).executionId, first.executionId);
-assert.equal(listHolderExecutions({ machineId, limit: 20 }, a).executions.length, 1);
+assert.equal(listHolderExecutions({ environmentId, limit: 20 }, a).executions.length, 1);
 assert.throws(() => get(first.executionId, b), fail("lease_not_holder"));
 assert.throws(() => log(first.executionId, b), fail("lease_not_holder"));
-assert.throws(() => listHolderExecutions({ machineId, limit: 20 }, b), fail("lease_not_holder"));
+assert.throws(
+  () => listHolderExecutions({ environmentId, limit: 20 }, b),
+  fail("lease_not_holder"),
+);
 for (const actor of [a, b]) {
   assert.throws(() => cancel(first.executionId, 1, actor), fail("lease_fencing"));
   assert.throws(
@@ -206,13 +214,13 @@ assert.equal(inherited.currentAuthorizationGeneration, 2);
 assert(executionViewSchema.safeParse(inherited).success);
 assert.equal(log(first.executionId, b).executionId, first.executionId);
 assert.equal(
-  listHolderExecutions({ machineId, limit: 20 }, b).executions[0]?.executionId,
+  listHolderExecutions({ environmentId, limit: 20 }, b).executions[0]?.executionId,
   first.executionId,
 );
 for (const action of [
   () => get(first.executionId),
   () => log(first.executionId),
-  () => listHolderExecutions({ machineId, limit: 20 }, a),
+  () => listHolderExecutions({ environmentId, limit: 20 }, a),
 ])
   assert.throws(action, fail("lease_not_holder"));
 for (const action of [
@@ -252,9 +260,9 @@ assert.equal(
 // Stable pagination uses the id tie-breaker and rejects cursors from another binding.
 const second = requestExecution({ ...input, requestId: req(), authorizationGeneration: 2 }, b);
 const third = requestExecution({ ...input, requestId: req(), authorizationGeneration: 2 }, b);
-const page1 = listHolderExecutions({ machineId, limit: 1 }, b);
-const page2 = listHolderExecutions({ machineId, limit: 1, before: page1.nextCursor! }, b);
-const page3 = listHolderExecutions({ machineId, limit: 1, before: page2.nextCursor! }, b);
+const page1 = listHolderExecutions({ environmentId, limit: 1 }, b);
+const page2 = listHolderExecutions({ environmentId, limit: 1, before: page1.nextCursor! }, b);
+const page3 = listHolderExecutions({ environmentId, limit: 1, before: page2.nextCursor! }, b);
 assert.equal(
   new Set([...page1.executions, ...page2.executions, ...page3.executions].map((x) => x.executionId))
     .size,
@@ -262,7 +270,7 @@ assert.equal(
 );
 assert.equal(page3.nextCursor, null);
 assert.throws(
-  () => listHolderExecutions({ machineId, limit: 1, before: "invalid" }, b),
+  () => listHolderExecutions({ environmentId, limit: 1, before: "invalid" }, b),
   fail("validation_failed"),
 );
 // Undispatched work cannot claim to have received a cancellation.
@@ -274,19 +282,19 @@ assert.equal(dispatched.length, 2);
 // This does not claim that a Worker fence acknowledgement proves process termination.
 sqlite
   .prepare(
-    "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND machine_id=? AND generation=2",
+    "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND environment_id=? AND generation=2",
   )
-  .run(human.now.getTime(), projectId, machineId);
+  .run(human.now.getTime(), projectId, environmentId);
 sqlite
   .prepare(
-    "INSERT INTO lease_authorization(project_id,machine_id,generation,owner_kind,holder_instance_id,state,reason,issued_at) VALUES (?,?,3,'instance',?,'active','handoff',?)",
+    "INSERT INTO lease_authorization(project_id,environment_id,generation,owner_kind,holder_instance_id,state,reason,issued_at) VALUES (?,?,3,'instance',?,'active','handoff',?)",
   )
-  .run(projectId, machineId, a.instanceId, human.now.getTime());
+  .run(projectId, environmentId, a.instanceId, human.now.getTime());
 sqlite
   .prepare(
-    "UPDATE machine_lease SET generation=3,holder_instance_id=? WHERE project_id=? AND machine_id=?",
+    "UPDATE environment_lease SET generation=3,holder_instance_id=? WHERE project_id=? AND environment_id=?",
   )
-  .run(a.instanceId, projectId, machineId);
+  .run(a.instanceId, projectId, environmentId);
 const sameOriginHolder = get(first.executionId, a);
 assert.equal(sameOriginHolder.authority, "inherited");
 assert.equal(sameOriginHolder.currentAuthorizationGeneration, 3);
@@ -322,7 +330,7 @@ assert.equal(getExecution({ ...key, executionId: second.executionId }, human).st
 for (const actor of [a, b]) {
   assert.throws(() => get(first.executionId, actor), fail("lease_not_holder"));
   assert.throws(
-    () => listHolderExecutions({ machineId, limit: 20 }, actor),
+    () => listHolderExecutions({ environmentId, limit: 20 }, actor),
     fail("lease_not_holder"),
   );
 }
@@ -362,7 +370,7 @@ for (const actor of [a, b]) {
   for (const read of [
     () => get(first.executionId, actor),
     () => log(first.executionId, actor),
-    () => listHolderExecutions({ machineId, limit: 20 }, actor),
+    () => listHolderExecutions({ environmentId, limit: 20 }, actor),
   ])
     assert.throws(read, fail("lease_not_holder"));
   for (const operation of [

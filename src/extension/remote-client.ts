@@ -207,10 +207,10 @@ function readResponse(
   }
   if (call.type.startsWith("mcp_")) return readMcpResponse(envelope.data, request);
   const input = call.input;
-  const sameBinding = (data: { projectId: string; machineId: string }) =>
+  const sameBinding = (data: { projectId: string; environmentId: string }) =>
     data.projectId === input.projectId &&
-    "machineId" in input &&
-    data.machineId === input.machineId;
+    "environmentId" in input &&
+    data.environmentId === input.environmentId;
   const ok = (data: RemoteData): RemoteToolResponse => ({
     outcome: "response",
     result: { ok: true, data, requestId: envelope.data.requestId },
@@ -379,7 +379,7 @@ function readMcpResponse(
       parsed.data.registrations.some(
         (registration) =>
           registration.projectId !== call.input.projectId ||
-          registration.machineId !== call.input.machineId,
+          registration.environmentId !== call.input.environmentId,
       )
     )
       return bad;
@@ -391,7 +391,7 @@ function readMcpResponse(
     const session = parsed.data.session;
     if (
       session.projectId !== call.input.projectId ||
-      session.machineId !== call.input.machineId ||
+      session.environmentId !== call.input.environmentId ||
       session.authorizationGeneration !== call.input.authorizationGeneration ||
       session.processId !== call.input.processId ||
       session.registrationId !== call.input.registrationId ||
@@ -409,7 +409,7 @@ function readMcpResponse(
     if (
       session.id !== call.input.sessionId ||
       session.projectId !== call.input.projectId ||
-      session.machineId !== call.input.machineId ||
+      session.environmentId !== call.input.environmentId ||
       session.authorizationGeneration !== call.input.authorizationGeneration
     )
       return bad;
@@ -422,7 +422,7 @@ function readMcpResponse(
   if (
     session.id !== call.input.sessionId ||
     session.projectId !== call.input.projectId ||
-    session.machineId !== call.input.machineId ||
+    session.environmentId !== call.input.environmentId ||
     session.authorizationGeneration !== call.input.authorizationGeneration ||
     parsed.data.acceptedClientSeq > session.clientHighWater
   )
