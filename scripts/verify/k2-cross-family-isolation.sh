@@ -188,6 +188,7 @@ try {
     gitRemote: 'https://example.test/k2/a.git',
     defaultBranch: 'k2-acceptance-main',
     workDirectory: 'workspaces/k2-a',
+    environmentKind: 'remote_machine',
   }
   const aProject = (await call(A, 'createProjectFn', { name: aName, description: aDescription }, 'A-seed-create-project')).value
   assert.equal(aProject.ok, true, 'A seed project created')

@@ -971,9 +971,20 @@ function mutateLeaseInTransaction(
       .from(projectProfile)
       .where(eq(projectProfile.projectId, input.projectId))
       .get();
-    if (profile?.environmentKind === "localmachine") {
+    if (profile?.environmentKind === "localmachine" || !profile) {
       if (input.environmentId !== localEnvironmentId(input.projectId)) {
         throw new LeaseError("conflict");
+      }
+      if (!profile) {
+        db.insert(projectProfile)
+          .values({
+            projectId: input.projectId,
+            environmentKind: "localmachine",
+            environmentSettingsJson: '{"kind":"localmachine"}',
+            updatedAt: ctx.now,
+          })
+          .onConflictDoNothing()
+          .run();
       }
       try {
         ensureLocalEnvironment({ projectId: input.projectId, now: ctx.now });
