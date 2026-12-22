@@ -105,8 +105,8 @@ function DetailHeading({ card }: { card: ApprovalCardView }) {
   );
 }
 
-function DetailMeta({ card }: { card: ApprovalCardView }) {
-  const deadline = approvalDeadlineLabel(card.deadlineAt);
+function DetailMeta({ card, now }: { card: ApprovalCardView; now: number }) {
+  const deadline = approvalDeadlineLabel(card.deadlineAt, now);
   return (
     <div className="my-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
       <Provenance card={card} />
@@ -141,10 +141,12 @@ export function ApprovalCardDetailLive({
   cardId,
   variant = "page",
   onClose,
+  clock = Date.now,
 }: {
   cardId: string;
   variant?: "page" | "sheet";
   onClose?: () => void;
+  clock?: () => number;
 }) {
   const live = useApprovalLive();
   const [detail, setDetail] = React.useState<ApprovalCardDetail | null>(null);
@@ -156,7 +158,7 @@ export function ApprovalCardDetailLive({
   );
   const [pending, setPending] = React.useState(false);
   const [cancelOpen, setCancelOpen] = React.useState(false);
-  const [now, setNow] = React.useState(() => Date.now());
+  const [now, setNow] = React.useState(clock);
   const [draft, setDraft] = React.useState<ApprovalDraft>({});
   const fetchGeneration = React.useRef(0);
   const autoMarked = React.useRef<string | null>(null);
@@ -202,9 +204,9 @@ export function ApprovalCardDetailLive({
   }, [liveRevision, loadDetail]);
 
   React.useEffect(() => {
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setNow(clock()), 1000);
     return () => window.clearInterval(timer);
-  }, []);
+  }, [clock]);
 
   // 选择卡片 / 展开胶囊后才标已读；预览与列表从不触发这里。
   React.useEffect(() => {
@@ -235,7 +237,7 @@ export function ApprovalCardDetailLive({
     async (sessionId: string) => {
       if (touchInFlight.current) return;
       touchInFlight.current = true;
-      lastTouchSent.current = Date.now();
+      lastTouchSent.current = clock();
       try {
         const result = await touchApprovalEditFn({
           data: { cardId, editSessionId: sessionId },
@@ -249,12 +251,12 @@ export function ApprovalCardDetailLive({
         touchInFlight.current = false;
       }
     },
-    [cardId, loadDetail],
+    [cardId, clock, loadDetail],
   );
 
   const noteActivity = React.useCallback(() => {
     if (!serverActiveSession) return;
-    const nowMs = Date.now();
+    const nowMs = clock();
     const due = nowMs - lastTouchSent.current;
     if (due >= 5000) {
       void touchSession(serverActiveSession.id);
@@ -265,7 +267,7 @@ export function ApprovalCardDetailLive({
       touchTimer.current = undefined;
       if (serverActiveSession) void touchSession(serverActiveSession.id);
     }, 5000 - due);
-  }, [serverActiveSession, touchSession]);
+  }, [clock, serverActiveSession, touchSession]);
 
   React.useEffect(
     () => () => {
@@ -295,12 +297,7 @@ export function ApprovalCardDetailLive({
   }, [cardId, detail, live, loadDetail, now]);
 
   async function submit() {
-    if (
-      !detail ||
-      pending ||
-      !canSubmitAnswer(detail, Date.now()) ||
-      (latestRevision > 0 && !editing)
-    )
+    if (!detail || pending || !canSubmitAnswer(detail, clock()) || (latestRevision > 0 && !editing))
       return;
     const built = buildApprovalAnswers(detail.questions, draft);
     if (!built.ok) {
@@ -476,7 +473,7 @@ export function ApprovalCardDetailLive({
           </span>
         ) : null}
       </div>
-      <DetailMeta card={detail} />
+      <DetailMeta card={detail} now={now} />
       {detail.description ? (
         <p
           data-testid="approval-description"
@@ -694,9 +691,11 @@ export function ApprovalCardDetailLive({
 export function ApprovalPreviewCard({
   card,
   projectId,
+  clock = Date.now,
 }: {
   card: ApprovalCardView | null;
   projectId: string;
+  clock?: () => number;
 }) {
   if (!card) {
     return (
@@ -718,7 +717,7 @@ export function ApprovalPreviewCard({
       <div className="mb-1">
         <StatusPill card={card} />
       </div>
-      <DetailMeta card={card} />
+      <DetailMeta card={card} now={clock()} />
       {card.description ? (
         <p className="my-2 text-[12px] leading-5 whitespace-pre-wrap">{card.description}</p>
       ) : null}

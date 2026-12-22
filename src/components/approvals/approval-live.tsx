@@ -55,16 +55,30 @@ export function useChatApprovalUnread(): ReadonlyMap<string, number> {
 
 export function ApprovalLiveProvider({
   projectId,
+  enabled = true,
   children,
 }: {
   projectId: string | undefined;
+  enabled?: boolean;
   children: React.ReactNode;
 }) {
   if (!projectId) return <>{children}</>;
-  return <ApprovalLive projectId={projectId}>{children}</ApprovalLive>;
+  return (
+    <ApprovalLive projectId={projectId} enabled={enabled}>
+      {children}
+    </ApprovalLive>
+  );
 }
 
-function ApprovalLive({ projectId, children }: { projectId: string; children: React.ReactNode }) {
+function ApprovalLive({
+  projectId,
+  enabled,
+  children,
+}: {
+  projectId: string;
+  enabled: boolean;
+  children: React.ReactNode;
+}) {
   const toast = useToast();
   const navigate = useNavigate();
   const [dashboard, setDashboard] = React.useState<ApprovalDashboard | null>(null);
@@ -77,6 +91,7 @@ function ApprovalLive({ projectId, children }: { projectId: string; children: Re
   const knownNonBlocking = React.useRef<Set<string> | null>(null);
 
   const refresh = React.useCallback(async () => {
+    if (!enabled) return;
     const current = ++generation.current;
     const [dashboardResult, capsuleResult] = await Promise.all([
       getApprovalDashboardFn({ data: { projectId } }),
@@ -90,7 +105,7 @@ function ApprovalLive({ projectId, children }: { projectId: string; children: Re
     }
     setError(null);
     setDashboard(dashboardResult.data);
-    if (capsuleResult.ok) setCapsule(capsuleResult.data);
+    setCapsule(capsuleResult.ok ? capsuleResult.data : null);
     setRevision((value) => value + 1);
 
     const currentIds = new Set(dashboardResult.data.nonBlocking.map((card) => card.id));
@@ -118,7 +133,7 @@ function ApprovalLive({ projectId, children }: { projectId: string; children: Re
       }
       knownNonBlocking.current = currentIds;
     }
-  }, [navigate, projectId, toast]);
+  }, [enabled, navigate, projectId, toast]);
 
   const markRead = React.useCallback(
     async (cardId: string) => {
@@ -135,9 +150,13 @@ function ApprovalLive({ projectId, children }: { projectId: string; children: Re
     knownNonBlocking.current = null;
     generation.current += 1;
     void refresh();
+    return () => {
+      generation.current += 1;
+    };
   }, [refresh]);
 
   React.useEffect(() => {
+    if (!enabled) return;
     const source = changeSource([projectTopic(projectId)]);
     const unsubscribe = source.subscribe(() => {
       void refresh();
@@ -156,13 +175,13 @@ function ApprovalLive({ projectId, children }: { projectId: string; children: Re
       window.removeEventListener("online", onVisibility);
       window.clearInterval(timer);
     };
-  }, [projectId, refresh]);
+  }, [enabled, projectId, refresh]);
 
   const value = React.useMemo<ApprovalLiveValue>(
     () => ({
       projectId,
-      dashboard,
-      capsule,
+      dashboard: dashboard?.projectId === projectId ? dashboard : null,
+      capsule: capsule?.projectId === projectId ? capsule : null,
       revision,
       loading,
       error,
@@ -172,7 +191,11 @@ function ApprovalLive({ projectId, children }: { projectId: string; children: Re
     [capsule, dashboard, error, loading, markRead, projectId, refresh, revision],
   );
 
-  return <ApprovalLiveContext.Provider value={value}>{children}</ApprovalLiveContext.Provider>;
+  return (
+    <ApprovalLiveContext.Provider value={enabled ? value : null}>
+      {children}
+    </ApprovalLiveContext.Provider>
+  );
 }
 
 /** 把一张卡在本地标记为已读，供点击/可见立即反馈；随后仍由服务端刷新校准。 */

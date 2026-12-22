@@ -11,6 +11,7 @@ import { ToastHost } from "../components/ui/toast";
 import { authenticate, getProtectedSession } from "../server/session";
 import { createProjectFn, listProjectsFn } from "../server/functions/project";
 import { clearOfflineReads } from "../lib/pwa";
+import { pauseChangeStream } from "../lib/change-stream";
 
 export const Route = createFileRoute("/_authed")({
   beforeLoad: async ({ location }) => {
@@ -39,6 +40,10 @@ function AuthedLayout() {
   const creationOpener = useRef<HTMLElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const projectId = location.pathname.match(/^\/projects\/([^/]+)/)?.[1];
+  const approvalProjectId =
+    projects.ok && projects.data.some((project) => project.id === projectId)
+      ? projectId
+      : undefined;
   const inspectorOpen =
     /^\/projects\/[^/]+\/chats\/[^/]+$/.test(location.pathname) &&
     new URLSearchParams(location.searchStr).get("info") === "1";
@@ -47,6 +52,7 @@ function AuthedLayout() {
     if (pending) return;
     setPending(true);
     setError(null);
+    const resumeChanges = pauseChangeStream();
     try {
       const result = await authenticate({ data: { action: "logout" } });
       if (!result.ok) {
@@ -59,6 +65,7 @@ function AuthedLayout() {
     } catch {
       setError("登出失败，请重试");
     } finally {
+      resumeChanges();
       setPending(false);
     }
   }
@@ -66,7 +73,7 @@ function AuthedLayout() {
   if (!human) return null;
   return (
     <ToastHost>
-      <ApprovalLiveProvider projectId={projectId}>
+      <ApprovalLiveProvider projectId={approvalProjectId} enabled={!pending}>
         <AppShell
           projects={projects.ok ? projects.data : []}
           projectId={projectId}
@@ -104,7 +111,7 @@ function AuthedLayout() {
           <ConnectivityStatus />
           <Outlet />
         </AppShell>
-        {projectId ? <ApprovalCapsuleDock /> : null}
+        {approvalProjectId ? <ApprovalCapsuleDock /> : null}
       </ApprovalLiveProvider>
     </ToastHost>
   );

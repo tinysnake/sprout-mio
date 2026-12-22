@@ -68,7 +68,7 @@ export function approvalStatusLine(detail: ApprovalCardView, editing: boolean): 
   return "";
 }
 
-export function approvalDeadlineLabel(deadlineAt: string | null, now = Date.now()): string {
+export function approvalDeadlineLabel(deadlineAt: string | null, now: number): string {
   if (!deadlineAt) return "";
   const diff = Date.parse(deadlineAt) - now;
   if (diff <= 0) return "已到截止时间";
@@ -173,7 +173,7 @@ export function formatApprovalAnswers(
 }
 
 /** 当前卡片是否还能提交：等待首答，或已答且处于修正窗口内。 */
-export function canSubmitAnswer(detail: ApprovalCardView, now = Date.now()): boolean {
+export function canSubmitAnswer(detail: ApprovalCardView, now: number): boolean {
   if (detail.kind === "report") return false;
   if (detail.status === "waiting") return true;
   if (detail.kind === "answer_needed" && detail.status === "pending") return true;
@@ -186,7 +186,7 @@ export function canSubmitAnswer(detail: ApprovalCardView, now = Date.now()): boo
   return false;
 }
 
-export function canReviseAnswer(detail: ApprovalCardView, now = Date.now()): boolean {
+export function canReviseAnswer(detail: ApprovalCardView, now: number): boolean {
   return (
     detail.kind !== "report" &&
     detail.latestAnswerRevision > 0 &&
@@ -199,7 +199,7 @@ export function canReviseAnswer(detail: ApprovalCardView, now = Date.now()): boo
   );
 }
 
-export function activeEditSession(detail: ApprovalCardView, now = Date.now()) {
+export function activeEditSession(detail: ApprovalCardView, now: number) {
   if (!detail.editSession) return null;
   if (Date.parse(detail.editSession.expiresAt) <= now) return null;
   return detail.editSession;

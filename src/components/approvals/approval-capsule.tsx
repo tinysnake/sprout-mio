@@ -11,18 +11,18 @@ function isWaitingBlocking(card: ApprovalCardView, now: number): boolean {
   return true;
 }
 
-export function ApprovalCapsuleDock() {
+export function ApprovalCapsuleDock({ clock = Date.now }: { clock?: () => number } = {}) {
   const live = useApprovalLive();
-  const [now, setNow] = React.useState(() => Date.now());
+  const [now, setNow] = React.useState(clock);
   const [open, setOpen] = React.useState(false);
   const [selectedCardId, setSelectedCardId] = React.useState<string | null>(null);
   const projectId = live?.projectId ?? null;
 
   React.useEffect(() => {
     if (!open) return;
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
+    const timer = window.setInterval(() => setNow(clock()), 1000);
     return () => window.clearInterval(timer);
-  }, [open]);
+  }, [clock, open]);
 
   React.useEffect(() => {
     setOpen(false);

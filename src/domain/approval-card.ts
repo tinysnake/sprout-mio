@@ -680,13 +680,14 @@ export async function awaitApprovalCard(
   projectId: string,
   input: unknown,
   ctx: ProjectContext,
-  options: { signal?: AbortSignal; clock?: () => Date } = {},
+  options: { signal?: AbortSignal; clock?: () => Date; elapsedClock?: () => number } = {},
 ): Promise<ReturnType<typeof approvalAwaitResponseSchema.parse>> {
   const parsed = approvalAwaitInputSchema.parse({ ...(input as object), projectId });
   const { agent } = requireAgentCard(parsed.projectId, parsed.cardId, ctx);
   const clock = options.clock ?? (() => new Date());
   const waitMs = Math.max(0, Math.min(parsed.waitMs ?? 20_000, 30_000));
-  const startedAt = Date.now();
+  const elapsedClock = options.elapsedClock ?? Date.now;
+  const startedAt = elapsedClock();
   let last: ReturnType<typeof approvalAwaitResponseSchema.parse> | null = null;
   let claimedByUs = false;
   for (;;) {
@@ -827,8 +828,9 @@ export async function awaitApprovalCard(
     claimedByUs = snapshot.claimed;
     if (!snapshot.waiting) return snapshot.response;
     if (options.signal?.aborted) break;
-    if (Date.now() - startedAt >= waitMs) break;
-    await delay(Math.min(100, Math.max(1, waitMs - (Date.now() - startedAt))));
+    const remainingMs = waitMs - (elapsedClock() - startedAt);
+    if (remainingMs <= 0) break;
+    await delay(Math.min(100, remainingMs));
     if (options.signal?.aborted) break;
   }
   if (options.signal?.aborted && claimedByUs) {

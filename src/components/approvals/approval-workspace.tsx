@@ -46,15 +46,17 @@ function ApprovalListRow({
   card,
   selected,
   projectId,
+  clock = Date.now,
 }: {
   card: ApprovalCardView;
   selected: boolean;
   projectId: string;
+  clock?: () => number;
 }) {
   const mode = React.useContext(ApprovalListModeContext);
   const unread =
     !card.read && !card.hiddenFromDashboard && card.status !== "archived" && card.status !== "read";
-  const meta = approvalDeadlineLabel(card.deadlineAt) || approvalStatusLabel(card);
+  const meta = approvalDeadlineLabel(card.deadlineAt, clock()) || approvalStatusLabel(card);
   return (
     <li>
       <Link

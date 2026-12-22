@@ -225,6 +225,7 @@ describe("assistant/worker gateway purpose and Human authority matrix", () => {
       read_chat: { ...projectScope, chatId: active[1].chatId },
       thread_create: projectScope,
       thread_send_back: { ...projectScope, body: "Forged" },
+      approval_mutate: { ...projectScope, action: "get", cardId: "apc_11111111" },
       task_list: projectScope,
       task_get: { ...projectScope, taskId: "tsk_11111111" },
       task_mutate: {
