@@ -1,4 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
+import { gitRemoteInput } from "../contracts/project-config";
+import { projectProfile } from "../db/schema";
 import { assertCrewExecutionScope } from "../domain/crew-resource";
 import { machineBindings } from "../domain/machine";
 import { applyMcpExchange, McpExchangeError } from "../domain/mcp/exchange";
@@ -1942,6 +1944,19 @@ export function applyRemoteExchange(
         row.runtimeDeadlineAt ??
         (row.maxRuntimeMs === null ? null : new Date(ctx.now.getTime() + row.maxRuntimeMs));
       const runnerToken = row.runnerToken ?? randomBytes(16).toString("hex");
+      const profile =
+        row.directoryRevision === null
+          ? undefined
+          : db
+              .select()
+              .from(projectProfile)
+              .where(eq(projectProfile.projectId, row.projectId))
+              .get();
+      const url = gitRemoteInput.safeParse(profile?.gitRemote);
+      const repository =
+        profile?.environmentKind === "remote_machine" && !profile.workDirectory && url.success
+          ? { url: url.data, branch: profile.defaultBranch }
+          : undefined;
       const command: RemoteCommand = {
         executionId: row.id,
         projectId: row.projectId,
@@ -1954,6 +1969,7 @@ export function applyRemoteExchange(
         dispatchSession: ctx.session,
         dispatchSeq: ctx.seq,
         operation: row.operationJson as RemoteCommand["operation"],
+        ...(repository ? { repository } : {}),
         directoryRevision: row.directoryRevision,
         dispatchDeadlineAt: row.dispatchDeadlineAt.toISOString(),
         runtimeDeadlineAt: runtimeDeadlineAt?.toISOString() ?? null,

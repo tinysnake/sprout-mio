@@ -1,7 +1,18 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
+import type { EnvironmentKind } from "../contracts/environment";
+import { relative } from "node:path";
+import { config } from "../lib/config";
 import type { ProjectProfile, UpdateProjectProfileInput } from "../contracts/project-config";
 import { db } from "../db";
-import { environmentLease, projectEnvironment, projectMachine, projectProfile } from "../db/schema";
+import {
+  environmentBoundary,
+  environmentLease,
+  environmentResource,
+  projectEnvironment,
+  projectMachine,
+  projectProfile,
+  repoCheckout,
+} from "../db/schema";
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
 import {
@@ -14,6 +25,17 @@ import {
 } from "./environment";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
+import { initializeProjectDirectory, inspectProjectSource } from "./project-source";
+
+export function previewProjectSource(
+  projectId: string,
+  source: string,
+  kind: EnvironmentKind,
+  ctx: ProjectContext,
+) {
+  assertProjectAccess(ctx, projectId);
+  return inspectProjectSource(projectId, source, kind);
+}
 
 function readEnvironmentSettings(value: string | undefined): Record<string, unknown> {
   if (!value) return {};
@@ -77,21 +99,57 @@ export function updateProjectProfile(
           settingsJson: projectProfile.environmentSettingsJson,
           gitRemote: projectProfile.gitRemote,
           workDirectory: projectProfile.workDirectory,
+          defaultBranch: projectProfile.defaultBranch,
+          revision: projectProfile.environmentRevision,
         })
         .from(projectProfile)
         .where(eq(projectProfile.projectId, projectId))
         .get();
       const nextKind = input.environmentKind ?? current?.kind ?? "remote_machine";
-      const nextGitRemote = input.gitRemote === undefined ? current?.gitRemote : input.gitRemote;
-      const nextWorkDirectory =
-        input.workDirectory === undefined ? current?.workDirectory : input.workDirectory;
-      if (nextKind === "worktree" && !nextGitRemote && !nextWorkDirectory) {
+      const { source, initializeGit, containerImage, ...profileFields } = input;
+      const selection =
+        source === undefined ? undefined : inspectProjectSource(projectId, source, nextKind);
+      if (selection?.kind === "needs_remote") {
+        throw new EnvironmentError("validation_failed", "此执行环境需要 Git URL。");
+      }
+      if (selection?.kind === "needs_init" && !initializeGit) {
+        throw new EnvironmentError("validation_failed", "请先确认初始化本地 Git 仓库。");
+      }
+      const nextGitRemote = selection
+        ? selection.kind === "remote"
+          ? selection.url
+          : null
+        : input.gitRemote === undefined
+          ? current?.gitRemote
+          : input.gitRemote;
+      const nextWorkDirectory = selection
+        ? selection.kind !== "remote" && source && selection.path
+          ? relative(config.SPROUT_REPO_DIR, selection.path)
+          : null
+        : input.workDirectory === undefined
+          ? current?.workDirectory
+          : input.workDirectory;
+      if (
+        !selection &&
+        nextKind === "worktree" &&
+        !nextGitRemote &&
+        !nextWorkDirectory &&
+        current?.kind !== "worktree"
+      ) {
         throw new EnvironmentError(
           "validation_failed",
           "使用 worktree 前必须配置 Git remote 或工作目录。",
         );
       }
-      if (current && current.kind !== nextKind) {
+      const kindChanged = (current?.kind ?? "remote_machine") !== nextKind;
+      const sourceChanged =
+        (current?.gitRemote ?? null) !== (nextGitRemote ?? null) ||
+        (current?.workDirectory ?? null) !== (nextWorkDirectory ?? null);
+      const remoteBranchChanged =
+        nextGitRemote &&
+        input.defaultBranch !== undefined &&
+        (current?.defaultBranch ?? "main") !== input.defaultBranch;
+      if (kindChanged || sourceChanged || remoteBranchChanged || selection?.kind === "needs_init") {
         const activeLease = db
           .select({ state: environmentLease.state })
           .from(environmentLease)
@@ -99,8 +157,13 @@ export function updateProjectProfile(
           .all()
           .find((lease: { state: string }) => lease.state !== "free");
         if (activeLease) {
-          throw new EnvironmentError("lease_conflict", "仍有环境持有租约，不能切换环境类型。");
+          throw new EnvironmentError(
+            "lease_conflict",
+            "仍有环境持有租约，不能切换执行环境或项目来源。",
+          );
         }
+      }
+      if (kindChanged) {
         db.update(projectEnvironment)
           .set({ activeKind: null, retiredAt: updatedAt, updatedAt })
           .where(
@@ -108,7 +171,34 @@ export function updateProjectProfile(
           )
           .run();
       }
-      const { containerImage, ...profileFields } = input;
+      if (sourceChanged || remoteBranchChanged) {
+        db.update(repoCheckout)
+          .set({ status: "preparing", updatedAt })
+          .where(eq(repoCheckout.projectId, projectId))
+          .run();
+        const targets = db
+          .select({ id: projectEnvironment.environmentId })
+          .from(projectEnvironment)
+          .where(
+            and(
+              eq(projectEnvironment.projectId, projectId),
+              eq(projectEnvironment.kind, "localmachine"),
+            ),
+          )
+          .all();
+        for (const { id } of targets) {
+          db.delete(environmentBoundary).where(eq(environmentBoundary.environmentId, id)).run();
+          db.update(environmentResource)
+            .set({ state: "lost", changedAt: updatedAt })
+            .where(
+              and(
+                eq(environmentResource.environmentId, id),
+                inArray(environmentResource.state, ["ready", "retained", "creating"]),
+              ),
+            )
+            .run();
+        }
+      }
       const currentSettings = readEnvironmentSettings(current?.settingsJson);
       const nextImage =
         containerImage === undefined
@@ -119,8 +209,12 @@ export function updateProjectProfile(
       else delete nextSettings.image;
       const patch = {
         ...profileFields,
+        ...(selection
+          ? { gitRemote: nextGitRemote ?? null, workDirectory: nextWorkDirectory ?? null }
+          : {}),
         environmentKind: nextKind,
         environmentSettingsJson: JSON.stringify(nextSettings),
+        environmentRevision: (current?.revision ?? 1) + (selection && sourceChanged ? 1 : 0),
         updatedAt,
       };
       const row = db
@@ -164,6 +258,9 @@ export function updateProjectProfile(
             )
             .run();
         }
+      }
+      if (selection?.kind === "needs_init") {
+        initializeProjectDirectory(selection.path, !source);
       }
       return toProjectProfile(row);
     },

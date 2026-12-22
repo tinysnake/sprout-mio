@@ -6,6 +6,7 @@ import {
   EXECUTION_WAIT_MAX_MS,
 } from "./tool-wait";
 import { z } from "zod";
+import { gitRemoteInput } from "./project-config";
 import {
   crewResourceCallSchema,
   crewResourceRequestSchema,
@@ -372,6 +373,9 @@ export const remoteCommandSchema = z
     ...deliveryIdentity,
     requestId: requestIdSchema,
     operation: dispatchedOperationSchema,
+    repository: z
+      .strictObject({ url: gitRemoteInput, branch: z.string().min(1).max(200) })
+      .optional(),
     directoryRevision: positiveSafeIntegerSchema.nullable(),
     dispatchDeadlineAt: timestampSchema,
     runtimeDeadlineAt: timestampSchema.nullable().default(null),
@@ -381,7 +385,9 @@ export const remoteCommandSchema = z
   .refine(
     (value) =>
       value.machineId === value.dispatchSession.machineId &&
-      (value.directoryRevision === null || value.operation.kind === "shell"),
+      (value.directoryRevision === null || value.operation.kind === "shell") &&
+      (value.repository === undefined ||
+        (value.operation.kind === "shell" && value.directoryRevision !== null)),
     "命令必须属于投递会话和目录修订",
   );
 export const remoteReportSchema = z

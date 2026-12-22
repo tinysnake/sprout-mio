@@ -64,6 +64,8 @@ export type ProjectRepoState = {
   projectId: string;
   managedRoot: string;
   maxBytes: number;
+  workspacePath?: string;
+  preparation?: "directory" | "waiting_for_commit" | "ready_to_prepare" | "target";
   checkout?: RepoCheckout;
 };
 

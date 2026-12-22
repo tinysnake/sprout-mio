@@ -1,6 +1,5 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { existsSync, mkdirSync, realpathSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
 import type { EnvironmentHealth } from "../contracts/environment";
 import type { RemoteOperation, RemoteResultPayload } from "../contracts/remote";
 import type { REMOTE_FAILURE_REASONS } from "../contracts/remote";
@@ -15,7 +14,9 @@ import {
   localExecution,
   projectEnvironment,
   projectProfile,
+  repoCheckout,
 } from "../db/schema";
+import { projectHostWorkspace } from "../domain/repository";
 import { ensureLocalEnvironment, ensureLocalHost, localEnvironmentId } from "../domain/environment";
 import { environmentRootBase } from "./environment-root";
 import { environmentTarget } from "./environment-target";
@@ -47,10 +48,6 @@ type LocalKind = "localmachine" | "worktree";
 
 function isLocalKind(kind: string | undefined): kind is LocalKind {
   return kind === "localmachine" || kind === "worktree";
-}
-
-export function localRootFor(projectId: string, environmentId: string): string {
-  return join(localRootBase(), projectId, environmentId);
 }
 
 /**
@@ -184,14 +181,12 @@ export type LocalProvision = {
   root: string;
   realRoot: string;
   incarnation: number;
-  createdRoot: boolean;
   /** Worktree only: retained content in the checkout that the next acquire must see. */
   dirty?: boolean;
 };
 
 /**
- * Acquire 前的工作：建 managed root、认领 boundary、写 resource。任何一步失败都把
- * 本次新建的目录删掉并抛出，事务回滚后旧 lease / resource 原样保留。
+ * Acquire 发布租约前解析 Project 目录或隔离的 Worktree，再认领 boundary 和 resource。
  */
 export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision {
   const kind = environmentTarget(key.projectId, key.environmentId)?.kind;
@@ -206,40 +201,86 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   const base = localRootBase();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const realBase = realpathSync(base);
-  let root = localRootFor(key.projectId, key.environmentId);
-  let createdRoot = false;
+  let root: string;
   let providerExtra: Record<string, unknown> | undefined;
   let dirty: boolean | undefined;
-  try {
-    if (kind === "worktree") {
-      const prepared = provisionWorktree(key);
-      root = prepared.root;
-      dirty = prepared.dirty;
-      providerExtra = {
-        kind: "worktree",
-        projectId: key.projectId,
-        baseClone: prepared.basePath,
-        branch: prepared.branch,
-        sourceCommonDir: prepared.sourceCommonDir,
-        dirty: prepared.dirty,
-      };
-    } else if (existsSync(root)) {
-      if (!statSync(root).isDirectory()) {
-        throw new LocalProviderError("directory_unavailable", "root 不是目录");
-      }
-    } else {
-      mkdirSync(root, { recursive: true, mode: 0o700 });
-      createdRoot = true;
+  if (kind === "worktree") {
+    const prepared = provisionWorktree(key);
+    root = prepared.root;
+    dirty = prepared.dirty;
+    providerExtra = {
+      kind: "worktree",
+      projectId: key.projectId,
+      baseClone: prepared.basePath,
+      branch: prepared.branch,
+      sourceCommonDir: prepared.sourceCommonDir,
+      dirty: prepared.dirty,
+    };
+  } else {
+    const profile = db
+      .select()
+      .from(projectProfile)
+      .where(eq(projectProfile.projectId, key.projectId))
+      .get()!;
+    const checkout =
+      profile.gitRemote && !profile.workDirectory
+        ? db.select().from(repoCheckout).where(eq(repoCheckout.projectId, key.projectId)).get()
+        : undefined;
+    if (
+      profile.gitRemote &&
+      !profile.workDirectory &&
+      (checkout?.status !== "ready" || checkout.source !== profile.gitRemote)
+    ) {
+      throw new LocalProviderError("directory_unavailable", "请先获取项目的 Git 工作副本。");
     }
-    const realRoot = realpathSync(root);
-    assertInsideRoot(realBase, realRoot);
-    claimBoundary(key.environmentId, hostId, realRoot, now);
-    const resource = claimResource(key, root, realRoot, now, providerExtra);
-    return { root, realRoot, incarnation: resource.incarnation, createdRoot, dirty };
-  } catch (error) {
-    if (createdRoot) rmSync(root, { recursive: true, force: true });
-    throw error;
+    try {
+      root = projectHostWorkspace(
+        {
+          projectId: key.projectId,
+          environmentKind: "localmachine",
+          gitRemote: profile.gitRemote ?? undefined,
+          workDirectory: profile.workDirectory ?? undefined,
+        },
+        checkout,
+      );
+    } catch (error) {
+      throw new LocalProviderError(
+        "directory_unavailable",
+        error instanceof Error ? error.message : undefined,
+      );
+    }
+    mkdirSync(root, { recursive: true, mode: 0o700 });
+    providerExtra = { kind: "project_workspace" };
   }
+  const realRoot = realpathSync(root);
+  if (kind === "worktree") assertInsideRoot(realBase, realRoot);
+  retirePreviousLocalRoot(key.environmentId, realRoot, now);
+  claimBoundary(key.environmentId, hostId, realRoot, now);
+  const resource = claimResource(key, root, realRoot, now, providerExtra);
+  return { root, realRoot, incarnation: resource.incarnation, dirty };
+}
+
+function retirePreviousLocalRoot(environmentId: string, realRoot: string, now: Date): void {
+  const boundary = db
+    .select()
+    .from(environmentBoundary)
+    .where(eq(environmentBoundary.environmentId, environmentId))
+    .get();
+  if (!boundary || boundary.boundaryKey === realRoot) return;
+  db.delete(environmentBoundary).where(eq(environmentBoundary.environmentId, environmentId)).run();
+  const previous = latestResource(environmentId).find(
+    (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
+  );
+  if (previous)
+    db.update(environmentResource)
+      .set({ state: "lost", changedAt: now })
+      .where(
+        and(
+          eq(environmentResource.environmentId, environmentId),
+          eq(environmentResource.incarnation, previous.incarnation),
+        ),
+      )
+      .run();
 }
 
 function claimBoundary(environmentId: string, hostId: string, realRoot: string, now: Date): void {
@@ -520,7 +561,7 @@ export function releaseLocalTarget(
   const destroy =
     policyOverride === "remove" ||
     (!policyOverride && releasePolicyFor(key.projectId) === "destroy");
-  if (destroy) {
+  if (destroy && live.providerRef?.kind !== "project_workspace") {
     if (realRoot) {
       const base = localRootBase();
       if (existsSync(base)) assertInsideRoot(realpathSync(base), realRoot);

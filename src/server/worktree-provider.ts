@@ -146,13 +146,12 @@ function assertSourceIdentity(base: string, commonDir: string): void {
 }
 
 function ensureBaseClone(
-  projectId: string,
   checkoutPath: string,
   commit: string,
   commonDir: string,
+  base: string,
 ): string {
-  const base = baseClonePath(projectId);
-  mkdirSync(worktreeProjectRoot(projectId), { recursive: true, mode: 0o700 });
+  mkdirSync(dirname(base), { recursive: true, mode: 0o700 });
   if (!existsSync(join(base, "HEAD"))) {
     if (existsSync(base)) {
       throw new LocalProviderError("conflict", "base clone 路径已被占用且不是 Git 仓库");
@@ -282,9 +281,23 @@ export function provisionWorktree(input: {
 }): WorktreeProvision {
   const checkout = checkoutFor(input.projectId);
   const commonDir = sourceCommonDir(checkout.path);
+  const profile = db
+    .select()
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, input.projectId))
+    .get();
+  const revision = profile?.environmentRevision ?? 1;
+  const projectRoot = worktreeProjectRoot(input.projectId);
+  const basePath =
+    revision === 1
+      ? baseClonePath(input.projectId)
+      : join(projectRoot, `source-${revision}`, "base.git");
   return withGitBrokerLock(input.projectId, () => {
-    const base = ensureBaseClone(input.projectId, checkout.path, checkout.commit, commonDir);
-    const root = worktreeRootFor(input.projectId, input.environmentId);
+    const base = ensureBaseClone(checkout.path, checkout.commit, commonDir, basePath);
+    const root =
+      revision === 1
+        ? worktreeRootFor(input.projectId, input.environmentId)
+        : join(projectRoot, `source-${revision}`, input.environmentId, "worktree");
     const branch = worktreeBranchFor(input.projectId, input.environmentId);
     reconcileWorktree({ base, root, branch, commit: checkout.commit });
     const realRoot = canonicalPath(root);

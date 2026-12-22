@@ -5,11 +5,9 @@ import { Readable } from "node:stream";
 import type { WorkspaceEntry, WorkspacePreviewKind, WorkspaceTree } from "../contracts/workspace";
 import { WORKSPACE_TREE_MAX_ENTRIES } from "../contracts/workspace";
 import { workspaceContentType, workspacePreviewKind } from "../lib/workspace-preview";
-import { piInstanceWorkspacePath } from "../lib/pi-instance-path";
-import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
-import { listInstancesForChat } from "./chat";
-import { getProjectRepoState } from "./repository";
+import { getProjectProfile } from "./project-config";
+import { getProjectRepoState, projectHostWorkspace } from "./repository";
 
 /**
  * 工作区读取只复用 app 错误码：越界不是「这台机器不可用」，而是这次请求指向了
@@ -34,29 +32,18 @@ export type ActiveWorkspaceRoot = {
 
 const ROOT_LABEL: Record<WorkspaceRootKind, string> = {
   repository: "Project 工作副本",
-  workspace: "Chat 工作区",
+  workspace: "Project 工作区",
 };
 
-/**
- * 根由 Chat 归属的 Project 决定：有工作副本就浏览副本（这是 agent 真正改代码的地方），
- * 没有就浏览该 Chat 的 Pi 实例工作目录。两者都不需要租约，也不需要 agent 在线。
- */
 export function resolveWorkspaceRoot(
   projectId: string,
-  chatId: string | undefined,
+  _chatId: string | undefined,
   ctx: ProjectContext,
-): ActiveWorkspaceRoot | undefined {
-  assertProjectAccess(ctx, projectId);
+): ActiveWorkspaceRoot {
+  const profile = getProjectProfile(projectId, ctx);
   const checkout = getProjectRepoState(projectId, ctx).checkout;
-  if (checkout) return { kind: "repository", path: checkout.path, label: ROOT_LABEL.repository };
-  if (!chatId) return undefined;
-  const instance = listInstancesForChat(chatId, ctx)[0];
-  if (!instance) return undefined;
-  return {
-    kind: "workspace",
-    path: piInstanceWorkspacePath(instance.id),
-    label: ROOT_LABEL.workspace,
-  };
+  const kind = checkout?.status === "ready" ? "repository" : "workspace";
+  return { kind, path: projectHostWorkspace(profile, checkout), label: ROOT_LABEL[kind] };
 }
 
 /** 绝对路径、`.`、`..`、NUL 与反斜杠都在这里拒掉；它们没有任何合法用途，只会试探边界。 */
