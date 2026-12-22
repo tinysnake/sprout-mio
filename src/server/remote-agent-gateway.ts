@@ -5,7 +5,7 @@ import { assistantCallSchema } from "../contracts/assistant";
 import { assistantPrincipal, dispatchAssistantCall } from "../domain/assistant";
 import { readRunActivity } from "./pi-host/run-activity";
 import { randomBytes } from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull, lt } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
   remoteAgentRequestSchema,
@@ -34,6 +34,18 @@ import {
 import type { ProjectContext } from "../domain/access";
 import { getInfoHub } from "../domain/info-hub";
 import { getTaskDetail, getTasksForChat, mutateTask } from "../domain/task";
+import {
+  awaitApprovalCard,
+  cancelApprovalCardByAgent,
+  createApprovalCard,
+  getApprovalCardForAgent,
+} from "../domain/approval-card";
+import {
+  approvalAwaitResponseSchema,
+  approvalCancelResponseSchema,
+  approvalCreateResponseSchema,
+  approvalGetResponseSchema,
+} from "../contracts/approval-card";
 import {
   blockDelegation,
   cancelDelegation,
@@ -188,6 +200,21 @@ export function revokeRemoteToolGrant(runId: string, ctx: RuntimeContext): void 
     })
     .immediate();
 }
+function renewApprovalWaitGrant(grantId: string, now: Date): void {
+  if (!registry.has(grantId)) return;
+  const expiresAt = new Date(now.getTime() + GRANT_TTL_MS);
+  db.update(remoteToolGrant)
+    .set({ expiresAt })
+    .where(
+      and(
+        eq(remoteToolGrant.id, grantId),
+        isNull(remoteToolGrant.revokedAt),
+        lt(remoteToolGrant.expiresAt, expiresAt),
+      ),
+    )
+    .run();
+}
+
 function authenticate(
   request: Request,
   ctx: RuntimeContext,
@@ -312,6 +339,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                 );
               throw error;
             }
+          case "approval_mutate":
           case "info_hub_get":
           case "task_get":
           case "task_list":
@@ -337,6 +365,50 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             const projectId = actorContext.projectId;
             const chatId = actorContext.chatId;
             switch (call.type) {
+              case "approval_mutate": {
+                const input = call.input;
+                if (input.action === "await") {
+                  return {
+                    approvalAwait: {
+                      projectId,
+                      cardId: input.cardId,
+                      waitMs: input.waitMs,
+                    },
+                    projectContext,
+                    approvalGrantId: actorContext.grantId,
+                  };
+                }
+                if (input.action === "create") {
+                  const { action: _action, projectId: _projectId, wait, ...payload } = input;
+                  const created = approvalCreateResponseSchema.parse(
+                    createApprovalCard(
+                      projectId,
+                      payload,
+                      projectContext,
+                      current.now,
+                      wait === true,
+                    ),
+                  );
+                  if (
+                    created.kind === "blocking" &&
+                    created.status === "waiting" &&
+                    wait === true
+                  ) {
+                    renewApprovalWaitGrant(actorContext.grantId, current.now);
+                  }
+                  return created;
+                }
+                if (input.action === "get") {
+                  const { action: _action, projectId: _projectId, ...payload } = input;
+                  return approvalGetResponseSchema.parse(
+                    getApprovalCardForAgent(projectId, payload, projectContext),
+                  );
+                }
+                const { action: _action, projectId: _projectId, ...payload } = input;
+                return approvalCancelResponseSchema.parse(
+                  cancelApprovalCardByAgent(projectId, payload, projectContext),
+                );
+              }
               case "info_hub_get": {
                 const { projectId: _projectId, ...query } = call.input;
                 return getInfoHub(projectId, query, { ...projectContext, ...current });
@@ -552,9 +624,32 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             startWait.dispatch.blockMs,
           )),
         })
-      : "hold" in data && data.hold
-        ? await mcpSessionExchange(data.hold, data.context)
-        : data;
+      : "approvalAwait" in data && data.approvalAwait
+        ? approvalAwaitResponseSchema.parse(
+            await awaitApprovalCard(
+              data.approvalAwait.projectId,
+              {
+                cardId: data.approvalAwait.cardId,
+                ...(data.approvalAwait.waitMs === undefined
+                  ? {}
+                  : { waitMs: data.approvalAwait.waitMs }),
+              },
+              data.projectContext,
+              { signal: request.signal },
+            ),
+          )
+        : "hold" in data && data.hold
+          ? await mcpSessionExchange(data.hold, data.context)
+          : data;
+    if ("approvalAwait" in data && data.approvalAwait) {
+      const awaited = approvalAwaitResponseSchema.parse(payload);
+      if (
+        awaited.waiting ||
+        (awaited.outcome?.deliveredVia === "tool_result" && !awaited.outcome.deduplicated)
+      ) {
+        renewApprovalWaitGrant(data.approvalGrantId, new Date());
+      }
+    }
     const encoded = JSON.stringify({ ok: true, data: payload, requestId });
     if (Buffer.byteLength(encoded) > 512 * 1024) throw new RemoteError("too_many_requests");
     return new Response(encoded, { headers: { ...headers, "content-type": "application/json" } });

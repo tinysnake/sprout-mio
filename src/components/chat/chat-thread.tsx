@@ -1,4 +1,5 @@
 import { clearCrewReturn, crewReturnAnchor } from "./crew-return-anchor";
+import { useApprovalLive } from "../approvals/approval-live";
 import { MessageSquarePlus } from "lucide-react";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
@@ -162,6 +163,7 @@ export function ChatThread({
   history,
   unreadCount = 0,
   onReadThrough,
+  anchorMessageId,
 }: {
   /** 返回列表入口：正式路由传 Link，演示传按钮。 */
   back?: ReactNode;
@@ -230,6 +232,8 @@ export function ChatThread({
   unreadCount?: number;
   /** 视口里最后一条可见消息变化时上报，容器据此推进已读游标。 */
   onReadThrough?: (messageId: string) => void;
+  /** 从审批来源直达的历史消息；加载旧页并滚动到位后消费一次。 */
+  anchorMessageId?: string;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   /** 上一次落定后的视口：上方内容变化时据此把位置还原回去。 */
@@ -278,6 +282,43 @@ export function ChatThread({
     [],
   );
 
+  const approvalLive = useApprovalLive();
+  const approvalLiveRef = useRef(approvalLive);
+  approvalLiveRef.current = approvalLive;
+  const seenApprovalCards = useRef<Set<string>>(new Set());
+  const approvalFrame = useRef<number | null>(null);
+  const reportApprovalVisibility = useCallback(() => {
+    if (document.visibilityState !== "visible") return;
+    if (approvalFrame.current !== null) return;
+    approvalFrame.current = requestAnimationFrame(() => {
+      approvalFrame.current = null;
+      const container = scroll.current;
+      const current = approvalLiveRef.current;
+      if (!container || !current) return;
+      const view = container.getBoundingClientRect();
+      for (const node of container.querySelectorAll<HTMLElement>("[data-approval-card-id]")) {
+        const cardId = node.dataset.approvalCardId;
+        if (!cardId || seenApprovalCards.current.has(cardId)) continue;
+        const rect = node.getBoundingClientRect();
+        const visible = Math.min(rect.bottom, view.bottom) - Math.max(rect.top, view.top);
+        if (visible <= 0) continue;
+        const threshold = Math.min(rect.height, view.height) * 0.5;
+        if (visible + 0.5 < threshold) continue;
+        seenApprovalCards.current.add(cardId);
+        void current.markRead(cardId);
+      }
+    });
+  }, []);
+  useEffect(
+    () => () => {
+      if (approvalFrame.current !== null) {
+        cancelAnimationFrame(approvalFrame.current);
+        approvalFrame.current = null;
+      }
+    },
+    [],
+  );
+
   useEffect(() => {
     const element = scroll.current;
     if (!element) return;
@@ -290,14 +331,22 @@ export function ChatThread({
     }
   }, [count, atBottom, oldestId, newestId, reportReadThrough]);
 
+  // 新消息落定后检查是否已有审批锚点进入 Chat 可视区域。
+  useEffect(() => {
+    reportApprovalVisibility();
+  }, [count, oldestId, newestId, reportApprovalVisibility]);
+
   // 从隐藏回到可见时补报一次：隐藏期间游标没有跟着视口走。
   useEffect(() => {
     const onVisible = () => {
-      if (document.visibilityState === "visible") reportReadThrough();
+      if (document.visibilityState === "visible") {
+        reportReadThrough();
+        reportApprovalVisibility();
+      }
     };
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
-  }, [reportReadThrough]);
+  }, [reportApprovalVisibility, reportReadThrough]);
 
   const aboveShift = history?.aboveShift ?? 0;
   const pinning = useRef(false);
@@ -384,16 +433,23 @@ export function ChatThread({
     pages: number;
     stalled: number;
   } | null>(null);
+  const consumedUrlAnchor = useRef<string | null>(null);
   useLayoutEffect(() => {
-    const anchor = crewReturnAnchor(chat.id);
+    const urlAnchorKey = anchorMessageId ? `${chat.id}:${anchorMessageId}` : null;
+    const urlAnchor =
+      urlAnchorKey && consumedUrlAnchor.current !== urlAnchorKey ? anchorMessageId : undefined;
+    const saved = crewReturnAnchor(chat.id);
+    const targetId = urlAnchor ?? saved?.messageId ?? null;
     const element = scroll.current;
-    if (!anchor || !element) return;
-    const target = Array.from(element.querySelectorAll<HTMLElement>("[data-message-id]")).find(
-      (item) => item.dataset.messageId === anchor.messageId,
-    );
+    if (!element || (!urlAnchor && !saved)) return;
+    const target = targetId
+      ? Array.from(element.querySelectorAll<HTMLElement>("[data-message-id]")).find(
+          (item) => item.dataset.messageId === targetId,
+        )
+      : undefined;
     const oldest = messages.ok ? (messages.data[0]?.id ?? null) : null;
-    if (anchor.messageId && !target) {
-      const key = `${chat.id}:${anchor.messageId}`;
+    if (targetId && !target) {
+      const key = urlAnchor ? `url:${urlAnchorKey}` : `${chat.id}:${targetId}`;
       const attempt = restoreLoad.current?.key === key ? restoreLoad.current : null;
       if (history?.loadingOlder) return;
       const stalled = attempt !== null && oldest === attempt.oldest ? attempt.stalled + 1 : 0;
@@ -406,12 +462,27 @@ export function ChatThread({
     }
     restoreLoad.current = null;
     history?.onEndRestore();
-    element.scrollTop = target
-      ? element.scrollTop +
-        target.getBoundingClientRect().top -
-        element.getBoundingClientRect().top -
-        anchor.offset
-      : anchor.scrollTop;
+    if (urlAnchor) {
+      // 直接链接只消费一次；不然新消息到来时会再次把视口拽回旧消息。
+      consumedUrlAnchor.current = urlAnchorKey;
+      if (target) {
+        const containerRect = element.getBoundingClientRect();
+        const targetRect = target.getBoundingClientRect();
+        const targetTop = targetRect.top - containerRect.top + element.scrollTop;
+        const centered = targetTop - Math.max(0, (element.clientHeight - targetRect.height) / 2);
+        element.scrollTop = Math.max(
+          0,
+          Math.min(centered, element.scrollHeight - element.clientHeight),
+        );
+      }
+    } else if (saved) {
+      element.scrollTop = target
+        ? element.scrollTop +
+          target.getBoundingClientRect().top -
+          element.getBoundingClientRect().top -
+          saved.offset
+        : saved.scrollTop;
+    }
     setAtBottom(false);
     // 程序化设 scrollTop 不一定触发 scroll 事件；主动报告目标所在页，
     // 否则窗口 anchor 仍停在最新页，下一次 live/loader 更新会把刚恢复的页裁掉。
@@ -423,8 +494,18 @@ export function ChatThread({
     }
     // 程序化定位不会触发 scroll 事件，主动报一次避免恢复到的位置不算已读。
     reportReadThrough();
+    reportApprovalVisibility();
     clearCrewReturn(chat.id);
-  }, [chat.id, messages, history, history?.loadingOlder, history?.hasOlder, reportReadThrough]);
+  }, [
+    anchorMessageId,
+    chat.id,
+    messages,
+    history,
+    history?.loadingOlder,
+    history?.hasOlder,
+    reportApprovalVisibility,
+    reportReadThrough,
+  ]);
 
   const title = displayTitle ?? chatDisplayName(chat, agentName);
   const subline = subtitle ?? (effectiveKind === "crew" ? "Crew" : `DM · 你与${agentName}`);
@@ -481,6 +562,7 @@ export function ChatThread({
           const bottom = element.scrollHeight - element.scrollTop - element.clientHeight < 24;
           setAtBottom(bottom);
           reportReadThrough();
+          reportApprovalVisibility();
           if (history === undefined) return;
           // 还原滚动位置的那几帧里别重量视口：量到的可能是还没落定的中间态。
           if (!pinning.current) viewport.current = measureViewport(element);

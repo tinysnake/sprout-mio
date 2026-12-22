@@ -1,7 +1,17 @@
-import { Link, createFileRoute, useRouteContext, useRouter } from "@tanstack/react-router";
+import {
+  Link,
+  createFileRoute,
+  useRouteContext,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router";
 import { ChatPane } from "../../components/chat/chat-pane";
 import { SelectedRunPanel } from "../../components/chat/run-status";
-import { useChatFilesEntry, useChatInspector } from "../../components/chat/chat-search";
+import {
+  CHATS_ROUTE_ID,
+  useChatFilesEntry,
+  useChatInspector,
+} from "../../components/chat/chat-search";
 import { isActiveRunState, useChatLive } from "../../components/chat/use-chat-live";
 import type { ChatDetailLoaderData } from "../../components/chat/chat-loader";
 import { ResultError } from "../../components/project/result-error";
@@ -31,6 +41,7 @@ function ProjectChatDetailPage() {
   const router = useRouter();
   const { human } = useRouteContext({ from: "/_authed" });
   const { open, setOpen } = useChatInspector(projectId, chatId);
+  const anchor = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.anchor });
   // 右栏收起时也要能直接回到文件：按钮自带「再点收起」的切换语义。
   const { filesOpen, toggleFiles } = useChatFilesEntry(projectId, chatId);
   const live = useInfoHubLive();
@@ -86,6 +97,7 @@ function ProjectChatDetailPage() {
         filesOpen={filesOpen}
         onToggleFiles={toggleFiles}
         onChanged={() => void router.invalidate()}
+        anchorMessageId={anchor}
       />
     </>
   );

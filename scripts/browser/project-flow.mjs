@@ -70,7 +70,9 @@ const browser = await chromium.launch();
 const page = await browser.newPage();
 
 page.on("console", (message) => {
-  if (message.type() === "error") consoleErrors.push(message.text());
+  if (message.type() === "error") {
+    consoleErrors.push(`${message.text()} (${message.location().url})`);
+  }
 });
 page.on("pageerror", (error) => consoleErrors.push(String(error)));
 

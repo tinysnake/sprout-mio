@@ -18,8 +18,17 @@ import type { MessageSkillSpan } from "../../contracts/skill";
 import { runAttentionSenderLabel } from "../../contracts/run-attention";
 import { RunAttentionNotice } from "./run-attention";
 import { rememberCrewReturn } from "./crew-return-anchor";
+import {
+  approvalKindLabel,
+  approvalKindTone,
+  approvalStatusLabel,
+} from "../approvals/approval-format";
 
 const GROUPING_WINDOW_MS = 5 * 60 * 1000;
+
+function cnPill(className: string) {
+  return `inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${className}`;
+}
 
 type MessageRunFacts = Map<string, readonly InfoHubRunSummary[]>;
 
@@ -156,6 +165,7 @@ export function MessageList({
         key={message.id}
         data-testid="message-item"
         data-message-id={message.id}
+        data-approval-card-id={message.approvalCard?.id}
         data-sender-kind={message.senderKind}
         data-sender-id={message.senderId}
         className={
@@ -218,6 +228,36 @@ export function MessageList({
             }
             onStartThread={onStartThread}
           />
+          {message.approvalCard && (
+            <Link
+              to="/projects/$projectId/approvals/$cardId"
+              params={{ projectId, cardId: message.approvalCard.id }}
+              data-testid="approval-message-link"
+              data-card-id={message.approvalCard.id}
+              className="mt-2 flex max-w-[460px] items-center gap-2 rounded-control border border-border bg-popover px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+            >
+              <span className={cnPill(approvalKindTone(message.approvalCard.kind))}>
+                {approvalKindLabel[message.approvalCard.kind]}
+              </span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate text-xs font-medium">
+                  {message.approvalCard.title}
+                </span>
+                <span className="block text-[10px] text-muted-foreground">
+                  {message.approvalCard.status === "canceled"
+                    ? "已取消"
+                    : message.approvalCard.status === "timed_out"
+                      ? "已超时"
+                      : message.approvalCard.status === "interrupted"
+                        ? "已打断"
+                        : message.approvalCard.status === "archived"
+                          ? "已归档"
+                          : approvalStatusLabel(message.approvalCard)}
+                </span>
+              </span>
+              <span className="shrink-0 text-[10px] font-medium text-primary">打开卡片 ↗</span>
+            </Link>
+          )}
           {message.senderKind === "assistant_event" && message.nativeSource.summary && (
             <details className="mt-2 text-xs text-muted-foreground">
               <summary className="w-fit cursor-pointer">查看通知详情</summary>

@@ -16,7 +16,7 @@
 
 | 入口 | 定位 | 二级功能方向 |
 | --- | --- | --- |
-| Projects | 当前 Project 上下文及项目内协作 | 当前为 Chats、Members、Project settings；侧栏入口只折叠二级菜单 |
+| Projects | 当前 Project 上下文及项目内协作 | 依次为 Cards、Chats、Tasks、Members、Project settings；侧栏入口只折叠二级菜单 |
 | Agents | Agent profiles 的列表与详情 | 当前不增加二级功能导航 |
 | Machines | Machines 的列表与详情 | 当前不增加二级功能导航 |
 | Management | 管理功能 | 可有二级功能，具体栏目留待设计 |

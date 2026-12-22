@@ -47,6 +47,7 @@ import {
   ProjectMemberRemovalBlockedError,
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
+import { approvalMessageRef } from "./approval-message";
 import { readChatEffectiveMembers } from "./chat-members";
 import { assertChatCapability } from "./chat-capabilities";
 import type { ChatGovernanceScope } from "./chat-capabilities";
@@ -261,11 +262,13 @@ function toMessage(
       attachmentSpans: [],
     };
   }
+  const approval = approvalMessageRef(row.id);
   return {
     ...identity,
     senderKind: row.senderKind,
     body: row.body,
     createdAt: row.createdAt.toISOString(),
+    ...(approval ? { approvalCard: approval } : {}),
     mentions: mentions.map((span) => ({ ...span })),
     skills: skills.map((span) => ({ ...span })),
     attachments: attachments.map((item) => ({ ...item })),

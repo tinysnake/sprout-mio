@@ -22,6 +22,7 @@ import {
   agentProfile,
   agentRun,
   agentRunInput,
+  approvalDelivery,
   chat,
   chatThread,
   diagnosticEvent,
@@ -37,6 +38,7 @@ import { cancelInvalidTaskStartInputs } from "./task-input";
 import { signalSchedulerChange } from "./scheduler-signal";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
 import { clearRunActivity, settleRunActivity } from "../server/pi-host/run-activity";
+import { interruptApprovalCardsForRunInput, stopApprovalCardsForRun } from "./approval-interrupt";
 
 export class AgentRunError extends Error {
   constructor(
@@ -312,8 +314,21 @@ function attachMessageToRun(
   current: Chat,
   instance: Pick<AgentInstance, "id">,
   ctx: ProjectContext,
+  options: { skipInterrupt?: boolean } = {},
 ): void {
   if (runIdOfMessage(saved.id, instance.id)) return;
+  const activeBefore = db
+    .select({ id: agentRun.id, status: agentRun.status })
+    .from(agentRun)
+    .where(
+      and(
+        eq(agentRun.instanceId, instance.id),
+        eq(agentRun.chatId, current.id),
+        eq(agentRun.projectId, current.projectId),
+        inArray(agentRun.status, ["queued", "running"]),
+      ),
+    )
+    .get();
   const run = activeRunFor(
     { instanceId: instance.id, chatId: current.id, projectId: current.projectId },
     ctx.requestId,
@@ -321,6 +336,54 @@ function attachMessageToRun(
   db.insert(agentRunInput)
     .values({ runId: run.id, messageId: saved.id, disposition: "pending" })
     .run();
+  if (activeBefore && !options.skipInterrupt) {
+    interruptApprovalCardsForRunInput(run.id, saved.id);
+  }
+}
+
+/**
+ * 审批卡结果按「原 Agent / 原 Chat」显式输入：不按 Crew lead 或提及规则改投其他 Agent。
+ * 调用方先检查权限、显式停止与失权；这里只保证实例归属与输入幂等。
+ */
+export function appendApprovalRunInput(
+  messageId: string,
+  target: { projectId: string; chatId: string; instanceId: string; profileId: string },
+  requestId: string,
+): string {
+  return sqlite
+    .transaction(() => {
+      const saved = db
+        .select({ id: message.id })
+        .from(message)
+        .where(eq(message.id, messageId))
+        .get();
+      if (!saved) throw new AgentRunError("not_found", "审批结果消息不存在");
+      const instance = db
+        .select()
+        .from(agentInstance)
+        .where(eq(agentInstance.id, target.instanceId))
+        .get();
+      if (
+        !instance ||
+        instance.chatId !== target.chatId ||
+        instance.projectId !== target.projectId ||
+        instance.agentProfileId !== target.profileId
+      )
+        throw new AgentRunError("conflict", "审批结果目标实例不匹配");
+      const existing = runIdOfMessage(messageId, target.instanceId);
+      if (existing) return existing;
+      const run = activeRunFor(
+        {
+          instanceId: target.instanceId,
+          chatId: target.chatId,
+          projectId: target.projectId,
+        },
+        requestId,
+      );
+      db.insert(agentRunInput).values({ runId: run.id, messageId, disposition: "pending" }).run();
+      return run.id;
+    })
+    .immediate();
 }
 
 /**
@@ -705,6 +768,14 @@ export function markRunInputDelivered(
     .immediate();
 }
 
+// Deferred approval answers are carried by the ordinary completed-run handoff.
+function approvalInputAvailable(runId: string) {
+  return sql`not exists (select 1 from ${approvalDelivery}
+    where ${approvalDelivery.messageId} = ${agentRunInput.messageId}
+    and ${approvalDelivery.runId} = ${runId}
+    and ${approvalDelivery.state} = 'bound' and ${approvalDelivery.reason} = 'next_round')`;
+}
+
 export function pendingRunInputs(
   id: string,
   ctx: ProjectContext,
@@ -742,6 +813,7 @@ export function pendingRunInputs(
         eq(agentRunInput.runId, id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
+        approvalInputAvailable(id),
       ),
     )
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
@@ -858,6 +930,7 @@ export function settleAgentRun(
           );
       }
       const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
+      if (status === "aborted") stopApprovalCardsForRun(id);
       // 正常结束时仍未投递的输入交给下一轮（A01）。先落终态再交接：交接要找「同 instance
       // 的活跃 run」，自己刚变成 completed 才算离开活跃集合，否则会把输入改挂回自己。
       if (status === "completed") carryPendingInputsToNextRound(row, ctx.requestId);
@@ -916,6 +989,7 @@ export function firstPendingRunInput(id: string, ctx: ProjectContext) {
         eq(agentRunInput.runId, id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
+        approvalInputAvailable(id),
       ),
     )
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))

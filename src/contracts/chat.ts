@@ -299,6 +299,27 @@ export const sendMessageInput = z.object({
 });
 export type SendMessageInput = z.infer<typeof sendMessageInput>;
 /** 消息输出：`mentions` 是写时按本条对话成员解析出来的结果。 */
+export const approvalCardMessageRefSchema = z.strictObject({
+  id: z.string().regex(appIdPattern("apc"), "无效的审批卡片 ID"),
+  kind: z.enum(["blocking", "answer_needed", "report"]),
+  status: z.enum([
+    "waiting",
+    "pending",
+    "unread",
+    "answered",
+    "read",
+    "canceled",
+    "timed_out",
+    "interrupted",
+    "archived",
+  ]),
+  title: z.string(),
+  latestAnswerRevision: z.number().int().min(0),
+  deadlineAt: z.iso.datetime().nullable(),
+  resolvedAt: z.iso.datetime().nullable(),
+});
+export type ApprovalCardMessageRef = z.infer<typeof approvalCardMessageRefSchema>;
+
 const messageBaseSchema = z.object({
   skills: z.array(messageSkillSpanSchema),
   senderId: z.string().min(1),
@@ -309,6 +330,7 @@ const messageBaseSchema = z.object({
   mentions: z.array(mentionSpanSchema),
   attachments: z.array(attachmentSchema),
   attachmentSpans: z.array(messageAttachmentSpanSchema),
+  approvalCard: approvalCardMessageRefSchema.optional(),
   taskRecord: z
     .strictObject({
       taskId: z.string().regex(appIdPattern(ID_PREFIXES.task)),

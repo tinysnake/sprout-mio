@@ -160,6 +160,34 @@ describe("客户端推送连接", () => {
     expect(store.changeStreamConnected()).toBe(false);
   });
 
+  it("登出期间关闭连接并禁止重连，取消登出后恢复仍存活的订阅", () => {
+    const onChange = vi.fn();
+    const release = store.subscribeChangeSource([projectTopic(PROJECT)], onChange);
+    const old = FakeEventSource.latest;
+    old.emit("ready");
+    onChange.mockClear();
+
+    const resume = store.pauseChangeStream();
+    expect(old.closed).toBe(true);
+    expect(store.changeStreamConnected()).toBe(false);
+    old.emit("ready");
+    old.emit("error");
+    document.setVisibility("hidden");
+    document.setVisibility("visible");
+    vi.advanceTimersByTime(20_000);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(onChange).not.toHaveBeenCalled();
+
+    resume();
+    expect(FakeEventSource.instances).toHaveLength(2);
+    FakeEventSource.latest.emit("ready");
+    expect(onChange).toHaveBeenCalledTimes(1);
+    const resumeAfterLogout = store.pauseChangeStream();
+    release();
+    resumeAfterLogout();
+    expect(FakeEventSource.instances).toHaveLength(2);
+  });
+
   it("后台首次挂载不开连接，恢复可见时才连", () => {
     document.visibilityState = "hidden";
     store.subscribeChangeSource([projectTopic(OTHER)], () => {});

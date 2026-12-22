@@ -19,6 +19,7 @@ let connected = false;
 let attempts = 0;
 let reconnect: ReturnType<typeof setTimeout> | undefined;
 let suspended = false;
+let paused = false;
 let watching = false;
 
 function notifyState() {
@@ -64,7 +65,7 @@ function close() {
 }
 
 function scheduleReconnect() {
-  if (suspended || subscriptions.size === 0) return;
+  if (paused || suspended || subscriptions.size === 0) return;
   attempts += 1;
   if (attempts > RECONNECT_ATTEMPTS) return;
   const delay = Math.min(RECONNECT_MIN_MS * 2 ** (attempts - 1), RECONNECT_MAX_MS);
@@ -76,17 +77,26 @@ function scheduleReconnect() {
 }
 
 function open() {
-  if (typeof EventSource === "undefined" || source || suspended || subscriptions.size === 0) return;
+  if (
+    typeof EventSource === "undefined" ||
+    source ||
+    paused ||
+    suspended ||
+    subscriptions.size === 0
+  )
+    return;
   const key = topics().join(",");
   const events = new EventSource(`/api/events?topics=${encodeURIComponent(key)}`);
   source = events;
   openKey = key;
   events.addEventListener("ready", () => {
+    if (source !== events) return;
     attempts = 0;
     setConnected(true);
     notifyAll();
   });
   events.addEventListener("change", (event) => {
+    if (source !== events) return;
     const payload: unknown = JSON.parse((event as MessageEvent<string>).data);
     const topic =
       typeof payload === "object" && payload !== null && "topic" in payload
@@ -97,6 +107,7 @@ function open() {
   // EventSource 自己会重试网络断线；只有浏览器的自动重连被彻底放弃（例如 401/403）
   // 才会走到这里，此时改由我们退避重连，超出上限就停手，页面退回轮询。
   events.addEventListener("error", () => {
+    if (source !== events) return;
     // 浏览器的自动重连期间也是断的：先标记断连，页面据此退回轮询节奏。
     setConnected(false);
     if (events.readyState !== EventSource.CLOSED) return;
@@ -161,7 +172,7 @@ export function subscribeChangeSource(
 
 /** 订阅集合变化后把连接对齐到当前主题表。 */
 function resync() {
-  if (!source || suspended || subscriptions.size === 0) return;
+  if (!source || paused || suspended || subscriptions.size === 0) return;
   if (openKey === topics().join(",")) return;
   close();
   open();
@@ -171,6 +182,16 @@ export function changeSource(topicsIn: readonly string[]): ChangeSource {
   return {
     subscribe: (onChange) => subscribeChangeSource(topicsIn, onChange),
     connected: () => connected,
+  };
+}
+
+export function pauseChangeStream(): () => void {
+  paused = true;
+  close();
+  return () => {
+    paused = false;
+    attempts = 0;
+    open();
   };
 }
 
@@ -193,5 +214,6 @@ export function resetChangeStream(): void {
   listeners.clear();
   stateListeners.clear();
   suspended = false;
+  paused = false;
   watching = false;
 }

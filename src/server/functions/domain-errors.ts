@@ -57,6 +57,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     workspace,
     machineBrowse,
     environment,
+    approvalCard,
   ] = await Promise.all([
     import("../../domain/project"),
     import("../../domain/agent"),
@@ -73,6 +74,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     import("../../domain/workspace"),
     import("../machine-browse"),
     import("../../domain/environment"),
+    import("../../domain/approval-card"),
   ]);
   return [
     project.ProjectError,
@@ -91,6 +93,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     workspace.WorkspaceError,
     machineBrowse.MachineBrowseError,
     environment.EnvironmentError,
+    approvalCard.ApprovalError,
   ];
 }
 
