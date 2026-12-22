@@ -192,6 +192,12 @@ function describeKnown(
       return describe(toolName, "task", "读取对话", hint(args));
     case "sprout_chat_send":
       return describe(toolName, "task", "发送消息", hint(args));
+    case "sprout_read_chat":
+      return describe(toolName, "task", "读取对话", hint(args));
+    case "sprout_thread_create":
+      return describe(toolName, "task", "开启话题", hint(args));
+    case "sprout_thread_send_back":
+      return describe(toolName, "task", "发回结论", hint(args));
     case "sleep":
       return describe(
         toolName,

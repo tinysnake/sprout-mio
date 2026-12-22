@@ -6,12 +6,12 @@
 
 ### Project 范围
 
-- Chat（对话）只有 DM 与 Crew 两种，是 Project 内持久的沟通与协作单元；聊天窗口是其界面呈现。
+- Chat（对话）是 Project 内持久的沟通与协作单元。DM 和 Crew 可以作为父会话开启话题。话题和 Agent 跨 Chat 读取已实现；话题与委派都从所属会话的右栏「子会话」进入，不进入左侧聊天列表，委派可以嵌套委派。见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
 - 每个 Project 拥有各自独立的 DM，以及唯一的 Crew。
 - 不同 Project 的对话、历史、Agent status、运行列表和资源协调信息在 Sprout 层硬隔离，Sprout 不向 Agent 提供其他 Projects 的活动；Machine 内部的文件、进程及共享资源由 Project organization 负责。
 - Project 维护自己的 Agent 成员集合，支持添加和移除 Agent；这修正了此前“不设项目级 Agent 成员名单”的决定。
 - Crew 由 Project 创建且唯一；成员显式加入，不随 Project 成员自动同步。Human 只能把本 Project 的 worker Agent 与 Project 创建者加入 Crew。
-- Crew 有且只有一位 lead，是 Crew 内的 Agent 成员。Human 消息、任务与自动化只交给 lead；worker 由 lead 显式委派，正文里的 @ 只是文本，不启动 worker。委托属 CR2，当前契约未实现。
+- Crew 有且只有一位 lead，是 Crew 内的 Agent 成员。Human 消息、任务与自动化只交给 lead；worker 由 lead 显式委派，正文里的 @ 只是文本，不启动 worker。委派创建独立子对话，并可继续嵌套委派，见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
 - DM 只有一位 Agent，可以承接 Task；由该 DM 的唯一 Agent 分身负责推进，选择“立即开始”时唤醒它。一期不提供挂靠；二期挂靠也不面向 DM，机器信息展示该分身实际持有的 Machines 和租约状态。
 - 分身由 Agent profile × Chat 唯一确定。
 - 同一 Project 内，各 Chat 的成员活动、Task 和租约等基本信息由 Info Hub 聚合，对 Human 和 Agents 全部可见；这一决定不自动开放其他对话的聊天正文。
@@ -36,8 +36,8 @@
 
 ### Crew 内的分工与回报
 
-- 第一版 Crew 只有 lead 的 run；其他成员不因 lead 在对话中的安排或正文 mention 被启动。显式委派、独立子对话与成员回报属 CR2，当前未实现。
-- 第一版分工细节只保留在对话和 Task checklist 中，不增加独立的委派单对象或固定开发流转阶段。
+- Crew 只有 lead 的 run；其他成员不因 lead 在对话中的安排或正文 mention 被启动，输入来自显式委派。委派创建独立子对话，可继续嵌套委派，成员通过委派子对话回报。
+- 分工细节保留在对话、Task checklist 和委派子对话中，不增加独立的固定开发流转阶段。
 - Human 消息只启动 lead 的 run；同一 lead 正在运行时，新输入优先送入当前一轮。
 
 ### 未来方向：Crew 管理申请
@@ -51,7 +51,7 @@
 
 ### Crew 路由与人类控制
 
-- Crew 只启动 lead 的 run：Human 消息、任务启动与自动化都路由给 lead。worker 不进入 Crew 主对话的候选，其输入来自 lead 的显式委派（CR2）。DM 保持给唯一 Agent 分身。
+- Crew 只启动 lead 的 run：Human 消息、任务启动与自动化都路由给 lead。worker 不进入 Crew 主对话的候选，其输入来自上级的显式委派；嵌套委派时，上级 worker 也可以向下委派。DM 保持给唯一 Agent 分身。
 - 存在 assigned Task 不改变路由：Crew 仍交给 lead，DM 交给唯一分身。需要继续时由当前责任人在对话中继续。
 - 人类可以随时停止分身运行；停止操作不会被任何自动机制抵消。
 
@@ -86,7 +86,7 @@ Run 从 `startedAt` 起默认 30 分钟写注意力事实：Crew 的 lead 不是
 ### Crew 与 DM 的路由
 
 - Crew 不按上下文判定或成员广播选择收件人；Human 消息、任务启动与自动化固定交给 lead。lead 的 run 已在运行时，输入送入当前 run，不另起重复 run。
-- worker 的正文 mention 只用于显示与消息记录，不产生唤醒、不启动 worker。worker 的输入只来自 lead 的显式委派（CR2）。
+- worker 的正文 mention 只用于显示与消息记录，不产生唤醒、不启动 worker。worker 的输入只来自上级的显式委派。
 - DM 只有一位 Agent，消息直接交给它的唯一分身；DM 不适用 Crew 的 lead 路由。
 - 不需要按 LLM/JEV 判定选择收件人，也不存在一次消息唤醒多名 Agents 的扇出。
 

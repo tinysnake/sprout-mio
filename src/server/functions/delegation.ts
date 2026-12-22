@@ -32,7 +32,7 @@ async function deps() {
   };
 }
 
-function enrichLiveActivity(
+export function enrichLiveActivity(
   rail: CrewDelegationRail,
   readRunActivity: (runId: string) => RunActivity | undefined,
 ): CrewDelegationRail {

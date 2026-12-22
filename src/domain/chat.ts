@@ -31,6 +31,7 @@ import {
   chat,
   chatEffectiveMember,
   chatMember,
+  chatThread,
   crewControl,
   delegation,
   message,
@@ -82,7 +83,7 @@ export class ChatError extends Error {
   }
 }
 
-function toChat(row: typeof chat.$inferSelect): Chat {
+export function toChat(row: typeof chat.$inferSelect): Chat {
   const control =
     row.kind === "crew"
       ? db
@@ -91,6 +92,11 @@ function toChat(row: typeof chat.$inferSelect): Chat {
           .where(eq(crewControl.chatId, row.id))
           .get()?.mode
       : undefined;
+  const parentChatKind =
+    row.kind === "delegation" && row.parentCrewChatId
+      ? db.select({ kind: chat.kind }).from(chat).where(eq(chat.id, row.parentCrewChatId)).get()
+          ?.kind
+      : undefined;
   return {
     id: row.id,
     projectId: row.projectId,
@@ -98,9 +104,25 @@ function toChat(row: typeof chat.$inferSelect): Chat {
     ...(row.title === null ? {} : { title: row.title }),
     ...(row.leadProfileId === null ? {} : { leadProfileId: row.leadProfileId }),
     ...(row.parentCrewChatId === null ? {} : { parentCrewChatId: row.parentCrewChatId }),
+    ...(parentChatKind === undefined ? {} : { parentChatKind }),
     crewEpoch: row.crewEpoch,
     ...(control === undefined ? {} : { control }),
     ...(row.archivedAt === null ? {} : { archivedAt: row.archivedAt.toISOString() }),
+    ...(row.kind === "thread"
+      ? (() => {
+          const t = db.select().from(chatThread).where(eq(chatThread.chatId, row.id)).get();
+          return t
+            ? {
+                thread: {
+                  parentChatId: t.parentChatId,
+                  ...(t.anchorMessageId ? { anchorMessageId: t.anchorMessageId } : {}),
+                  agentProfileId: t.agentProfileId,
+                  lastActivityAt: t.lastActivityAt.toISOString(),
+                },
+              }
+            : {};
+        })()
+      : {}),
     owner: { kind: row.ownerKind, id: row.ownerId },
     governanceRevision: row.governanceRevision,
     createdBy: row.createdBy,
@@ -572,6 +594,14 @@ export function getChat(chatId: string, ctx: ProjectContext): Chat {
   return current;
 }
 
+/** 话题发回父会话是已校验的跨 Chat 写入；仍保留 Project 访问检查，跳过当前 run 的 Chat 作用域。 */
+function getChatForCrossChatWrite(chatId: string, ctx: ProjectContext): Chat {
+  const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
+  if (!row) throw new ProjectAccessError();
+  assertProjectAccess(ctx, row.projectId);
+  return toChat(row);
+}
+
 /**
  * 重命名标题。归属与权限在服务端领域层核对：不属于当前用户 Project 的 Chat
  * 与不存在的 Chat 都返回 not_found，不暴露存在性。
@@ -746,7 +776,12 @@ function rowCursor(row: MessageRow): MessageCursor {
 function readMessages(
   chatId: string,
   ctx: ProjectContext,
-  query: { after?: MessageCursor; before?: MessageCursor; limit?: number | null },
+  query: {
+    after?: MessageCursor;
+    before?: MessageCursor;
+    anchor?: MessageCursor;
+    limit?: number | null;
+  },
 ): {
   messages: Message[];
   head: MessageCursor | null;
@@ -754,7 +789,26 @@ function readMessages(
   hasOlder: boolean;
   hasNewer: boolean;
 } {
-  const current = getChat(chatId, ctx);
+  return readMessagesInChat(getChat(chatId, ctx), chatId, ctx, query);
+}
+
+export function readMessagesInChat(
+  current: Chat,
+  chatId: string,
+  ctx: ProjectContext,
+  query: {
+    after?: MessageCursor;
+    before?: MessageCursor;
+    anchor?: MessageCursor;
+    limit?: number | null;
+  },
+): {
+  messages: Message[];
+  head: MessageCursor | null;
+  tail: MessageCursor | null;
+  hasOlder: boolean;
+  hasNewer: boolean;
+} {
   const newer = query.after !== undefined;
   const limit = query.limit ?? null;
   const cursor =
@@ -762,7 +816,11 @@ function readMessages(
       ? parseMessageCursor(query.after)
       : query.before !== undefined
         ? parseMessageCursor(query.before)
-        : null;
+        : query.anchor !== undefined
+          ? parseMessageCursor(query.anchor)
+          : null;
+  const inclusive =
+    query.after === undefined && query.before === undefined && query.anchor !== undefined;
   const select = db
     .select({ entry: message, rowId: sql<number>`${message}.rowid` })
     .from(message)
@@ -783,15 +841,25 @@ function readMessages(
                   ),
                 ),
               ]
-            : [
-                or(
-                  lt(message.createdAt, cursor.createdAt),
-                  and(
-                    eq(message.createdAt, cursor.createdAt),
-                    sql`${message}.rowid < ${cursor.rowId}`,
+            : inclusive
+              ? [
+                  or(
+                    lt(message.createdAt, cursor.createdAt),
+                    and(
+                      eq(message.createdAt, cursor.createdAt),
+                      sql`${message}.rowid <= ${cursor.rowId}`,
+                    ),
                   ),
-                ),
-              ]),
+                ]
+              : [
+                  or(
+                    lt(message.createdAt, cursor.createdAt),
+                    and(
+                      eq(message.createdAt, cursor.createdAt),
+                      sql`${message}.rowid < ${cursor.rowId}`,
+                    ),
+                  ),
+                ]),
       ),
     )
     .orderBy(
@@ -852,11 +920,17 @@ export function sendMessage(
   ctx: ProjectContext,
   hooks: IdentityWriteHooks = {},
   newAttachments: readonly NewAttachment[] = [],
+  options: { wake?: boolean; allowAgentCrossChat?: boolean } = {},
 ): Message {
   // 附件字节在事务里写盘；事务回滚时按这份清单删掉，不留没有行指向的文件。
   const writtenFiles: string[] = [];
   const commitMessage = sqlite.transaction(() => {
-    const current = getChat(chatId, ctx);
+    const current = options.allowAgentCrossChat
+      ? getChatForCrossChatWrite(chatId, ctx)
+      : getChat(chatId, ctx);
+    if (current.kind === "thread" && current.archivedAt) {
+      db.update(chat).set({ archivedAt: null }).where(eq(chat.id, chatId)).run();
+    }
     if (current.kind === "crew" && current.control === "stopped" && input.senderKind === "human")
       throw new ChatError("conflict", "Crew 已停止接入新消息");
     if (input.senderKind !== "human" && input.senderKind !== "agent")
@@ -963,12 +1037,21 @@ export function sendMessage(
         // 会话的「最后消息时间」必须就是这条消息的时间：再读一次时钟会跨秒，
         // 列表显示的时间就会和消息本身差一秒（k-acceptance 会判不一致）。
         db.update(chat)
-          .set({ updatedAt: row.createdAt })
+          .set({
+            updatedAt: row.createdAt,
+            ...(current.kind === "thread" ? { archivedAt: null } : {}),
+          })
           .where(and(eq(chat.id, chatId), eq(chat.projectId, current.projectId)))
           .run();
+        if (current.kind === "thread") {
+          db.update(chatThread)
+            .set({ lastActivityAt: row.createdAt })
+            .where(eq(chatThread.chatId, chatId))
+            .run();
+        }
         const saved = toMessage(row, spans, skills, ctx, rewritten.spans, records);
         // Agent 之间的消息不再级联唤醒：Worker 的输入来自 lead 的显式委派，不是群里的点名。
-        if (input.senderKind === "human") appendHumanRunInput(saved, ctx);
+        if (input.senderKind === "human" && options.wake !== false) appendHumanRunInput(saved, ctx);
         captureFeishuMessage(row.id, row.createdAt);
         return saved;
       },

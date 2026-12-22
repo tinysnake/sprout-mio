@@ -9,7 +9,7 @@ import type {
 import type { RunActivity } from "../contracts/agent-run";
 import type { ProjectContext } from "./access";
 import { getChat } from "./chat";
-import { DelegationError } from "./delegation";
+import { DelegationError, readDelegationRootCrewRow } from "./delegation";
 
 export function groupCrewDelegations(cards: CrewDelegationCard[]): CrewDelegationRail {
   const active = cards.filter((card) => card.status === "queued" || card.status === "running");
@@ -38,10 +38,13 @@ export function listCrewDelegationRail(
   ctx: ProjectContext,
   now: () => number = Date.now,
 ): CrewDelegationRail {
-  const crew = getChat(input.crewChatId, ctx);
-  if (crew.kind !== "crew" || crew.projectId !== input.projectId)
+  const parent = getChat(input.crewChatId, ctx);
+  if (
+    (parent.kind !== "crew" && parent.kind !== "delegation") ||
+    parent.projectId !== input.projectId
+  )
     throw new DelegationError("not_found", "Crew 不存在");
-  const epoch = db.select({ epoch: chat.crewEpoch }).from(chat).where(eq(chat.id, crew.id)).get()!;
+  const epoch = readDelegationRootCrewRow(parent.id);
   // Explicit projection keeps result bodies and request payloads out of the main-chat response.
   const rows: {
     delegationId: string;
@@ -76,7 +79,7 @@ export function listCrewDelegationRail(
       and(
         eq(delegation.projectId, input.projectId),
         eq(delegation.parentCrewChatId, input.crewChatId),
-        eq(delegation.crewEpoch, epoch.epoch),
+        eq(delegation.crewEpoch, epoch.crewEpoch),
       ),
     )
     .orderBy(desc(delegation.updatedAt), desc(delegation.id))
@@ -88,7 +91,7 @@ export function listCrewDelegationRail(
     .where(
       and(
         eq(delegation.parentCrewChatId, input.crewChatId),
-        eq(delegationDelivery.crewEpoch, epoch.epoch),
+        eq(delegationDelivery.crewEpoch, epoch.crewEpoch),
         eq(delegationDelivery.state, "attention"),
       ),
     )

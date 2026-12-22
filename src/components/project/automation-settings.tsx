@@ -110,7 +110,7 @@ export function AutomationSettings({ projectId, kind }: { projectId: string; kin
         }
         setRules(r.data);
         setAgents(a.data);
-        setChats(c.data);
+        setChats(c.data.filter((chat) => chat.kind === "dm" || chat.kind === "crew"));
       })
       .catch(() => {
         if (live) setError("自动化规则读取失败，请刷新页面重试。");
@@ -284,7 +284,7 @@ function Editor({
           setError("规则或目标读取失败，请刷新页面重试。");
           return;
         }
-        setChats(c.data);
+        setChats(c.data.filter((chat) => chat.kind === "dm" || chat.kind === "crew"));
         setAgents(a.data);
         setMembers(m.data);
         if (ruleId) {

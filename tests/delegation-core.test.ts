@@ -63,22 +63,30 @@ const crew = createCrewChat(
 const dispatch = (clientRequestId: string, workerProfileId = worker.id, request = "检查登录页") =>
   dispatchDelegation({ chatId: crew.id, workerProfileId, request, clientRequestId }, human);
 
-function workerContext(delegationId: string): ProjectContext {
+function workerContextFor(delegationId: string, agentProfileId: string): ProjectContext {
   const child = db
     .select()
     .from(agentRun)
     .where(eq(agentRun.chatId, readChildChat(delegationId)))
-    .get();
+    .all()
+    .find(
+      (run: typeof agentRun.$inferSelect) =>
+        run.instanceId === readInstanceId(readChildChat(delegationId), agentProfileId),
+    );
   if (!child) throw new Error("worker run missing");
   return {
     userId,
     requestId: newId(ID_PREFIXES.request),
     agent: {
-      agentProfileId: worker.id,
+      agentProfileId,
       instanceId: child.instanceId,
       runId: child.id,
     },
   };
+}
+
+function workerContext(delegationId: string): ProjectContext {
+  return workerContextFor(delegationId, worker.id);
 }
 
 function readInstanceId(chatId: string, agentProfileId: string): string {
@@ -312,6 +320,50 @@ describe("Crew delegation", () => {
       ]),
     );
     expect(members.some((member) => member.id === other.id)).toBe(false);
+  });
+
+  it("lets a delegation worker dispatch and receive a nested delegation", () => {
+    const parent = dispatch("client-nested-parent-1");
+    const parentWorker = workerContextFor(parent.delegationId, worker.id);
+    const nested = dispatchDelegation(
+      {
+        chatId: parent.childChatId,
+        workerProfileId: other.id,
+        request: "整理子项",
+        clientRequestId: "client-nested-child-1",
+      },
+      parentWorker,
+    );
+    expect(nested.created).toBe(true);
+    expect(nested.childChatId).not.toBe(parent.childChatId);
+    const members = sqlite
+      .prepare(
+        "SELECT member_kind AS kind, member_id AS id FROM chat_effective_member WHERE chat_id = ?",
+      )
+      .all(nested.childChatId) as { kind: string; id: string }[];
+    expect(members).toEqual(
+      expect.arrayContaining([
+        { kind: "human", id: userId },
+        { kind: "agent", id: worker.id },
+        { kind: "agent", id: other.id },
+      ]),
+    );
+    expect(members.some((member) => member.id === lead.id)).toBe(false);
+    const direct = listCrewDelegations(parent.childChatId, parentWorker);
+    expect(direct.delegations.map((item) => item.id)).toContain(nested.delegationId);
+    const root = listCrewDelegations(crew.id, human);
+    expect(root.delegations.map((item) => item.id)).not.toContain(nested.delegationId);
+    completeDelegation(
+      nested.delegationId,
+      { summary: "子项完成" },
+      workerContextFor(nested.delegationId, other.id),
+    );
+    const prompt = sqlite
+      .prepare(
+        "SELECT chat_id AS chatId, delegation_prompt_for_chat_id AS promptFor, body FROM message WHERE delegation_prompt_for_chat_id = ?",
+      )
+      .all(parent.childChatId) as { chatId: string; promptFor: string; body: string }[];
+    expect(prompt.some((item) => item.body.includes("子项完成"))).toBe(true);
   });
 
   it("rejects late input after the delegation has been canceled", () => {

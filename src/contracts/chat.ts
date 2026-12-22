@@ -13,7 +13,7 @@ const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
 const memberKind = z.enum(["human", "agent"]);
 
 /** 对话种类：DM 一对一，Crew 是 Project 内由 lead 代表人类协作的成员集合。 */
-export const chatKindSchema = z.enum(["dm", "crew", "delegation"]);
+export const chatKindSchema = z.enum(["dm", "crew", "delegation", "thread"]);
 export type ChatKind = z.infer<typeof chatKindSchema>;
 
 /** 对话所有者：Human 引用 user.id，Agent 引用 agentProfileId；DM 只能是创建者本人。 */
@@ -54,6 +54,46 @@ export const createDirectChatInput = z.object({
 });
 export type CreateDirectChatInput = z.infer<typeof createDirectChatInput>;
 export const chatIdInput = z.object({ chatId });
+const messageId = z.string().regex(appIdPattern(ID_PREFIXES.message));
+
+export const chatThreadSchema = z.object({
+  parentChatId: chatId,
+  anchorMessageId: messageId.optional(),
+  agentProfileId: agentProfileIdSchema,
+  lastActivityAt: z.iso.datetime(),
+});
+export type ChatThread = z.infer<typeof chatThreadSchema>;
+
+export const createThreadInput = z.object({
+  parentChatId: chatId,
+  anchorMessageId: messageId.optional(),
+  body: z.string().trim().min(1).max(8000).optional(),
+  requestId: z.string().min(1).max(200).optional(),
+});
+export type CreateThreadInput = z.infer<typeof createThreadInput>;
+
+export const sendThreadBackInput = z.object({
+  chatId,
+  body: z.string().trim().min(1).max(8000),
+  requestId: z.string().min(1).max(200).optional(),
+  wake: z.boolean().optional(),
+});
+export type SendThreadBackInput = z.infer<typeof sendThreadBackInput>;
+
+export const readChatInput = z.object({
+  chatId,
+  anchorMessageId: messageId.optional(),
+  before: z.string().optional(),
+  after: z.string().optional(),
+  limit: z.number().int().positive().max(100).optional(),
+});
+export type ReadChatInput = z.infer<typeof readChatInput>;
+
+export const threadSendInput = z.object({
+  chatId,
+  body: z.string().trim().min(1).max(8000),
+});
+export type ThreadSendInput = z.infer<typeof threadSendInput>;
 
 /** 标题最多 80 字，与 Project / AgentProfile 的名称上限同档，trim 后不允许为空。 */
 export const CHAT_TITLE_MAX_LENGTH = 80;
@@ -145,9 +185,12 @@ export const chatSchema = z.object({
   title: z.string().optional(),
   leadProfileId: agentProfileIdSchema.optional(),
   parentCrewChatId: chatId.optional(),
+  /** 委派子会话的直接父会话种类；用于返回链接文案，其他 kind 缺省。 */
+  parentChatKind: chatKindSchema.optional(),
   crewEpoch: z.number().int().nonnegative(),
   control: z.enum(["active", "stopped"]).optional(),
   archivedAt: z.iso.datetime().optional(),
+  thread: chatThreadSchema.optional(),
   owner: chatOwnerSchema,
   governanceRevision: z.number().int().nonnegative(),
   createdBy: z.string().min(1),

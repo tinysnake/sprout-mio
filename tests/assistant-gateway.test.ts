@@ -222,6 +222,9 @@ describe("assistant/worker gateway purpose and Human authority matrix", () => {
     const forbidden: Record<string, unknown> = {
       chat_get: projectScope,
       chat_send: { ...projectScope, body: "Forged" },
+      read_chat: { ...projectScope, chatId: active[1].chatId },
+      thread_create: projectScope,
+      thread_send_back: { ...projectScope, body: "Forged" },
       task_list: projectScope,
       task_get: { ...projectScope, taskId: "tsk_11111111" },
       task_mutate: {

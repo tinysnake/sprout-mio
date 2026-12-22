@@ -1,0 +1,68 @@
+import { and, desc, eq } from "drizzle-orm";
+import type { ChildSessionTopicCard, ChildSessionsRail } from "../contracts/child-sessions";
+import { emptyDelegationRail } from "../contracts/child-sessions";
+import { db } from "../db";
+import { chat, chatThread, message } from "../db/schema";
+import type { ProjectContext } from "./access";
+import { getChat } from "./chat";
+import { listCrewDelegationRail } from "./crew-delegation-rail";
+import { DelegationError } from "./delegation";
+
+/** 当前会话右栏：只列直接话题（DM/Crew）与直接委派（Crew/委派）。 */
+export function listChildSessions(
+  input: { projectId: string; chatId: string },
+  ctx: ProjectContext,
+): ChildSessionsRail {
+  const current = getChat(input.chatId, ctx);
+  if (current.projectId !== input.projectId) throw new DelegationError("not_found", "会话不存在");
+  const topics: ChildSessionTopicCard[] =
+    current.kind === "dm" || current.kind === "crew"
+      ? db
+          .select({
+            chatId: chatThread.chatId,
+            title: chat.title,
+            updatedAt: chat.updatedAt,
+            archivedAt: chat.archivedAt,
+            lastActivityAt: chatThread.lastActivityAt,
+            anchorMessageId: chatThread.anchorMessageId,
+            anchorBody: message.body,
+          })
+          .from(chatThread)
+          .innerJoin(chat, eq(chat.id, chatThread.chatId))
+          .leftJoin(message, eq(message.id, chatThread.anchorMessageId))
+          .where(
+            and(
+              eq(chatThread.parentChatId, current.id),
+              eq(chatThread.projectId, current.projectId),
+            ),
+          )
+          .orderBy(desc(chat.updatedAt), desc(chatThread.chatId))
+          .all()
+          .map(
+            (row: {
+              chatId: string;
+              title: string | null;
+              updatedAt: Date;
+              archivedAt: Date | null;
+              lastActivityAt: Date;
+              anchorMessageId: string | null;
+              anchorBody: string | null;
+            }) => ({
+              chatId: row.chatId,
+              title: row.title ?? "话题",
+              updatedAt: row.updatedAt.toISOString(),
+              lastActivityAt: row.lastActivityAt.toISOString(),
+              archivedAt: row.archivedAt?.toISOString() ?? null,
+              anchorMessageId: row.anchorMessageId,
+              anchorPreview: row.anchorBody
+                ? row.anchorBody.replace(/\s+/g, " ").trim().slice(0, 120)
+                : null,
+            }),
+          )
+      : [];
+  const delegations =
+    current.kind === "crew" || current.kind === "delegation"
+      ? listCrewDelegationRail({ projectId: current.projectId, crewChatId: current.id }, ctx)
+      : emptyDelegationRail();
+  return { topics, delegations };
+}

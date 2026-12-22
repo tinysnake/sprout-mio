@@ -7,6 +7,7 @@ import { deliverPendingDelegations, reconcileDelegations } from "../domain/deleg
 import { nextLeaseTimeoutDueAt, sweepLeaseEscrowTimeouts } from "../domain/lease-timeout";
 import { nextRunAttentionDueAt, sweepRunAttention } from "../domain/run-attention";
 import { onSchedulerChange } from "../domain/scheduler-signal";
+import { nextThreadArchiveDueAt, sweepThreads } from "../domain/thread";
 
 export type SchedulerClock = {
   now: () => Date;
@@ -53,9 +54,11 @@ export function createScheduler(
       time.clearTimeout(timer);
       timer = undefined;
     }
-    const dueTimes = [nextLeaseTimeoutDueAt(), nextRunAttentionDueAt()].filter(
-      (due): due is number => due !== null,
-    );
+    const dueTimes = [
+      nextLeaseTimeoutDueAt(),
+      nextRunAttentionDueAt(),
+      nextThreadArchiveDueAt()?.getTime() ?? null,
+    ].filter((due): due is number => due !== null);
     const next = dueTimes.length ? Math.min(...dueTimes) : null;
     if (next !== null)
       timer = time.setTimeout(
@@ -79,6 +82,7 @@ export function createScheduler(
       deliverCrewResourceEvents();
       deliverPendingDelegations();
       sweepLeaseEscrowTimeouts(now);
+      sweepThreads(now);
     } finally {
       busy = false;
       rearm();

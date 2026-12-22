@@ -209,7 +209,7 @@ async function request(
       situation.kind === "crew_lead"
         ? crewTools
         : situation.kind === "delegation_worker"
-          ? reportTools
+          ? [...crewTools, ...reportTools]
           : [];
     assert.deepEqual(tools.sort(), [...expected].sort(), `${label}: exact delegation tool surface`);
     const leases = input.tools
@@ -288,7 +288,11 @@ async function request(
       for (const name of reportTools)
         assert(system.includes(name), `${label}: prompt names ${name}`);
       assert(system.includes("Human 或 Crew lead"), `${label}: needs_input decision authority`);
-      for (const name of crewTools)
+      assert(
+        system.includes("sprout_delegation_start"),
+        `${label}: nested dispatch reaches provider`,
+      );
+      for (const name of crewTools.filter((name) => name !== "sprout_delegation_start"))
         assert(!system.includes(name), `${label}: no lead role instructions`);
     } else {
       assert(system.startsWith(persona), `${label}: persona reaches provider`);

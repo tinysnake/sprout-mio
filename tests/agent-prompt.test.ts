@@ -86,8 +86,8 @@ describe("delegation worker 的 system prompt", () => {
     expect(delegationWorkerPrompt).toContain(htmlGuide);
   });
 
-  it("不混入 crew lead 的派发工具", () => {
-    expect(delegationWorkerPrompt).not.toContain("sprout_delegation_start");
+  it("允许向下委派，但不混入取消工具", () => {
+    expect(delegationWorkerPrompt).toContain("sprout_delegation_start");
     expect(delegationWorkerPrompt).not.toContain("sprout_delegation_cancel");
   });
 

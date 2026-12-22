@@ -15,11 +15,11 @@ const actions = {
 
 const descriptions: Record<CrewDelegationToolName, string> = {
   sprout_delegation_start:
-    "Dispatch one work item from this Crew to an Agent member. Optional `resources` registers/approves the worker's Machine, directory and operation scopes at dispatch; allocation still waits for the Crew resource coordinator. Read current Crew context from sprout_info_hub; a delegation child chat ID is not a crewChatId. Waits up to blockMs (default 10000, max 60000) for the worker run to start. Returns running, queued (blockMs:0), blocked, failed, canceled or timed_out with the dispatched IDs. queued/timed_out are already dispatched: do not list to confirm, do not create a second delegation. Completion arrives as a durable event. Without clientRequestId, retries for the same Crew+worker+normalized request reuse a non-terminal delegation across lead runs (reused=true: worker exists, do not re-dispatch); terminal delegations allow a fresh dispatch. Normalization trims outer whitespace, converts CRLF/CR→LF; internal spacing/case stay significant. An explicit clientRequestId keeps key-based replay.",
+    "Dispatch one work item from this chat to an Agent member of the Crew. A Crew lead dispatches from the Crew; a delegation worker can continue downward from its own delegation chat. Optional `resources` registers/approves the worker's Machine, directory and operation scopes at dispatch; allocation still waits for the Crew resource coordinator. Read current context from sprout_info_hub; a delegation child chat ID is not a crewChatId. Waits up to blockMs (default 10000, max 60000) for the worker run to start. Returns running, queued (blockMs:0), blocked, failed, canceled or timed_out with the dispatched IDs. queued/timed_out are already dispatched: do not list to confirm, do not create a second delegation. Completion arrives as a durable event. Without clientRequestId, retries for the same parent chat+worker+normalized request reuse a non-terminal delegation (reused=true: worker exists, do not re-dispatch); terminal delegations allow a fresh dispatch. Normalization trims outer whitespace, converts CRLF/CR→LF; internal spacing/case stay significant. An explicit clientRequestId keeps key-based replay.",
   sprout_delegation_input:
     "Send an extra instruction to a running delegation; delivered to the worker run, not posted into the Crew timeline.",
-  sprout_delegation_cancel: "Cancel one delegation of this Crew and stop its worker run.",
-  sprout_delegation_list: "List this Crew's delegations and their latest events.",
+  sprout_delegation_cancel: "Cancel one direct delegation of this chat and stop its worker run.",
+  sprout_delegation_list: "List this chat's direct delegations and their latest events.",
 };
 
 function buildRequest(

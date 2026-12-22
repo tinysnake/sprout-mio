@@ -1,4 +1,7 @@
 import { clearCrewReturn, crewReturnAnchor } from "./crew-return-anchor";
+import { MessageSquarePlus } from "lucide-react";
+import { Button } from "../ui/button";
+import { Icon } from "../ui/icon";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactNode, Ref } from "react";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
@@ -155,6 +158,7 @@ export function ChatThread({
   skills = { state: "unavailable", items: [] },
   onSkillsRefresh,
   archived = false,
+  onStartThread,
   history,
   unreadCount = 0,
   onReadThrough,
@@ -217,6 +221,7 @@ export function ChatThread({
   skills?: import("../../contracts/skill").ChatSkillChoices;
   onSkillsRefresh?: () => void;
   archived?: boolean;
+  onStartThread?: (message?: Message) => void;
   /** 自动化消息的来源规则入口由容器注入，演示场景不传即不渲染。 */
   automationRuleLink?: (source: AutomationSource) => ReactNode;
   /** 消息分页窗口；缺省时按单页全量渲染，演示场景不需要它。 */
@@ -441,6 +446,19 @@ export function ChatThread({
         </div>
         <div className="flex shrink-0 items-center gap-1">
           {assistantWatch}
+          {onStartThread && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              data-testid="start-thread"
+              aria-label="开启新话题"
+              title="开启新话题"
+              onClick={() => onStartThread()}
+            >
+              <Icon as={MessageSquarePlus} />
+            </Button>
+          )}
           <InspectorButtons
             inspectorOpen={inspectorOpen}
             onToggleInspector={onToggleInspector}
@@ -524,6 +542,7 @@ export function ChatThread({
               runFacts={runFacts}
               runActivityByMessage={runActivityByMessage}
               automationRuleLink={automationRuleLink}
+              onStartThread={onStartThread}
             />
             <ChatErrorNotice error={runState.error} testId="run-state-load-error" />
           </>
@@ -540,6 +559,7 @@ export function ChatThread({
               runFacts={runFacts}
               runActivityByMessage={runActivityByMessage}
               automationRuleLink={automationRuleLink}
+              onStartThread={onStartThread}
             />
             <RunStatusPanel
               state={runState.data}

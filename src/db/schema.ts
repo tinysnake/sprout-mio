@@ -344,7 +344,7 @@ export const chat = sqliteTable(
     projectId: text("project_id")
       .notNull()
       .references(() => project.id),
-    kind: text("kind", { enum: ["dm", "crew", "delegation"] }).notNull(),
+    kind: text("kind", { enum: ["dm", "crew", "delegation", "thread"] }).notNull(),
     title: text("title"),
     // 委派对话只有一个父 Crew；普通 DM/Crew 必须为空。复合外键保证父对话属于同一 Project。
     parentCrewChatId: text("parent_crew_chat_id"),
@@ -367,7 +367,7 @@ export const chat = sqliteTable(
       .default(sql`(unixepoch())`),
   },
   (table) => [
-    check("chat_kind_check", sql`${table.kind} in ('dm', 'crew', 'delegation')`),
+    check("chat_kind_check", sql`${table.kind} in ('dm', 'crew', 'delegation', 'thread')`),
     check(
       "chat_title_check",
       sql`${table.title} is null or length(trim(${table.title})) between 1 and 80`,
@@ -455,6 +455,33 @@ export const chatMember = sqliteTable(
  * 存在，移出 Project 后同一读即消失；Human 行不受 project_member 限制。Crew 成员不继承
  * Project 后续加入的 Agent，必须显式写入 `chat_member`。
  */
+export const chatThread = sqliteTable(
+  "chat_thread",
+  {
+    chatId: text("chat_id")
+      .primaryKey()
+      .references(() => chat.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    parentChatId: text("parent_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    anchorMessageId: text("anchor_message_id"),
+    agentProfileId: text("agent_profile_id")
+      .notNull()
+      .references(() => agentProfile.id),
+    lastActivityAt: integer("last_activity_at", { mode: "timestamp" }).notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    index("chat_thread_parent_idx").on(table.parentChatId),
+    index("chat_thread_activity_idx").on(table.lastActivityAt),
+  ],
+);
+
 export const chatEffectiveMember = sqliteView("chat_effective_member", {
   chatId: text("chat_id").notNull(),
   projectId: text("project_id").notNull(),
@@ -463,6 +490,26 @@ export const chatEffectiveMember = sqliteView("chat_effective_member", {
   addedAt: integer("added_at", { mode: "timestamp" }).notNull(),
   source: text("source", { enum: ["chat_member"] }).notNull(),
 }).as(sql`
+  WITH RECURSIVE chat_root(chat_id, crew_id) AS (
+    SELECT id, id FROM chat WHERE kind = 'crew'
+    UNION ALL
+    SELECT c.id, r.crew_id
+    FROM chat c
+    JOIN chat_root r ON c.parent_crew_chat_id = r.chat_id
+    WHERE c.kind = 'delegation'
+  ),
+  delegation_parent_lead(child_chat_id, parent_chat_id, parent_lead_profile_id) AS (
+    SELECT d.child_chat_id, d.parent_crew_chat_id,
+      CASE
+        WHEN p.kind = 'crew' THEN p.lead_profile_id
+        WHEN p.kind = 'delegation' THEN (
+          SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id
+        )
+        ELSE NULL
+      END
+    FROM delegation d
+    JOIN chat p ON p.id = d.parent_crew_chat_id
+  )
   SELECT
     c.id AS chat_id,
     c.project_id,
@@ -472,25 +519,25 @@ export const chatEffectiveMember = sqliteView("chat_effective_member", {
     'chat_member' AS source
   FROM chat c
   JOIN chat_member cm ON cm.chat_id = c.id
-  WHERE c.kind IN ('dm', 'crew') AND (
+  WHERE c.kind IN ('dm', 'crew', 'thread') AND (
     cm.member_kind = 'human' OR c.kind = 'dm' OR EXISTS (
       SELECT 1 FROM project_member pm
       WHERE pm.project_id = c.project_id AND pm.agent_profile_id = cm.member_id
     )
   )
   UNION ALL
-  SELECT c.id, c.project_id, 'human', cm.member_id, cm.added_at, 'delegation'
+  SELECT c.id, c.project_id, cm.member_kind, cm.member_id, cm.added_at, 'delegation'
   FROM chat c
-  JOIN delegation d ON d.child_chat_id = c.id
-  JOIN chat p ON p.id = d.parent_crew_chat_id
-  JOIN chat_member cm ON cm.chat_id = p.id AND cm.member_kind = 'human'
+  JOIN chat_root r ON r.chat_id = c.id
+  JOIN chat_member cm ON cm.chat_id = r.crew_id AND cm.member_kind = 'human'
   WHERE c.kind = 'delegation'
+    AND EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)
   UNION ALL
-  SELECT c.id, c.project_id, 'agent', p.lead_profile_id, d.created_at, 'delegation'
+  SELECT c.id, c.project_id, 'agent', l.parent_lead_profile_id, d.created_at, 'delegation'
   FROM chat c
   JOIN delegation d ON d.child_chat_id = c.id
-  JOIN chat p ON p.id = d.parent_crew_chat_id
-  WHERE c.kind = 'delegation' AND p.lead_profile_id IS NOT NULL
+  JOIN delegation_parent_lead l ON l.child_chat_id = c.id
+  WHERE c.kind = 'delegation' AND l.parent_lead_profile_id IS NOT NULL
   UNION ALL
   SELECT c.id, c.project_id, 'agent', d.worker_profile_id, d.created_at, 'delegation'
   FROM chat c
@@ -504,12 +551,26 @@ export const chatEffectiveMember = sqliteView("chat_effective_member", {
   WHERE c.kind = 'delegation'
     AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)
   UNION ALL
-  SELECT c.id, c.project_id, 'agent', p.lead_profile_id, c.created_at, 'delegation'
+  SELECT c.id, c.project_id, 'agent',
+    CASE
+      WHEN p.kind = 'crew' THEN p.lead_profile_id
+      WHEN p.kind = 'delegation' THEN (
+        SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id
+      )
+      ELSE NULL
+    END,
+    c.created_at,
+    'delegation'
   FROM chat c
   JOIN chat p ON p.id = c.parent_crew_chat_id
   WHERE c.kind = 'delegation'
-    AND p.lead_profile_id IS NOT NULL
     AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)
+    AND (
+      (p.kind = 'crew' AND p.lead_profile_id IS NOT NULL)
+      OR (p.kind = 'delegation' AND EXISTS (
+        SELECT 1 FROM delegation pd WHERE pd.child_chat_id = p.id
+      ))
+    )
 `);
 
 export const delegation = sqliteTable(
@@ -903,6 +964,31 @@ export const message = sqliteTable(
           and ${table.taskGovernanceRevision} is null and ${table.taskStartRecipientId} is null)))
     )`,
     ),
+  ],
+);
+
+export const chatThreadHandoff = sqliteTable(
+  "chat_thread_handoff",
+  {
+    id: text("id").primaryKey(),
+    threadChatId: text("thread_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    targetChatId: text("target_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => message.id),
+    requestId: text("request_id").notNull(),
+    createdBy: text("created_by").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("thread_handoff_request_unique").on(table.threadChatId, table.requestId),
+    index("thread_handoff_target_idx").on(table.targetChatId),
   ],
 );
 

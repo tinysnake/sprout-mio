@@ -1,5 +1,8 @@
 import { useEffect, useState } from "react";
-import { CrewRailFactsContext, type CrewRailFacts } from "../../components/chat/crew-rail-live";
+import {
+  ChildSessionsFactsContext,
+  type ChildSessionsFacts,
+} from "../../components/chat/child-sessions-live";
 import {
   BrowserNotificationToggle,
   ChatNotificationsProvider,
@@ -110,10 +113,10 @@ function ChatsLayout() {
   const members = loader.members.ok ? loader.members.data : [];
   const chat = detail?.loaderData as ChatDetailLoaderData | undefined;
   const selected = chat?.ok ? chat : undefined;
-  const [crewFacts, setCrewFacts] = useState<CrewRailFacts | null>(null);
-  useEffect(() => setCrewFacts(null), [selected]);
-  const crewDelegations =
-    crewFacts && crewFacts.chatId === chatId ? crewFacts.result : selected?.crewDelegations;
+  const [childFacts, setChildFacts] = useState<ChildSessionsFacts | null>(null);
+  useEffect(() => setChildFacts(null), [selected]);
+  const childSessions =
+    childFacts && childFacts.chatId === chatId ? childFacts.result : selected?.childSessions;
   const activity =
     selected && loader.infoHub.ok
       ? loader.infoHub.data.chats.find((entry) => entry.chatId === selected.session.chat.id)
@@ -159,7 +162,7 @@ function ChatsLayout() {
       // transport 是真实 server function；页面只声明 scope，不自己拼请求。
       refresh={(input, signal) => unwrapRefreshResult(refreshInfoHubFn({ data: input, signal }))}
     >
-      <CrewRailFactsContext.Provider value={setCrewFacts}>
+      <ChildSessionsFactsContext.Provider value={setChildFacts}>
         <ChatDraftProvider>
           <ChatNotificationsProvider
             projectId={projectId}
@@ -258,15 +261,15 @@ function ChatsLayout() {
                     machineFactsError={machineFactsError}
                     onBrowseMachine={browseMachine}
                     crewRail={
-                      crewDelegations?.ok ? (
+                      childSessions?.ok ? (
                         <CrewRail
-                          key={projectId}
+                          key={`${projectId}:${selected.session.chat.id}`}
                           projectId={projectId}
                           session={selected.session}
-                          data={crewDelegations.data}
+                          data={childSessions.data}
                         />
-                      ) : crewDelegations ? (
-                        <ResultError error={crewDelegations.error} testId="crew-rail-error" />
+                      ) : childSessions ? (
+                        <ResultError error={childSessions.error} testId="crew-rail-error" />
                       ) : undefined
                     }
                     onClose={() => setOpen(false)}
@@ -277,7 +280,7 @@ function ChatsLayout() {
             />
           </ChatNotificationsProvider>
         </ChatDraftProvider>
-      </CrewRailFactsContext.Provider>
+      </ChildSessionsFactsContext.Provider>
     </InfoHubLiveProvider>
   );
 }

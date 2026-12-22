@@ -34,6 +34,7 @@ function delegationWorkerSections(): string[] {
 限本次委派/授权，证据留子对话；受阻即报，勿猜测/静默放弃。`,
     `完成→sprout_delegation_complete：摘要>200字附 HTML artifact，正文仅结论。`,
     `阻塞→sprout_delegation_block：needs_input=Human 或 Crew lead 决定；resource_unavailable=缺机器/目录/权限；out_of_scope=越界；failed=尝试失败。`,
+    `需要拆分并行时可用 sprout_delegation_start 向下继续委派，仍由你向上汇报。`,
     `回 lead，勿进 Crew；上报含本次 delegationId、结论/证据/未决，勿流水账/等追问。`,
   ];
 }

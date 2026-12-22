@@ -184,10 +184,13 @@ export function ChatDetails({
         </Button>
       </header>
       {crewRail}
-      <div className={`min-h-0 overflow-y-auto px-5 pt-2 ${activityOpen ? "flex-1 pb-12" : ""}`}>
+      <div className={`min-h-0 overflow-y-auto ${activityOpen ? "flex-1 pb-12" : ""}`}>
         {/* DM 只有两位参与者，成员清单没有信息量：把对方的资料整块提到最上面，成员段不再渲染。 */}
         {chat.kind === "dm" && detailMember && (
-          <section data-testid="chat-details-counterpart" className="border-b border-border py-5">
+          <section
+            data-testid="chat-details-counterpart"
+            className="border-b border-border px-5 py-5"
+          >
             <MemberIdentity
               name={detailName ?? agentName}
               profile={detailProfile}
@@ -196,7 +199,10 @@ export function ChatDetails({
             />
           </section>
         )}
-        <section data-testid="inspector-tasks" className="space-y-3 border-b border-border py-5">
+        <section
+          data-testid="inspector-tasks"
+          className="space-y-3 border-b border-border px-5 py-5"
+        >
           <h3 className="text-xs font-medium">Task 摘要</h3>
           {info.ok ? (
             <TaskAssociations projectId={projectId} items={info.data.tasks.items} />
@@ -209,7 +215,7 @@ export function ChatDetails({
           <details
             open
             data-testid="chat-details-members"
-            className="group border-b border-border py-4"
+            className="group border-b border-border px-5 py-4"
           >
             <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
               <span>成员</span>
@@ -332,7 +338,7 @@ export function ChatDetails({
           <details
             open
             data-testid="chat-details-owner"
-            className="group border-b border-border py-4"
+            className="group border-b border-border px-5 py-4"
           >
             <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
               <span>Owner</span>
@@ -397,7 +403,7 @@ export function ChatDetails({
         {/* 当前运行状态在中栏展示；活动段按需展开诊断。 */}
         <details
           data-testid="chat-details-activity"
-          className="group py-4"
+          className="group px-5 py-4"
           onToggle={(event) => setActivityOpen(event.currentTarget.open)}
         >
           <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
@@ -437,7 +443,7 @@ export function ChatDetails({
             右栏在无租约时与折叠版完全一致。 */}
         {((machineFacts && visibleLeases(machineFacts.leases, machineFacts.projectId).length > 0) ||
           machineFactsError) && (
-          <div data-testid="chat-details-machines" className="border-t border-border py-4">
+          <div data-testid="chat-details-machines" className="border-t border-border px-5 py-4">
             <div className="space-y-4">
               {/* 读到租约事实时不再解释「与 Project settings 同一份」：租约块自己就是答案；
                   读失败才需要这里说明。 */}
@@ -485,7 +491,7 @@ export function ChatDetails({
         <details
           open
           data-testid="chat-details-conversation"
-          className="group border-t border-border py-4"
+          className="group border-t border-border px-5 py-4"
         >
           <summary className="flex min-h-8 cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium [&::-webkit-details-marker]:hidden">
             <span>会话</span>
@@ -542,7 +548,7 @@ export function ChatDetails({
           </div>
         </details>
         {!machineFacts && (
-          <p className="flex gap-2 pt-5 text-[10px] leading-5 text-muted-foreground">
+          <p className="flex gap-2 px-5 pt-5 text-[10px] leading-5 text-muted-foreground">
             <Icon as={ShieldCheck} size={14} className="mt-0.5" />
             分析基于固定快照。分身可以读取仓库；远端操作的日志读取与取消在 Machine 详情页进行。
           </p>

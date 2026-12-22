@@ -5,6 +5,8 @@ import {
   addCrewMemberInput,
   chatIdInput,
   clearChatTitleInput,
+  createThreadInput,
+  readChatInput,
   createDirectChatInput,
   listMessagesInput,
   removeCrewMemberInput,
@@ -40,11 +42,12 @@ const sendMessageRequest = z.object({
 
 /** 认证与领域模块只在服务端加载，客户端经 RPC 存根调用，不把 SQLite 带进浏览器。 */
 async function serverDeps() {
-  const [session, chat, chatRead, chatSession, skills] = await Promise.all([
+  const [session, chat, chatRead, chatSession, thread, skills] = await Promise.all([
     import("../session"),
     import("../../domain/chat"),
     import("../../domain/chat-read"),
     import("../../domain/chat-session"),
+    import("../../domain/thread"),
     import("../pi-host/skills"),
   ]);
   return {
@@ -52,6 +55,7 @@ async function serverDeps() {
     ...chat,
     ...chatRead,
     ...chatSession,
+    ...thread,
     ...skills,
   };
 }
@@ -234,6 +238,42 @@ export async function markChatReadBoundary(
     );
   });
 }
+
+export async function createThreadBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ChatResult<ChatDetail>> {
+  return chatBoundary<ChatDetail>(headers, requestId, (deps, context) => {
+    const parsed = createThreadInput.safeParse(raw);
+    if (!parsed.success) return invalidInput(parsed.error, requestId);
+    return ok(deps.createThread(parsed.data, context), requestId);
+  });
+}
+
+export async function readChatBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ChatResult<MessageWindow>> {
+  return chatBoundary<MessageWindow>(headers, requestId, (deps, context) => {
+    const parsed = readChatInput.safeParse(raw);
+    if (!parsed.success) return invalidInput(parsed.error, requestId);
+    return ok(deps.readChat(parsed.data, context), requestId);
+  });
+}
+
+export const createThreadFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    createThreadBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
+
+export const readChatFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    readChatBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
 
 export const createDirectChatFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)

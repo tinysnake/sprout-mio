@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
 import type { AgentRunResult, ChatRunActivity, ChatRunState } from "../../contracts/agent-run";
@@ -9,7 +9,12 @@ import type { FieldErrors } from "../../contracts/project";
 import { isOffline } from "../../lib/connectivity";
 import type { AppError } from "../../contracts/result";
 import { abortAgentRunFn } from "../../server/functions/agent-run";
-import { clearChatTitleFn, sendMessageFn, updateChatTitleFn } from "../../server/functions/chat";
+import {
+  clearChatTitleFn,
+  createThreadFn,
+  sendMessageFn,
+  updateChatTitleFn,
+} from "../../server/functions/chat";
 import { ChatThread } from "./chat-thread";
 import type { ComposerAttachment } from "./attachment-bar";
 import { AssistantPanelProvider, AssistantPendingBar, AssistantWatchMenu } from "./assistant-panel";
@@ -22,6 +27,7 @@ import { ChatTitleEditor } from "./chat-title-editor";
 import { useChatDraft } from "./chat-drafts";
 import { useChatUnread } from "./chat-notifications";
 import {
+  chatParentLink,
   sessionDisplayTitle,
   sessionSenderNames,
   sessionSubtitle,
@@ -71,6 +77,8 @@ export function ChatPane({
   onChanged: () => void;
 }) {
   const chat = session.chat;
+  const parentLink = chatParentLink(chat);
+  const navigate = useNavigate();
   const room = useChatWindow({ chatId: chat.id, page, live });
   const unread = useChatUnread();
   // 分页窗口只改"渲染哪些消息"，错误仍按 loader 的结果原样呈现。
@@ -259,6 +267,20 @@ export function ChatPane({
   }
 
   const assistantActive = Boolean(profile?.ok && profile.data.purpose === "assistant");
+  const startThread = async (message?: Message) => {
+    const result = await createThreadFn({
+      data: message
+        ? { parentChatId: chat.id, anchorMessageId: message.id }
+        : { parentChatId: chat.id },
+    });
+    if (result.ok) {
+      void navigate({
+        to: "/projects/$projectId/chats/$chatId",
+        params: { projectId, chatId: result.data.chat.id },
+        search: { info: undefined },
+      });
+    }
+  };
 
   return (
     <AssistantPanelProvider key={chat.id} chatId={chat.id} active={assistantActive}>
@@ -336,16 +358,21 @@ export function ChatPane({
           inputRef={input}
           displayTitle={displayTitle}
           subtitle={
-            chat.kind === "delegation" && chat.parentCrewChatId ? (
-              <Link
-                to="/projects/$projectId/chats/$chatId"
-                params={{ projectId, chatId: chat.parentCrewChatId }}
-                search={{ info: undefined }}
-                data-testid="delegation-parent-link"
-                className="underline underline-offset-2"
-              >
-                返回 Crew 主对话
-              </Link>
+            parentLink ? (
+              <>
+                <Link
+                  to="/projects/$projectId/chats/$chatId"
+                  params={{ projectId, chatId: parentLink.chatId }}
+                  search={{ info: undefined }}
+                  data-testid={
+                    chat.kind === "thread" ? "thread-parent-link" : "delegation-parent-link"
+                  }
+                  className="underline underline-offset-2"
+                >
+                  {parentLink.label}
+                </Link>
+                {chat.kind === "thread" && <span> · 话题</span>}
+              </>
             ) : (
               sessionSubtitle(session)
             )
@@ -356,7 +383,12 @@ export function ChatPane({
           runFacts={runFacts}
           runActivityByMessage={runActivityByMessage}
           runActivitiesError={runActivitiesError}
-          archived={Boolean(chat.archivedAt)}
+          archived={Boolean(chat.archivedAt) && chat.kind !== "thread"}
+          onStartThread={
+            chat.kind === "dm" || chat.kind === "crew"
+              ? (message) => void startThread(message)
+              : undefined
+          }
           titleEditor={
             // DM 保留消息头部的铅笔（P4b 形状，窄屏也能直接改名）；能不能改由治理事实决定，不按 kind 判。
             session.kind === "dm" && session.governance.canRenameTitle ? (

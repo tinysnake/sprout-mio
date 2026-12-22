@@ -68,20 +68,64 @@ function actorIsCrewMember(crewChatId: string, actor: Actor, projectId: string):
     .get();
 }
 
-function assertCrewLeadOrHuman(crewChatId: string, ctx: ProjectContext): Actor {
+function readChatRow(chatId: string) {
+  return db.select().from(chat).where(eq(chat.id, chatId)).get();
+}
+
+/** 沿 parentCrewChatId 找到所属的根 Crew；嵌套委派共享同一 Crew epoch 与资源控制。 */
+export function readDelegationRootCrewRow(chatId: string): typeof chat.$inferSelect {
+  let current = readChatRow(chatId);
+  if (!current) throw new DelegationError("not_found", "会话不存在");
+  for (let depth = 0; depth < 32; depth += 1) {
+    if (current.kind === "crew") return current;
+    if (current.kind !== "delegation" || !current.parentCrewChatId)
+      throw new DelegationError("not_found", "Crew 不存在");
+    const parent = readChatRow(current.parentCrewChatId);
+    if (!parent) throw new DelegationError("not_found", "上级会话不存在");
+    current = parent;
+  }
+  throw new DelegationError("conflict", "委派层级过深");
+}
+
+/** 直接父会话里当前负责发起委派的 Agent：Crew 是 lead，委派对话是其 worker。 */
+export function readParentLeadProfileId(chatId: string): string | undefined {
+  const parent = readChatRow(chatId);
+  if (!parent) return undefined;
+  if (parent.kind === "crew") return readCrewLeadId(parent.id);
+  if (parent.kind === "delegation") {
+    return db
+      .select({ workerProfileId: delegation.workerProfileId })
+      .from(delegation)
+      .where(eq(delegation.childChatId, parent.id))
+      .get()?.workerProfileId;
+  }
+  return undefined;
+}
+
+function assertParentLeadOrHuman(parentChatId: string, ctx: ProjectContext): Actor {
   const actor = actorOf(ctx);
-  if (!actorIsCrewMember(crewChatId, actor, getChat(crewChatId, ctx).projectId))
-    throw new DelegationError("forbidden", "只有 Crew 成员可以委派");
-  const lead = readCrewLeadId(crewChatId);
+  const parent = getChat(parentChatId, ctx);
+  if (!actorIsCrewMember(parentChatId, actor, parent.projectId))
+    throw new DelegationError(
+      "forbidden",
+      parent.kind === "crew" ? "只有 Crew 成员可以委派" : "只有上级会话成员可以委派",
+    );
+  const lead = readParentLeadProfileId(parentChatId);
   if (actor.kind === "agent" && actor.id !== lead)
-    throw new DelegationError("forbidden", "只有 lead 可以在 Crew 内发起委派");
+    throw new DelegationError(
+      "forbidden",
+      parent.kind === "crew"
+        ? "只有 lead 可以在 Crew 内发起委派"
+        : "只有当前执行者可以在委派内继续委派",
+    );
   if (actor.kind === "human" && !actor.id) throw new DelegationError("forbidden", "缺少操作者");
   return actor;
 }
 
-function readCrewRow(chatId: string) {
-  const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
-  if (!row || row.kind !== "crew") throw new DelegationError("not_found", "Crew 不存在");
+function readDelegationParentRow(chatId: string) {
+  const row = readChatRow(chatId);
+  if (!row || (row.kind !== "crew" && row.kind !== "delegation"))
+    throw new DelegationError("not_found", "父会话不存在");
   return row;
 }
 
@@ -123,16 +167,13 @@ export function dispatchDelegation(
 ): { delegationId: string; childChatId: string; status: DelegationStatus; created: boolean } {
   return sqlite
     .transaction(() => {
-      const crewRow = readCrewRow(input.chatId);
-      assertCrewLeadOrHuman(input.chatId, { ...ctx, requestId: ctx.requestId });
-      const control = db
-        .select()
-        .from(crewControl)
-        .where(eq(crewControl.chatId, input.chatId))
-        .get();
+      readDelegationParentRow(input.chatId);
+      const crewRow = readDelegationRootCrewRow(input.chatId);
+      assertParentLeadOrHuman(input.chatId, { ...ctx, requestId: ctx.requestId });
+      const control = db.select().from(crewControl).where(eq(crewControl.chatId, crewRow.id)).get();
       if (control?.mode === "stopped") throw new DelegationError("conflict", "Crew 已停止接入");
-      const lead = readCrewLeadId(input.chatId);
-      if (!lead) throw new DelegationError("conflict", "Crew 还没有 lead，不能委派");
+      const lead = readParentLeadProfileId(input.chatId);
+      if (!lead) throw new DelegationError("conflict", "父会话还没有可委派的 Agent");
       const worker = db
         .select()
         .from(agentProfile)
@@ -147,7 +188,7 @@ export function dispatchDelegation(
         .from(chatEffectiveMember)
         .where(
           and(
-            eq(chatEffectiveMember.chatId, input.chatId),
+            eq(chatEffectiveMember.chatId, crewRow.id),
             eq(chatEffectiveMember.projectId, crewRow.projectId),
             eq(chatEffectiveMember.memberKind, "agent"),
             eq(chatEffectiveMember.memberId, input.workerProfileId),
@@ -437,21 +478,8 @@ export function confirmDelegationDelivery(
         .from(delegation)
         .where(eq(delegation.id, items[0]!.delegationId))
         .get();
-      const crewRow = first
-        ? db.select().from(chat).where(eq(chat.id, first.parentCrewChatId)).get()
-        : undefined;
-      const control = crewRow
-        ? db.select().from(crewControl).where(eq(crewControl.chatId, crewRow.id)).get()
-        : undefined;
-      const invalid =
-        !crewRow || crewRow.kind !== "crew"
-          ? "crew_missing"
-          : crewRow.leadProfileId !== items[0]!.leadProfileId ||
-              crewRow.crewEpoch !== items[0]!.crewEpoch
-            ? "lead_changed"
-            : control?.mode === "stopped"
-              ? "crew_stopped"
-              : null;
+      const parent = first ? resolveDelegationParentContext(first.parentCrewChatId) : undefined;
+      const invalid = deliveryInvalidReason(parent, items[0]!.leadProfileId, items[0]!.crewEpoch);
       if (invalid) {
         for (const item of items) markAttention(item.id, invalid);
         return "invalid" as const;
@@ -512,6 +540,58 @@ function delegationInboxChat(crewRow: typeof chat.$inferSelect): typeof chat.$in
   return db.select().from(chat).where(eq(chat.id, id)).get()!;
 }
 
+type DelegationParentContext = {
+  rootCrew: typeof chat.$inferSelect;
+  parentChat: typeof chat.$inferSelect;
+  parentLeadProfileId: string;
+  parentDelegation: typeof delegation.$inferSelect | undefined;
+};
+
+function resolveDelegationParentContext(parentChatId: string): DelegationParentContext | undefined {
+  try {
+    const parentChat = readChatRow(parentChatId);
+    if (!parentChat || (parentChat.kind !== "crew" && parentChat.kind !== "delegation"))
+      return undefined;
+    const rootCrew = readDelegationRootCrewRow(parentChatId);
+    const parentLeadProfileId = readParentLeadProfileId(parentChatId);
+    if (!parentLeadProfileId) return undefined;
+    const parentDelegation =
+      parentChat.kind === "delegation"
+        ? db.select().from(delegation).where(eq(delegation.childChatId, parentChat.id)).get()
+        : undefined;
+    if (parentChat.kind === "delegation" && !parentDelegation) return undefined;
+    return { rootCrew, parentChat, parentLeadProfileId, parentDelegation };
+  } catch (error) {
+    if (error instanceof DelegationError) return undefined;
+    throw error;
+  }
+}
+
+function deliveryInvalidReason(
+  parent: DelegationParentContext | undefined,
+  leadProfileId: string,
+  crewEpoch: number,
+  rowCrewEpoch?: number,
+): string | null {
+  if (!parent) return "crew_missing";
+  const control = db
+    .select()
+    .from(crewControl)
+    .where(eq(crewControl.chatId, parent.rootCrew.id))
+    .get();
+  if (parent.parentLeadProfileId !== leadProfileId) return "lead_changed";
+  if (parent.rootCrew.crewEpoch !== crewEpoch) return "lead_changed";
+  if (rowCrewEpoch !== undefined && parent.rootCrew.crewEpoch !== rowCrewEpoch)
+    return "epoch_changed";
+  if (control?.mode === "stopped") return "crew_stopped";
+  if (
+    parent.parentDelegation &&
+    ["completed", "failed", "canceled"].includes(parent.parentDelegation.status)
+  )
+    return "parent_closed";
+  return null;
+}
+
 function deliverDeliveryGroup(items: (typeof delegationDelivery.$inferSelect)[]): boolean {
   return sqlite
     .transaction(() => {
@@ -521,21 +601,13 @@ function deliverDeliveryGroup(items: (typeof delegationDelivery.$inferSelect)[])
         .where(eq(delegation.id, items[0]!.delegationId))
         .get();
       if (!first) return false;
-      const crewRow = db.select().from(chat).where(eq(chat.id, first.parentCrewChatId)).get();
-      const control = crewRow
-        ? db.select().from(crewControl).where(eq(crewControl.chatId, crewRow.id)).get()
-        : undefined;
-      const invalid =
-        !crewRow || crewRow.kind !== "crew"
-          ? "crew_missing"
-          : crewRow.leadProfileId !== items[0]!.leadProfileId ||
-              crewRow.crewEpoch !== items[0]!.crewEpoch
-            ? "lead_changed"
-            : crewRow.crewEpoch !== first.crewEpoch
-              ? "epoch_changed"
-              : control?.mode === "stopped"
-                ? "crew_stopped"
-                : null;
+      const parent = resolveDelegationParentContext(first.parentCrewChatId);
+      const invalid = deliveryInvalidReason(
+        parent,
+        items[0]!.leadProfileId,
+        items[0]!.crewEpoch,
+        first.crewEpoch,
+      );
       if (invalid) {
         for (const item of items) markAttention(item.id, invalid);
         return false;
@@ -571,7 +643,7 @@ function deliverDeliveryGroup(items: (typeof delegationDelivery.$inferSelect)[])
         .from(delegation)
         .where(eq(delegation.id, items[0]!.delegationId))
         .get()!;
-      const inbox = delegationInboxChat(crewRow);
+      const inbox = delegationInboxChat(parent!.rootCrew);
       db.insert(message)
         .values({
           id: messageId,
@@ -579,15 +651,20 @@ function deliverDeliveryGroup(items: (typeof delegationDelivery.$inferSelect)[])
           senderKind: "agent",
           senderId: firstRow.workerProfileId,
           body,
-          delegationPromptForChatId: crewRow.id,
+          delegationPromptForChatId: parent!.parentChat.id,
         })
         .run();
       const instance = ensureInstance(
-        crewRow.id,
+        parent!.parentChat.id,
         items[0]!.leadProfileId,
         projectContextFor(firstRow.projectId),
       );
-      const runId = attachDelegationInput(messageId, crewRow.id, instance.id, firstRow.projectId);
+      const runId = attachDelegationInput(
+        messageId,
+        parent!.parentChat.id,
+        instance.id,
+        firstRow.projectId,
+      );
       const now = new Date();
       for (const item of items) {
         db.update(delegationDelivery)
@@ -630,10 +707,7 @@ export function deliverDelegation(deliveryId: string): boolean {
         .get();
       if (!delivery || delivery.state !== "pending") return false;
       const row = readDelegationRow(delivery.delegationId);
-      const crewRow = db.select().from(chat).where(eq(chat.id, row.parentCrewChatId)).get();
-      const control = crewRow
-        ? db.select().from(crewControl).where(eq(crewControl.chatId, crewRow.id)).get()
-        : undefined;
+      const parent = resolveDelegationParentContext(row.parentCrewChatId);
       const attention = (reason: string) => {
         db.update(delegationDelivery)
           .set({
@@ -647,10 +721,13 @@ export function deliverDelegation(deliveryId: string): boolean {
           .run();
         return false;
       };
-      if (!crewRow || crewRow.kind !== "crew") return attention("crew_missing");
-      if (crewRow.leadProfileId !== delivery.leadProfileId) return attention("lead_changed");
-      if (crewRow.crewEpoch !== delivery.crewEpoch) return attention("epoch_changed");
-      if (control?.mode === "stopped") return attention("crew_stopped");
+      const invalid = deliveryInvalidReason(
+        parent,
+        delivery.leadProfileId,
+        delivery.crewEpoch,
+        row.crewEpoch,
+      );
+      if (invalid) return attention(invalid);
       const event = db
         .select()
         .from(delegationEvent)
@@ -668,7 +745,7 @@ export function deliverDelegation(deliveryId: string): boolean {
         `委派对话：${row.childChatId}`,
       ].join("\n");
       const messageId = newId(ID_PREFIXES.message);
-      const inbox = delegationInboxChat(crewRow);
+      const inbox = delegationInboxChat(parent!.rootCrew);
       db.insert(message)
         .values({
           id: messageId,
@@ -677,15 +754,20 @@ export function deliverDelegation(deliveryId: string): boolean {
           senderId: row.workerProfileId,
           body,
           delegationId: row.id,
-          delegationPromptForChatId: crewRow.id,
+          delegationPromptForChatId: parent!.parentChat.id,
         })
         .run();
       const instance = ensureInstance(
-        crewRow.id,
+        parent!.parentChat.id,
         delivery.leadProfileId,
         projectContextFor(row.projectId),
       );
-      const runId = attachDelegationInput(messageId, crewRow.id, instance.id, row.projectId);
+      const runId = attachDelegationInput(
+        messageId,
+        parent!.parentChat.id,
+        instance.id,
+        row.projectId,
+      );
       db.update(delegationDelivery)
         .set({
           state: "bound",
@@ -932,7 +1014,7 @@ export function sendDelegationInput(
   return sqlite.transaction(() => {
     const row = db.select().from(delegation).where(eq(delegation.id, delegationId)).get();
     if (!row) throw new DelegationError("not_found", "委派不存在");
-    const actor = assertCrewLeadOrHuman(row.parentCrewChatId, ctx);
+    const actor = assertParentLeadOrHuman(row.parentCrewChatId, ctx);
     if (row.status !== "queued" && row.status !== "running")
       throw new DelegationError("conflict", "委派已经结束，不能再追加输入");
     const messageId = newId(ID_PREFIXES.message);
@@ -968,7 +1050,7 @@ export function cancelDelegation(
   const canceled = sqlite
     .transaction(() => {
       const row = readDelegationRow(input.delegationId);
-      assertCrewLeadOrHuman(row.parentCrewChatId, ctx);
+      assertParentLeadOrHuman(row.parentCrewChatId, ctx);
       if (row.status === "completed" || row.status === "failed" || row.status === "canceled")
         return false;
       const running = db
@@ -999,7 +1081,7 @@ export function retryDelegation(
   ctx: ProjectContext,
 ): DispatchDelegationResult {
   const row = readDelegationRow(input.delegationId);
-  assertCrewLeadOrHuman(row.parentCrewChatId, ctx);
+  assertParentLeadOrHuman(row.parentCrewChatId, ctx);
   if (row.status !== "failed" && row.status !== "blocked" && row.status !== "canceled")
     throw new DelegationError("conflict", "只有失败的委派可以重试");
   return dispatchDelegation(
@@ -1033,7 +1115,7 @@ export function cancelCrewDelegations(
 }
 
 export function listCrewDelegations(chatId: string, ctx: ProjectContext): CrewDelegationView {
-  readCrewRow(chatId);
+  readDelegationParentRow(chatId);
   getChat(chatId, ctx);
   const rows = db
     .select({

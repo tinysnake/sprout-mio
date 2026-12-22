@@ -24,8 +24,12 @@ describe("delegation 工具面按处境声明", () => {
     ]);
   });
 
-  it("delegation worker 声明两个上报工具", () => {
+  it("delegation worker 声明向下委派与两个上报工具", () => {
     expect(delegationToolNames(delegationWorker)).toEqual([
+      "sprout_delegation_start",
+      "sprout_delegation_input",
+      "sprout_delegation_cancel",
+      "sprout_delegation_list",
       "sprout_delegation_complete",
       "sprout_delegation_block",
     ]);
