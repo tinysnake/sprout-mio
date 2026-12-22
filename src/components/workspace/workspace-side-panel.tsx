@@ -15,7 +15,7 @@ import { WorkspaceTreeView } from "./workspace-tree";
 
 const ROOT_LABEL = {
   repository: "Project 工作副本",
-  workspace: "Chat 工作区",
+  workspace: "Project 工作区",
 } as const;
 
 /**

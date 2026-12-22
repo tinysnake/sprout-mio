@@ -29,7 +29,15 @@ import {
 import type { queuedRunWork } from "../../domain/agent-run";
 import type { ProjectContext } from "../../domain/access";
 import { assertProjectAccess, readRunScope } from "../../domain/access";
-import { prepareRunRepo, recordRunRepoBasis, RepositoryError } from "../../domain/repository";
+import { mkdirSync } from "node:fs";
+import { getProjectProfile } from "../../domain/project-config";
+import {
+  prepareRunRepo,
+  projectHostWorkspace,
+  recordRunRepoBasis,
+  RepositoryError,
+  usesTargetRepository,
+} from "../../domain/repository";
 import { admitAutomationInput } from "../../domain/automation-input";
 import { admitTaskStartInput } from "../../domain/task-input";
 import { recordDiagnostic } from "../diagnostics";
@@ -43,7 +51,7 @@ import { InfoHubHintChannel } from "../../domain/info-hub-hint";
 import { markRunNoticeDelivered, noticeDeliveryText, pendingRunNotices } from "../notices";
 import { issueRemoteToolGrant, revokeRemoteToolGrant } from "../remote-agent-gateway";
 import { machineRuntimeContext } from "../runtime";
-import { PiHostFailure, piInstancePaths } from "./process";
+import { PiHostFailure, ensurePiSessionDirectory } from "./process";
 import type { PiSessionProcess } from "./process";
 import { clearRunActivity, recordRunActivity } from "./run-activity";
 import { prepareInheritedResources } from "./skills";
@@ -157,14 +165,25 @@ export function executeRun(
           );
           return;
         }
+        const projectProfile = yield* Effect.sync(() => getProjectProfile(run.projectId, ctx));
         const prepared = yield* Effect.tryPromise({
           try: () =>
-            profile.purpose === "assistant"
+            usesTargetRepository(projectProfile)
               ? Promise.resolve(undefined)
               : prepareRunRepo(run.id, ctx),
           catch: (error) => error,
         });
-        const paths = yield* Effect.sync(() => piInstancePaths(run.instanceId));
+        const { sessionDirectory } = yield* Effect.sync(() =>
+          ensurePiSessionDirectory(run.instanceId),
+        );
+        const cwd = yield* Effect.try({
+          try: () => {
+            const path = prepared?.path ?? projectHostWorkspace(projectProfile);
+            mkdirSync(path, { recursive: true, mode: 0o700 });
+            return path;
+          },
+          catch: (error) => error,
+        });
         const sessionFile = yield* Effect.sync(() => previousSessionFile(run.id, ctx));
         const runtime = yield* Effect.tryPromise({
           try: machineRuntimeContext,
@@ -205,8 +224,8 @@ export function executeRun(
               instanceId: run.instanceId,
               sessionId: run.sessionId,
               sessionFile,
-              sessionDirectory: paths.sessionDirectory,
-              cwd: prepared?.path ?? paths.cwd,
+              sessionDirectory,
+              cwd,
               agentDir: resolve(
                 globalThis.process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
               ),

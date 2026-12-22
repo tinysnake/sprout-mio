@@ -6,7 +6,7 @@ import { resolve } from "node:path";
 import type { RunConfigSnapshot } from "../../contracts/agent-run";
 import type { OpenSession, PiHostCommand, PiHostEvent, PiHostProgress } from "./protocol";
 import { config } from "../../lib/config";
-import { piInstanceSessionDirectory, piInstanceWorkspacePath } from "../../lib/pi-instance-path";
+import { piInstanceSessionDirectory } from "../../lib/pi-instance-path";
 import type {
   TurnContextPromptInput,
   TurnContextSubmissionReceipt,
@@ -334,11 +334,8 @@ export class PiSessionProcess {
   }
 }
 
-export function piInstancePaths(instanceId: string) {
-  // 目录布局与只读的浏览路径共用 lib 里的一份，避免两边各写一遍拼法。
-  const cwd = piInstanceWorkspacePath(instanceId);
+export function ensurePiSessionDirectory(instanceId: string) {
   const sessionDirectory = piInstanceSessionDirectory(instanceId);
-  mkdirSync(cwd, { recursive: true, mode: 0o700 });
   mkdirSync(sessionDirectory, { recursive: true, mode: 0o700 });
-  return { cwd, sessionDirectory };
+  return { sessionDirectory };
 }

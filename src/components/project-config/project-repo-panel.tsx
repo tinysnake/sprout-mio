@@ -60,16 +60,22 @@ export function ProjectRepoPanel({
   }
 
   const checkout = state.checkout;
+  const targetRepository = state.preparation === "target";
   return (
     <div data-testid="repo-state" aria-busy={pending}>
       <SettingsSection
         title="仓库工作副本"
-        description="Chat 的仓库依据取自这里；来源与 commit 都是宿主记录的事实。"
+        description={targetRepository ? "执行环境使用自己的凭据获取所选分支。" : undefined}
         actions={
           <>
             <Button
               data-testid="repo-prepare"
               loading={pending}
+              disabled={
+                state.preparation === "directory" ||
+                state.preparation === "waiting_for_commit" ||
+                targetRepository
+              }
               onClick={() => void handlePrepare()}
             >
               {pending ? "正在获取…" : "立即获取"}
@@ -94,6 +100,17 @@ export function ProjectRepoPanel({
                 testId: "repo-managed-root",
                 value: <code className="font-mono text-[0.6875rem]">{state.managedRoot}</code>,
               },
+              ...(state.workspacePath && !targetRepository
+                ? [
+                    {
+                      label: "项目目录",
+                      testId: "repo-workspace-path",
+                      value: (
+                        <code className="font-mono text-[0.6875rem]">{state.workspacePath}</code>
+                      ),
+                    },
+                  ]
+                : []),
               {
                 label: "磁盘上限",
                 testId: "repo-max-bytes",
@@ -141,7 +158,13 @@ export function ProjectRepoPanel({
             />
           ) : (
             <p className="text-xs leading-6 text-muted-foreground" data-testid="repo-empty">
-              尚未获取工作副本。绑定 Git remote 后可按需克隆，或用工作目录复用已有本地副本。
+              {state.preparation === "waiting_for_commit"
+                ? "等待首个提交。提交后刷新设置页，即可获取工作副本。"
+                : state.preparation === "directory"
+                  ? "当前 Project 使用本机文件夹。"
+                  : targetRepository
+                    ? "目标环境首次使用时会准备仓库。"
+                    : "尚未获取工作副本。"}
             </p>
           )}
           {error && <ResultError error={error} testId="repo-panel-error" />}

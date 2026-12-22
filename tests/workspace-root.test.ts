@@ -1,5 +1,6 @@
 import { afterAll, expect, it } from "vite-plus/test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,7 @@ import { join } from "node:path";
 const directory = mkdtempSync(join(tmpdir(), "workspace-root-"));
 process.env.DATABASE_URL = join(directory, "test.sqlite");
 process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
+process.env.SPROUT_REPO_DIR = join(directory, "repos");
 process.env.SPROUT_PI_ENABLED = "false";
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("base64url");
 const { startRuntime, shutdownRuntime } = await import("../src/server/runtime");
@@ -20,6 +22,8 @@ const { createProject } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const { listWorkspaceTree, resolveWorkspaceRoot } = await import("../src/domain/workspace");
+const { previewProjectSource, updateProjectProfile } = await import("../src/domain/project-config");
+const { getProjectRepoState, prepareProjectRepo } = await import("../src/domain/repository");
 
 const owner = { userId: "workspace-owner", requestId: "req_workspace" };
 sqlite
@@ -31,10 +35,9 @@ const project = createProject({ name: "Workspace" }, owner);
 const profile = createAgentProfile({ name: "Alpha", persona: "", harness: "pi" }, owner);
 addProjectMember(project.id, profile.id, owner);
 const chat = chats.createDirectChat(project.id, profile.id, owner).chat;
-// 实例由建 DM 时一起创建；这里再取一次 id，验证「同一对话的工作区是稳定的」。
-const instanceId = (
-  sqlite.prepare("SELECT id FROM agent_instance WHERE chat_id=?").get(chat.id) as { id: string }
-).id;
+const anotherAgent = createAgentProfile({ name: "Beta", persona: "", harness: "pi" }, owner);
+addProjectMember(project.id, anotherAgent.id, owner);
+const anotherChat = chats.createDirectChat(project.id, anotherAgent.id, owner).chat;
 
 afterAll(async () => {
   await shutdownRuntime("workspace-root-test");
@@ -42,10 +45,11 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-it("没有仓库时根落在该 Chat 的实例工作区，且不需要租约或运行中的 agent", () => {
+it("两个 Agent 的 Chat 共用 Project 自动目录", () => {
   const root = resolveWorkspaceRoot(project.id, chat.id, owner);
   expect(root?.kind).toBe("workspace");
-  expect(root?.path).toBe(join(process.env.SPROUT_PI_DATA_DIR as string, instanceId, "workspace"));
+  expect(root.path).toBe(join(directory, "repos", ".workspaces", project.id));
+  expect(resolveWorkspaceRoot(project.id, anotherChat.id, owner)).toEqual(root);
 });
 
 it("根目录不存在时按 not_found 呈现，不在磁盘上留下空壳", async () => {
@@ -54,15 +58,65 @@ it("根目录不存在时按 not_found 呈现，不在磁盘上留下空壳", as
   await expect(listWorkspaceTree(root!, "")).rejects.toMatchObject({ code: "not_found" });
 });
 
-it("实例工作区里写入的文件可以被列出与预览分流", async () => {
+it("一个 Chat 看到的项目文件也能在另一个 Chat 中列出", async () => {
   const root = resolveWorkspaceRoot(project.id, chat.id, owner);
   mkdirSync(root!.path, { recursive: true });
   writeFileSync(join(root!.path, "notes.md"), "# 记录\n");
-  const tree = await listWorkspaceTree(root!, "");
+  const tree = await listWorkspaceTree(resolveWorkspaceRoot(project.id, anotherChat.id, owner), "");
   expect(tree.root).toBe("workspace");
   expect(tree.entries.map((entry) => [entry.name, entry.previewKind])).toEqual([
     ["notes.md", "markdown"],
   ]);
+});
+
+it("Worktree 预览不初始化 Git，确认后等待首个提交", async () => {
+  const path = join(directory, "repos", "selected");
+  mkdirSync(path);
+  writeFileSync(join(path, "notes.md"), "existing");
+  expect(previewProjectSource(project.id, "selected", "worktree", owner)).toEqual({
+    kind: "needs_init",
+    path,
+  });
+  expect(() =>
+    updateProjectProfile(project.id, { source: "selected", environmentKind: "worktree" }, owner),
+  ).toThrow();
+  expect(existsSync(join(path, ".git"))).toBe(false);
+  updateProjectProfile(
+    project.id,
+    { source: "selected", environmentKind: "worktree", initializeGit: true },
+    owner,
+  );
+  expect(getProjectRepoState(project.id, owner)).toMatchObject({
+    workspacePath: path,
+    preparation: "waiting_for_commit",
+  });
+  expect(previewProjectSource(project.id, "selected", "container", owner)).toEqual({
+    kind: "needs_remote",
+  });
+  const git = (...args: string[]) =>
+    execFileSync("git", ["-C", path, ...args], { encoding: "utf8" }).trim();
+  expect(git("status", "--porcelain")).toBe("?? notes.md");
+  git("add", "notes.md");
+  git(
+    "-c",
+    "user.email=test@example.test",
+    "-c",
+    "user.name=Test",
+    "commit",
+    "-qm",
+    "Initial commit",
+  );
+  expect((await prepareProjectRepo(project.id, owner)).commit).toBe(git("rev-parse", "HEAD"));
+  git("remote", "add", "origin", "git@example.test:team/project.git");
+  expect(previewProjectSource(project.id, "selected", "container", owner)).toEqual({
+    kind: "remote",
+    url: "git@example.test:team/project.git",
+  });
+  updateProjectProfile(project.id, { source: "selected", environmentKind: "container" }, owner);
+  expect(git("remote", "get-url", "origin")).toBe("git@example.test:team/project.git");
+  const state = getProjectRepoState(project.id, owner);
+  expect(state.preparation).toBe("target");
+  expect(state.checkout).toBeUndefined();
 });
 
 it("别人的 Project 在解析根时就被拒，看不到工作区是否存在", () => {

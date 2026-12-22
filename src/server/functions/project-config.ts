@@ -3,8 +3,9 @@ import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { fieldErrorsFrom, projectIdInput } from "../../contracts/project";
 import type { ProjectResult } from "../../contracts/project";
-import { updateProjectProfileInput } from "../../contracts/project-config";
-import type { ProjectProfile } from "../../contracts/project-config";
+import { environmentKindSchema } from "../../contracts/environment";
+import { projectSourceInput, updateProjectProfileInput } from "../../contracts/project-config";
+import type { ProjectProfile, ProjectSourcePreview } from "../../contracts/project-config";
 import { fail, ok, toAppError } from "../../contracts/result";
 import type { ProjectContext } from "../../domain/access";
 import type { DiagnosticInput } from "../diagnostics";
@@ -91,6 +92,29 @@ export async function updateProjectProfileBoundary(
     return ok(deps.updateProjectProfile(projectId, input, context), requestId);
   });
 }
+
+const projectSourceRequest = projectIdInput.extend({
+  source: projectSourceInput,
+  environmentKind: environmentKindSchema,
+});
+
+export const previewProjectSourceFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(({ data }) =>
+    projectConfigBoundary<ProjectSourcePreview>(
+      getRequestHeaders(),
+      getRequestContext().requestId,
+      (deps, context) => {
+        const parsed = projectSourceRequest.safeParse(data);
+        if (!parsed.success) return invalidInput(parsed.error, context.requestId);
+        const { projectId, source, environmentKind } = parsed.data;
+        return ok(
+          deps.previewProjectSource(projectId, source, environmentKind, context),
+          context.requestId,
+        );
+      },
+    ),
+  );
 
 export const getProjectProfileFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)

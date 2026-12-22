@@ -158,12 +158,23 @@ export function assertSafeObjectName(name: string): void {
 
 /** Pinned image digest verification: the local image must be exactly the requested digest. */
 export function inspectImage(image: string): string {
-  const result = runDocker(["image", "inspect", "--format", "{{.Id}}", image]);
-  const id = result.stdout.trim();
-  if (!/^sha256:[0-9a-f]{64}$/.test(id)) {
-    throw new ContainerProviderError("conflict", "Docker 返回了无法识别的 image id");
+  const expected = imageDigestOf(image);
+  const result = runDocker([
+    "image",
+    "inspect",
+    "--format",
+    "{{range .RepoDigests}}{{println .}}{{end}}",
+    image,
+  ]);
+  const references = result.stdout
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  const match = references.find((reference) => reference.endsWith(`@${expected}`));
+  if (!match) {
+    throw new ContainerProviderError("conflict", "本机镜像不包含固定的 digest");
   }
-  return id;
+  return match.slice(match.lastIndexOf("@") + 1);
 }
 
 export function createVolume(name: string, labels: Record<string, string>): void {
@@ -196,7 +207,7 @@ export function inspectContainer(id: string): ContainerInspection | null {
   }
 }
 
-function assertSafeCreateArgs(args: string[]): void {
+function assertSafeCreateArgs(args: string[], allowChownCapability = false): void {
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index] ?? "";
     if (
@@ -206,7 +217,11 @@ function assertSafeCreateArgs(args: string[]): void {
       arg.startsWith("--volume=") ||
       arg === "--device" ||
       arg.startsWith("--device=") ||
-      arg === "--cap-add" ||
+      (arg === "--cap-add" &&
+        !(
+          allowChownCapability &&
+          (args[index + 1] === "CHOWN" || args[index + 1] === "DAC_OVERRIDE")
+        )) ||
       arg.startsWith("--cap-add=") ||
       arg === "--pid" ||
       arg.startsWith("--pid=") ||
@@ -228,6 +243,47 @@ function assertSafeCreateArgs(args: string[]): void {
       }
     }
   }
+}
+
+export function initializeVolumeOwnership(spec: {
+  volumeName: string;
+  image: string;
+  uid: number;
+  gid: number;
+}): void {
+  assertSafeObjectName(spec.volumeName);
+  const args = [
+    "run",
+    "--rm",
+    "--user",
+    "0:0",
+    "--read-only",
+    "--tmpfs",
+    "/tmp:rw,noexec,nosuid,size=16m",
+    "--network",
+    "none",
+    "--cap-drop",
+    "ALL",
+    "--cap-add",
+    "CHOWN",
+    "--cap-add",
+    "DAC_OVERRIDE",
+    "--security-opt",
+    "no-new-privileges",
+    "--pids-limit",
+    "16",
+    "--mount",
+    `type=volume,source=${spec.volumeName},target=/workspace`,
+    "--entrypoint",
+    "/bin/sh",
+    spec.image,
+    "-ec",
+    'owner="$1"; chown "$owner" /workspace; : > /workspace/.sprout-volume; chown "$owner" /workspace/.sprout-volume; chown "$owner" /workspace',
+    "sh",
+    `${spec.uid}:${spec.gid}`,
+  ];
+  assertSafeCreateArgs(args, true);
+  runDocker(args, 30_000);
 }
 
 export function createContainer(spec: ContainerSpec): string {

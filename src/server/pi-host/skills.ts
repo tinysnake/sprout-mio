@@ -9,8 +9,7 @@ import {
   type ChatSkillChoices,
   type InheritedResources,
 } from "../../contracts/skill";
-import { config } from "../../lib/config";
-import { projectRepositoryPath } from "../../lib/repository-path";
+import { getProjectRepoState, projectHostWorkspace } from "../../domain/repository";
 import { getProjectProfile } from "../../domain/project-config";
 import { getChat } from "../../domain/chat";
 import type { ProjectContext } from "../../domain/access";
@@ -52,9 +51,7 @@ export function resolveSkillScope(projectId: string, ctx: ProjectContext): Skill
   const profile = getProjectProfile(projectId, ctx);
   const agentDir = canonical(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent"));
   const resourceCwd = canonical(
-    profile.gitRemote || profile.workDirectory
-      ? projectRepositoryPath(config.SPROUT_REPO_DIR, projectId, profile.workDirectory)
-      : join(config.SPROUT_PI_DATA_DIR, "skill-catalog", projectId, "workspace"),
+    projectHostWorkspace(profile, getProjectRepoState(projectId, ctx).checkout),
   );
   const enabled = !["false", "0"].includes(process.env.SPROUT_PI_INHERIT_HOST_RESOURCES ?? "");
   const sourceKey = createHash("sha256")

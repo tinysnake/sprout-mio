@@ -3,13 +3,39 @@ import { PINNED_CONTAINER_IMAGE, PINNED_CONTAINER_IMAGE_MESSAGE } from "./contai
 import { environmentKindSchema } from "./environment";
 import { appIdPattern, ID_PREFIXES } from "./ids";
 
-const gitRemote = z.url();
+function hasControlCharacter(value: string): boolean {
+  return Array.from(value).some((character) => character.charCodeAt(0) < 32);
+}
+
+const sshRemote = /^[a-zA-Z0-9._-]+@(?:[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\]):\S+$/;
+export const gitRemoteInput = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine((value) => {
+    if (hasControlCharacter(value)) return false;
+    if (sshRemote.test(value)) return true;
+    if (!/^(https?|ssh|git):\/\//i.test(value) || /\s/.test(value)) return false;
+    return z.url().safeParse(value).success;
+  }, "请输入有效的 Git URL。");
+const gitRemote = z.union([gitRemoteInput, z.url({ protocol: /^file$/ })]);
+export const projectSourceInput = z
+  .string()
+  .trim()
+  .max(2000)
+  .refine((value) => !hasControlCharacter(value), "项目来源包含无效字符。");
+export type ProjectSourcePreview =
+  | { kind: "remote"; url: string }
+  | { kind: "directory"; path: string | undefined }
+  | { kind: "needs_init"; path: string }
+  | { kind: "needs_remote" };
+
 const defaultBranch = z.string().trim().min(1, "分支不能为空").max(200);
 const workDirectory = z
   .string()
   .trim()
   .min(1)
-  .max(500)
+  .max(2000)
   .refine(
     (value) =>
       !value.startsWith("/") &&
@@ -31,6 +57,8 @@ const containerImage = z
   .optional();
 
 export const updateProjectProfileInput = z.object({
+  source: projectSourceInput.optional(),
+  initializeGit: z.boolean().optional(),
   gitRemote: gitRemote.nullable().optional(),
   defaultBranch: defaultBranch.optional(),
   workDirectory: workDirectory.nullable().optional(),

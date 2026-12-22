@@ -1,4 +1,5 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import { gitRemoteInput } from "../contracts/project-config";
 import { posix } from "node:path";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
@@ -27,6 +28,7 @@ import {
   createVolume,
   execContainer,
   imageDigestOf,
+  initializeVolumeOwnership,
   inspectContainer,
   inspectImage,
   removeContainer,
@@ -312,9 +314,97 @@ function markResourceState(resource: Resource, state: Resource["state"], now: Da
  * immutable id, labels, image digest and volume pass verification; otherwise the next
  * incarnation starts from a fresh named volume.
  */
+function prepareContainerRepository(
+  ref: ContainerProviderRef,
+  repository: { checkout: string; url: string; branch: string },
+): void {
+  const { checkout, url, branch } = repository;
+  const {
+    containerId,
+    containerName,
+    environmentId,
+    projectId,
+    incarnation,
+    image,
+    imageDigest,
+    volumeName,
+    uid,
+    gid,
+    pidsLimit,
+    network,
+  } = ref;
+  const options = { workdir: "/workspace" };
+  const existing = execContainer(
+    containerId,
+    ["git", "-C", checkout, "config", "--local", "--get", "remote.origin.url"],
+    options,
+  );
+  if (existing.status === 0 && existing.stdout.trim() === url) return;
+  const bootstrapId =
+    network === "egress"
+      ? containerId
+      : createContainer({
+          name: `${containerName}-git-${randomBytes(4).toString("hex")}`,
+          labels: labelsFor({ environmentId, projectId }, incarnation, imageDigest),
+          image,
+          volumeName,
+          uid,
+          gid,
+          pidsLimit,
+          network: "egress",
+        });
+  try {
+    if (bootstrapId !== containerId) startContainer(bootstrapId);
+    const result = execContainer(
+      bootstrapId,
+      [
+        "/bin/sh",
+        "-ec",
+        `
+        test ! -e "$1" && test ! -L "$1"
+        staging=$(mktemp -d .sprout-clone.XXXXXXXX)
+        trap 'rm -rf "$staging"' EXIT
+        GIT_TERMINAL_PROMPT=0 git -c protocol.ext.allow=never clone --single-branch --branch "$2" -- "$3" "$staging"
+        mv "$staging" "$1"
+      `,
+        "sh",
+        checkout,
+        branch,
+        url,
+      ],
+      { ...options, timeoutMs: 45000 },
+    );
+    if (result.status !== 0) {
+      throw new ContainerProviderError(
+        "directory_unavailable",
+        "容器无法检出配置的 Git 分支。请检查镜像中的 Git、远端权限及分支名称。",
+      );
+    }
+  } finally {
+    if (bootstrapId !== containerId) removeContainer(bootstrapId);
+  }
+}
+
 export function provisionContainerTarget(key: TargetKey, now: Date): ContainerProvision {
   const target = targetFor(key);
   const settings = readContainerSettings(key.projectId);
+  const profile = db
+    .select()
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, key.projectId))
+    .get();
+  const url = gitRemoteInput.safeParse(profile?.gitRemote);
+  const repository =
+    profile && !profile.workDirectory && url.success
+      ? {
+          url: url.data,
+          branch: profile.defaultBranch,
+          checkout: `sprout-project-${createHash("sha256").update(url.data).update("\0").update(profile.defaultBranch).digest("hex").slice(0, 24)}`,
+        }
+      : undefined;
+  const workDirectory = repository
+    ? posix.join(repository.checkout, settings.workDirectory)
+    : settings.workDirectory;
   const image = containerImage(settings.image);
   const digest = imageDigestOf(image);
   const actual = inspectImage(image);
@@ -339,13 +429,22 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
     if (inspection) {
       assertRefIdentity(inspection, ref);
       if (!inspection.State.Running) startContainer(ref.containerId);
+      if (repository) prepareContainerRepository(ref, repository);
       claimBoundary(key, target.hostId, `container:${ref.containerId}`, now);
-      if (live.state === "retained") markResourceState(live, "ready", now);
+      db.update(environmentResource)
+        .set({ state: "ready", providerRef: { ...ref, workDirectory }, changedAt: now })
+        .where(
+          and(
+            eq(environmentResource.environmentId, key.environmentId),
+            eq(environmentResource.incarnation, live.incarnation),
+          ),
+        )
+        .run();
       return {
         incarnation: live.incarnation,
         containerId: ref.containerId,
         volumeName: ref.volumeName,
-        workDirectory: ref.workDirectory,
+        workDirectory,
       };
     }
     // Confirmed absence. The old boundary names the dead container and the old volume
@@ -368,11 +467,6 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
   const containerName = `sprout-${key.environmentId}-${suffix}`;
   const volumeName = `sprout-vol-${key.environmentId}-${suffix}`;
   const labels = labelsFor(key, incarnation, digest);
-  const profile = db
-    .select()
-    .from(projectProfile)
-    .where(eq(projectProfile.projectId, key.projectId))
-    .get();
   let containerId: string | null = null;
   try {
     createVolume(volumeName, labels);
@@ -385,6 +479,14 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
       pidsLimit: settings.pidsLimit,
       network: settings.network,
       volumeName,
+    });
+    // Docker copies the image's /workspace ownership when it creates the container.
+    // Fix the volume owner after that copy and before the non-root workload starts.
+    initializeVolumeOwnership({
+      volumeName,
+      image,
+      uid: settings.uid,
+      gid: settings.gid,
     });
     startContainer(containerId);
     const inspection = inspectContainer(containerId);
@@ -405,9 +507,10 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
       gid: settings.gid,
       pidsLimit: settings.pidsLimit,
       network: settings.network,
-      workDirectory: settings.workDirectory,
+      workDirectory,
     };
     assertRefIdentity(inspection, ref);
+    if (repository) prepareContainerRepository(ref, repository);
     claimBoundary(key, target.hostId, `container:${containerId}`, now);
     db.insert(environmentResource)
       .values({
@@ -431,7 +534,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
         changedAt: now,
       })
       .run();
-    return { incarnation, containerId, volumeName, workDirectory: settings.workDirectory };
+    return { incarnation, containerId, volumeName, workDirectory };
   } catch (error) {
     if (containerId !== null) {
       try {

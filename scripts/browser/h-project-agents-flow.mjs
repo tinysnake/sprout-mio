@@ -67,7 +67,6 @@ const initialPersona = "初始人设：谨慎的验收员";
 const updatedPersona = "新人设：编辑后的验收员";
 const gitRemote = "https://example.test/acme/repo.git";
 const defaultBranch = "develop";
-const workDirectory = "workspaces/acme";
 const pathOf = () => new URL(page.url()).pathname;
 let project = {};
 
@@ -108,19 +107,17 @@ const projectPath = project.path;
 
 await check("settings_save_and_reload_persist", async () => {
   await page.click('[data-testid="tab-settings"]');
-  await page.waitForSelector('[data-testid="config-git-remote"]', { timeout: 20000 });
-  await page.fill('[data-testid="config-git-remote"]', gitRemote);
+  await page.waitForSelector('[data-testid="config-project-source"]', { timeout: 20000 });
+  await page.fill('[data-testid="config-project-source"]', gitRemote);
   await page.fill('[data-testid="config-default-branch"]', defaultBranch);
-  await page.fill('[data-testid="config-work-directory"]', workDirectory);
   await page.click('[data-testid="config-save"]');
   await page.waitForSelector('[data-testid="config-saved"]', { timeout: 20000 });
   await shot(page, "p2-h-project-settings");
   await page.reload({ waitUntil: "domcontentloaded" });
-  await page.waitForSelector('[data-testid="config-git-remote"]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid="config-project-source"]', { timeout: 20000 });
   const values = await page.evaluate(() => ({
-    gitRemote: document.querySelector('[data-testid="config-git-remote"]')?.value,
+    gitRemote: document.querySelector('[data-testid="config-project-source"]')?.value,
     branch: document.querySelector('[data-testid="config-default-branch"]')?.value,
-    workDirectory: document.querySelector('[data-testid="config-work-directory"]')?.value,
     path: location.pathname,
   }));
   await shot(page, "p2-h-project-settings-reload");
@@ -128,7 +125,6 @@ await check("settings_save_and_reload_persist", async () => {
     "settings_save_and_reload_persist",
     values.gitRemote === gitRemote &&
       values.branch === defaultBranch &&
-      values.workDirectory === workDirectory &&
       values.path === `${projectPath}/settings`,
     `刷新后 ${JSON.stringify(values)}`,
   );
@@ -280,8 +276,8 @@ await check("add_and_remove_member_roundtrip", async () => {
 
 await check("deep_link_settings_renders", async () => {
   await page.goto(`${BASE}${projectPath}/settings`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('[data-testid="config-git-remote"]', { timeout: 20000 });
-  const remote = await page.inputValue('[data-testid="config-git-remote"]');
+  await page.waitForSelector('[data-testid="config-project-source"]', { timeout: 20000 });
+  const remote = await page.inputValue('[data-testid="config-project-source"]');
   const facts = await readProjectFacts(page);
   await shot(page, "p2-h-deep-settings");
   record(
@@ -307,7 +303,7 @@ await check("deep_link_agent_renders", async () => {
 
 await check("back_forward_keep_target_and_project_context", async () => {
   await page.goBack({ waitUntil: "domcontentloaded" });
-  await page.waitForSelector('[data-testid="config-git-remote"]', { timeout: 20000 });
+  await page.waitForSelector('[data-testid="config-project-source"]', { timeout: 20000 });
   const backPath = pathOf();
   await page.goForward({ waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="agent-edit-persona"]', { timeout: 20000 });
