@@ -119,6 +119,19 @@ it("Worktree 预览不初始化 Git，确认后等待首个提交", async () => 
   expect(state.checkout).toBeUndefined();
 });
 
+it("未绑定机器的 remote_machine 配置仍使用宿主共享副本", () => {
+  const standalone = createProject({ name: "Legacy source" }, owner);
+  updateProjectProfile(
+    standalone.id,
+    { gitRemote: "https://example.test/team/legacy.git", defaultBranch: "main" },
+    owner,
+  );
+  expect(getProjectRepoState(standalone.id, owner)).toMatchObject({
+    workspacePath: join(directory, "repos", standalone.id),
+    preparation: "ready_to_prepare",
+  });
+});
+
 it("别人的 Project 在解析根时就被拒，看不到工作区是否存在", () => {
   const stranger = { userId: "workspace-stranger", requestId: "req_stranger" };
   expect(() => resolveWorkspaceRoot(project.id, chat.id, stranger)).toThrow();

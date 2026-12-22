@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,7 +12,14 @@ import type {
 } from "../contracts/repository";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
-import { agentRun, chat, diagnosticEvent, repoCheckout, repoProvenance } from "../db/schema";
+import {
+  agentRun,
+  chat,
+  diagnosticEvent,
+  projectEnvironment,
+  repoCheckout,
+  repoProvenance,
+} from "../db/schema";
 import { config } from "../lib/config";
 import { directorySizeBytes, GitOpError, runGit, withRepoLock } from "../server/git";
 import { assertProjectAccess } from "./access";
@@ -387,11 +394,25 @@ type WorkspaceProfile = Pick<
 >;
 
 export function usesTargetRepository(profile: WorkspaceProfile): boolean {
-  return (
-    !profile.workDirectory &&
-    !!profile.gitRemote &&
-    (profile.environmentKind === "container" || profile.environmentKind === "remote_machine")
-  );
+  if (
+    profile.workDirectory ||
+    !profile.gitRemote ||
+    (profile.environmentKind !== "container" && profile.environmentKind !== "remote_machine")
+  ) {
+    return false;
+  }
+  const target = db
+    .select({ environmentId: projectEnvironment.environmentId })
+    .from(projectEnvironment)
+    .where(
+      and(
+        eq(projectEnvironment.projectId, profile.projectId),
+        eq(projectEnvironment.kind, profile.environmentKind),
+        isNull(projectEnvironment.retiredAt),
+      ),
+    )
+    .get();
+  return target !== undefined;
 }
 
 export function projectHostWorkspace(
