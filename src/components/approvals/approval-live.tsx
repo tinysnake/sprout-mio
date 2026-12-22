@@ -50,10 +50,7 @@ export function approvalUnreadByChat(
 /** 审批卡片在 Chat 列表上共用一份 Project 级 live 数据；没有 Provider 时返回空。 */
 export function useChatApprovalUnread(): ReadonlyMap<string, number> {
   const live = useApprovalLive();
-  return React.useMemo(
-    () => approvalUnreadByChat(live?.dashboard ?? null),
-    [live?.dashboard],
-  );
+  return React.useMemo(() => approvalUnreadByChat(live?.dashboard ?? null), [live?.dashboard]);
 }
 
 export function ApprovalLiveProvider({
@@ -64,18 +61,10 @@ export function ApprovalLiveProvider({
   children: React.ReactNode;
 }) {
   if (!projectId) return <>{children}</>;
-  return (
-    <ApprovalLive projectId={projectId}>{children}</ApprovalLive>
-  );
+  return <ApprovalLive projectId={projectId}>{children}</ApprovalLive>;
 }
 
-function ApprovalLive({
-  projectId,
-  children,
-}: {
-  projectId: string;
-  children: React.ReactNode;
-}) {
+function ApprovalLive({ projectId, children }: { projectId: string; children: React.ReactNode }) {
   const toast = useToast();
   const navigate = useNavigate();
   const [dashboard, setDashboard] = React.useState<ApprovalDashboard | null>(null);
@@ -183,9 +172,7 @@ function ApprovalLive({
     [capsule, dashboard, error, loading, markRead, projectId, refresh, revision],
   );
 
-  return (
-    <ApprovalLiveContext.Provider value={value}>{children}</ApprovalLiveContext.Provider>
-  );
+  return <ApprovalLiveContext.Provider value={value}>{children}</ApprovalLiveContext.Provider>;
 }
 
 /** 把一张卡在本地标记为已读，供点击/可见立即反馈；随后仍由服务端刷新校准。 */

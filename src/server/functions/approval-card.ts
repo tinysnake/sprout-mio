@@ -82,7 +82,11 @@ export function getApprovalCardDetailBoundary(raw: unknown, headers: Headers, re
   );
 }
 
-export function readApprovalSourceWindowBoundary(raw: unknown, headers: Headers, requestId: string) {
+export function readApprovalSourceWindowBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+) {
   return approvalBoundary<ApprovalSourceWindow>(headers, requestId, (deps, ctx) =>
     deps.readApprovalSourceWindow(approvalSourceWindowInputSchema.parse(raw), ctx),
   );

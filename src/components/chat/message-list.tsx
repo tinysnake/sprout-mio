@@ -236,9 +236,7 @@ export function MessageList({
               data-card-id={message.approvalCard.id}
               className="mt-2 flex max-w-[460px] items-center gap-2 rounded-control border border-border bg-popover px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
             >
-              <span
-                className={cnPill(approvalKindTone(message.approvalCard.kind))}
-              >
+              <span className={cnPill(approvalKindTone(message.approvalCard.kind))}>
                 {approvalKindLabel[message.approvalCard.kind]}
               </span>
               <span className="min-w-0 flex-1">

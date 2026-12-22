@@ -15,10 +15,7 @@ const cardId = "apc_00000000";
 
 function collect(client: RemoteToolClient) {
   const tools = new Map<string, Parameters<SproutExtensionAPI["registerTool"]>[0]>();
-  registerApprovalTools(
-    { registerTool: (tool) => tools.set(tool.name, tool) },
-    client,
-  );
+  registerApprovalTools({ registerTool: (tool) => tools.set(tool.name, tool) }, client);
   return tools;
 }
 
@@ -95,19 +92,22 @@ describe("approval extension tools and guide", () => {
             type: "single_choice",
             required: true,
             html: "<p>选择一个</p>",
-            options: [{ id: "a", label: "A" }, { id: "b", label: "B" }],
+            options: [
+              { id: "a", label: "A" },
+              { id: "b", label: "B" },
+            ],
           },
         ],
       },
       new AbortController().signal,
     );
     expect(result.isError).toBe(false);
-    expect((result.details as { data: { outcome: unknown } }).data.outcome).toEqual(answered.outcome);
-    expect(requests.map((r) => (r.call.type === "approval_mutate" ? r.call.input.action : ""))).toEqual([
-      "create",
-      "await",
-      "await",
-    ]);
+    expect((result.details as { data: { outcome: unknown } }).data.outcome).toEqual(
+      answered.outcome,
+    );
+    expect(
+      requests.map((r) => (r.call.type === "approval_mutate" ? r.call.input.action : "")),
+    ).toEqual(["create", "await", "await"]);
     expect(requests[1]!.call.type === "approval_mutate" && requests[1]!.call.input).toMatchObject({
       projectId,
       cardId,

@@ -23,10 +23,6 @@ function ApprovalsIndex() {
       </div>
     );
   }
-  const card =
-    dashboard?.blocking[0] ??
-    dashboard?.nonBlocking[0] ??
-    dashboard?.recent[0] ??
-    null;
+  const card = dashboard?.blocking[0] ?? dashboard?.nonBlocking[0] ?? dashboard?.recent[0] ?? null;
   return <ApprovalPreviewCard card={card} projectId={projectId} />;
 }

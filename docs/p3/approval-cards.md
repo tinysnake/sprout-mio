@@ -35,19 +35,19 @@ Pi extension 注册 `sprout_approval_create`、`sprout_approval_await`、`sprout
 
 `src/server/functions/approval-card.ts`：
 
-| Server function | HTTP | 输入（Zod） | 输出 |
-| --- | --- | --- | --- |
-| `getApprovalDashboardFn` | GET | `{ projectId }` | `ApprovalDashboard`：`blocking`（按到期时间、等待时长）、`nonBlocking`（最新优先）、`recent`、`counts{unreadCards,blockingPending,blockingUnread,nonBlockingUnread}` |
-| `getApprovalCapsuleFn` | GET | `{ projectId }` | `ApprovalCapsule`：当前 Project 所有待首答阻塞卡（含已读）、`pendingCount`、`unreadCount` |
-| `getApprovalHistoryFn` | GET | `{ projectId, limit?, cursor? }` | `{ items, nextCursor }`，已归档独立分页 |
-| `getApprovalCardDetailFn` | GET | `{ cardId }` | `ApprovalCardDetail`（含 `revisions`；读取不自动记已读） |
-| `readApprovalSourceWindowFn` | GET | `{ cardId, before?, after?, limit? }` | `{ cardId, chatId, anchorMessageId, window }`，窗口复用 Chat 历史游标与 `messageSchema` 条目 |
-| `submitApprovalAnswerFn` | POST | `{ cardId, expectedRevision, answers, editSessionId? }` | `ApprovalCardDetail`；修订要求 active edit session 与匹配 `expectedRevision`，整卡校验一次提交 |
-| `startApprovalEditFn` | POST | `{ cardId, expectedRevision }` | `ApprovalCardDetail` |
-| `touchApprovalEditFn` | POST | `{ cardId, editSessionId }` | `ApprovalCardDetail`（刷新活动与 5 分钟到期） |
-| `exitApprovalEditFn` | POST | `{ cardId, editSessionId }` | `ApprovalCardDetail`（退出只读，5 分钟后归档） |
-| `cancelApprovalCardFn` | POST | `{ cardId, expectedStateRevision?, reason? }` | `ApprovalCardDetail`（仅阻塞待首答可取消） |
-| `markApprovalCardReadFn` | POST | `{ cardId }` | `ApprovalCardDetail`（幂等；report 首次已读立即归档） |
+| Server function              | HTTP | 输入（Zod）                                             | 输出                                                                                                                                                                 |
+| ---------------------------- | ---- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getApprovalDashboardFn`     | GET  | `{ projectId }`                                         | `ApprovalDashboard`：`blocking`（按到期时间、等待时长）、`nonBlocking`（最新优先）、`recent`、`counts{unreadCards,blockingPending,blockingUnread,nonBlockingUnread}` |
+| `getApprovalCapsuleFn`       | GET  | `{ projectId }`                                         | `ApprovalCapsule`：当前 Project 所有待首答阻塞卡（含已读）、`pendingCount`、`unreadCount`                                                                            |
+| `getApprovalHistoryFn`       | GET  | `{ projectId, limit?, cursor? }`                        | `{ items, nextCursor }`，已归档独立分页                                                                                                                              |
+| `getApprovalCardDetailFn`    | GET  | `{ cardId }`                                            | `ApprovalCardDetail`（含 `revisions`；读取不自动记已读）                                                                                                             |
+| `readApprovalSourceWindowFn` | GET  | `{ cardId, before?, after?, limit? }`                   | `{ cardId, chatId, anchorMessageId, window }`，窗口复用 Chat 历史游标与 `messageSchema` 条目                                                                         |
+| `submitApprovalAnswerFn`     | POST | `{ cardId, expectedRevision, answers, editSessionId? }` | `ApprovalCardDetail`；修订要求 active edit session 与匹配 `expectedRevision`，整卡校验一次提交                                                                       |
+| `startApprovalEditFn`        | POST | `{ cardId, expectedRevision }`                          | `ApprovalCardDetail`                                                                                                                                                 |
+| `touchApprovalEditFn`        | POST | `{ cardId, editSessionId }`                             | `ApprovalCardDetail`（刷新活动与 5 分钟到期）                                                                                                                        |
+| `exitApprovalEditFn`         | POST | `{ cardId, editSessionId }`                             | `ApprovalCardDetail`（退出只读，5 分钟后归档）                                                                                                                       |
+| `cancelApprovalCardFn`       | POST | `{ cardId, expectedStateRevision?, reason? }`           | `ApprovalCardDetail`（仅阻塞待首答可取消）                                                                                                                           |
+| `markApprovalCardReadFn`     | POST | `{ cardId }`                                            | `ApprovalCardDetail`（幂等；report 首次已读立即归档）                                                                                                                |
 
 UI 标记已读时机：Chat 可见滚动区域包含来源条目、点击仪表盘卡片任意区域、从阻塞胶囊展开卡片；仪表盘列表仅露出不记已读。黄色未读卡数量用 `counts.unreadCards` 与现有 Chat 未读并排，仪表盘红点用 `counts.unreadCards > 0`；胶囊角标用 `pendingCount` / `unreadCount`。HTML 未读/已读/取消/归档竞态由 `stateRevision`、`read`、`hiddenFromDashboard`、`archiveAt`、`editSession` 驱动；打开时若已取消必须立即显示“本卡片已取消”并停填。
 
@@ -71,6 +71,6 @@ UI 标记已读时机：Chat 可见滚动区域包含来源条目、点击仪表
 
 真实 Pi SDK 验证：`bash scripts/verify/x-remote-tools.sh` 使用本地协议模型 fixture、真实 runner、SQLite 和 grant 网关，证明首个 await 前提交的答复仅以 tool result 送达原 run，原 run 正常完成而且没有重复 run。非阻塞答复与修正使用现有 `agentRunInput`，繁忙 run 的审批输入保持未投递，由正常结束时的 round handoff 转到下一轮；领域测试覆盖该交接。
 
-方案 A 技术验收：生产构建、类型检查、相关 14 个测试文件 131 个用例通过。`bash scripts/verify/approval-ui.sh` 的 49 项浏览器检查通过，覆盖桌面及手机 viewport、首答与修正、五分钟编辑退出（加速时间）、取消/超时、历史分页、Chat 定位、多窗口已读、胶囊与通知。HTML 大图随内容调整高度，sandbox 保持禁止脚本与表单提交，CSP 限制所有外部资源。
+方案 A 技术验收：生产构建、类型检查、相关 14 个测试文件 131 个用例通过。`bash scripts/verify/approval-ui.sh` 的 51 项浏览器检查通过，覆盖桌面及手机 viewport、首答与修正、五分钟编辑退出（加速时间）、取消/超时、历史分页、Chat 定位、多窗口已读、胶囊与通知。HTML 大图随内容调整高度，sandbox 保持禁止脚本与表单提交，CSP 限制所有外部资源。
 
-待验证：真实外部模型的长时间分片 await、模型网络故障、真实手机设备、多端同时编辑/提交的 UI 表现；Human 真实页面体验确认尚待进行。
+2026-12-23 Human 通过真实页面评审确认方案 A 及反馈后的手机顶部返回箭头、Cards 标题与菜单首位，要求收尾合并。待单独验证：真实外部模型的长时间分片 await、模型网络故障、真实手机设备、多端同时编辑/提交的 UI 表现。

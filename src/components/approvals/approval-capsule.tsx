@@ -33,9 +33,7 @@ export function ApprovalCapsuleDock() {
     () => (live?.capsule?.items ?? []).filter((card) => isWaitingBlocking(card, now)),
     [live?.capsule?.items, now],
   );
-  const selectedIndex = selectedCardId
-    ? items.findIndex((card) => card.id === selectedCardId)
-    : -1;
+  const selectedIndex = selectedCardId ? items.findIndex((card) => card.id === selectedCardId) : -1;
   const selectedCard = selectedIndex >= 0 ? items[selectedIndex] : null;
   const unreadCount = items.reduce((count, card) => count + (card.read ? 0 : 1), 0);
 
@@ -86,7 +84,10 @@ export function ApprovalCapsuleDock() {
             </span>
           ) : null}
           <span>阻塞请求</span>
-          <span data-testid="approval-capsule-pending" className="font-normal text-muted-foreground">
+          <span
+            data-testid="approval-capsule-pending"
+            className="font-normal text-muted-foreground"
+          >
             {items.length} 张待答
           </span>
           <span aria-hidden="true" className="text-muted-foreground">

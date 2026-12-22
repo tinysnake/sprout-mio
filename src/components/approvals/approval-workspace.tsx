@@ -6,11 +6,7 @@ import type { ApprovalCardView } from "../../contracts/approval-card";
 import { getApprovalHistoryFn } from "../../server/functions/approval-card";
 import { Button } from "../ui/button";
 import { ResultError } from "../project/result-error";
-import {
-  approvalDeadlineLabel,
-  approvalKindLabel,
-  approvalStatusLabel,
-} from "./approval-format";
+import { approvalDeadlineLabel, approvalKindLabel, approvalStatusLabel } from "./approval-format";
 import { useApprovalLive } from "./approval-live";
 import { ApprovalListModeContext, type ApprovalListMode } from "./approval-mode";
 
@@ -57,10 +53,7 @@ function ApprovalListRow({
 }) {
   const mode = React.useContext(ApprovalListModeContext);
   const unread =
-    !card.read &&
-    !card.hiddenFromDashboard &&
-    card.status !== "archived" &&
-    card.status !== "read";
+    !card.read && !card.hiddenFromDashboard && card.status !== "archived" && card.status !== "read";
   const meta = approvalDeadlineLabel(card.deadlineAt) || approvalStatusLabel(card);
   return (
     <li>
@@ -137,9 +130,9 @@ export function ApprovalWorkspace({
   const [historyCursor, setHistoryCursor] = React.useState<string | null>(null);
   const [historyLoaded, setHistoryLoaded] = React.useState(false);
   const [historyLoading, setHistoryLoading] = React.useState(false);
-  const [historyError, setHistoryError] = React.useState<import("../../contracts/result").AppError | null>(
-    null,
-  );
+  const [historyError, setHistoryError] = React.useState<
+    import("../../contracts/result").AppError | null
+  >(null);
   const historyGeneration = React.useRef(0);
 
   React.useEffect(() => {

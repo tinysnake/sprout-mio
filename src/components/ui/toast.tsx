@@ -84,9 +84,7 @@ export function useToast() {
           title,
           description,
           timeout: TOAST_TIMEOUT_MS,
-          ...(action
-            ? { actionProps: { children: action.label, onClick: action.onClick } }
-            : {}),
+          ...(action ? { actionProps: { children: action.label, onClick: action.onClick } } : {}),
         }),
     }),
     [manager],

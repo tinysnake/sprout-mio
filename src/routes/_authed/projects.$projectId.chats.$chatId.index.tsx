@@ -1,7 +1,17 @@
-import { Link, createFileRoute, useRouteContext, useRouter, useSearch } from "@tanstack/react-router";
+import {
+  Link,
+  createFileRoute,
+  useRouteContext,
+  useRouter,
+  useSearch,
+} from "@tanstack/react-router";
 import { ChatPane } from "../../components/chat/chat-pane";
 import { SelectedRunPanel } from "../../components/chat/run-status";
-import { CHATS_ROUTE_ID, useChatFilesEntry, useChatInspector } from "../../components/chat/chat-search";
+import {
+  CHATS_ROUTE_ID,
+  useChatFilesEntry,
+  useChatInspector,
+} from "../../components/chat/chat-search";
 import { isActiveRunState, useChatLive } from "../../components/chat/use-chat-live";
 import type { ChatDetailLoaderData } from "../../components/chat/chat-loader";
 import { ResultError } from "../../components/project/result-error";

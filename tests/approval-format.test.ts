@@ -27,8 +27,26 @@ function card(overrides: Partial<ApprovalCardView> = {}): ApprovalCardView {
     title: "确认发布",
     description: "",
     questions: [
-      { id: "q1", type: "single_choice", html: "<p>方案</p>", required: true, options: [{ id: "a", label: "方案 A" }, { id: "b", label: "方案 B" }] },
-      { id: "q2", type: "multi_choice", html: "<p>渠道</p>", required: true, options: [{ id: "in", label: "站内" }, { id: "mail", label: "邮件" }] },
+      {
+        id: "q1",
+        type: "single_choice",
+        html: "<p>方案</p>",
+        required: true,
+        options: [
+          { id: "a", label: "方案 A" },
+          { id: "b", label: "方案 B" },
+        ],
+      },
+      {
+        id: "q2",
+        type: "multi_choice",
+        html: "<p>渠道</p>",
+        required: true,
+        options: [
+          { id: "in", label: "站内" },
+          { id: "mail", label: "邮件" },
+        ],
+      },
       { id: "q3", type: "short_text", html: "<p>备注</p>", required: true },
       { id: "q4", type: "long_text", html: "<p>细节</p>", required: false },
     ],
@@ -77,8 +95,14 @@ describe("approval formatting", () => {
   it("derives status labels, lines and end messages for every terminal path", () => {
     expect(approvalStatusLabel(card())).toBe("待答");
     expect(approvalStatusLabel(answered())).toBe("已提交");
-    expect(approvalStatusLabel(answered({ kind: "report", latestAnswerRevision: 0, resolution: null }))).toBe("待读");
-    expect(approvalStatusLabel(answered({ kind: "report", latestAnswerRevision: 0, resolution: "read" }))).toBe("已读报告");
+    expect(
+      approvalStatusLabel(answered({ kind: "report", latestAnswerRevision: 0, resolution: null })),
+    ).toBe("待读");
+    expect(
+      approvalStatusLabel(
+        answered({ kind: "report", latestAnswerRevision: 0, resolution: "read" }),
+      ),
+    ).toBe("已读报告");
     expect(approvalStatusLabel(answered({ latestAnswerRevision: 2 }))).toBe("已修正 · 第 2 版");
     expect(approvalStatusLabel(answered({ status: "canceled" }))).toBe("已取消");
     expect(approvalStatusLabel(answered({ status: "timed_out" }))).toBe("已超时");
@@ -87,12 +111,25 @@ describe("approval formatting", () => {
     expect(approvalStatusLine(card(), false)).toBe("");
     expect(approvalStatusLine(answered(), true)).toBe("正在修正 · 当前已提交第 1 版");
     expect(approvalStatusLine(answered(), false)).toBe("已提交第 1 版 · 等待归档");
-    expect(approvalStatusLine(answered({ status: "archived", archivedAt: "2026-12-22T12:10:00.000Z" }), false)).toBe("已归档 · 已提交第 1 版");
-    expect(approvalEndMessage(answered({ status: "canceled", canceledByKind: "human" }))).toContain("你已取消等待");
-    expect(approvalEndMessage(answered({ status: "canceled", canceledByKind: "agent" }))).toBe("本卡片已取消");
+    expect(
+      approvalStatusLine(
+        answered({ status: "archived", archivedAt: "2026-12-22T12:10:00.000Z" }),
+        false,
+      ),
+    ).toBe("已归档 · 已提交第 1 版");
+    expect(approvalEndMessage(answered({ status: "canceled", canceledByKind: "human" }))).toContain(
+      "你已取消等待",
+    );
+    expect(approvalEndMessage(answered({ status: "canceled", canceledByKind: "agent" }))).toBe(
+      "本卡片已取消",
+    );
     expect(approvalEndMessage(answered({ status: "timed_out" }))).toContain("等待已超时");
-    expect(approvalEndMessage(answered({ status: "interrupted" }))).toContain("Agent 正在处理同一 run");
-    expect(approvalDeadlineLabel(new Date(now + 90_000).toISOString(), now)).toBe("还有 1 分钟截止");
+    expect(approvalEndMessage(answered({ status: "interrupted" }))).toContain(
+      "Agent 正在处理同一 run",
+    );
+    expect(approvalDeadlineLabel(new Date(now + 90_000).toISOString(), now)).toBe(
+      "还有 1 分钟截止",
+    );
     expect(approvalDeadlineLabel(new Date(now - 1).toISOString(), now)).toBe("已到截止时间");
   });
 
@@ -103,14 +140,23 @@ describe("approval formatting", () => {
     expect(formatApprovalAnswers(detail.questions, detail.latestAnswers)).toBe(
       "Q1：方案 A；Q2：站内、邮件；Q3：两周内；Q4：（未答）",
     );
-    expect(buildApprovalAnswers(detail.questions, draft)).toEqual({ ok: true, answers: detail.latestAnswers });
-    expect(buildApprovalAnswers(detail.questions, { q1: "a", q2: [], q3: "备注", q4: "" })).toEqual({
-      ok: false,
-      message: "请完成必答题",
-      questionId: "q2",
+    expect(buildApprovalAnswers(detail.questions, draft)).toEqual({
+      ok: true,
+      answers: detail.latestAnswers,
     });
-    expect(buildApprovalAnswers(detail.questions, { q1: null, q2: ["in"], q3: "备注", q4: "" })).toMatchObject({ ok: false, questionId: "q1" });
-    expect(buildApprovalAnswers(detail.questions, { q1: "a", q2: ["in"], q3: "   ", q4: "" })).toMatchObject({ ok: false, questionId: "q3" });
+    expect(buildApprovalAnswers(detail.questions, { q1: "a", q2: [], q3: "备注", q4: "" })).toEqual(
+      {
+        ok: false,
+        message: "请完成必答题",
+        questionId: "q2",
+      },
+    );
+    expect(
+      buildApprovalAnswers(detail.questions, { q1: null, q2: ["in"], q3: "备注", q4: "" }),
+    ).toMatchObject({ ok: false, questionId: "q1" });
+    expect(
+      buildApprovalAnswers(detail.questions, { q1: "a", q2: ["in"], q3: "   ", q4: "" }),
+    ).toMatchObject({ ok: false, questionId: "q3" });
   });
 
   it("keeps editing open while an edit session is live even after archiveAt is cleared", () => {

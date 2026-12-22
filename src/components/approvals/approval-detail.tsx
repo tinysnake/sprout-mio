@@ -71,19 +71,14 @@ function KindPill({ kind }: { kind: ApprovalCardView["kind"] }) {
 function StatusPill({
   card,
 }: {
-  card: Pick<
-    ApprovalCardView,
-    "kind" | "status" | "resolution" | "latestAnswerRevision"
-  >;
+  card: Pick<ApprovalCardView, "kind" | "status" | "resolution" | "latestAnswerRevision">;
 }) {
   return (
     <span
       data-testid="approval-status-pill"
       className={cn(
         "inline-flex shrink-0 items-center rounded-control px-1.5 py-0.5 text-[10px] font-medium leading-4",
-        card.status === "canceled" ||
-          card.status === "timed_out" ||
-          card.status === "interrupted"
+        card.status === "canceled" || card.status === "timed_out" || card.status === "interrupted"
           ? "border border-destructive/25 bg-destructive-soft text-destructive"
           : card.status === "archived" || card.status === "read"
             ? "bg-muted text-muted-foreground"
@@ -126,7 +121,9 @@ function Versions({ detail }: { detail: ApprovalCardDetail }) {
   if (detail.revisions.length < 2) return null;
   return (
     <details className="mt-4 text-[11px] text-muted-foreground" data-testid="approval-versions">
-      <summary className="cursor-pointer select-none">查看 {detail.revisions.length} 个已提交版本</summary>
+      <summary className="cursor-pointer select-none">
+        查看 {detail.revisions.length} 个已提交版本
+      </summary>
       <div className="mt-1.5 grid gap-1.5">
         {detail.revisions.map((revision) => (
           <p key={revision.id} className="border-t border-border pt-1.5">
@@ -425,7 +422,11 @@ export function ApprovalCardDetailLive({
 
   if (!detail) {
     return (
-      <div data-testid="approval-detail-error" role="alert" className="p-5 text-xs text-destructive">
+      <div
+        data-testid="approval-detail-error"
+        role="alert"
+        className="p-5 text-xs text-destructive"
+      >
         {loadError ?? "审批卡片不存在"}
       </div>
     );
@@ -435,8 +436,7 @@ export function ApprovalCardDetailLive({
     detail.status === "canceled" ||
     detail.status === "timed_out" ||
     detail.status === "interrupted";
-  const firstAnswerWritable =
-    !ended && latestRevision === 0 && canSubmitAnswer(detail, now);
+  const firstAnswerWritable = !ended && latestRevision === 0 && canSubmitAnswer(detail, now);
   const writable = !ended && canSubmitAnswer(detail, now) && (editing || firstAnswerWritable);
   const showForm =
     detail.kind !== "report" &&
@@ -514,9 +514,7 @@ export function ApprovalCardDetailLive({
           role="status"
           className={cn(
             "my-2 rounded-control px-2.5 py-2 text-[12px] leading-5",
-            ended
-              ? "bg-destructive-soft text-destructive"
-              : "bg-secondary text-foreground",
+            ended ? "bg-destructive-soft text-destructive" : "bg-secondary text-foreground",
           )}
         >
           {line}
@@ -746,7 +744,11 @@ export function ApprovalPreviewCard({
                 </span>
               </p>
               <div className="mt-1.5">
-                <ApprovalHtmlFrame source={question.html} title={`题目 ${index + 1} 预览`} height={64} />
+                <ApprovalHtmlFrame
+                  source={question.html}
+                  title={`题目 ${index + 1} 预览`}
+                  height={64}
+                />
               </div>
             </div>
           ))}

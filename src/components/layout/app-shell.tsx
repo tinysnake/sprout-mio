@@ -87,9 +87,7 @@ function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigat
         to="/projects/$projectId/approvals"
         params={{ projectId: project.id }}
         onClick={close}
-        aria-label={
-          approvalsUnread > 0 ? `Cards, ${approvalsUnread} unread` : "Cards"
-        }
+        aria-label={approvalsUnread > 0 ? `Cards, ${approvalsUnread} unread` : "Cards"}
         aria-current={active("approvals") ? "page" : undefined}
         title={compact ? "Cards" : undefined}
         data-testid="tab-approvals"

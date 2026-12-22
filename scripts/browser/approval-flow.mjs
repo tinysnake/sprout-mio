@@ -365,9 +365,8 @@ try {
   record(
     "list_exposure_does_not_mark_read",
     (await page.locator('[data-testid="approval-list-unread-badge"]').count()) === 5 &&
-      (
-        await page.locator('[data-testid="tab-approvals"]').first().getAttribute("aria-label")
-      ) === "Cards, 5 unread",
+      (await page.locator('[data-testid="tab-approvals"]').first().getAttribute("aria-label")) ===
+        "Cards, 5 unread",
   );
   await page.getByTestId("approval-preview").waitFor();
   record(
@@ -1048,10 +1047,10 @@ try {
     backLabel === "返回历史列表" &&
       Boolean(
         backBox &&
-          titleBox &&
-          backBox.x + backBox.width <= titleBox.x &&
-          backBox.y <= titleBox.y &&
-          backBox.y + backBox.height >= titleBox.y + titleBox.height,
+        titleBox &&
+        backBox.x + backBox.width <= titleBox.x &&
+        backBox.y <= titleBox.y &&
+        backBox.y + backBox.height >= titleBox.y + titleBox.height,
       ) &&
       (await mobile.locator("header").filter({ has: back }).count()) === 1,
     JSON.stringify({ backLabel, backBox, titleBox, url: mobile.url() }),

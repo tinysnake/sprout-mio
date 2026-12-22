@@ -3989,10 +3989,7 @@ export const approvalEditSession = sqliteTable(
       "approval_edit_session_base_check",
       sql`typeof(${table.baseRevision}) = 'integer' and ${table.baseRevision} >= 1`,
     ),
-    check(
-      "approval_edit_session_time_check",
-      sql`${table.expiresAt} >= ${table.startedAt}`,
-    ),
+    check("approval_edit_session_time_check", sql`${table.expiresAt} >= ${table.startedAt}`),
   ],
 );
 

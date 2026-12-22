@@ -27,7 +27,8 @@ export function approvalStatusLabel(card: {
   if (card.status === "interrupted") return "已打断";
   if (card.latestAnswerRevision > 1) return `已修正 · 第 ${card.latestAnswerRevision} 版`;
   if (card.latestAnswerRevision === 1) return "已提交";
-  if (card.kind === "report") return card.resolution === "read" || card.status === "read" ? "已读报告" : "待读";
+  if (card.kind === "report")
+    return card.resolution === "read" || card.status === "read" ? "已读报告" : "待读";
   return "待答";
 }
 
@@ -50,11 +51,12 @@ export function approvalEndMessage(detail: ApprovalCardView): string {
   return "";
 }
 
-export function approvalStatusLine(
-  detail: ApprovalCardView,
-  editing: boolean,
-): string {
-  if (detail.status === "canceled" || detail.status === "timed_out" || detail.status === "interrupted")
+export function approvalStatusLine(detail: ApprovalCardView, editing: boolean): string {
+  if (
+    detail.status === "canceled" ||
+    detail.status === "timed_out" ||
+    detail.status === "interrupted"
+  )
     return approvalEndMessage(detail);
   if (editing) return `正在修正 · 当前已提交第 ${detail.latestAnswerRevision} 版`;
   if (detail.status === "archived")
@@ -144,10 +146,7 @@ export function buildApprovalAnswers(
   return { ok: true, answers };
 }
 
-export function approvalOptionLabel(
-  question: ApprovalQuestion,
-  optionId: string,
-): string {
+export function approvalOptionLabel(question: ApprovalQuestion, optionId: string): string {
   const option = question.options?.find((entry) => entry.id === optionId);
   if (!option) return optionId;
   return option.label ?? option.id;
@@ -174,10 +173,7 @@ export function formatApprovalAnswers(
 }
 
 /** 当前卡片是否还能提交：等待首答，或已答且处于修正窗口内。 */
-export function canSubmitAnswer(
-  detail: ApprovalCardView,
-  now = Date.now(),
-): boolean {
+export function canSubmitAnswer(detail: ApprovalCardView, now = Date.now()): boolean {
   if (detail.kind === "report") return false;
   if (detail.status === "waiting") return true;
   if (detail.kind === "answer_needed" && detail.status === "pending") return true;
