@@ -12,6 +12,7 @@ import {
   Settings2,
   Users,
   Bot,
+  ClipboardCheck,
   Plus,
 } from "lucide-react";
 import { createContext, useContext, useEffect, useState } from "react";
@@ -21,6 +22,7 @@ import { AppLink } from "../ui/app-link";
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { ThemeMenuToggle } from "./theme-toggle";
+import { useApprovalLive } from "../approvals/approval-live";
 
 const ShellContext = createContext<{ sidebarWidth: number; openProjectCreation: () => void }>({
   sidebarWidth: 200,
@@ -74,6 +76,7 @@ type ProjectNavigationProps = {
 };
 
 function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigationProps) {
+  const approvalsUnread = useApprovalLive()?.dashboard?.counts.unreadCards ?? 0;
   if (!project)
     return <p className="px-2.5 py-2 text-xs text-muted-foreground">创建 Project 后开始协作</p>;
   const active = (suffix: string) => pathname.includes(`/projects/${project.id}/${suffix}`);
@@ -92,6 +95,33 @@ function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigat
       >
         <Icon as={MessageSquare} />
         {!compact && <span>Chats</span>}
+      </Link>
+      <Link
+        to="/projects/$projectId/approvals"
+        params={{ projectId: project.id }}
+        onClick={close}
+        aria-label={
+          approvalsUnread > 0 ? `审批，${approvalsUnread} 张未读卡片` : "审批"
+        }
+        aria-current={active("approvals") ? "page" : undefined}
+        title={compact ? "审批" : undefined}
+        data-testid="tab-approvals"
+        className={`relative ${navClass} ${active("approvals") ? selectedClass : ""} ${compact ? "justify-center px-0" : ""}`}
+      >
+        <span className="relative inline-flex">
+          <Icon as={ClipboardCheck} />
+          {approvalsUnread > 0 ? (
+            <span
+              data-testid="approvals-unread-dot"
+              aria-hidden="true"
+              className="absolute -top-0.5 -right-1 size-[7px] rounded-full bg-destructive"
+            />
+          ) : null}
+        </span>
+        {!compact && <span>审批</span>}
+        {!compact && approvalsUnread > 0 ? (
+          <span className="ml-auto size-[7px] rounded-full bg-destructive" aria-hidden="true" />
+        ) : null}
       </Link>
       <AppLink
         href={`/projects/${project.id}/tasks`}

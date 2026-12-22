@@ -7,6 +7,7 @@ import type { AgentProfile } from "../../contracts/agent";
 import type { Chat } from "../../contracts/chat";
 import type { ChatRunAggregate } from "../../contracts/info-hub";
 import { Icon } from "../ui/icon";
+import { useChatApprovalUnread } from "../approvals/approval-live";
 import { isNarrowList, useChatWorkspace } from "../layout/chat-workspace";
 import { ChatAvatar } from "./chat-avatar";
 import { CHAT_AGENT_FALLBACK, chatDisplayName, chatSubtitleLabel } from "./chat-display";
@@ -168,6 +169,7 @@ export function ChatListPanel({
   const narrow = isNarrowList(listWidth);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [outOfViewUnreadId, setOutOfViewUnreadId] = useState<string | null>(null);
+  const approvalUnread = useChatApprovalUnread();
   // 每次渲染后重算：筛选、搜索、未读集合或列表顺序变了，框外的未读也就变了。
   const refreshOutOfViewUnread = useCallback(() => {
     const container = scrollRef.current;
@@ -337,6 +339,7 @@ export function ChatListPanel({
               const name = chatListName(chat, chatAgents, names, aggregateMap);
               const aggregate = aggregateMap.get(chat.id);
               const unreadCount = unreadCounts?.get(chat.id) ?? 0;
+              const approvalUnreadCount = approvalUnread.get(chat.id) ?? 0;
               // 最近活动取 Chat 更新与最新 run 时间的较晚者，不等于右栏的最后消息时间。
               const shownAt = latestActivityAt(chat.updatedAt, aggregate?.latestRunAt);
               const kindLabel = chat.kind === "crew" ? "Crew" : chatSubtitleLabel(chat, agentName);
@@ -378,6 +381,17 @@ export function ChatListPanel({
                           className="shrink-0 rounded-full bg-primary px-1.5 text-[9px] leading-4 font-medium text-primary-foreground"
                         >
                           {unreadCount > 99 ? "99+" : unreadCount}
+                        </span>
+                      )}
+                      {approvalUnreadCount > 0 && (
+                        <span
+                          data-testid="chat-approval-unread-badge"
+                          data-unread-count={approvalUnreadCount}
+                          title={`${approvalUnreadCount} 张未读卡片`}
+                          aria-label={`${approvalUnreadCount} 张未读卡片`}
+                          className="shrink-0 rounded-full bg-status-warning px-1.5 text-[9px] leading-4 font-semibold text-[oklch(0.28_0.06_70)]"
+                        >
+                          {approvalUnreadCount > 99 ? "99+" : approvalUnreadCount}
                         </span>
                       )}
                       <time

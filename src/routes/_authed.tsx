@@ -5,6 +5,9 @@ import { AppShell, projectCreationFocusTarget } from "../components/layout/app-s
 import { ConnectivityStatus } from "../components/layout/connectivity-status";
 import { ProjectFormDialog } from "../components/project/project-form-dialog";
 import { ResultError } from "../components/project/result-error";
+import { ApprovalLiveProvider } from "../components/approvals/approval-live";
+import { ApprovalCapsuleDock } from "../components/approvals/approval-capsule";
+import { ToastHost } from "../components/ui/toast";
 import { authenticate, getProtectedSession } from "../server/session";
 import { createProjectFn, listProjectsFn } from "../server/functions/project";
 import { clearOfflineReads } from "../lib/pwa";
@@ -62,42 +65,47 @@ function AuthedLayout() {
 
   if (!human) return null;
   return (
-    <AppShell
-      projects={projects.ok ? projects.data : []}
-      projectId={projectId}
-      pathname={location.pathname}
-      inspectorOpen={inspectorOpen}
-      name={human.name}
-      email={human.email}
-      pending={pending}
-      onSignOut={() => void signOut()}
-      signOutError={error}
-      onCreateProject={() => {
-        creationOpener.current =
-          document.activeElement instanceof HTMLElement ? document.activeElement : null;
-        setCreationOpen(true);
-      }}
-    >
-      <ProjectFormDialog
-        open={creationOpen}
-        onOpenChange={setCreationOpen}
-        finalFocus={() => projectCreationFocusTarget(creationOpener.current)}
-        submit={(values) => createProjectFn({ data: values })}
-        onCreated={async (project) => {
-          await router.invalidate({ sync: true });
-          await router.navigate({
-            to: "/projects/$projectId/chats",
-            params: { projectId: project.id },
-          });
-        }}
-      />
-      {!projects.ok && (
-        <div className="shrink-0 p-4">
-          <ResultError error={projects.error} testId="shell-projects-error" />
-        </div>
-      )}
-      <ConnectivityStatus />
-      <Outlet />
-    </AppShell>
+    <ToastHost>
+      <ApprovalLiveProvider projectId={projectId}>
+        <AppShell
+          projects={projects.ok ? projects.data : []}
+          projectId={projectId}
+          pathname={location.pathname}
+          inspectorOpen={inspectorOpen}
+          name={human.name}
+          email={human.email}
+          pending={pending}
+          onSignOut={() => void signOut()}
+          signOutError={error}
+          onCreateProject={() => {
+            creationOpener.current =
+              document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            setCreationOpen(true);
+          }}
+        >
+          <ProjectFormDialog
+            open={creationOpen}
+            onOpenChange={setCreationOpen}
+            finalFocus={() => projectCreationFocusTarget(creationOpener.current)}
+            submit={(values) => createProjectFn({ data: values })}
+            onCreated={async (project) => {
+              await router.invalidate({ sync: true });
+              await router.navigate({
+                to: "/projects/$projectId/chats",
+                params: { projectId: project.id },
+              });
+            }}
+          />
+          {!projects.ok && (
+            <div className="shrink-0 p-4">
+              <ResultError error={projects.error} testId="shell-projects-error" />
+            </div>
+          )}
+          <ConnectivityStatus />
+          <Outlet />
+        </AppShell>
+        {projectId ? <ApprovalCapsuleDock /> : null}
+      </ApprovalLiveProvider>
+    </ToastHost>
   );
 }
