@@ -314,7 +314,8 @@ try {
   const expectedMenuItems = ["Cards", "Chats", "Tasks", "Members", "Project settings"];
   record(
     "desktop_cards_first_in_project_menu",
-    JSON.stringify(await projectMenuItems(page)) === JSON.stringify(expectedMenuItems),
+    JSON.stringify(await projectMenuItems(page)) === JSON.stringify(expectedMenuItems) &&
+      (await page.getByRole("heading", { name: "Cards", exact: true }).isVisible()),
   );
   await shot(page, "01-approvals-empty-then-seeded");
 
@@ -1039,7 +1040,7 @@ try {
   );
   const back = mobile.getByTestId("approval-back");
   const backBox = await back.boundingBox();
-  const titleBox = await mobile.locator("header h1").boundingBox();
+  const titleBox = await mobile.getByRole("heading", { name: "Cards", exact: true }).boundingBox();
   const backLabel = await back.getAttribute("aria-label");
   await shot(mobile, "12-mobile-detail");
   record(

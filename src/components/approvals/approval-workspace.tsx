@@ -206,7 +206,7 @@ export function ApprovalWorkspace({
                 params={{ projectId }}
                 search={mode === "history" ? { view: "history" } : {}}
                 activeOptions={{ exact: true }}
-                aria-label={mode === "history" ? "返回历史列表" : "返回审批列表"}
+                aria-label={mode === "history" ? "返回历史列表" : "返回 Cards 列表"}
                 data-testid="approval-back"
                 className="hidden size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:grid max-desktop:size-11"
               >
@@ -214,7 +214,7 @@ export function ApprovalWorkspace({
               </Link>
             ) : null}
             <div className="min-w-0">
-              <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.02em]">审批</h1>
+              <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.02em]">Cards</h1>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 {mode === "current"
                   ? "等待答复优先 · 人类决定后 Agent 继续"
