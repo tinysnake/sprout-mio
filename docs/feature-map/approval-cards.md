@@ -8,7 +8,7 @@
 
 ## How to get to it (user POV)
 
-- Project 导航点击「审批」（`/projects/$projectId/approvals`），按阻塞、非阻塞分组浏览。桌面列表和详情并排，手机进入单独详情；「历史」查看已归档卡片。
+- Project 导航点击 Cards（`/projects/$projectId/approvals`，位于 Chats 上方），按阻塞、非阻塞分组浏览。桌面列表和详情并排，手机进入单独详情；「历史」查看已归档卡片。
 - 点击卡片查看并提交答案，或从页面底部阻塞胶囊打开最新待答卡。已答卡在归档前可修正，阻塞卡未答时可取消。
 - 从详情「定位到 Chat」查看来源消息，也可从 Chat 中的审批消息返回卡片。
 - Agent 使用 `sprout_approval_*` 工具，服务端通过 `approval_mutate` 网关执行。

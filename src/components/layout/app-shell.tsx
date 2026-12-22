@@ -84,27 +84,14 @@ function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigat
   return (
     <nav aria-label="Project 导航" data-testid="project-submenu" className="space-y-1">
       <Link
-        to="/projects/$projectId/chats"
-        params={{ projectId: project.id }}
-        onClick={close}
-        aria-label="Chats"
-        aria-current={active("chats") ? "page" : undefined}
-        title={compact ? "Chats" : undefined}
-        data-testid="tab-chats"
-        className={`${navClass} ${active("chats") ? selectedClass : ""} ${compact ? "justify-center px-0" : ""}`}
-      >
-        <Icon as={MessageSquare} />
-        {!compact && <span>Chats</span>}
-      </Link>
-      <Link
         to="/projects/$projectId/approvals"
         params={{ projectId: project.id }}
         onClick={close}
         aria-label={
-          approvalsUnread > 0 ? `审批，${approvalsUnread} 张未读卡片` : "审批"
+          approvalsUnread > 0 ? `Cards, ${approvalsUnread} unread` : "Cards"
         }
         aria-current={active("approvals") ? "page" : undefined}
-        title={compact ? "审批" : undefined}
+        title={compact ? "Cards" : undefined}
         data-testid="tab-approvals"
         className={`relative ${navClass} ${active("approvals") ? selectedClass : ""} ${compact ? "justify-center px-0" : ""}`}
       >
@@ -118,10 +105,23 @@ function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigat
             />
           ) : null}
         </span>
-        {!compact && <span>审批</span>}
+        {!compact && <span>Cards</span>}
         {!compact && approvalsUnread > 0 ? (
           <span className="ml-auto size-[7px] rounded-full bg-destructive" aria-hidden="true" />
         ) : null}
+      </Link>
+      <Link
+        to="/projects/$projectId/chats"
+        params={{ projectId: project.id }}
+        onClick={close}
+        aria-label="Chats"
+        aria-current={active("chats") ? "page" : undefined}
+        title={compact ? "Chats" : undefined}
+        data-testid="tab-chats"
+        className={`${navClass} ${active("chats") ? selectedClass : ""} ${compact ? "justify-center px-0" : ""}`}
+      >
+        <Icon as={MessageSquare} />
+        {!compact && <span>Chats</span>}
       </Link>
       <AppLink
         href={`/projects/${project.id}/tasks`}

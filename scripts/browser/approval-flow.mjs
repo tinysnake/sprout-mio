@@ -301,13 +301,20 @@ try {
         .locator('[data-testid="tab-approvals"]')
         .first()
         .getAttribute("aria-label");
-      return label?.includes(`${n} 张未读`) ? label : false;
+      return label === `Cards, ${n} unread` ? label : false;
     }, `nav unread ${n}`);
   await waitNavUnread(5);
   record(
     "nav_red_dot_and_unread_count",
     await page.getByTestId("approvals-unread-dot").first().isVisible(),
     await page.locator('[data-testid="tab-approvals"]').first().getAttribute("aria-label"),
+  );
+  const projectMenuItems = (p) =>
+    p.getByTestId("project-submenu").getByRole("link").allTextContents();
+  const expectedMenuItems = ["Cards", "Chats", "Tasks", "Members", "Project settings"];
+  record(
+    "desktop_cards_first_in_project_menu",
+    JSON.stringify(await projectMenuItems(page)) === JSON.stringify(expectedMenuItems),
   );
   await shot(page, "01-approvals-empty-then-seeded");
 
@@ -359,7 +366,7 @@ try {
     (await page.locator('[data-testid="approval-list-unread-badge"]').count()) === 5 &&
       (
         await page.locator('[data-testid="tab-approvals"]').first().getAttribute("aria-label")
-      )?.includes("5 张未读"),
+      ) === "Cards, 5 unread",
   );
   await page.getByTestId("approval-preview").waitFor();
   record(
@@ -878,7 +885,7 @@ try {
     .locator('[data-testid="tab-approvals"]')
     .first()
     .getAttribute("aria-label");
-  const beforeCount = Number(countBeforeLabel?.match(/审批，(\d+) 张未读卡片/)?.[1] ?? NaN);
+  const beforeCount = Number(countBeforeLabel?.match(/Cards, (\d+) unread/)?.[1] ?? NaN);
   await page.goto(deepUrl, { waitUntil: "domcontentloaded" });
   const anchorLi = page.locator(
     `[data-testid="message-history"] [data-approval-card-id="${deepCard.cardId}"]`,
@@ -922,7 +929,7 @@ try {
       .locator('[data-testid="tab-approvals"]')
       .first()
       .getAttribute("aria-label");
-    const n = Number(label?.match(/审批，(\d+) 张未读卡片/)?.[1] ?? NaN);
+    const n = Number(label?.match(/Cards, (\d+) unread/)?.[1] ?? NaN);
     return Number.isFinite(n) && n === beforeCount - 1 ? n : false;
   }, "anchor visible marks read");
   record(
@@ -935,7 +942,7 @@ try {
       .locator('[data-testid="tab-approvals"]')
       .first()
       .getAttribute("aria-label");
-    const n = Number(label?.match(/审批，(\d+) 张未读卡片/)?.[1] ?? NaN);
+    const n = Number(label?.match(/Cards, (\d+) unread/)?.[1] ?? NaN);
     return Number.isFinite(n) && n === beforeCount - 1;
   }, "second window updates via feed/poll");
   record("cross_window_approval_read_update", true);
@@ -959,6 +966,14 @@ try {
   watchPage(mobile);
   await mobile.goto(`${BASE}/projects/${projectId}/approvals`, { waitUntil: "domcontentloaded" });
   await mobile.locator('[data-testid="approval-list-pane"]').waitFor();
+  await mobile.getByTestId("mobile-projects").click();
+  await mobile.getByTestId("project-submenu").waitFor();
+  record(
+    "mobile_cards_first_in_project_menu",
+    JSON.stringify(await projectMenuItems(mobile)) === JSON.stringify(expectedMenuItems),
+  );
+  await shot(mobile, "11-mobile-project-menu");
+  await mobile.getByTestId("mobile-projects").click();
   const mListBox = await mobile.locator('[data-testid="approval-list-pane"]').boundingBox();
   const mDetailBox0 = await mobile.locator('[data-testid="approval-detail-pane"]').boundingBox();
   record(
