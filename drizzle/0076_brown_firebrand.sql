@@ -146,7 +146,7 @@ CREATE TABLE `approval_read_marker` (
 );
 --> statement-breakpoint
 DROP VIEW `chat_effective_member`;--> statement-breakpoint
-CREATE VIEW `chat_effective_member` AS 
+CREATE VIEW `chat_effective_member` AS
   WITH RECURSIVE chat_root(chat_id, crew_id) AS (
     SELECT id, id FROM chat WHERE kind = 'crew'
     UNION ALL
