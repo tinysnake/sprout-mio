@@ -605,6 +605,23 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       { kind: "blocking", title: "停止后作答", questions: [questions[0]!] },
       agent,
     );
+    const answered = domain.createApprovalCard(
+      project.id,
+      {
+        kind: "answer_needed",
+        title: "已提交的答复",
+        questions: [questions[0]!],
+      },
+      agent,
+    );
+    domain.submitApprovalAnswer(
+      {
+        cardId: answered.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
+      ctx,
+    );
     // explicit human stop aborts the run
     const aborted = abortAgentRun(agent.agent!.runId, ctx);
     expect(aborted.status).toBe("aborted");
@@ -614,16 +631,24 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .where(eq(agentRun.chatId, thread.chat.id))
       .all().length;
     const now = new Date();
-    const detail = domain.submitApprovalAnswer(
-      {
-        cardId: created.cardId,
-        expectedRevision: 0,
-        answers: [{ questionId: "q_choice", value: "opt_a" }],
-      },
-      ctx,
-      now,
-    );
-    expect(detail.status).toBe("answered");
+    expect(
+      codeOf(() =>
+        domain.submitApprovalAnswer(
+          {
+            cardId: created.cardId,
+            expectedRevision: 0,
+            answers: [{ questionId: "q_choice", value: "opt_a" }],
+          },
+          ctx,
+          now,
+        ),
+      ),
+    ).toBe("conflict");
+    expect(domain.getApprovalCardDetail({ cardId: created.cardId }, ctx)).toMatchObject({
+      status: "interrupted",
+      hiddenFromDashboard: true,
+    });
+    domain.processApprovalDeliveries(now);
     const delivery = db
       .select()
       .from(approvalDelivery)
@@ -642,14 +667,8 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .where(eq(agentRun.chatId, thread.chat.id))
       .all().length;
     expect(runsAfter).toBe(runsBefore);
-    expect(
-      db
-        .select()
-        .from(agentRunInput)
-        .where(eq(agentRunInput.messageId, detail.revisions[0]!.messageId!))
-        .all(),
-    ).toHaveLength(0);
-    const stillQueryable = domain.getApprovalCardDetail({ cardId: created.cardId }, ctx);
+    const stillQueryable = domain.getApprovalCardDetail({ cardId: answered.cardId }, ctx);
+    expect(stillQueryable.status).toBe("archived");
     expect(stillQueryable.revisions[0]!.answers[0]).toEqual({
       questionId: "q_choice",
       value: "opt_a",

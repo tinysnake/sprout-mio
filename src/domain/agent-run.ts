@@ -38,7 +38,7 @@ import { cancelInvalidTaskStartInputs } from "./task-input";
 import { signalSchedulerChange } from "./scheduler-signal";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
 import { clearRunActivity, settleRunActivity } from "../server/pi-host/run-activity";
-import { interruptApprovalCardsForRunInput } from "./approval-interrupt";
+import { interruptApprovalCardsForRunInput, stopApprovalCardsForRun } from "./approval-interrupt";
 
 export class AgentRunError extends Error {
   constructor(
@@ -930,6 +930,7 @@ export function settleAgentRun(
           );
       }
       const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
+      if (status === "aborted") stopApprovalCardsForRun(id);
       // 正常结束时仍未投递的输入交给下一轮（A01）。先落终态再交接：交接要找「同 instance
       // 的活跃 run」，自己刚变成 completed 才算离开活跃集合，否则会把输入改挂回自己。
       if (status === "completed") carryPendingInputsToNextRound(row, ctx.requestId);

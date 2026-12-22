@@ -15,7 +15,7 @@
 - kind：`blocking`（阻塞等待）、`answer_needed`（非阻塞需回答）、`report`（只读报告）。
 - status：`waiting` / `pending` / `unread` / `answered` / `read` / `canceled` / `timed_out` / `interrupted` / `archived`。
 - resolution：`answered` / `read` / `canceled` / `timed_out` / `interrupted`。
-- 阻塞默认无 deadline；给出 `deadlineAt` 时可配 `timeoutMessage`，到点写明确超时结果。首答到达即时解除等待；原健康 run 通过领取的 `blocking_outcome` 收到 tool result，重复等待返回 `deduplicated: true`。重启后旧 run 已退出时保留卡片，首答绑定新 run 的输入；显式 stop / 权限或成员失效进入 `attention`，不误唤醒。
+- 阻塞默认无 deadline；给出 `deadlineAt` 时可配 `timeoutMessage`，到点写明确超时结果。首答到达即时解除等待；原健康 run 通过领取的 `blocking_outcome` 收到 tool result，重复等待返回 `deduplicated: true`。重启后旧 run 已退出时保留卡片，首答绑定新 run 的输入。显式 stop 立即打断尚未首答的阻塞卡、归档该 run 已答卡，并停止待投递结果；失权或成员失效进入 `attention`。
 - 同一等待 run 收到新的可投递消息时，未答阻塞卡以 `interrupted` 结束并从仪表盘移除（Chat 保留记录）；已答/已提交卡保留。已取消/超时/打断的卡在 5 分钟只读期后归档。
 - 已读卡可发起编辑（5 分钟，活动刷新倒计时，提交/主动退出/到期都重启 5 分钟归档倒计时）；未读取消卡立即从仪表盘隐藏，已读/归档卡取消原地保留元数据，已提交答案永久保留。
 - Agent 只能取消自身发出的卡（含编辑中）；Agent 取消不改写已有报告结果，未读时隐藏，已读 5 分钟后归档。
@@ -27,7 +27,7 @@ Pi extension 注册 `sprout_approval_create`、`sprout_approval_await`、`sprout
 - 允许：DM、Crew、普通 thread 的工作 Agent。
 - 禁止：委派子对话（delegation worker 的工具暴露与 allowlist 均剔除审批工具；域层同样拒绝 delegation/已归档 chat）。
 - 写卡输入为一张卡多题：`questions[].{id,type,html,required,options}`，题型 `single_choice / multi_choice / short_text / long_text`，题目与选项 ID 稳定唯一。自定义 HTML 仅作题干/选项视觉，答案控件与整卡提交由 Sprout 持有；HTML 不拥有提交行为。UI 渲染需按现有 iframe 隔离基线处理（禁脚本/外部网络，不承接提交）。
-- `sprout_approval_create` 对 `blocking` 默认 `wait=true`（按 20s 分片调用 await 直到结果）。默认等待模式在创建事务内预留 tool result 的领取权，覆盖创建响应与首个 await 之间的快速提交竞态。`wait=false` 后可显式 `sprout_approval_await`。`answer_needed` / `report` 立即返回。
+- `sprout_approval_create` 对 `blocking` 默认 `wait=true`（按 20s 分片调用 await 直到结果）。默认等待模式在创建事务内预留 tool result 的领取权，覆盖创建响应与首个 await 之间的快速提交竞态。成功创建并等待、后续有效的等待分片及首次 tool result 刷新活跃 run grant 的 15 分钟有效期；已过期或撤销的 grant 不能续期。`wait=false` 后可显式 `sprout_approval_await`。`answer_needed` / `report` 立即返回。
 
 ## 4. 服务端方法与输入输出
 

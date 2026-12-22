@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
-import { approvalCard, approvalDelivery } from "../db/schema";
+import { approvalCard, approvalDelivery, approvalEditSession } from "../db/schema";
 import { publishProjectChange } from "./change-feed";
 import { newId, ID_PREFIXES } from "../contracts/ids";
 
@@ -10,7 +10,7 @@ import { newId, ID_PREFIXES } from "../contracts/ids";
  */
 export function interruptApprovalCardsForRunInput(
   runId: string,
-  messageId: string,
+  messageId: string | null,
   now: Date = new Date(),
 ): number {
   const rows = db
@@ -25,7 +25,8 @@ export function interruptApprovalCardsForRunInput(
     )
     .all();
   if (rows.length === 0) return 0;
-  const reason = "收到新消息，阻塞等待已打断";
+  const stopped = messageId === null;
+  const reason = stopped ? "工作已停止，阻塞等待已打断" : "收到新消息，阻塞等待已打断";
   const iso = now.toISOString();
   for (const card of rows) {
     const outcome = {
@@ -56,10 +57,7 @@ export function interruptApprovalCardsForRunInput(
       .select()
       .from(approvalDelivery)
       .where(
-        and(
-          eq(approvalDelivery.cardId, card.id),
-          eq(approvalDelivery.kind, "blocking_outcome"),
-        ),
+        and(eq(approvalDelivery.cardId, card.id), eq(approvalDelivery.kind, "blocking_outcome")),
       )
       .get();
     if (delivery) {
@@ -67,7 +65,8 @@ export function interruptApprovalCardsForRunInput(
         .set({
           outcome,
           fallbackWake: false,
-          state: delivery.state === "claimed" ? "claimed" : "pending",
+          state: stopped ? "attention" : delivery.state === "claimed" ? "claimed" : "pending",
+          ...(stopped ? { reason: "agent_stopped", claimRunId: null, claimExpiresAt: null } : {}),
           nextAttemptAt: null,
           updatedAt: now,
         })
@@ -87,7 +86,8 @@ export function interruptApprovalCardsForRunInput(
           targetChatId: card.chatId,
           messageId: null,
           outcome,
-          state: "pending",
+          state: stopped ? "attention" : "pending",
+          reason: stopped ? "agent_stopped" : null,
           fallbackWake: false,
           createdAt: now,
           updatedAt: now,
@@ -97,4 +97,47 @@ export function interruptApprovalCardsForRunInput(
     publishProjectChange(card.projectId, card.chatId);
   }
   return rows.length;
+}
+
+export function stopApprovalCardsForRun(runId: string, now: Date = new Date()): void {
+  interruptApprovalCardsForRunInput(runId, null, now);
+  const cards = db.select().from(approvalCard).where(eq(approvalCard.authorRunId, runId)).all();
+  for (const card of cards) {
+    if (card.status === "answered" && !card.archivedAt) {
+      db.update(approvalEditSession)
+        .set({ state: "ended", endedAt: now, endReason: "archived" })
+        .where(
+          and(eq(approvalEditSession.cardId, card.id), eq(approvalEditSession.state, "active")),
+        )
+        .run();
+      db.update(approvalCard)
+        .set({
+          status: "archived",
+          archivedAt: now,
+          archiveAt: null,
+          stateRevision: sql`${approvalCard.stateRevision} + 1`,
+          updatedAt: now,
+        })
+        .where(eq(approvalCard.id, card.id))
+        .run();
+      publishProjectChange(card.projectId, card.chatId);
+    }
+    db.update(approvalDelivery)
+      .set({
+        state: "attention",
+        reason: "agent_stopped",
+        claimRunId: null,
+        claimExpiresAt: null,
+        nextAttemptAt: null,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          eq(approvalDelivery.cardId, card.id),
+          inArray(approvalDelivery.state, ["pending", "claimed"]),
+          isNull(approvalDelivery.deliveredAt),
+        ),
+      )
+      .run();
+  }
 }
