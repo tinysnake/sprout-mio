@@ -35,6 +35,18 @@ import type { ProjectContext } from "../domain/access";
 import { getInfoHub } from "../domain/info-hub";
 import { getTaskDetail, getTasksForChat, mutateTask } from "../domain/task";
 import {
+  awaitApprovalCard,
+  cancelApprovalCardByAgent,
+  createApprovalCard,
+  getApprovalCardForAgent,
+} from "../domain/approval-card";
+import {
+  approvalAwaitResponseSchema,
+  approvalCancelResponseSchema,
+  approvalCreateResponseSchema,
+  approvalGetResponseSchema,
+} from "../contracts/approval-card";
+import {
   blockDelegation,
   cancelDelegation,
   completeDelegation,
@@ -312,6 +324,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                 );
               throw error;
             }
+          case "approval_mutate":
           case "info_hub_get":
           case "task_get":
           case "task_list":
@@ -337,6 +350,35 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             const projectId = actorContext.projectId;
             const chatId = actorContext.chatId;
             switch (call.type) {
+              case "approval_mutate": {
+                const input = call.input;
+                if (input.action === "await") {
+                  return {
+                    approvalAwait: {
+                      projectId,
+                      cardId: input.cardId,
+                      waitMs: input.waitMs,
+                    },
+                    projectContext,
+                  };
+                }
+                if (input.action === "create") {
+                  const { action: _action, projectId: _projectId, ...payload } = input;
+                  return approvalCreateResponseSchema.parse(
+                    createApprovalCard(projectId, payload, projectContext),
+                  );
+                }
+                if (input.action === "get") {
+                  const { action: _action, projectId: _projectId, ...payload } = input;
+                  return approvalGetResponseSchema.parse(
+                    getApprovalCardForAgent(projectId, payload, projectContext),
+                  );
+                }
+                const { action: _action, projectId: _projectId, ...payload } = input;
+                return approvalCancelResponseSchema.parse(
+                  cancelApprovalCardByAgent(projectId, payload, projectContext),
+                );
+              }
               case "info_hub_get": {
                 const { projectId: _projectId, ...query } = call.input;
                 return getInfoHub(projectId, query, { ...projectContext, ...current });
@@ -552,9 +594,23 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             startWait.dispatch.blockMs,
           )),
         })
-      : "hold" in data && data.hold
-        ? await mcpSessionExchange(data.hold, data.context)
-        : data;
+      : "approvalAwait" in data && data.approvalAwait
+        ? approvalAwaitResponseSchema.parse(
+            await awaitApprovalCard(
+              data.approvalAwait.projectId,
+              {
+                cardId: data.approvalAwait.cardId,
+                ...(data.approvalAwait.waitMs === undefined
+                  ? {}
+                  : { waitMs: data.approvalAwait.waitMs }),
+              },
+              data.projectContext,
+              { signal: request.signal },
+            ),
+          )
+        : "hold" in data && data.hold
+          ? await mcpSessionExchange(data.hold, data.context)
+          : data;
     const encoded = JSON.stringify({ ok: true, data: payload, requestId });
     if (Buffer.byteLength(encoded) > 512 * 1024) throw new RemoteError("too_many_requests");
     return new Response(encoded, { headers: { ...headers, "content-type": "application/json" } });

@@ -4,6 +4,7 @@ import {
   reconcileCrewResources,
 } from "../domain/crew-resource";
 import { deliverPendingDelegations, reconcileDelegations } from "../domain/delegation";
+import { nextApprovalSweepDueAt, sweepApprovalCards } from "../domain/approval-card";
 import { nextLeaseTimeoutDueAt, sweepLeaseEscrowTimeouts } from "../domain/lease-timeout";
 import { nextRunAttentionDueAt, sweepRunAttention } from "../domain/run-attention";
 import { onSchedulerChange } from "../domain/scheduler-signal";
@@ -58,6 +59,7 @@ export function createScheduler(
       nextLeaseTimeoutDueAt(),
       nextRunAttentionDueAt(),
       nextThreadArchiveDueAt()?.getTime() ?? null,
+      nextApprovalSweepDueAt()?.getTime() ?? null,
     ].filter((due): due is number => due !== null);
     const next = dueTimes.length ? Math.min(...dueTimes) : null;
     if (next !== null)
@@ -83,6 +85,7 @@ export function createScheduler(
       deliverPendingDelegations();
       sweepLeaseEscrowTimeouts(now);
       sweepThreads(now);
+      sweepApprovalCards(now);
     } finally {
       busy = false;
       rearm();

@@ -1,4 +1,5 @@
 import { infoHubGetInputSchema, infoHubViewSchema } from "./info-hub-query";
+import { approvalMutateInputSchema } from "./approval-card";
 import {
   EXECUTION_BLOCK_DEFAULT_MS,
   EXECUTION_WAIT_DEFAULT_MS,
@@ -753,6 +754,7 @@ export const remoteAgentRequestSchema = z.strictObject({
     mcpSessionOpenCall,
     mcpSessionExchangeCall,
     mcpSessionCloseCall,
+    z.strictObject({ type: z.literal("approval_mutate"), input: approvalMutateInputSchema }),
     z.strictObject({ type: z.literal("task_get"), input: taskGetInputSchema }),
     z.strictObject({ type: z.literal("task_list"), input: taskListInputSchema }),
     z.strictObject({ type: z.literal("task_mutate"), input: taskMutateInputSchema }),

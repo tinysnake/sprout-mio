@@ -13,6 +13,12 @@ import {
   leaseViewSchema,
 } from "../contracts/lease";
 import { infoHubViewSchema } from "../contracts/info-hub-query";
+import {
+  approvalAwaitResponseSchema,
+  approvalCancelResponseSchema,
+  approvalCreateResponseSchema,
+  approvalGetResponseSchema,
+} from "../contracts/approval-card";
 import { appErrorSchema } from "../contracts/result";
 import {
   assistantObserveResponseSchema,
@@ -60,6 +66,10 @@ const leaseReadSchema = z.strictObject({
 type RemoteData =
   | AssistantResponse
   | z.infer<typeof infoHubViewSchema>
+  | z.infer<typeof approvalCreateResponseSchema>
+  | z.infer<typeof approvalAwaitResponseSchema>
+  | z.infer<typeof approvalGetResponseSchema>
+  | z.infer<typeof approvalCancelResponseSchema>
   | z.infer<typeof taskGetResponseSchema>
   | z.infer<typeof taskListResponseSchema>
   | z.infer<typeof taskMutateResponseSchema>
@@ -223,6 +233,47 @@ function readResponse(
   });
   const bad: RemoteToolResponse = { outcome: "unknown", reason: "invalid_response" };
   const raw = envelope.data.data;
+  if (call.type === "approval_mutate") {
+    const input = call.input;
+    if (input.action === "create") {
+      const parsed = approvalCreateResponseSchema.safeParse(raw);
+      if (
+        !parsed.success ||
+        parsed.data.projectId !== input.projectId ||
+        parsed.data.kind !== input.kind
+      )
+        return bad;
+      return ok(parsed.data);
+    }
+    if (input.action === "await") {
+      const parsed = approvalAwaitResponseSchema.safeParse(raw);
+      if (
+        !parsed.success ||
+        parsed.data.projectId !== input.projectId ||
+        parsed.data.cardId !== input.cardId
+      )
+        return bad;
+      return ok(parsed.data);
+    }
+    if (input.action === "get") {
+      const parsed = approvalGetResponseSchema.safeParse(raw);
+      if (
+        !parsed.success ||
+        parsed.data.projectId !== input.projectId ||
+        parsed.data.cardId !== input.cardId
+      )
+        return bad;
+      return ok(parsed.data);
+    }
+    const parsed = approvalCancelResponseSchema.safeParse(raw);
+    if (
+      !parsed.success ||
+      parsed.data.projectId !== input.projectId ||
+      parsed.data.cardId !== input.cardId
+    )
+      return bad;
+    return ok(parsed.data);
+  }
   if (call.type === "lease_get") {
     const parsed = leaseReadSchema.safeParse(raw);
     if (!parsed.success) return bad;
@@ -485,7 +536,9 @@ export function createRemoteClient(
       const requestTimeoutMs =
         call.type === "crew_mutate" && call.input.action === "dispatch"
           ? timeoutMs + clampDelegationStartBlockMs(call.input.blockMs)
-          : timeoutMs;
+          : call.type === "approval_mutate" && call.input.action === "await"
+            ? timeoutMs + (call.input.waitMs ?? 30_000)
+            : timeoutMs;
       return new Promise<RemoteToolResponse>((resolve) => {
         let finished = false;
         const finish = (result: RemoteToolResponse) => {

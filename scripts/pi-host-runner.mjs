@@ -122,8 +122,17 @@ async function open(config) {
   const { registerInfoHubTools } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/info-hub-tools.ts"),
   );
+  const { registerApprovalTools } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/approval-tools.ts"),
+  );
+  const { APPROVAL_CARD_GUIDE } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/approval-guide.ts"),
+  );
   const { infoHubToolInputSchemas } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/info-hub-query.ts"),
+  );
+  const { approvalToolInputSchemas } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/approval-card.ts"),
   );
   ({ turnContextPromptInputSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/turn-context.ts"),
@@ -334,6 +343,7 @@ async function open(config) {
                   if (
                     situation?.kind === "delegation_worker" &&
                     (tool.name.startsWith("sprout_task_") ||
+                      tool.name.startsWith("sprout_approval_") ||
                       [
                         "sprout_resource_takeover",
                         "sprout_resource_approve",
@@ -353,6 +363,7 @@ async function open(config) {
               registerDelegationTools(pi, remote);
               registerCrewDelegationTools(pi, remote);
               registerInfoHubTools(pi, remote);
+              registerApprovalTools(rolePi, remote);
               registerCurrentTimeTool(pi);
               registerSleepTool(pi);
               registerGitReadTool(pi);
@@ -368,8 +379,8 @@ async function open(config) {
             profile: config.profile,
             persona: config.profile.persona,
             htmlGuide: HTML_ARTIFACT_GUIDE,
-          })
-        : `${config.profile.persona}${assistant ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}`,
+          }) + (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE)
+        : `${config.profile.persona}${assistant ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${assistant ? "" : APPROVAL_CARD_GUIDE}`,
   };
   const baseFactories = loaderOptions.extensionFactories;
   if (memoryFactory) loaderOptions.extensionFactories = [...baseFactories, memoryFactory];
@@ -443,6 +454,10 @@ async function open(config) {
                 !(situation?.kind === "delegation_worker" && name.startsWith("sprout_task_")),
             ),
             ...Object.keys(infoHubToolInputSchemas),
+            ...Object.keys(approvalToolInputSchemas).filter(
+              (name) =>
+                !(situation?.kind === "delegation_worker" && name.startsWith("sprout_approval_")),
+            ),
             ...delegationToolNames(situation),
           ],
       resourceLoader,

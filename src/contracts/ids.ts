@@ -38,6 +38,10 @@ export const ID_PREFIXES = {
   webhookTrigger: "wht",
   feishuRoute: "fsr",
   feishuEpoch: "fse",
+  approvalCard: "apc",
+  approvalAnswer: "apa",
+  approvalEditSession: "ape",
+  approvalDelivery: "apd",
 } as const;
 /** 前缀只允许已登记的对象类别。 */
 export type IdPrefix = (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES];

@@ -3808,3 +3808,275 @@ export const feishuConnectionLease = sqliteTable("feishu_connection_lease", {
   holder: text("holder").notNull(),
   expiresAtMs: integer("expires_at_ms").notNull(),
 });
+
+export const approvalCard = sqliteTable(
+  "approval_card",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    chatId: text("chat_id").notNull(),
+    anchorMessageId: text("anchor_message_id").notNull(),
+    authorProfileId: text("author_profile_id")
+      .notNull()
+      .references(() => agentProfile.id),
+    authorInstanceId: text("author_instance_id").notNull(),
+    authorRunId: text("author_run_id")
+      .notNull()
+      .references(() => agentRun.id),
+    kind: text("kind", { enum: ["blocking", "answer_needed", "report"] }).notNull(),
+    status: text("status", {
+      enum: [
+        "waiting",
+        "pending",
+        "unread",
+        "answered",
+        "read",
+        "canceled",
+        "timed_out",
+        "interrupted",
+        "archived",
+      ],
+    }).notNull(),
+    resolution: text("resolution", {
+      enum: ["answered", "read", "canceled", "timed_out", "interrupted"],
+    }),
+    title: text("title").notNull(),
+    description: text("description").notNull().default(""),
+    questions: text("questions", { mode: "json" })
+      .$type<import("../contracts/approval-card").ApprovalQuestion[]>()
+      .notNull(),
+    timeoutMessage: text("timeout_message"),
+    deadlineAt: integer("deadline_at", { mode: "timestamp_ms" }),
+    latestAnswerRevision: integer("latest_answer_revision").notNull().default(0),
+    stateRevision: integer("state_revision").notNull().default(1),
+    archiveAt: integer("archive_at", { mode: "timestamp_ms" }),
+    archivedAt: integer("archived_at", { mode: "timestamp_ms" }),
+    resolvedAt: integer("resolved_at", { mode: "timestamp_ms" }),
+    canceledAt: integer("canceled_at", { mode: "timestamp_ms" }),
+    canceledByKind: text("canceled_by_kind", { enum: ["human", "agent"] }),
+    canceledById: text("canceled_by_id"),
+    cancelReason: text("cancel_reason"),
+    interruptedReason: text("interrupted_reason"),
+    interruptedByMessageId: text("interrupted_by_message_id"),
+    hiddenFromDashboard: integer("hidden_from_dashboard", { mode: "boolean" })
+      .notNull()
+      .default(false),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("approval_card_anchor_unique").on(table.anchorMessageId),
+    uniqueIndex("approval_card_id_project_unique").on(table.id, table.projectId),
+    index("approval_card_project_status_idx").on(table.projectId, table.status),
+    index("approval_card_chat_idx").on(table.chatId, table.createdAt),
+    index("approval_card_author_run_idx").on(table.authorRunId),
+    index("approval_card_deadline_idx").on(table.status, table.deadlineAt),
+    index("approval_card_archive_idx").on(table.status, table.archiveAt),
+    foreignKey({
+      columns: [table.chatId, table.projectId],
+      foreignColumns: [chat.id, chat.projectId],
+    }),
+    foreignKey({
+      columns: [table.anchorMessageId, table.chatId],
+      foreignColumns: [message.id, message.chatId],
+    }),
+    foreignKey({
+      columns: [table.authorInstanceId, table.projectId],
+      foreignColumns: [agentInstance.id, agentInstance.projectId],
+    }),
+    check(
+      "approval_card_kind_check",
+      sql`${table.kind} in ('blocking', 'answer_needed', 'report')`,
+    ),
+    check(
+      "approval_card_status_check",
+      sql`${table.status} in ('waiting','pending','unread','answered','read','canceled','timed_out','interrupted','archived')`,
+    ),
+    check(
+      "approval_card_resolution_check",
+      sql`${table.resolution} is null or ${table.resolution} in ('answered','read','canceled','timed_out','interrupted')`,
+    ),
+    check(
+      "approval_card_revision_check",
+      sql`typeof(${table.latestAnswerRevision}) = 'integer' and ${table.latestAnswerRevision} >= 0 and typeof(${table.stateRevision}) = 'integer' and ${table.stateRevision} >= 1`,
+    ),
+    check(
+      "approval_card_cancel_check",
+      sql`${table.canceledByKind} is null or ${table.canceledByKind} in ('human','agent')`,
+    ),
+    check(
+      "approval_card_timeout_shape_check",
+      sql`(${table.deadlineAt} is null) or (${table.kind} = 'blocking')`,
+    ),
+  ],
+);
+
+export const approvalAnswerRevision = sqliteTable(
+  "approval_answer_revision",
+  {
+    id: text("id").primaryKey(),
+    cardId: text("card_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    revision: integer("revision").notNull(),
+    answers: text("answers", { mode: "json" })
+      .$type<import("../contracts/approval-card").ApprovalAnswerItem[]>()
+      .notNull(),
+    submittedBy: text("submitted_by")
+      .notNull()
+      .references(() => user.id),
+    submittedAt: integer("submitted_at", { mode: "timestamp_ms" }).notNull(),
+    messageId: text("message_id").references(() => message.id),
+    editSessionId: text("edit_session_id"),
+  },
+  (table) => [
+    uniqueIndex("approval_answer_revision_unique").on(table.cardId, table.revision),
+    uniqueIndex("approval_answer_message_unique")
+      .on(table.messageId)
+      .where(sql`${table.messageId} is not null`),
+    index("approval_answer_card_idx").on(table.cardId, table.revision),
+    foreignKey({
+      columns: [table.cardId, table.projectId],
+      foreignColumns: [approvalCard.id, approvalCard.projectId],
+    }),
+    check(
+      "approval_answer_revision_check",
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 1`,
+    ),
+  ],
+);
+
+export const approvalEditSession = sqliteTable(
+  "approval_edit_session",
+  {
+    id: text("id").primaryKey(),
+    cardId: text("card_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id),
+    state: text("state", { enum: ["active", "ended"] }).notNull(),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    lastActivityAt: integer("last_activity_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    endedAt: integer("ended_at", { mode: "timestamp_ms" }),
+    endReason: text("end_reason", {
+      enum: ["submitted", "exited", "idle", "canceled", "archived"],
+    }),
+    baseRevision: integer("base_revision").notNull(),
+  },
+  (table) => [
+    uniqueIndex("approval_edit_session_active_unique")
+      .on(table.cardId)
+      .where(sql`${table.state} = 'active'`),
+    index("approval_edit_session_card_idx").on(table.cardId, table.state),
+    index("approval_edit_session_expiry_idx").on(table.state, table.expiresAt),
+    foreignKey({
+      columns: [table.cardId, table.projectId],
+      foreignColumns: [approvalCard.id, approvalCard.projectId],
+    }),
+    check("approval_edit_session_state_check", sql`${table.state} in ('active','ended')`),
+    check(
+      "approval_edit_session_reason_check",
+      sql`${table.endReason} is null or ${table.endReason} in ('submitted','exited','idle','canceled','archived')`,
+    ),
+    check(
+      "approval_edit_session_base_check",
+      sql`typeof(${table.baseRevision}) = 'integer' and ${table.baseRevision} >= 1`,
+    ),
+    check(
+      "approval_edit_session_time_check",
+      sql`${table.expiresAt} >= ${table.startedAt}`,
+    ),
+  ],
+);
+
+export const approvalReadMarker = sqliteTable(
+  "approval_read_marker",
+  {
+    cardId: text("card_id")
+      .notNull()
+      .references(() => approvalCard.id),
+    userId: text("user_id")
+      .notNull()
+      .references(() => user.id),
+    readAt: integer("read_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.cardId, table.userId] })],
+);
+
+export const approvalDelivery = sqliteTable(
+  "approval_delivery",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    cardId: text("card_id").notNull(),
+    kind: text("kind", { enum: ["blocking_outcome", "answer_result"] }).notNull(),
+    dedupeKey: text("dedupe_key").notNull(),
+    revision: integer("revision").notNull().default(0),
+    targetProfileId: text("target_profile_id")
+      .notNull()
+      .references(() => agentProfile.id),
+    targetInstanceId: text("target_instance_id").notNull(),
+    targetChatId: text("target_chat_id").notNull(),
+    messageId: text("message_id").references(() => message.id),
+    outcome: text("outcome", { mode: "json" }).$type<Record<string, unknown> | null>(),
+    state: text("state", {
+      enum: ["pending", "claimed", "bound", "delivered", "attention", "canceled"],
+    })
+      .notNull()
+      .default("pending"),
+    reason: text("reason"),
+    fallbackWake: integer("fallback_wake", { mode: "boolean" }).notNull().default(false),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }),
+    claimRunId: text("claim_run_id").references(() => agentRun.id),
+    claimExpiresAt: integer("claim_expires_at", { mode: "timestamp_ms" }),
+    runId: text("run_id").references(() => agentRun.id),
+    deliveredVia: text("delivered_via", { enum: ["tool_result", "chat_input"] }),
+    deliveredAt: integer("delivered_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("approval_delivery_dedupe_unique").on(table.dedupeKey),
+    uniqueIndex("approval_delivery_message_unique")
+      .on(table.messageId)
+      .where(sql`${table.messageId} is not null`),
+    index("approval_delivery_card_idx").on(table.cardId, table.revision),
+    index("approval_delivery_state_idx").on(table.state, table.nextAttemptAt),
+    index("approval_delivery_claim_idx").on(table.state, table.claimExpiresAt),
+    foreignKey({
+      columns: [table.cardId, table.projectId],
+      foreignColumns: [approvalCard.id, approvalCard.projectId],
+    }),
+    foreignKey({
+      columns: [table.targetInstanceId, table.projectId],
+      foreignColumns: [agentInstance.id, agentInstance.projectId],
+    }),
+    check(
+      "approval_delivery_kind_check",
+      sql`${table.kind} in ('blocking_outcome','answer_result')`,
+    ),
+    check(
+      "approval_delivery_state_check",
+      sql`${table.state} in ('pending','claimed','bound','delivered','attention','canceled')`,
+    ),
+    check(
+      "approval_delivery_via_check",
+      sql`${table.deliveredVia} is null or ${table.deliveredVia} in ('tool_result','chat_input')`,
+    ),
+    check(
+      "approval_delivery_revision_check",
+      sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 0`,
+    ),
+    check("approval_delivery_attempts_check", sql`${table.attempts} >= 0`),
+  ],
+);
