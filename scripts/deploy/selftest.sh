@@ -17,12 +17,21 @@ trap cleanup EXIT
 step() { printf '\n--- %s\n' "$*"; }
 
 step "init prod 与 drill"
-bash "$REPO_ROOT/scripts/deploy/init-instance.sh" prod >/dev/null
+SPROUT_APP_ORIGIN=https://prod.selftest.test bash "$REPO_ROOT/scripts/deploy/init-instance.sh" prod >/dev/null
 bash "$REPO_ROOT/scripts/deploy/init-instance.sh" drill >/dev/null
 
 prod_db="$scratch/prod/data/sprout.sqlite"
 drill_db="$scratch/drill/data/sprout.sqlite"
 [[ -f "$prod_db" && -f "$drill_db" ]] || fail "init 没有建出数据库"
+grep -qx 'APP_ORIGIN=https://prod.selftest.test' "$scratch/prod/env" || fail "init prod 没有写入显式 APP_ORIGIN"
+
+step "prod 拒绝回环或非 HTTPS 的 APP_ORIGIN"
+if ( APP_ORIGIN=http://localhost:3320; require_prod_origin ) >/dev/null 2>&1; then
+  fail "require_prod_origin 接受了 http 回环地址"
+fi
+if ( APP_ORIGIN=https://127.0.0.1:3320; require_prod_origin ) >/dev/null 2>&1; then
+  fail "require_prod_origin 接受了 https 回环地址"
+fi
 
 step "往 prod 里放一条真实数据与一条登录态"
 now_ms=$(( $(date +%s) * 1000 ))

@@ -30,8 +30,10 @@
 
 ```bash
 printf '%s\n' /Volumes/Data/sprout > ~/.sprout-runtime-root
-bash scripts/deploy/init-instance.sh prod
+SPROUT_APP_ORIGIN=https://your-domain.example bash scripts/deploy/init-instance.sh prod
 ```
+
+`init-instance.sh prod` 必须显式给 `SPROUT_APP_ORIGIN`，而且只接受 HTTPS、非回环地址；`promote.sh` 部署前会再校验一次。这个值决定登录 cookie 的 origin，不能等部署完再改。已有实例改 `prod/env` 里的 `APP_ORIGIN` 后运行 `scripts/deploy/start.sh prod`。
 
 prod 的代码 checkout（`$SPROUT_RUNTIME_ROOT/prod/app`）从远端 clone，默认取开发 checkout 的 `origin`，可用 `SPROUT_DEPLOY_REMOTE` 指定。部署脚本不使用开发 checkout 的路径，所以 prod 可以整体搬走，只要重跑一次 `init-instance.sh` 与 `promote.sh`。
 
@@ -119,7 +121,7 @@ Machine 是远端 Worker，注册与连接是两件事：
 
 | 命令 | 作用 |
 | --- | --- |
-| `scripts/deploy/init-instance.sh <instance>` | 建运行根目录、生成 `env`、初始化空库 |
+| `scripts/deploy/init-instance.sh <instance>` | 建运行根目录、生成 `env`、初始化空库；prod 需要 `SPROUT_APP_ORIGIN` |
 | `scripts/deploy/backup.sh <instance>` | `VACUUM INTO` 备份并校验完整性 |
 | `scripts/deploy/refresh-data.sh <instance>` | 从 prod 备份刷新目标实例的数据，重写机器凭据哈希 |
 | `scripts/deploy/start.sh <instance>` | 起服务、写 pid 文件、等健康检查通过 |
@@ -263,7 +265,7 @@ bash scripts/deploy/reset-password.sh prod you@example.com
 
 ## 反向代理与 PWA
 
-PWA 需要安全上下文，所以 prod 前面要有 HTTPS。用 Caddy 或 `tailscale serve` 终止 TLS，转发到 `127.0.0.1:3220`，并把 `APP_ORIGIN` 设成对外那个 https 地址。`APP_TRUSTED_ORIGINS` 用于同一进程经不同内网地址访问的情形。
+PWA 需要安全上下文，所以 prod 前面要有 HTTPS。用 Caddy 或 `tailscale serve` 终止 TLS，转发到 `127.0.0.1:3220`。`APP_ORIGIN` 在首次 `init-instance.sh` 时用 `SPROUT_APP_ORIGIN` 设成对外那个 https 地址；已有实例改 `prod/env` 后重启。`APP_TRUSTED_ORIGINS` 用于同一进程经不同内网地址访问的情形。
 
 ## 未确认项
 

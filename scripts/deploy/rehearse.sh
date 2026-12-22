@@ -30,7 +30,7 @@ git -C "$work/src" tag deploy-b
 git -C "$work/src" push --quiet origin refs/heads/main refs/tags/deploy-a refs/tags/deploy-b
 echo "PASS 本地远端就绪（deploy-a / deploy-b）"
 
-bash scripts/deploy/init-instance.sh prod >/dev/null
+SPROUT_APP_ORIGIN=https://prod.rehearse.test bash scripts/deploy/init-instance.sh prod >/dev/null
 echo "PASS 实例初始化"
 
 bash scripts/deploy/promote.sh deploy-a >/dev/null
