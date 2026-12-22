@@ -1,5 +1,5 @@
 import * as React from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { XIcon } from "lucide-react";
 import { cn } from "cn";
 import type { ApprovalCardDetail, ApprovalCardView } from "../../contracts/approval-card";
@@ -39,13 +39,7 @@ import {
   type ApprovalDraft,
 } from "./approval-format";
 import { useApprovalLive } from "./approval-live";
-import { ApprovalListModeContext } from "./approval-mode";
-import type { ApprovalSearch } from "./approval-route-search";
 import { chatTimeLabel } from "../chat/format";
-
-function readBackLabel(mode: "current" | "history"): string {
-  return mode === "history" ? "‹ 历史" : "‹ 审批";
-}
 
 /** 来源信息：Agent 与来源 Chat；原型里展示对话名，当前契约只给 chatId。 */
 function Provenance({ card }: { card: ApprovalCardView }) {
@@ -156,8 +150,6 @@ export function ApprovalCardDetailLive({
   onClose?: () => void;
 }) {
   const live = useApprovalLive();
-  const navigate = useNavigate();
-  const mode = React.useContext(ApprovalListModeContext);
   const [detail, setDetail] = React.useState<ApprovalCardDetail | null>(null);
   const [loading, setLoading] = React.useState(true);
   const [loadError, setLoadError] = React.useState<string | null>(null);
@@ -452,7 +444,6 @@ export function ApprovalCardDetailLive({
     (!ended || detail.latestAnswers !== null);
   const line = approvalStatusLine(detail, editing);
   const canRevise = !writable && canReviseAnswer(detail, now);
-  const backLabel = readBackLabel(mode);
   const activeSession = serverActiveSession;
   const readOnlyForm = !writable;
   const formDraft = writable ? draft : initialApprovalDraft(detail.questions, detail.latestAnswers);
@@ -473,24 +464,6 @@ export function ApprovalCardDetailLive({
       onInputCapture={writable ? noteActivity : undefined}
       onChangeCapture={writable ? noteActivity : undefined}
     >
-      {variant === "page" ? (
-        <button
-          type="button"
-          data-testid="approval-back"
-          onClick={() =>
-            void navigate({
-              to: "/projects/$projectId/approvals",
-              params: { projectId: detail.projectId },
-              search: (mode === "history"
-                ? { view: "history" }
-                : {}) satisfies ApprovalSearch,
-            })
-          }
-          className="mb-2 flex min-h-8 items-center gap-1 rounded-control px-1 text-[12px] text-primary hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring desktop:hidden"
-        >
-          {backLabel}
-        </button>
-      ) : null}
       <DetailHeading card={detail} />
       <div className="mb-1 flex items-center gap-2">
         <StatusPill card={detail} />

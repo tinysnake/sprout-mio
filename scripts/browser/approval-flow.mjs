@@ -1022,11 +1022,24 @@ try {
       (await mobile.getByTestId("approval-list-pane").isHidden()) &&
       (await mobile.getByTestId("approval-back").isVisible()),
   );
-  record(
-    "mobile_detail_back_label_history",
-    (await mobile.getByTestId("approval-back").textContent())?.includes("历史"),
-  );
+  const back = mobile.getByTestId("approval-back");
+  const backBox = await back.boundingBox();
+  const titleBox = await mobile.locator("header h1").boundingBox();
+  const backLabel = await back.getAttribute("aria-label");
   await shot(mobile, "12-mobile-detail");
+  record(
+    "mobile_detail_back_in_header",
+    backLabel === "返回历史列表" &&
+      Boolean(
+        backBox &&
+          titleBox &&
+          backBox.x + backBox.width <= titleBox.x &&
+          backBox.y <= titleBox.y &&
+          backBox.y + backBox.height >= titleBox.y + titleBox.height,
+      ) &&
+      (await mobile.locator("header").filter({ has: back }).count()) === 1,
+    JSON.stringify({ backLabel, backBox, titleBox, url: mobile.url() }),
+  );
   await mobile.getByTestId("approval-back").click();
   await waitUntil(
     async () =>

@@ -1,5 +1,6 @@
 import * as React from "react";
 import { Link, Outlet, useNavigate, useRouterState } from "@tanstack/react-router";
+import { ArrowLeft } from "lucide-react";
 import { cn } from "cn";
 import type { ApprovalCardView } from "../../contracts/approval-card";
 import { getApprovalHistoryFn } from "../../server/functions/approval-card";
@@ -198,13 +199,28 @@ export function ApprovalWorkspace({
         className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3 desktop:px-5">
-          <div className="min-w-0">
-            <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.02em]">审批</h1>
-            <p className="mt-0.5 text-[11px] text-muted-foreground">
-              {mode === "current"
-                ? "等待答复优先 · 人类决定后 Agent 继续"
-                : "已归档卡片 · 按归档时间倒序"}
-            </p>
+          <div className="flex min-w-0 items-center gap-1">
+            {detailOpen ? (
+              <Link
+                to="/projects/$projectId/approvals"
+                params={{ projectId }}
+                search={mode === "history" ? { view: "history" } : {}}
+                activeOptions={{ exact: true }}
+                aria-label={mode === "history" ? "返回历史列表" : "返回审批列表"}
+                data-testid="approval-back"
+                className="hidden size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:grid max-desktop:size-11"
+              >
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              </Link>
+            ) : null}
+            <div className="min-w-0">
+              <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.02em]">审批</h1>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                {mode === "current"
+                  ? "等待答复优先 · 人类决定后 Agent 继续"
+                  : "已归档卡片 · 按归档时间倒序"}
+              </p>
+            </div>
           </div>
           <Button
             type="button"
