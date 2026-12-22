@@ -1,11 +1,7 @@
 import { cn } from "cn";
 import type { ApprovalQuestion } from "../../contracts/approval-card";
 import { ApprovalHtmlFrame } from "./approval-html";
-import {
-  approvalQuestionKindLabel,
-  isChoiceQuestion,
-  type ApprovalDraft,
-} from "./approval-format";
+import { approvalQuestionKindLabel, isChoiceQuestion, type ApprovalDraft } from "./approval-format";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
 
@@ -99,7 +95,6 @@ export function ApprovalForm({
                           source={option.html}
                           title={`选项 ${option.label ?? option.id}`}
                           height={40}
-                          compact
                         />
                       ) : (
                         <span className="min-w-0 break-words">{option.label ?? option.id}</span>

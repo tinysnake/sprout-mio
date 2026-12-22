@@ -1,6 +1,6 @@
 # Approval Cards 后端契约（UI 阶段接入基线）
 
-本页记录已落地的审批卡片数据、状态机、Agent 工具、服务端方法与 feed；生产页面、导航、视觉与交互尚未写入，供后续 UI 整合。实现入口：`src/contracts/approval-card.ts`、`src/db/schema.ts`（migration `0076`）、`src/domain/approval-card.ts`、`src/server/functions/approval-card.ts`、`src/extension/approval-tools.ts`。
+本页记录已实现的审批卡片数据、状态机、Agent 工具、服务端方法与 feed。方案 A 生产 UI 已接入，使用者入口见 [Feature map](../feature-map/approval-cards.md)。实现入口：`src/contracts/approval-card.ts`、`src/db/schema.ts`（migration `0076`）、`src/domain/approval-card.ts`、`src/server/functions/approval-card.ts`、`src/extension/approval-tools.ts`。
 
 ## 1. 实体与落库
 
@@ -71,4 +71,6 @@ UI 标记已读时机：Chat 可见滚动区域包含来源条目、点击仪表
 
 真实 Pi SDK 验证：`bash scripts/verify/x-remote-tools.sh` 使用本地协议模型 fixture、真实 runner、SQLite 和 grant 网关，证明首个 await 前提交的答复仅以 tool result 送达原 run，原 run 正常完成而且没有重复 run。非阻塞答复与修正使用现有 `agentRunInput`，繁忙 run 的审批输入保持未投递，由正常结束时的 round handoff 转到下一轮；领域测试覆盖该交接。
 
-尚未验证：真实外部模型的长时间分片 await、模型网络故障；生产页面与浏览器交互、多端同时编辑/提交的 UI 表现。
+方案 A 技术验收：生产构建、类型检查、相关 14 个测试文件 131 个用例通过。`bash scripts/verify/approval-ui.sh` 的 49 项浏览器检查通过，覆盖桌面及手机 viewport、首答与修正、五分钟编辑退出（加速时间）、取消/超时、历史分页、Chat 定位、多窗口已读、胶囊与通知。HTML 大图随内容调整高度，sandbox 保持禁止脚本与表单提交，CSP 限制所有外部资源。
+
+待验证：真实外部模型的长时间分片 await、模型网络故障、真实手机设备、多端同时编辑/提交的 UI 表现；Human 真实页面体验确认尚待进行。

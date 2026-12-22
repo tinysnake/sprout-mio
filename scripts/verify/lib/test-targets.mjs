@@ -18,6 +18,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/feishu-server-boundary.test.ts",
     "tests/assistant-gateway.test.ts",
     "tests/approval-card-domain.test.ts",
+    "tests/approval-format.test.ts",
     "tests/approval-gateway.test.ts",
     "tests/approval-tools.test.ts",
     "tests/cron-core.test.ts",

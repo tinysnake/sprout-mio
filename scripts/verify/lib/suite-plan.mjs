@@ -111,6 +111,7 @@ export const SUITE_PLAN = Object.freeze({
   "as-p5b-task-pages": plan(30, { development: 1, browser: 1 }, privateTree, true),
   "rm2-attachments": plan(110, { browser: 1 }, server),
   "rm3-html": plan(95, { browser: 1 }, server),
+  "approval-ui": plan(75, { browser: 1 }, server),
   "ui-scenarios": plan(60, { browser: 1 }, server),
   "x-remote-tools": plan(2.063, { unit: 1, sdk: 1 }),
   "x2-mcp-extension": plan(13.791, { unit: 1, native: 1, sdk: 1, timing: 1 }, extension),

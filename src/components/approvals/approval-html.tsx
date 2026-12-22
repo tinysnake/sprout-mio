@@ -1,12 +1,9 @@
-import { useMemo } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import themeCss from "../../theme.css?raw";
 import { useTheme } from "../../lib/theme";
 
-/**
- * 审批卡里的模型 HTML 只许「看」：不执行脚本、不提交表单、不加载网络资源。
- * iframe 完全沙箱化（sandbox 无任何令牌）+ 严格 CSP + 父层禁用指针事件，
- * 所以源 HTML 里的脚本、内联事件、链接和表单都不会生效。
- */
+// Scripts, navigation and network access are disabled. The parent can measure
+// the static document through the same-origin sandbox permission.
 const APPROVAL_HTML_CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",
@@ -46,25 +43,57 @@ export function ApprovalHtmlFrame({
   source,
   title,
   height = 96,
-  compact = false,
 }: {
   source: string;
   title?: string;
   height?: number;
-  compact?: boolean;
 }) {
   const { theme } = useTheme();
+  const frame = useRef<HTMLIFrameElement>(null);
+  const observer = useRef<ResizeObserver | null>(null);
+  const [measured, setMeasured] = useState<{ source: string; height: number } | null>(null);
   const srcDoc = useMemo(() => isolatedDocument(source, theme === "dark"), [source, theme]);
+  const onLoad = useCallback(() => {
+    observer.current?.disconnect();
+    const document = frame.current?.contentDocument;
+    if (!document?.body) return;
+    const body = document.body;
+    const measure = () => {
+      const bounds = body.getBoundingClientRect();
+      const padding =
+        parseFloat(
+          document.defaultView?.getComputedStyle(document.documentElement).paddingBottom ?? "0",
+        ) || 0;
+      const nextHeight = Math.max(
+        32,
+        Math.min(
+          20_000,
+          Math.ceil(bounds.top + Math.max(body.scrollHeight, bounds.height) + padding + 2),
+        ),
+      );
+      setMeasured((current) =>
+        current?.source === source && current.height === nextHeight
+          ? current
+          : { source, height: nextHeight },
+      );
+    };
+    observer.current = new ResizeObserver(measure);
+    observer.current.observe(body);
+    measure();
+  }, [source]);
+  useEffect(() => () => observer.current?.disconnect(), []);
   return (
     <iframe
+      ref={frame}
       data-testid="approval-html-frame"
       title={title ?? "审批题目 HTML"}
-      sandbox=""
+      sandbox="allow-same-origin"
+      onLoad={onLoad}
       referrerPolicy="no-referrer"
       loading="lazy"
       srcDoc={srcDoc}
       className="pointer-events-none block w-full rounded-control border border-border bg-background"
-      style={{ height: compact ? Math.min(height, 44) : height }}
+      style={{ height: measured?.source === source ? measured.height : height }}
     />
   );
 }
