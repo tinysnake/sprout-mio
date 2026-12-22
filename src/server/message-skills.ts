@@ -99,7 +99,7 @@ export async function preparePiMessage(
   const { getChat } = await import("../domain/chat");
   const { db } = await import("../db");
   const { message, webhookTrigger } = await import("../db/schema");
-  const { and, eq } = await import("drizzle-orm");
+  const { and, eq, sql } = await import("drizzle-orm");
   const { readSkillsFor } = await import("../domain/message-skill");
   const {
     maskAttachmentTokens,
@@ -116,6 +116,29 @@ export async function preparePiMessage(
     .where(and(eq(message.id, input.messageId), eq(message.chatId, chat.id)))
     .get();
   if (!row) throw new Error("skill_message_not_found");
+  let threadPrefix = "";
+  if (chat.kind === "thread" && chat.thread) {
+    const older = db
+      .select({ id: message.id })
+      .from(message)
+      .where(
+        and(
+          eq(message.chatId, chat.id),
+          sql`${message}.rowid < (select rowid from message where id = ${row.id})`,
+        ),
+      )
+      .get();
+    if (!older) {
+      threadPrefix = [
+        "[话题上下文]",
+        `父会话：${chat.thread.parentChatId}`,
+        `锚点消息：${chat.thread.anchorMessageId ?? "（空会话，无锚点）"}`,
+        "这是一个临时话题。需要时用 sprout_read_chat 读取父会话或锚点之前的历史；结论可用 sprout_thread_send_back 发回父会话。",
+      ].join("\n");
+    }
+  }
+  const withThreadPrefix = (text: string): string =>
+    threadPrefix ? `${threadPrefix}\n\n${text}` : text;
   if (row.senderKind === "automation") {
     const trigger = row.automationTriggerId
       ? db.select().from(webhookTrigger).where(eq(webhookTrigger.id, row.automationTriggerId)).get()
@@ -146,7 +169,7 @@ export async function preparePiMessage(
   const withAttachments = (text: string): string =>
     unmaskAttachmentTokens(text, attachmentSpans, attachmentById) +
     unreferencedAttachmentLines(attachments, attachmentSpans);
-  if (!spans.length) return seal(row.id, withAttachments(masked), []);
+  if (!spans.length) return seal(row.id, withThreadPrefix(withAttachments(masked)), []);
   const { resolveSkillScope, readSkillCatalog } = await import("./pi-host/skills");
   const scope = resolveSkillScope(input.projectId, ctx);
   let catalog: SkillCatalog | null = null;
@@ -161,7 +184,7 @@ export async function preparePiMessage(
     ? openedResources
     : { kind: "disabled" };
   const expanded = expandSkillSpans(row.id, masked, spans, catalog, effectiveResources);
-  return seal(row.id, withAttachments(expanded.text), expanded.warnings);
+  return seal(row.id, withThreadPrefix(withAttachments(expanded.text)), expanded.warnings);
 }
 
 export function prepareSyntheticPiMessage(

@@ -1,11 +1,12 @@
 import { chatDisplayTitle } from "../../contracts/chat";
-import type { ChatKind, ChatSession } from "../../contracts/chat";
+import type { Chat, ChatKind, ChatSession } from "../../contracts/chat";
 import type { ChatInfoView } from "../../contracts/info-hub";
 
 export const CHAT_KIND_LABELS: Record<ChatKind, string> = {
   dm: "DM",
   crew: "Crew",
   delegation: "Delegation",
+  thread: "话题",
 };
 
 /** 参与分身名：Crew 用实例快照，DM 用成员视图里的 Agent 展示名。 */
@@ -25,6 +26,19 @@ export function sessionDisplayTitle(session: ChatSession, info?: ChatInfoView): 
 export function sessionSubtitle(session: ChatSession): string {
   if (session.kind === "dm") return "DM";
   return "Crew";
+}
+
+export function chatParentLink(chat: Chat): { chatId: string; label: string } | null {
+  if (chat.kind === "thread" && chat.thread) {
+    return { chatId: chat.thread.parentChatId, label: "返回主对话" };
+  }
+  if (chat.kind === "delegation" && chat.parentCrewChatId) {
+    return {
+      chatId: chat.parentCrewChatId,
+      label: chat.parentChatKind === "delegation" ? "返回上级委派" : "返回 Crew 主对话",
+    };
+  }
+  return null;
 }
 
 export function senderKey(kind: "human" | "agent", id: string): string {

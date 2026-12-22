@@ -23,6 +23,7 @@ import {
   agentRun,
   agentRunInput,
   chat,
+  chatThread,
   diagnosticEvent,
   message,
   projectMember,
@@ -535,6 +536,24 @@ export function appendAutomationRunInput(
 export function appendHumanRunInput(saved: Message, ctx: ProjectContext): void {
   const current = getChat(saved.chatId, ctx);
   if (saved.senderKind !== "human") return;
+  if (current.kind === "thread") {
+    const thread = db.select().from(chatThread).where(eq(chatThread.chatId, current.id)).get();
+    if (!thread) throw new AgentRunError("not_found", "话题不存在");
+    const member = db
+      .select({ agentProfileId: projectMember.agentProfileId })
+      .from(projectMember)
+      .where(
+        and(
+          eq(projectMember.projectId, current.projectId),
+          eq(projectMember.agentProfileId, thread.agentProfileId),
+        ),
+      )
+      .get();
+    if (!member) throw new AgentRunError("conflict", "话题绑定的 Agent 已不在 Project");
+    const instance = ensureInstance(current.id, thread.agentProfileId, ctx);
+    attachMessageToRun(saved, current, instance, ctx);
+    return;
+  }
   // DM 保持「一条消息一条 run」的既有语义：对话里恰有一个 instance，不看唤醒规则。
   if (current.kind === "dm") {
     const instance = db
@@ -619,8 +638,15 @@ export function transitionAgentRun(
         `Agent run ${status}`,
         status === "failed" ? "error" : status === "interrupted" ? "warn" : "info",
       );
-      if (status !== "queued" && status !== "running")
+      if (status !== "queued" && status !== "running") {
         freezeCrewResources({ runId: id }, "run_terminal");
+        if (endedAt) {
+          db.update(chatThread)
+            .set({ lastActivityAt: endedAt })
+            .where(eq(chatThread.chatId, row.chatId))
+            .run();
+        }
+      }
       return toRun(updated);
     })
     .immediate();

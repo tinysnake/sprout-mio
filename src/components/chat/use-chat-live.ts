@@ -1,13 +1,13 @@
 import { useContext, useEffect, useRef, useState } from "react";
-import { CrewRailFactsContext } from "./crew-rail-live";
+import { ChildSessionsFactsContext } from "./child-sessions-live";
 import { CHANGE_SAFETY_POLL_MS, chatTopic } from "../../contracts/change-stream";
 import { changeSource, onChangeStreamState, type ChangeSource } from "../../lib/change-stream";
 import type { AgentRunResult, ChatRunState } from "../../contracts/agent-run";
 import { laterMessageCursor } from "../../contracts/chat";
 import type { ChatResult, Message, MessageCursor, MessageWindow } from "../../contracts/chat";
 import type { ChatDetailLoaderData } from "./chat-loader";
-import { listCrewDelegationsFn } from "../../server/functions/delegation";
-import type { CrewDelegationRail } from "../../contracts/delegation";
+import { listChildSessionsFn } from "../../server/functions/child-sessions";
+import type { ChildSessionsRail } from "../../contracts/child-sessions";
 import { getChatRunStateFn } from "../../server/functions/agent-run";
 import { listMessagesFn } from "../../server/functions/chat";
 import type { AppResult } from "../../contracts/result";
@@ -25,7 +25,7 @@ export const CHAT_IDLE_INTERVAL_MS = 5_000;
 export type ChatLiveFacts = {
   messages: ChatResult<Message[]>;
   runState: AgentRunResult<ChatRunState>;
-  crewDelegations?: AppResult<CrewDelegationRail>;
+  childSessions?: AppResult<ChildSessionsRail>;
 };
 
 /** 增量读的种子：loader 那批消息与它的尾巴游标。 */
@@ -61,13 +61,17 @@ function runSignature(runState: AgentRunResult<ChatRunState>): string | null {
   return observed.join(",");
 }
 
-/** Crew 委派卡的指纹：忽略每秒都在变的 elapsedMs，只在卡片事实变化时重读整树。 */
-function delegationSignature(result: AppResult<CrewDelegationRail> | undefined): string | null {
+/** 子会话卡的指纹：忽略每秒都在变的 elapsedMs，只在卡片事实变化时重读整树。 */
+function childSessionsSignature(result: AppResult<ChildSessionsRail> | undefined): string | null {
   if (!result?.ok) return null;
+  const { delegations, ...rest } = result.data;
   return JSON.stringify({
-    ...result.data,
-    active: result.data.active.map(({ elapsedMs: _elapsedMs, ...card }) => card),
-    inactive: result.data.inactive.map(({ elapsedMs: _elapsedMs, ...card }) => card),
+    ...rest,
+    delegations: {
+      ...delegations,
+      active: delegations.active.map(({ elapsedMs: _elapsedMs, ...card }) => card),
+      inactive: delegations.inactive.map(({ elapsedMs: _elapsedMs, ...card }) => card),
+    },
   });
 }
 
@@ -84,7 +88,7 @@ export function createChatLiveRefresh({
   onRunChanged,
   onMessagesChanged,
   seedSignature = null,
-  seedDelegations,
+  seedChildSessions,
   environment,
   intervalMs = CHAT_LIVE_INTERVAL_MS,
   stopWhenIdle = true,
@@ -94,7 +98,7 @@ export function createChatLiveRefresh({
   reads: {
     messages: (after: MessageCursor | null) => Promise<ChatResult<MessageWindow>>;
     runState: () => Promise<AgentRunResult<ChatRunState>>;
-    crewDelegations?: () => Promise<AppResult<CrewDelegationRail>>;
+    childSessions?: () => Promise<AppResult<ChildSessionsRail>>;
   };
   onFacts: (facts: ChatLiveFacts) => void;
   onRunChanged: () => void;
@@ -102,7 +106,7 @@ export function createChatLiveRefresh({
   onMessagesChanged?: () => void;
   /** loader 已经读到过的那份 run 指纹：tick 结果与它一致就不必重读整树。 */
   seedSignature?: string | null;
-  seedDelegations?: AppResult<CrewDelegationRail>;
+  seedChildSessions?: AppResult<ChildSessionsRail>;
   environment: Environment;
   intervalMs?: number;
   /** 默认在 run 收尾后停止；页面需要持续发现新 run 时传 false。 */
@@ -117,7 +121,7 @@ export function createChatLiveRefresh({
   let inFlight = false;
   let pushPending = false;
   let signature = seedSignature;
-  let crewSeen = delegationSignature(seedDelegations);
+  let childSeen = childSessionsSignature(seedChildSessions);
   // overlay = loader 那批 + 之后 tick 追加的增量；`known` 用来去掉两者重叠的部分。
   let overlay = [...seed.messages];
   let known = new Set(overlay.map((entry) => entry.id));
@@ -159,10 +163,10 @@ export function createChatLiveRefresh({
     }
     inFlight = true;
     try {
-      const [window, runState, crewDelegations] = await Promise.all([
+      const [window, runState, childSessions] = await Promise.all([
         reads.messages(cursor),
         reads.runState(),
-        reads.crewDelegations?.(),
+        reads.childSessions?.(),
       ]);
       if (stopped) return;
       let messages: ChatResult<Message[]>;
@@ -183,11 +187,11 @@ export function createChatLiveRefresh({
       onFacts({
         messages,
         runState,
-        ...(crewDelegations ? { crewDelegations } : {}),
+        ...(childSessions ? { childSessions } : {}),
       });
-      const nextCrew = delegationSignature(crewDelegations);
-      const crewMoved = nextCrew !== null && nextCrew !== crewSeen;
-      if (nextCrew !== null) crewSeen = nextCrew;
+      const nextChild = childSessionsSignature(childSessions);
+      const childMoved = nextChild !== null && nextChild !== childSeen;
+      if (nextChild !== null) childSeen = nextChild;
       const next = runSignature(runState);
       const active = isActiveRunState(runState);
       const nextMessage = overlay.at(-1)?.id ?? null;
@@ -200,7 +204,7 @@ export function createChatLiveRefresh({
       }
       // run 或 Crew 变了就整树重读；只有消息变化时也重读一次，让不在 tick 读取范围内的
       // Info Hub 消息计数与最近消息时间跟上来。同一 tick 变化时只重读一次。
-      if (runMoved || crewMoved) onRunChanged();
+      if (runMoved || childMoved) onRunChanged();
       else if (messageMoved) onMessagesChanged?.();
       // run 状态读不到时不改门禁：下一 tick 继续读，结束判定只认成功的响应。
       if (runState.ok && !active && stopWhenIdle) {
@@ -255,11 +259,11 @@ export function createChatLiveRefresh({
 }
 
 /** 生产接法：一次 tick 并发读消息增量与 run 状态，每个读各自保留自己的错误语义。 */
-export function chatLiveReads(chatId: string, projectId: string, crew = false) {
+export function chatLiveReads(chatId: string, projectId: string, childSessions = false) {
   return {
-    ...(crew
+    ...(childSessions
       ? {
-          crewDelegations: () => listCrewDelegationsFn({ data: { projectId, crewChatId: chatId } }),
+          childSessions: () => listChildSessionsFn({ data: { projectId, chatId } }),
         }
       : {}),
     messages: (after: MessageCursor | null) =>
@@ -293,7 +297,7 @@ export function useChatLive({
   loader: ChatDetailLoaderData;
   onRunChanged: () => void;
 }): ChatLiveFacts | null {
-  const publishCrewFacts = useContext(CrewRailFactsContext);
+  const publishChildFacts = useContext(ChildSessionsFactsContext);
   const [state, setState] = useState<{ chatId: string; facts: ChatLiveFacts } | null>(null);
   const changed = useRef(onRunChanged);
   changed.current = onRunChanged;
@@ -302,19 +306,18 @@ export function useChatLive({
   seedRef.current = seed;
   const refresh = useRef<ChatLiveRefresh | null>(null);
   const seedSignature = loader.ok ? runSignature(loader.runState) : null;
-  const isCrew = loader.ok && loader.session.kind === "crew" && loader.session.chat.kind === "crew";
-  const crewSeed = useRef(loader.ok ? loader.crewDelegations : undefined);
-  crewSeed.current = loader.ok ? loader.crewDelegations : undefined;
+  const hasChildSessions = loader.ok && loader.session.chat.kind !== "thread";
+  const childSeed = useRef(loader.ok ? loader.childSessions : undefined);
+  childSeed.current = loader.ok ? loader.childSessions : undefined;
   useEffect(() => {
     const chat = chatId;
     const instance = createChatLiveRefresh({
       seed: seedRef.current,
-      reads: chatLiveReads(chat, projectId, isCrew),
-      seedDelegations: crewSeed.current,
+      reads: chatLiveReads(chat, projectId, hasChildSessions),
+      seedChildSessions: childSeed.current,
       onFacts: (facts) => {
         setState({ chatId: chat, facts });
-        if (facts.crewDelegations)
-          publishCrewFacts?.({ chatId: chat, result: facts.crewDelegations });
+        if (facts.childSessions) publishChildFacts?.({ chatId: chat, result: facts.childSessions });
       },
       onRunChanged: () => changed.current(),
       onMessagesChanged: () => changed.current(),
@@ -329,7 +332,7 @@ export function useChatLive({
       if (refresh.current === instance) refresh.current = null;
       instance.stop();
     };
-  }, [active, chatId, projectId, seedSignature, isCrew, publishCrewFacts]);
+  }, [active, chatId, projectId, seedSignature, hasChildSessions, publishChildFacts]);
   useEffect(() => {
     setState(null);
     refresh.current?.reseed(seedRef.current);

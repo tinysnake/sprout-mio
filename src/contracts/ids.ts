@@ -21,6 +21,7 @@ export const ID_PREFIXES = {
   chat: "cnv",
   instance: "ins",
   message: "msg",
+  threadHandoff: "thd",
   attachment: "att",
   diagnostic: "diag",
   boot: "boot",

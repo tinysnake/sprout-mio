@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
+import { ContextMenu } from "@base-ui/react/context-menu";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
 import type { ChatRunActivity } from "../../contracts/agent-run";
 import type { AutomationSource } from "../../contracts/automation";
@@ -37,9 +38,11 @@ export function MessageList({
   breaks = [],
   automationRuleLink,
   projectId,
+  onStartThread,
 }: {
   messages: Message[];
   projectId: string;
+  onStartThread?: (message: Message) => void;
   /** DM 的既有身份快照；群聊逐条按 senderId 查 senderNames。 */
   profile: AgentResult<AgentProfile> | null;
   /** 当前登录者的名称来自已有会话；缺失时退回「你」。 */
@@ -205,26 +208,16 @@ export function MessageList({
               {message.nativeSource.runId ? "查看工作结果" : "查看工作对话"}
             </a>
           )}
-          <div
-            data-testid="message-body"
-            className={
-              human
-                ? "rounded-b-lg rounded-tr-lg bg-muted px-3.5 py-2.75 text-sm break-words"
-                : "text-sm break-words"
+          <MessageBubble
+            message={message}
+            human={human}
+            body={
+              message.senderKind === "assistant_event"
+                ? (message.nativeSource.summary ?? message.body)
+                : message.body
             }
-          >
-            <MessageBody
-              body={
-                message.senderKind === "assistant_event"
-                  ? (message.nativeSource.summary ?? message.body)
-                  : message.body
-              }
-              mentions={message.mentions}
-              skills={message.skills}
-              attachments={message.attachments}
-              attachmentSpans={message.attachmentSpans}
-            />
-          </div>
+            onStartThread={onStartThread}
+          />
           {message.senderKind === "assistant_event" && message.nativeSource.summary && (
             <details className="mt-2 text-xs text-muted-foreground">
               <summary className="w-fit cursor-pointer">查看通知详情</summary>
@@ -314,5 +307,59 @@ function MessageBody({
       attachments={attachments}
       attachmentSpans={attachmentSpans}
     />
+  );
+}
+
+function MessageBubble({
+  message,
+  human,
+  body,
+  onStartThread,
+}: {
+  message: Message;
+  human: boolean;
+  body: string;
+  onStartThread?: (message: Message) => void;
+}) {
+  const className = human
+    ? "rounded-b-lg rounded-tr-lg bg-muted px-3.5 py-2.75 text-sm break-words"
+    : "text-sm break-words";
+  const content = (
+    <MessageBody
+      body={body}
+      mentions={message.mentions}
+      skills={message.skills}
+      attachments={message.attachments}
+      attachmentSpans={message.attachmentSpans}
+    />
+  );
+  if (!onStartThread)
+    return (
+      <div data-testid="message-body" className={className}>
+        {content}
+      </div>
+    );
+  return (
+    <ContextMenu.Root>
+      <ContextMenu.Trigger data-testid="message-body" className={className}>
+        {content}
+      </ContextMenu.Trigger>
+      <ContextMenu.Portal>
+        <ContextMenu.Positioner className="z-50">
+          <ContextMenu.Popup
+            data-testid="message-context-menu"
+            className="min-w-32 rounded-container border border-border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none"
+          >
+            <ContextMenu.Item
+              data-testid="message-start-thread"
+              onClick={() => onStartThread(message)}
+              className="flex min-h-8 cursor-default items-center rounded-control px-2.5 text-xs outline-none select-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-[highlighted]:bg-hover max-desktop:min-h-11"
+            >
+              开启话题
+            </ContextMenu.Item>
+          </ContextMenu.Popup>
+        </ContextMenu.Positioner>
+      </ContextMenu.Portal>
+    </ContextMenu.Root>
   );
 }

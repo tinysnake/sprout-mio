@@ -14,6 +14,9 @@ import {
   taskMutateResponseSchema,
   chatGetResponseSchema,
   chatSendResponseSchema,
+  readChatResponseSchema,
+  threadCreateResponseSchema,
+  threadSendBackResponseSchema,
 } from "../contracts/remote";
 import type { RemoteToolGrant } from "../contracts/remote";
 import { toAppError } from "../contracts/result";
@@ -41,6 +44,7 @@ import {
 } from "../domain/delegation";
 import { crewMutateResponseSchema, delegationMutateResponseSchema } from "../contracts/delegation";
 import { listMessages, sendMessage } from "../domain/chat";
+import { createThread, readChat, sendThreadBack } from "../domain/thread";
 import { getChatSession } from "../domain/chat-session";
 import { hashCredential } from "../domain/machine";
 import { config } from "../lib/config";
@@ -315,7 +319,10 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           case "delegation_mutate":
           case "crew_mutate":
           case "chat_get":
-          case "chat_send": {
+          case "chat_send":
+          case "read_chat":
+          case "thread_create":
+          case "thread_send_back": {
             const { instance } = actor(actorContext.runId);
             const projectContext: ProjectContext = {
               userId: actorContext.userId,
@@ -433,6 +440,52 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                     projectContext,
                   ),
                 });
+              case "read_chat": {
+                const { projectId: _projectId, ...query } = call.input;
+                return readChatResponseSchema.parse({
+                  projectId,
+                  chatId: query.chatId,
+                  window: readChat(query, projectContext),
+                });
+              }
+              case "thread_create": {
+                const detail = createThread(
+                  {
+                    parentChatId: chatId,
+                    ...(call.input.anchorMessageId
+                      ? { anchorMessageId: call.input.anchorMessageId }
+                      : {}),
+                    ...(call.input.body ? { body: call.input.body } : {}),
+                  },
+                  projectContext,
+                );
+                const thread = detail.chat.thread;
+                return threadCreateResponseSchema.parse({
+                  projectId,
+                  chatId: detail.chat.id,
+                  parentChatId: thread?.parentChatId ?? chatId,
+                  agentProfileId: instance.agentProfileId,
+                  ...(thread?.anchorMessageId ? { anchorMessageId: thread.anchorMessageId } : {}),
+                });
+              }
+              case "thread_send_back": {
+                const result = sendThreadBack(
+                  {
+                    chatId: call.input.chatId ?? chatId,
+                    body: call.input.body,
+                    ...(call.input.requestId ? { requestId: call.input.requestId } : {}),
+                    ...(call.input.wake === undefined ? {} : { wake: call.input.wake }),
+                  },
+                  projectContext,
+                );
+                return threadSendBackResponseSchema.parse({
+                  projectId,
+                  chatId: result.threadChatId,
+                  threadChatId: result.threadChatId,
+                  targetChatId: result.targetChatId,
+                  messageId: result.messageId,
+                });
+              }
             }
           }
           case "lease_get":

@@ -40,7 +40,7 @@ export type ChatMachineFacts = {
   holderNames?: Readonly<Record<string, string>>;
   /** 挂靠目标与领取者显示用的权威名称（Info Hub 摘要与 Agent 列表）。 */
   chatNames?: Readonly<Record<string, string>>;
-  chatKinds?: Readonly<Record<string, "dm" | "crew" | "delegation">>;
+  chatKinds?: Readonly<Record<string, "dm" | "crew" | "delegation" | "thread">>;
   agentNames?: Readonly<Record<string, string>>;
 };
 
@@ -65,7 +65,7 @@ export type ChatDetailLoaderData =
       /** 已结束 run 的工作记录，按 assistantMessageId 归属到消息底部。 */
       runActivities: AgentRunResult<ChatRunActivity[]>;
       skills: ChatResult<import("../../contracts/skill").ChatSkillChoices>;
-      crewDelegations?: AppResult<import("../../contracts/delegation").CrewDelegationRail>;
+      childSessions?: AppResult<import("../../contracts/child-sessions").ChildSessionsRail>;
     };
 
 /** 分身身份优先取 instance 的 profile，其次取成员表里的 agent 成员。 */

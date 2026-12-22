@@ -39,6 +39,9 @@ import {
   taskMutateResponseSchema,
   chatGetResponseSchema,
   chatSendResponseSchema,
+  readChatResponseSchema,
+  threadCreateResponseSchema,
+  threadSendBackResponseSchema,
 } from "../contracts/remote";
 import type { RemoteAgentRequest, RemoteToolGrant } from "../contracts/remote";
 
@@ -134,7 +137,10 @@ function readResponse(
     call.type === "task_list" ||
     call.type === "task_mutate" ||
     call.type === "chat_get" ||
-    call.type === "chat_send"
+    call.type === "chat_send" ||
+    call.type === "read_chat" ||
+    call.type === "thread_create" ||
+    call.type === "thread_send_back"
   )
     return { outcome: "unknown", reason: "invalid_response" };
   if (
@@ -350,6 +356,26 @@ export function readTaskChatResponse(
         parsed.data.projectId === call.input.projectId &&
         parsed.data.message.senderKind === "agent" &&
         parsed.data.message.body === call.input.body
+        ? ok(parsed.data)
+        : bad;
+    }
+    case "read_chat": {
+      const parsed = readChatResponseSchema.safeParse(envelope.data);
+      return parsed.success &&
+        parsed.data.projectId === call.input.projectId &&
+        parsed.data.chatId === call.input.chatId
+        ? ok(parsed.data)
+        : bad;
+    }
+    case "thread_create": {
+      const parsed = threadCreateResponseSchema.safeParse(envelope.data);
+      return parsed.success && parsed.data.projectId === call.input.projectId
+        ? ok(parsed.data)
+        : bad;
+    }
+    case "thread_send_back": {
+      const parsed = threadSendBackResponseSchema.safeParse(envelope.data);
+      return parsed.success && parsed.data.projectId === call.input.projectId
         ? ok(parsed.data)
         : bad;
     }

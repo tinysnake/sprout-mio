@@ -28,6 +28,12 @@ const descriptions: Record<ToolName, string> = {
   sprout_task_cancel: "Cancel a Task when this Agent has permission.",
   sprout_chat_get: "Read this run's current Chat and messages.",
   sprout_chat_send: "Send a message as this run's Agent in its current Chat.",
+  sprout_read_chat:
+    "Read messages from another DM, Crew, or Thread Chat in this Project. Supports anchorMessageId, before/after cursors, and limit.",
+  sprout_thread_create:
+    "Start a Thread from this run's current DM or Crew Chat, optionally anchored to a message.",
+  sprout_thread_send_back:
+    "Send a summary from this Thread back to its parent Chat without ending the Thread.",
 };
 
 function buildRequest(name: ToolName, raw: unknown, projectId: string): RemoteAgentRequest {
@@ -45,6 +51,15 @@ function buildRequest(name: ToolName, raw: unknown, projectId: string): RemoteAg
       break;
     case "sprout_chat_send":
       call = { type: "chat_send", input };
+      break;
+    case "sprout_read_chat":
+      call = { type: "read_chat", input };
+      break;
+    case "sprout_thread_create":
+      call = { type: "thread_create", input };
+      break;
+    case "sprout_thread_send_back":
+      call = { type: "thread_send_back", input };
       break;
     default:
       call = { type: "task_mutate", input: { ...input, action: actions[name] } };

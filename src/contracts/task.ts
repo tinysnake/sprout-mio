@@ -308,4 +308,26 @@ export const taskToolInputSchemas = {
   sprout_task_cancel: cancelTaskInputSchema,
   sprout_chat_get: z.strictObject({}),
   sprout_chat_send: z.strictObject({ body: recordBody }),
+  sprout_read_chat: z.strictObject({
+    chatId,
+    anchorMessageId: messageId.optional(),
+    before: z
+      .string()
+      .regex(/^\d+:\d+$/)
+      .optional(),
+    after: z
+      .string()
+      .regex(/^\d+:\d+$/)
+      .optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  }),
+  sprout_thread_create: z.strictObject({
+    anchorMessageId: messageId.optional(),
+    body: recordBody.optional(),
+  }),
+  sprout_thread_send_back: z.strictObject({
+    body: recordBody,
+    requestId: z.string().min(1).max(200).optional(),
+    wake: z.boolean().optional(),
+  }),
 };

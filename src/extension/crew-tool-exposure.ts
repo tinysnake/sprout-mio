@@ -14,6 +14,9 @@ const deferredNames = new Set([
   "sprout_resource_revoke",
   "sprout_resource_takeover",
   "sprout_chat_get",
+  "sprout_read_chat",
+  "sprout_thread_create",
+  "sprout_thread_send_back",
 ]);
 
 export function isCrewDeferredTool(situation: Situation | undefined, name: string): boolean {

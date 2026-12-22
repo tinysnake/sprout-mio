@@ -13,7 +13,7 @@ import {
   crewResourceTakeoverSchema,
 } from "./crew-resource";
 import { assistantCallSchema } from "./assistant";
-import { chatSessionSchema, messageSchema } from "./chat";
+import { chatSessionSchema, messageCursorSchema, messageSchema } from "./chat";
 import { crewMutateInputSchema, delegationMutateInputSchema } from "./delegation";
 import {
   addTaskChecklistItemInputSchema,
@@ -630,6 +630,61 @@ export const taskMutateInputSchema = z.discriminatedUnion("action", [
 ]);
 export const chatGetInputSchema = z.strictObject(taskProjectFields);
 export const chatSendInputSchema = taskToolInputSchemas.sprout_chat_send.extend(taskProjectFields);
+export const readChatInputSchema = z
+  .strictObject({
+    ...taskProjectFields,
+    chatId: id(ID_PREFIXES.chat),
+    anchorMessageId: id(ID_PREFIXES.message).optional(),
+    before: messageCursorSchema.optional(),
+    after: messageCursorSchema.optional(),
+    limit: z.number().int().min(1).max(100).optional(),
+  })
+  .refine((value) => value.before === undefined || value.after === undefined, {
+    message: "before 与 after 不能同时给出",
+    path: ["before"],
+  });
+export const readChatResponseSchema = z
+  .strictObject({
+    ...taskProjectFields,
+    chatId: id(ID_PREFIXES.chat),
+    window: z.strictObject({
+      messages: z.array(messageSchema),
+      tailCursor: messageCursorSchema.nullable(),
+      olderCursor: messageCursorSchema.nullable(),
+      hasOlder: z.boolean(),
+      hasNewer: z.boolean(),
+    }),
+  })
+  .refine(
+    (value) => value.window.messages.every((message) => message.chatId === value.chatId),
+    "消息必须匹配 Chat",
+  );
+export const threadCreateInputSchema = z.strictObject({
+  ...taskProjectFields,
+  anchorMessageId: id(ID_PREFIXES.message).optional(),
+  body: z.string().trim().min(1).max(8000).optional(),
+});
+export const threadCreateResponseSchema = z.strictObject({
+  ...taskProjectFields,
+  chatId: id(ID_PREFIXES.chat),
+  parentChatId: id(ID_PREFIXES.chat),
+  agentProfileId: z.string().min(1),
+  anchorMessageId: id(ID_PREFIXES.message).optional(),
+});
+export const threadSendBackInputSchema = z.strictObject({
+  ...taskProjectFields,
+  chatId: id(ID_PREFIXES.chat).optional(),
+  body: z.string().trim().min(1).max(8000),
+  requestId: z.string().min(1).max(200).optional(),
+  wake: z.boolean().optional(),
+});
+export const threadSendBackResponseSchema = z.strictObject({
+  ...taskProjectFields,
+  chatId: id(ID_PREFIXES.chat),
+  threadChatId: id(ID_PREFIXES.chat),
+  targetChatId: id(ID_PREFIXES.chat),
+  messageId: id(ID_PREFIXES.message),
+});
 
 export const taskGetResponseSchema = taskDetailSchema;
 export const taskMutateResponseSchema = taskCommandResultSchema;
@@ -672,6 +727,9 @@ export type TaskMutateResponse = z.infer<typeof taskMutateResponseSchema>;
 export type TaskListResponse = z.infer<typeof taskListResponseSchema>;
 export type ChatGetResponse = z.infer<typeof chatGetResponseSchema>;
 export type ChatSendResponse = z.infer<typeof chatSendResponseSchema>;
+export type ReadChatResponse = z.infer<typeof readChatResponseSchema>;
+export type ThreadCreateResponse = z.infer<typeof threadCreateResponseSchema>;
+export type ThreadSendBackResponse = z.infer<typeof threadSendBackResponseSchema>;
 
 export const infoHubGetCall = z.strictObject({
   type: z.literal("info_hub_get"),
@@ -710,6 +768,9 @@ export const remoteAgentRequestSchema = z.strictObject({
     infoHubGetCall,
     z.strictObject({ type: z.literal("chat_get"), input: chatGetInputSchema }),
     z.strictObject({ type: z.literal("chat_send"), input: chatSendInputSchema }),
+    z.strictObject({ type: z.literal("read_chat"), input: readChatInputSchema }),
+    z.strictObject({ type: z.literal("thread_create"), input: threadCreateInputSchema }),
+    z.strictObject({ type: z.literal("thread_send_back"), input: threadSendBackInputSchema }),
   ]),
 });
 export const remoteToolGrantSchema = z.strictObject({
