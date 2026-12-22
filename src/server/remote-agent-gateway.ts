@@ -363,9 +363,15 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                   };
                 }
                 if (input.action === "create") {
-                  const { action: _action, projectId: _projectId, ...payload } = input;
+                  const { action: _action, projectId: _projectId, wait, ...payload } = input;
                   return approvalCreateResponseSchema.parse(
-                    createApprovalCard(projectId, payload, projectContext),
+                    createApprovalCard(
+                      projectId,
+                      payload,
+                      projectContext,
+                      current.now,
+                      wait === true,
+                    ),
                   );
                 }
                 if (input.action === "get") {

@@ -17,7 +17,14 @@ const { createProject } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
 const { createDirectChat, ensureInstance, listMessages, sendMessage, ensureProjectCrew } =
   await import("../src/domain/chat");
-const { abortAgentRun, transitionAgentRun } = await import("../src/domain/agent-run");
+const {
+  abortAgentRun,
+  transitionAgentRun,
+  completeAgentRun,
+  pendingRunInputs,
+  firstPendingRunInput,
+  queuedRunWork,
+} = await import("../src/domain/agent-run");
 const { createThread } = await import("../src/domain/thread");
 const domain = await import("../src/domain/approval-card");
 
@@ -116,17 +123,17 @@ describe("approval card data, authorization and lifecycle", () => {
     expect(anchor.body).toContain("选择方案");
     const listed = listMessages(dm.id, ctx);
     const anchorView = listed.find((item) => item.id === created.anchorMessageId)!;
-    expect(anchorView.approvalCard).toMatchObject({ id: created.cardId, kind: "blocking", status: "waiting" });
+    expect(anchorView.approvalCard).toMatchObject({
+      id: created.cardId,
+      kind: "blocking",
+      status: "waiting",
+    });
 
+    expect(codeOf(() => domain.getApprovalDashboard({ projectId: project.id }, otherHuman))).toBe(
+      "forbidden",
+    );
     expect(
-      codeOf(() =>
-        domain.getApprovalDashboard({ projectId: project.id }, otherHuman),
-      ),
-    ).toBe("forbidden");
-    expect(
-      codeOf(() =>
-        domain.createApprovalCard(foreign.id, { kind: "report", title: "越权" }, agent),
-      ),
+      codeOf(() => domain.createApprovalCard(foreign.id, { kind: "report", title: "越权" }, agent)),
     ).toBe("forbidden");
 
     // delegation child chat is forbidden
@@ -181,10 +188,7 @@ describe("approval card data, authorization and lifecycle", () => {
       ),
     ).toBe("forbidden");
 
-    const thread = createThread(
-      { parentChatId: dm.id, body: "话题" },
-      ctx,
-    );
+    const thread = createThread({ parentChatId: dm.id, body: "话题" }, ctx);
     const threadAgent = agentCtx(thread.chat.id, alpha.id);
     const threadCard = domain.createApprovalCard(
       project.id,
@@ -192,7 +196,11 @@ describe("approval card data, authorization and lifecycle", () => {
       threadAgent,
     );
     expect(threadCard.chatId).toBe(thread.chat.id);
-    expect(codeOf(() => domain.cancelApprovalCardByAgent(project.id, { cardId: threadCard.cardId }, agent))).toBe("not_found");
+    expect(
+      codeOf(() =>
+        domain.cancelApprovalCardByAgent(project.id, { cardId: threadCard.cardId }, agent),
+      ),
+    ).toBe("not_found");
 
     const dashboard = domain.getApprovalDashboard({ projectId: project.id }, ctx);
     expect(dashboard.blocking.map((c) => c.id)).toContain(created.cardId);
@@ -209,7 +217,11 @@ describe("approval card data, authorization and lifecycle", () => {
       { kind: "blocking", title: "等待首答", questions },
       agent,
     );
-    const pending = domain.awaitApprovalCard(project.id, { cardId: created.cardId, waitMs: 2000 }, agent);
+    const pending = domain.awaitApprovalCard(
+      project.id,
+      { cardId: created.cardId, waitMs: 2000 },
+      agent,
+    );
     await new Promise((resolve) => setTimeout(resolve, 30));
     const detail = domain.submitApprovalAnswer(
       { cardId: created.cardId, expectedRevision: 0, answers },
@@ -226,7 +238,11 @@ describe("approval card data, authorization and lifecycle", () => {
       deliveredVia: "tool_result",
       deduplicated: false,
     });
-    const repeated = await domain.awaitApprovalCard(project.id, { cardId: created.cardId, waitMs: 0 }, agent);
+    const repeated = await domain.awaitApprovalCard(
+      project.id,
+      { cardId: created.cardId, waitMs: 0 },
+      agent,
+    );
     expect(repeated.outcome?.deduplicated).toBe(true);
     // answer message appears in source chat
     expect(listMessages(dm.id, ctx).some((m) => m.body.includes("第 1 版"))).toBe(true);
@@ -252,7 +268,13 @@ describe("approval card data, authorization and lifecycle", () => {
     expect(detail.status).toBe("answered");
     const answerDeliveries = () =>
       db.select().from(approvalDelivery).where(eq(approvalDelivery.cardId, created.cardId)).all();
-    expect(answerDeliveries().map((d: { kind: string; revision: number; state: string }) => [d.kind, d.revision, d.state])).toEqual([["answer_result", 1, "bound"]]);
+    expect(
+      answerDeliveries().map((d: { kind: string; revision: number; state: string }) => [
+        d.kind,
+        d.revision,
+        d.state,
+      ]),
+    ).toEqual([["answer_result", 1, "bound"]]);
     // starting edit clears archive, expired edit reclaims to read-only and schedules archive
     detail = domain.startApprovalEdit(
       { cardId: created.cardId, expectedRevision: 1 },
@@ -354,7 +376,11 @@ describe("approval card data, authorization and lifecycle", () => {
     expect(
       codeOf(() =>
         domain.submitApprovalAnswer(
-          { cardId: cancellable.cardId, expectedRevision: 0, answers: [{ questionId: "q_choice", value: "opt_a" }] },
+          {
+            cardId: cancellable.cardId,
+            expectedRevision: 0,
+            answers: [{ questionId: "q_choice", value: "opt_a" }],
+          },
           ctx,
           new Date(now.getTime() + 16_000),
         ),
@@ -382,7 +408,11 @@ describe("approval card data, authorization and lifecycle", () => {
       new Date(now.getTime() + 30_000),
     );
     domain.submitApprovalAnswer(
-      { cardId: answersNeeded.cardId, expectedRevision: 0, answers: [{ questionId: "q_choice", value: "opt_a" }] },
+      {
+        cardId: answersNeeded.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
       ctx,
       new Date(now.getTime() + 31_000),
     );
@@ -416,9 +446,17 @@ describe("approval card data, authorization and lifecycle", () => {
       agent,
     );
     // delivery claimed by waiting run
-    const waiting = domain.awaitApprovalCard(project.id, { cardId: created.cardId, waitMs: 1000 }, agent);
+    const waiting = domain.awaitApprovalCard(
+      project.id,
+      { cardId: created.cardId, waitMs: 1000 },
+      agent,
+    );
     // unrelated project-level message in foreign DM must not interrupt
-    sendMessage(dm.id, { senderKind: "human", senderId: ids.creator, body: "同一 run 新消息" }, ctx);
+    sendMessage(
+      dm.id,
+      { senderKind: "human", senderId: ids.creator, body: "同一 run 新消息" },
+      ctx,
+    );
     // Note: sendMessage routes to active run in DM, which should interrupt the waiting card.
     const outcome = await waiting;
     expect(outcome.waiting).toBe(false);
@@ -430,6 +468,67 @@ describe("approval card data, authorization and lifecycle", () => {
 });
 
 describe("approval delivery recovery, ordering, retry and stop respect", () => {
+  it("carries a nonblocking answer submitted during work to the next run", () => {
+    const thread = createThread({ parentChatId: dm.id, body: "下一轮审批" }, ctx);
+    const agent = agentCtx(thread.chat.id, alpha.id);
+    const runId = agent.agent!.runId;
+    const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get()!;
+    if (run.status === "queued") {
+      transitionAgentRun(
+        runId,
+        "running",
+        {
+          configSnapshot: {
+            provider: "test",
+            model: "model",
+            thinking: "off",
+            tools: ["read"],
+            extensions: [],
+            sessionId: run.sessionId,
+            sessionFile: "/tmp/approval-test.jsonl",
+            cwd: "/tmp",
+            sdkVersion: "test",
+            profile: {
+              id: alpha.id,
+              name: alpha.name,
+              persona: alpha.persona,
+              harness: "pi",
+              updatedAt: alpha.updatedAt,
+            },
+          },
+        },
+        ctx,
+      );
+    }
+    const card = domain.createApprovalCard(
+      project.id,
+      {
+        kind: "answer_needed",
+        title: "下一轮答复",
+        questions: [questions[0]!],
+      },
+      agent,
+    );
+    const detail = domain.submitApprovalAnswer(
+      {
+        cardId: card.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
+      ctx,
+    );
+    const answerId = detail.revisions[0]!.messageId!;
+    expect(pendingRunInputs(runId, ctx).map((item) => item.messageId)).not.toContain(answerId);
+    completeAgentRun(runId, "本轮完成", "stop", ctx);
+    const next = queuedRunWork().find((work) => work.run.instanceId === agent.agent!.instanceId)!;
+    expect(next.run.id).not.toBe(runId);
+    expect(pendingRunInputs(next.run.id, ctx).map((item) => item.messageId)).toContain(answerId);
+    expect(firstPendingRunInput(next.run.id, ctx)).toBeDefined();
+    expect(
+      db.select().from(agentRunInput).where(eq(agentRunInput.messageId, answerId)).all(),
+    ).toHaveLength(1);
+  });
+
   it("resumes a blocking answer after restart by explicit input without duplicate wake", async () => {
     const restartChat = createDirectChat(project.id, beta.id, ctx).chat;
     const first = agentCtx(restartChat.id, beta.id);
@@ -442,7 +541,11 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     transitionAgentRun(first.agent!.runId, "interrupted", { stopReason: "interrupted" }, ctx);
     const now = new Date();
     const detail = domain.submitApprovalAnswer(
-      { cardId: created.cardId, expectedRevision: 0, answers: [{ questionId: "q_choice", value: "opt_a" }] },
+      {
+        cardId: created.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
       ctx,
       now,
     );
@@ -451,7 +554,12 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     const delivery = db
       .select()
       .from(approvalDelivery)
-      .where(and(eq(approvalDelivery.cardId, created.cardId), eq(approvalDelivery.kind, "blocking_outcome")))
+      .where(
+        and(
+          eq(approvalDelivery.cardId, created.cardId),
+          eq(approvalDelivery.kind, "blocking_outcome"),
+        ),
+      )
       .get()!;
     expect(delivery.state).toBe("bound");
     expect(delivery.runId).toBeTruthy();
@@ -475,10 +583,16 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     });
     // input delivery is reflected once and acknowledged
     sqlite
-      .prepare("UPDATE agent_run_input SET disposition = 'delivered', delivered_at = ? WHERE run_id = ? AND message_id = ?")
+      .prepare(
+        "UPDATE agent_run_input SET disposition = 'delivered', delivered_at = ? WHERE run_id = ? AND message_id = ?",
+      )
       .run(Math.floor((now.getTime() + 2000) / 1000), resumed.agent!.runId, answerMessageId);
     domain.processApprovalDeliveries(new Date(now.getTime() + 3000));
-    const settled = db.select().from(approvalDelivery).where(eq(approvalDelivery.id, delivery.id)).get()!;
+    const settled = db
+      .select()
+      .from(approvalDelivery)
+      .where(eq(approvalDelivery.id, delivery.id))
+      .get()!;
     expect(settled.state).toBe("delivered");
   });
 
@@ -494,10 +608,18 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     // explicit human stop aborts the run
     const aborted = abortAgentRun(agent.agent!.runId, ctx);
     expect(aborted.status).toBe("aborted");
-    const runsBefore = db.select().from(agentRun).where(eq(agentRun.chatId, thread.chat.id)).all().length;
+    const runsBefore = db
+      .select()
+      .from(agentRun)
+      .where(eq(agentRun.chatId, thread.chat.id))
+      .all().length;
     const now = new Date();
     const detail = domain.submitApprovalAnswer(
-      { cardId: created.cardId, expectedRevision: 0, answers: [{ questionId: "q_choice", value: "opt_a" }] },
+      {
+        cardId: created.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
       ctx,
       now,
     );
@@ -505,17 +627,33 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     const delivery = db
       .select()
       .from(approvalDelivery)
-      .where(and(eq(approvalDelivery.cardId, created.cardId), eq(approvalDelivery.kind, "blocking_outcome")))
+      .where(
+        and(
+          eq(approvalDelivery.cardId, created.cardId),
+          eq(approvalDelivery.kind, "blocking_outcome"),
+        ),
+      )
       .get()!;
     expect(delivery.state).toBe("attention");
     expect(delivery.reason).toBe("agent_stopped");
-    const runsAfter = db.select().from(agentRun).where(eq(agentRun.chatId, thread.chat.id)).all().length;
+    const runsAfter = db
+      .select()
+      .from(agentRun)
+      .where(eq(agentRun.chatId, thread.chat.id))
+      .all().length;
     expect(runsAfter).toBe(runsBefore);
     expect(
-      db.select().from(agentRunInput).where(eq(agentRunInput.messageId, detail.revisions[0]!.messageId!)).all(),
+      db
+        .select()
+        .from(agentRunInput)
+        .where(eq(agentRunInput.messageId, detail.revisions[0]!.messageId!))
+        .all(),
     ).toHaveLength(0);
     const stillQueryable = domain.getApprovalCardDetail({ cardId: created.cardId }, ctx);
-    expect(stillQueryable.revisions[0]!.answers[0]).toEqual({ questionId: "q_choice", value: "opt_a" });
+    expect(stillQueryable.revisions[0]!.answers[0]).toEqual({
+      questionId: "q_choice",
+      value: "opt_a",
+    });
   });
 
   it("orders correction revisions and retries transient delivery failures without duplicate input", () => {
@@ -530,7 +668,11 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       now,
     );
     domain.submitApprovalAnswer(
-      { cardId: created.cardId, expectedRevision: 0, answers: [{ questionId: "q_choice", value: "opt_a" }] },
+      {
+        cardId: created.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
       ctx,
       new Date(now.getTime() + 100),
     );
@@ -541,7 +683,9 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .get()!;
     expect(del1.state).toBe("bound");
     // simulate transient failure before first revision bound
-    sqlite.prepare("UPDATE approval_delivery SET state = 'attention', run_id = NULL WHERE id = ?").run(del1.id);
+    sqlite
+      .prepare("UPDATE approval_delivery SET state = 'attention', run_id = NULL WHERE id = ?")
+      .run(del1.id);
     const edit = domain.startApprovalEdit(
       { cardId: created.cardId, expectedRevision: 1 },
       ctx,
@@ -563,9 +707,15 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .where(and(eq(approvalDelivery.cardId, created.cardId), eq(approvalDelivery.revision, 2)))
       .get()!;
     expect(del2.state).toBe("pending");
-    sqlite.prepare("UPDATE approval_delivery SET state = 'bound', run_id = ? WHERE id = ?").run(agent.agent!.runId, del1.id);
+    sqlite
+      .prepare("UPDATE approval_delivery SET state = 'bound', run_id = ? WHERE id = ?")
+      .run(agent.agent!.runId, del1.id);
     domain.processApprovalDeliveries(new Date(now.getTime() + 2000));
-    const del2After = db.select().from(approvalDelivery).where(eq(approvalDelivery.id, del2.id)).get()!;
+    const del2After = db
+      .select()
+      .from(approvalDelivery)
+      .where(eq(approvalDelivery.id, del2.id))
+      .get()!;
     expect(del2After.state).toBe("bound");
     const finalDetail = domain.getApprovalCardDetail({ cardId: created.cardId }, ctx);
     const revMessages = finalDetail.revisions.map((r) => r.messageId);
@@ -581,14 +731,23 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       new Date(now.getTime() + 3000),
     );
     const retryDetail = domain.submitApprovalAnswer(
-      { cardId: retryCard.cardId, expectedRevision: 0, answers: [{ questionId: "q_choice", value: "opt_a" }] },
+      {
+        cardId: retryCard.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "q_choice", value: "opt_a" }],
+      },
       ctx,
       new Date(now.getTime() + 4000),
     );
     const retryDelivery = db
       .select()
       .from(approvalDelivery)
-      .where(and(eq(approvalDelivery.cardId, retryCard.cardId), eq(approvalDelivery.kind, "answer_result")))
+      .where(
+        and(
+          eq(approvalDelivery.cardId, retryCard.cardId),
+          eq(approvalDelivery.kind, "answer_result"),
+        ),
+      )
       .get()!;
     expect(retryDelivery.state).toBe("bound");
     // force a transient append failure with another valid instance (chat mismatch)
@@ -596,12 +755,21 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .select()
       .from(agentInstance)
       .all()
-      .find((inst: { chatId: string; projectId: string }) => inst.chatId !== retryThread.chat.id && inst.projectId === project.id)!;
+      .find(
+        (inst: { chatId: string; projectId: string }) =>
+          inst.chatId !== retryThread.chat.id && inst.projectId === project.id,
+      )!;
     sqlite
-      .prepare("UPDATE approval_delivery SET state = 'pending', run_id = NULL, attempts = 0, target_instance_id = ? WHERE id = ?")
+      .prepare(
+        "UPDATE approval_delivery SET state = 'pending', run_id = NULL, attempts = 0, target_instance_id = ? WHERE id = ?",
+      )
       .run(otherInstance.id, retryDelivery.id);
     domain.processApprovalDeliveries(new Date(now.getTime() + 5000));
-    const failed = db.select().from(approvalDelivery).where(eq(approvalDelivery.id, retryDelivery.id)).get()!;
+    const failed = db
+      .select()
+      .from(approvalDelivery)
+      .where(eq(approvalDelivery.id, retryDelivery.id))
+      .get()!;
     expect(failed.state).toBe("pending");
     expect(failed.attempts).toBe(1);
     expect(failed.nextAttemptAt!.getTime()).toBeGreaterThan(now.getTime() + 5000);
@@ -612,10 +780,18 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .prepare("UPDATE approval_delivery SET target_instance_id = ? WHERE id = ?")
       .run(retryAgent.agent!.instanceId, retryDelivery.id);
     domain.processApprovalDeliveries(new Date(failed.nextAttemptAt!.getTime()));
-    const retried = db.select().from(approvalDelivery).where(eq(approvalDelivery.id, retryDelivery.id)).get()!;
+    const retried = db
+      .select()
+      .from(approvalDelivery)
+      .where(eq(approvalDelivery.id, retryDelivery.id))
+      .get()!;
     expect(retried.state).toBe("bound");
     expect(
-      db.select().from(agentRunInput).where(eq(agentRunInput.messageId, retryDetail.revisions[0]!.messageId!)).all(),
+      db
+        .select()
+        .from(agentRunInput)
+        .where(eq(agentRunInput.messageId, retryDetail.revisions[0]!.messageId!))
+        .all(),
     ).toHaveLength(1);
   });
 
@@ -648,12 +824,8 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     const archivedDetail = domain.getApprovalCardDetail({ cardId: card.cardId }, ctx);
     expect(archivedDetail.status).toBe("archived");
     expect(archivedDetail.canceledAt).toBeTruthy();
-    const window = domain.readApprovalSourceWindow(
-      { cardId: card.cardId, limit: 10 },
-      ctx,
-    );
+    const window = domain.readApprovalSourceWindow({ cardId: card.cardId, limit: 10 }, ctx);
     expect(window.anchorMessageId).toBe(card.anchorMessageId);
     expect(window.window.messages.some((m) => m.id === card.anchorMessageId)).toBe(true);
   });
 });
-

@@ -22,6 +22,7 @@ import {
   agentProfile,
   agentRun,
   agentRunInput,
+  approvalDelivery,
   chat,
   chatThread,
   diagnosticEvent,
@@ -351,7 +352,11 @@ export function appendApprovalRunInput(
 ): string {
   return sqlite
     .transaction(() => {
-      const saved = db.select({ id: message.id }).from(message).where(eq(message.id, messageId)).get();
+      const saved = db
+        .select({ id: message.id })
+        .from(message)
+        .where(eq(message.id, messageId))
+        .get();
       if (!saved) throw new AgentRunError("not_found", "审批结果消息不存在");
       const instance = db
         .select()
@@ -375,9 +380,7 @@ export function appendApprovalRunInput(
         },
         requestId,
       );
-      db.insert(agentRunInput)
-        .values({ runId: run.id, messageId, disposition: "pending" })
-        .run();
+      db.insert(agentRunInput).values({ runId: run.id, messageId, disposition: "pending" }).run();
       return run.id;
     })
     .immediate();
@@ -765,6 +768,14 @@ export function markRunInputDelivered(
     .immediate();
 }
 
+// Deferred approval answers are carried by the ordinary completed-run handoff.
+function approvalInputAvailable(runId: string) {
+  return sql`not exists (select 1 from ${approvalDelivery}
+    where ${approvalDelivery.messageId} = ${agentRunInput.messageId}
+    and ${approvalDelivery.runId} = ${runId}
+    and ${approvalDelivery.state} = 'bound' and ${approvalDelivery.reason} = 'next_round')`;
+}
+
 export function pendingRunInputs(
   id: string,
   ctx: ProjectContext,
@@ -802,6 +813,7 @@ export function pendingRunInputs(
         eq(agentRunInput.runId, id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
+        approvalInputAvailable(id),
       ),
     )
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
@@ -976,6 +988,7 @@ export function firstPendingRunInput(id: string, ctx: ProjectContext) {
         eq(agentRunInput.runId, id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
+        approvalInputAvailable(id),
       ),
     )
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))

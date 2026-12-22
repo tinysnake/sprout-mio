@@ -27,7 +27,7 @@ Pi extension 注册 `sprout_approval_create`、`sprout_approval_await`、`sprout
 - 允许：DM、Crew、普通 thread 的工作 Agent。
 - 禁止：委派子对话（delegation worker 的工具暴露与 allowlist 均剔除审批工具；域层同样拒绝 delegation/已归档 chat）。
 - 写卡输入为一张卡多题：`questions[].{id,type,html,required,options}`，题型 `single_choice / multi_choice / short_text / long_text`，题目与选项 ID 稳定唯一。自定义 HTML 仅作题干/选项视觉，答案控件与整卡提交由 Sprout 持有；HTML 不拥有提交行为。UI 渲染需按现有 iframe 隔离基线处理（禁脚本/外部网络，不承接提交）。
-- `sprout_approval_create` 对 `blocking` 默认 `wait=true`（按 20s 分片调用 await 直到结果）；`wait=false` 后可显式 `sprout_approval_await`。`answer_needed` / `report` 默认立即返回。
+- `sprout_approval_create` 对 `blocking` 默认 `wait=true`（按 20s 分片调用 await 直到结果）。默认等待模式在创建事务内预留 tool result 的领取权，覆盖创建响应与首个 await 之间的快速提交竞态。`wait=false` 后可显式 `sprout_approval_await`。`answer_needed` / `report` 立即返回。
 
 ## 4. 服务端方法与输入输出
 
@@ -69,4 +69,6 @@ UI 标记已读时机：Chat 可见滚动区域包含来源条目、点击仪表
 
 已验证：新鲜 SQLite migration；原子卡片+锚点；人类创建者授权、跨项目、delegation 拒绝、Agent 仅取消自身卡；阻塞首答即解除、重复等待幂等、超时/取消/打断、重启后新 run 绑定与旧 run 已停 attention、繁忙/空闲投递与修正按序幂等、显式 stop 不唤醒、未读/已读/胶囊计数、编辑会话与归档竞态、来源窗口；真实 grant 网关 create/await/get/cancel；extension 工具经真实 HTTP remote client 的解析与超时扩展。
 
-尚未验证（留待 UI/集成阶段）：真实 Pi live 模型在长 tool call 中收到 `steer` 结果与分片 await 的端到端行为（目前用真实 runtime/SQLite/grant/网关与 domain 测试覆盖协议和投递，不使用真实模型）；生产页面与浏览器 UI 交互；多条并发浏览器 Human 同时编辑/提交的竞态 UI 表现。不使用真实模型的 run 接线（pi-host poll/steer）已在源码层接入现有 `agentRunInput` 路径。
+真实 Pi SDK 验证：`bash scripts/verify/x-remote-tools.sh` 使用本地协议模型 fixture、真实 runner、SQLite 和 grant 网关，证明首个 await 前提交的答复仅以 tool result 送达原 run，原 run 正常完成而且没有重复 run。非阻塞答复与修正使用现有 `agentRunInput`，繁忙 run 的审批输入保持未投递，由正常结束时的 round handoff 转到下一轮；领域测试覆盖该交接。
+
+尚未验证：真实外部模型的长时间分片 await、模型网络故障；生产页面与浏览器交互、多端同时编辑/提交的 UI 表现。

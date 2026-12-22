@@ -1,16 +1,4 @@
-import {
-  and,
-  asc,
-  desc,
-  eq,
-  inArray,
-  isNotNull,
-  isNull,
-  lt,
-  lte,
-  or,
-  sql,
-} from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
   APPROVAL_CARD_LIMITS,
   approvalAwaitInputSchema,
@@ -193,7 +181,8 @@ function requireProjectOwner(projectId: string, ctx: ProjectContext): string {
     .where(eq(project.id, projectId))
     .get();
   if (!row) throw new ApprovalError("not_found", "Project 不存在");
-  if (row.createdBy !== ctx.userId) throw new ApprovalError("forbidden", "审批卡片只能由项目创建者处理");
+  if (row.createdBy !== ctx.userId)
+    throw new ApprovalError("forbidden", "审批卡片只能由项目创建者处理");
   return row.createdBy;
 }
 
@@ -296,9 +285,7 @@ function toCardView(card: CardRow, ownerId: string): ApprovalCardView {
   const read = db
     .select({ cardId: approvalReadMarker.cardId })
     .from(approvalReadMarker)
-    .where(
-      and(eq(approvalReadMarker.cardId, card.id), eq(approvalReadMarker.userId, ownerId)),
-    )
+    .where(and(eq(approvalReadMarker.cardId, card.id), eq(approvalReadMarker.userId, ownerId)))
     .get();
   const profile = db
     .select({ name: agentProfile.name })
@@ -367,21 +354,18 @@ function buildCardDetail(card: CardRow, ownerId: string): ApprovalCardDetail {
     .orderBy(asc(approvalAnswerRevision.revision))
     .all();
   const revisions = revisionRows.map((row) => ({
-      id: row.id,
-      revision: row.revision,
-      answers: row.answers,
-      submittedBy: row.submittedBy,
-      submittedAt: row.submittedAt.toISOString(),
-      messageId: row.messageId ?? null,
-      editSessionId: row.editSessionId ?? null,
-    }));
+    id: row.id,
+    revision: row.revision,
+    answers: row.answers,
+    submittedBy: row.submittedBy,
+    submittedAt: row.submittedAt.toISOString(),
+    messageId: row.messageId ?? null,
+    editSessionId: row.editSessionId ?? null,
+  }));
   return approvalCardDetailSchema.parse({ ...view, revisions });
 }
 
-function insertBlockingDeliveryTx(
-  card: CardRow,
-  now: Date,
-): void {
+function insertBlockingDeliveryTx(card: CardRow, now: Date, reserveWait: boolean): void {
   db.insert(approvalDelivery)
     .values({
       id: newId(ID_PREFIXES.approvalDelivery),
@@ -395,7 +379,9 @@ function insertBlockingDeliveryTx(
       targetChatId: card.chatId,
       messageId: null,
       outcome: null,
-      state: "pending",
+      state: reserveWait ? "claimed" : "pending",
+      claimRunId: reserveWait ? card.authorRunId : null,
+      claimExpiresAt: reserveWait ? addMs(now, CLAIM_MS) : null,
       fallbackWake: false,
       createdAt: now,
       updatedAt: now,
@@ -446,6 +432,7 @@ export function createApprovalCard(
   input: unknown,
   ctx: ProjectContext,
   now: Date = new Date(),
+  reserveWait = false,
 ): ReturnType<typeof approvalCreateResponseSchema.parse> {
   const parsed = approvalCreateInputSchema.parse(input);
   if (parsed.deadlineAt && Date.parse(parsed.deadlineAt) <= now.getTime())
@@ -497,7 +484,7 @@ export function createApprovalCard(
         })
         .run();
       if (parsed.kind === "blocking") {
-        insertBlockingDeliveryTx(cardRow(cardId)!, now);
+        insertBlockingDeliveryTx(cardRow(cardId)!, now, reserveWait);
       }
     })
     .immediate();
@@ -565,12 +552,7 @@ export function cancelApprovalCardByAgent(
       const read = db
         .select({ cardId: approvalReadMarker.cardId })
         .from(approvalReadMarker)
-        .where(
-          and(
-            eq(approvalReadMarker.cardId, current.id),
-            eq(approvalReadMarker.userId, owner),
-          ),
-        )
+        .where(and(eq(approvalReadMarker.cardId, current.id), eq(approvalReadMarker.userId, owner)))
         .get();
       const wasUnread = !read;
       if (current.status === "archived") {
@@ -606,7 +588,12 @@ export function cancelApprovalCardByAgent(
           stateRevision: current.stateRevision + 1,
           updatedAt: now,
         })
-        .where(and(eq(approvalCard.id, current.id), eq(approvalCard.stateRevision, current.stateRevision)))
+        .where(
+          and(
+            eq(approvalCard.id, current.id),
+            eq(approvalCard.stateRevision, current.stateRevision),
+          ),
+        )
         .returning()
         .get();
       if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
@@ -875,8 +862,7 @@ export async function awaitApprovalCard(
       })
       .immediate();
   }
-  if (!last)
-    throw new ApprovalError("conflict", "审批卡片等待未产生结果");
+  if (!last) throw new ApprovalError("conflict", "审批卡片等待未产生结果");
   return last;
 }
 
@@ -898,9 +884,7 @@ function resolveTimeoutTx(card: CardRow, now: Date): void {
   const delivery = db
     .select()
     .from(approvalDelivery)
-    .where(
-      and(eq(approvalDelivery.cardId, card.id), eq(approvalDelivery.kind, "blocking_outcome")),
-    )
+    .where(and(eq(approvalDelivery.cardId, card.id), eq(approvalDelivery.kind, "blocking_outcome")))
     .get();
   const outcome = blockingOutcome("timed_out", "timed_out", {
     timeoutMessage: card.timeoutMessage,
@@ -956,7 +940,8 @@ export function submitApprovalAnswer(
   sqlite
     .transaction(() => {
       const current = cardRow(card.id)!;
-      if (current.projectId !== card.projectId) throw new ApprovalError("not_found", "审批卡片不存在");
+      if (current.projectId !== card.projectId)
+        throw new ApprovalError("not_found", "审批卡片不存在");
       if (
         current.kind === "blocking" &&
         current.status === "waiting" &&
@@ -970,15 +955,20 @@ export function submitApprovalAnswer(
       if (current.kind === "report") throw new ApprovalError("conflict", "只读报告无需提交答案");
       if (parsed.expectedRevision !== current.latestAnswerRevision)
         throw new ApprovalError("conflict", "答案版本已变化，请刷新后重试");
-      if (current.status === "archived" || current.status === "canceled" || current.status === "timed_out" || current.status === "interrupted" || current.status === "read")
+      if (
+        current.status === "archived" ||
+        current.status === "canceled" ||
+        current.status === "timed_out" ||
+        current.status === "interrupted" ||
+        current.status === "read"
+      )
         throw new ApprovalError("conflict", "当前状态不可提交答案");
       let session: typeof approvalEditSession.$inferSelect | undefined;
       if (parsed.expectedRevision === 0) {
         if (current.status !== "waiting" && current.status !== "pending")
           throw new ApprovalError("conflict", "当前状态不可提交答案");
       } else {
-        if (current.status !== "answered")
-          throw new ApprovalError("conflict", "卡片已不可修正");
+        if (current.status !== "answered") throw new ApprovalError("conflict", "卡片已不可修正");
         if (!parsed.editSessionId)
           throw new ApprovalError("validation_failed", "修正答案需要编辑会话");
         session = db
@@ -993,7 +983,8 @@ export function submitApprovalAnswer(
           )
           .get();
         if (!session) throw new ApprovalError("conflict", "编辑会话已结束");
-        if (session.userId !== ctx.userId) throw new ApprovalError("forbidden", "不能使用他人的编辑会话");
+        if (session.userId !== ctx.userId)
+          throw new ApprovalError("forbidden", "不能使用他人的编辑会话");
         if (session.baseRevision !== parsed.expectedRevision)
           throw new ApprovalError("conflict", "编辑会话版本不匹配");
         if (session.expiresAt.getTime() <= now.getTime())
@@ -1206,7 +1197,8 @@ export function touchApprovalEdit(
         )
         .get();
       if (!active) throw new ApprovalError("conflict", "编辑会话已结束");
-      if (active.userId !== ctx.userId) throw new ApprovalError("forbidden", "不能操作他人的编辑会话");
+      if (active.userId !== ctx.userId)
+        throw new ApprovalError("forbidden", "不能操作他人的编辑会话");
       if (active.expiresAt.getTime() <= now.getTime())
         throw new ApprovalError("conflict", "编辑会话已超时");
       return db
@@ -1243,7 +1235,8 @@ export function exitApprovalEdit(
         )
         .get();
       if (!active) throw new ApprovalError("conflict", "编辑会话已结束");
-      if (active.userId !== ctx.userId) throw new ApprovalError("forbidden", "不能操作他人的编辑会话");
+      if (active.userId !== ctx.userId)
+        throw new ApprovalError("forbidden", "不能操作他人的编辑会话");
       if (current.status !== "answered" || current.canceledAt || current.archivedAt)
         throw new ApprovalError("conflict", "当前状态不可退出编辑");
       db.update(approvalEditSession)
@@ -1300,10 +1293,7 @@ export function cancelApprovalCardByHuman(
         .select({ cardId: approvalReadMarker.cardId })
         .from(approvalReadMarker)
         .where(
-          and(
-            eq(approvalReadMarker.cardId, current.id),
-            eq(approvalReadMarker.userId, ownerId),
-          ),
+          and(eq(approvalReadMarker.cardId, current.id), eq(approvalReadMarker.userId, ownerId)),
         )
         .get();
       if (!marker) {
@@ -1394,10 +1384,7 @@ export function markApprovalCardRead(
         .select({ cardId: approvalReadMarker.cardId })
         .from(approvalReadMarker)
         .where(
-          and(
-            eq(approvalReadMarker.cardId, current.id),
-            eq(approvalReadMarker.userId, ownerId),
-          ),
+          and(eq(approvalReadMarker.cardId, current.id), eq(approvalReadMarker.userId, ownerId)),
         )
         .get();
       if (!marker) {
@@ -1434,10 +1421,7 @@ export function markApprovalCardRead(
   return buildCardDetail(cardRow(card.id)!, ownerId);
 }
 
-export function getApprovalCardDetail(
-  input: unknown,
-  ctx: ProjectContext,
-): ApprovalCardDetail {
+export function getApprovalCardDetail(input: unknown, ctx: ProjectContext): ApprovalCardDetail {
   const parsed = approvalCardDetailInputSchema.parse(input);
   const { ownerId, card } = requireCardForHuman(parsed.cardId, ctx);
   return buildCardDetail(card, ownerId);
@@ -1480,8 +1464,7 @@ export function getApprovalDashboard(
           view.status === "interrupted"),
     )
     .sort(
-      (a, b) =>
-        Date.parse(b.resolvedAt ?? b.updatedAt) - Date.parse(a.resolvedAt ?? a.updatedAt),
+      (a, b) => Date.parse(b.resolvedAt ?? b.updatedAt) - Date.parse(a.resolvedAt ?? a.updatedAt),
     );
   const visibleUnread = views.filter(
     (view) =>
@@ -1549,10 +1532,7 @@ function decodeHistoryCursor(cursor: string): { at: Date; id: string } {
   return { at: new Date(ms), id };
 }
 
-export function listApprovalHistory(
-  input: unknown,
-  ctx: ProjectContext,
-): ApprovalHistory {
+export function listApprovalHistory(input: unknown, ctx: ProjectContext): ApprovalHistory {
   const parsed = approvalHistoryInputSchema.parse(input);
   const ownerId = requireProjectOwner(parsed.projectId, ctx);
   const limit = parsed.limit ?? APPROVAL_CARD_LIMITS.historyDefault;
@@ -1628,9 +1608,7 @@ function markDeliveryAttention(row: DeliveryRow, reason: string, now: Date): voi
     .run();
 }
 
-function deliveryAuthority(
-  row: DeliveryRow,
-): { ok: true } | { ok: false; reason: string } {
+function deliveryAuthority(row: DeliveryRow): { ok: true } | { ok: false; reason: string } {
   const chatRow = db.select().from(chat).where(eq(chat.id, row.targetChatId)).get();
   if (!chatRow || chatRow.projectId !== row.projectId || chatRow.archivedAt)
     return { ok: false, reason: "chat_unavailable" };
@@ -1710,29 +1688,34 @@ function attemptDelivery(row: DeliveryRow, now: Date): void {
     return;
   }
   try {
-    const runId = appendApprovalRunInput(
-      row.messageId,
-      {
-        projectId: row.projectId,
-        chatId: row.targetChatId,
-        instanceId: row.targetInstanceId,
-        profileId: row.targetProfileId,
-      },
-      "approval-delivery",
-    );
-    db.update(approvalDelivery)
-      .set({
-        state: "bound",
-        runId,
-        claimRunId: null,
-        claimExpiresAt: null,
-        attempts: row.attempts + 1,
-        nextAttemptAt: null,
-        reason: null,
-        updatedAt: now,
+    sqlite
+      .transaction(() => {
+        const runId = appendApprovalRunInput(
+          row.messageId!,
+          {
+            projectId: row.projectId,
+            chatId: row.targetChatId,
+            instanceId: row.targetInstanceId,
+            profileId: row.targetProfileId,
+          },
+          "approval-delivery",
+        );
+        const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
+        db.update(approvalDelivery)
+          .set({
+            state: "bound",
+            runId,
+            claimRunId: null,
+            claimExpiresAt: null,
+            attempts: row.attempts + 1,
+            nextAttemptAt: null,
+            reason: run?.status === "running" ? "next_round" : null,
+            updatedAt: now,
+          })
+          .where(eq(approvalDelivery.id, row.id))
+          .run();
       })
-      .where(eq(approvalDelivery.id, row.id))
-      .run();
+      .immediate();
   } catch (error) {
     const attempts = row.attempts + 1;
     const backoff = retryDelay(attempts) ?? 300_000;
@@ -1825,9 +1808,14 @@ export function processApprovalDeliveries(now: Date = new Date()): void {
       markDeliveryAttention(row, "missing_input", now);
       continue;
     }
-    const run = row.runId
-      ? db.select().from(agentRun).where(eq(agentRun.id, row.runId)).get()
-      : undefined;
+    const input = inputs[0]!;
+    if (input.runId !== row.runId) {
+      db.update(approvalDelivery)
+        .set({ runId: input.runId, reason: null, updatedAt: now })
+        .where(eq(approvalDelivery.id, row.id))
+        .run();
+    }
+    const run = db.select().from(agentRun).where(eq(agentRun.id, input.runId)).get();
     if (!run || run.status === "aborted" || run.status === "failed") {
       markDeliveryAttention(row, "agent_stopped", now);
       continue;
@@ -1850,11 +1838,7 @@ export function processApprovalDeliveries(now: Date = new Date()): void {
     .orderBy(asc(approvalDelivery.createdAt))
     .all();
   for (const row of blockingRows) {
-    if (
-      row.state === "pending" &&
-      row.nextAttemptAt &&
-      row.nextAttemptAt.getTime() > now.getTime()
-    )
+    if (row.state === "pending" && row.nextAttemptAt && row.nextAttemptAt.getTime() > now.getTime())
       continue;
     if (
       row.state === "claimed" &&
@@ -1868,12 +1852,7 @@ export function processApprovalDeliveries(now: Date = new Date()): void {
   const answerRows: DeliveryRow[] = db
     .select()
     .from(approvalDelivery)
-    .where(
-      and(
-        eq(approvalDelivery.kind, "answer_result"),
-        eq(approvalDelivery.state, "pending"),
-      ),
-    )
+    .where(and(eq(approvalDelivery.kind, "answer_result"), eq(approvalDelivery.state, "pending")))
     .orderBy(asc(approvalDelivery.cardId), asc(approvalDelivery.revision))
     .all();
   for (const row of answerRows) {
@@ -1926,12 +1905,7 @@ export function sweepApprovalCards(now: Date = new Date()): void {
   const expiredSessions: Array<typeof approvalEditSession.$inferSelect> = db
     .select()
     .from(approvalEditSession)
-    .where(
-      and(
-        eq(approvalEditSession.state, "active"),
-        lte(approvalEditSession.expiresAt, now),
-      ),
-    )
+    .where(and(eq(approvalEditSession.state, "active"), lte(approvalEditSession.expiresAt, now)))
     .all();
   for (const session of expiredSessions) {
     const publishCards: Array<{ projectId: string; chatId: string }> = [];
@@ -1942,10 +1916,7 @@ export function sweepApprovalCards(now: Date = new Date()): void {
             .select()
             .from(approvalEditSession)
             .where(
-              and(
-                eq(approvalEditSession.id, session.id),
-                eq(approvalEditSession.state, "active"),
-              ),
+              and(eq(approvalEditSession.id, session.id), eq(approvalEditSession.state, "active")),
             )
             .get();
           if (!current || current.expiresAt.getTime() > now.getTime()) return;
@@ -2083,12 +2054,7 @@ export function nextApprovalSweepDueAt(now: Date = new Date()): Date | null {
   const answerRows: DeliveryRow[] = db
     .select()
     .from(approvalDelivery)
-    .where(
-      and(
-        eq(approvalDelivery.kind, "answer_result"),
-        eq(approvalDelivery.state, "pending"),
-      ),
-    )
+    .where(and(eq(approvalDelivery.kind, "answer_result"), eq(approvalDelivery.state, "pending")))
     .all();
   for (const row of answerRows) consider(row.nextAttemptAt ?? now);
   return best === null ? null : new Date(best);

@@ -6,6 +6,7 @@ import { createServer } from "node:http";
 import { randomBytes, randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { startModelFixture } from "../../scripts/verify/lib/model-fixture.mjs";
+import { remoteEnvironmentId } from "../../src/contracts/environment.ts";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
@@ -15,6 +16,7 @@ const evidencePath =
   process.env.SPROUT_REMOTE_TOOLS_EVIDENCE ?? "/tmp/p4b-tools-runner-evidence.json";
 const projectId = "prj_00000000";
 const machineId = "mch_00000000";
+const environmentId = remoteEnvironmentId(projectId, machineId);
 const requestId = "req_00000000";
 const executionId = "exe_00000000";
 const secret = randomBytes(32).toString("base64url");
@@ -35,7 +37,7 @@ const server = createServer((req, res) => {
       !req.headers.origin &&
       !req.headers.cookie &&
       request.call.input.projectId === projectId &&
-      request.call.input.machineId === machineId &&
+      request.call.input.environmentId === environmentId &&
       !Object.hasOwn(request.call.input, "instanceId") &&
       !Object.hasOwn(request.call.input, "runId");
     res.setHeader("content-type", "application/json");
@@ -46,6 +48,7 @@ const server = createServer((req, res) => {
         data: {
           lease: {
             projectId,
+            environmentId,
             machineId,
             generation: 0,
             state: "free",
@@ -70,6 +73,9 @@ const probePath = join(directory, "probe.mjs");
 const resultPath = join(directory, "probe.json");
 const actualEntry = pathToFileURL(join(root, "pi/sprout-extension.ts")).href;
 // 期望工具名从契约推导（由 tsx 加载 TypeScript 契约），probe 只拿到名词表，不写死数量。
+const { approvalToolInputSchemas } = await import(
+  pathToFileURL(join(root, "src/contracts/approval-card.ts")).href
+);
 const { remoteToolInputSchemas } = await import(
   pathToFileURL(join(root, "src/contracts/remote.ts")).href
 );
@@ -95,20 +101,21 @@ const expectedToolNames = [
   ...Object.keys(remoteToolInputSchemas),
   ...Object.keys(taskToolInputSchemas),
   ...Object.keys(infoHubToolInputSchemas),
+  ...Object.keys(approvalToolInputSchemas),
   "sprout_status",
   "current_time",
   "sleep",
   "git_read",
 ].sort();
-// machineId 是 Machine 作用域的标志，不是「属于 remoteToolInputSchemas」的标志：
-const requiresMachine = (schema) => {
+// 远程执行工具使用 environmentId 标识其执行环境。
+const requiresEnvironment = (schema) => {
   const shape =
     schema?.shape ?? Object.assign({}, ...(schema?.options ?? []).map((option) => option.shape));
-  const field = shape?.machineId;
+  const field = shape?.environmentId;
   return Boolean(field) && !field.isOptional();
 };
-const machineScopedToolNames = Object.keys(remoteToolInputSchemas)
-  .filter((name) => requiresMachine(remoteToolInputSchemas[name]))
+const environmentScopedToolNames = Object.keys(remoteToolInputSchemas)
+  .filter((name) => requiresEnvironment(remoteToolInputSchemas[name]))
   .sort();
 writeFileSync(
   probePath,
@@ -117,7 +124,7 @@ import assert from 'node:assert/strict';
 import {writeFileSync} from 'node:fs';
 import actualEntry from ${JSON.stringify(actualEntry)};
 const expectedToolNames = ${JSON.stringify(expectedToolNames)};
-const machineScopedToolNames = ${JSON.stringify(machineScopedToolNames)};
+const environmentScopedToolNames = ${JSON.stringify(environmentScopedToolNames)};
 export default function probe(pi) {
   actualEntry(pi);
   const registered = new Map();
@@ -136,19 +143,19 @@ export default function probe(pi) {
       const branches = schema.anyOf ?? schema.oneOf;
       return Array.isArray(branches) && branches.length > 0 && branches.every(rejectsUnknown);
     };
-    // Machine 作用域只属于 remote 工具；Task/Chat 工具从 run 的授权里取 Project 与 Chat。
+    // Task/Chat/Approval 工具从 run 的授权里取 Project 与 Chat。
     for (const tool of tools) {
       assert.equal(tool.parameters.type, 'object', tool.name + ' parameters root must be object');
       assert.ok(rejectsUnknown(tool.parameters), tool.name + ' parameters must reject unknown fields');
       assert.equal(
-        (tool.parameters.required ?? []).includes('machineId'),
-        machineScopedToolNames.includes(tool.name),
+        (tool.parameters.required ?? []).includes('environmentId'),
+        environmentScopedToolNames.includes(tool.name),
         tool.name,
       );
     }
     for (const name of ['sprout_remote_execution_cancel', 'sprout_remote_execution_log']) {
       const schema = registered.get(name).parameters;
-      assert.ok(schema.required.includes('machineId'), name + ' must require an explicit Machine');
+      assert.ok(schema.required.includes('environmentId'), name + ' must require an explicit Environment');
       assert.equal(schema.additionalProperties, false);
       const missing = await registered.get(name).execute('missing', {executionId:${JSON.stringify(executionId)}});
       assert.equal(missing.isError, true);
@@ -159,16 +166,16 @@ export default function probe(pi) {
     assert.equal(slept.details.outcome, 'slept');
     assert.equal(slept.details.sleptMs, 1);
     // 旧的 waitMs 是 worker 快照窗口，已移出工具面；创建工具现在只接受 blockMs。
-    const legacyWait = await registered.get('sprout_remote_shell').execute('legacy', {machineId:${JSON.stringify(machineId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,command:'true',waitMs:1000});
+    const legacyWait = await registered.get('sprout_remote_shell').execute('legacy', {environmentId:${JSON.stringify(environmentId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,command:'true',waitMs:1000});
     assert.equal(legacyWait.isError, true);
     assert.equal(legacyWait.details.error.code, 'validation_failed');
     assert.ok(legacyWait.details.error.message.includes('blockMs'), 'waitMs rejection must point at blockMs');
-    const negativeBlock = await registered.get('sprout_remote_execution_wait').execute('block', {machineId:${JSON.stringify(machineId)},executionId:${JSON.stringify(executionId)},blockMs:-1});
+    const negativeBlock = await registered.get('sprout_remote_execution_wait').execute('block', {environmentId:${JSON.stringify(environmentId)},executionId:${JSON.stringify(executionId)},blockMs:-1});
     assert.equal(negativeBlock.isError, true);
     assert.equal(negativeBlock.details.error.code, 'validation_failed');
     const abortController = new AbortController();
     abortController.abort();
-    const cancelledWait = await registered.get('sprout_remote_execution_wait').execute('wait', {machineId:${JSON.stringify(machineId)},executionId:${JSON.stringify(executionId)}}, abortController.signal);
+    const cancelledWait = await registered.get('sprout_remote_execution_wait').execute('wait', {environmentId:${JSON.stringify(environmentId)},executionId:${JSON.stringify(executionId)}}, abortController.signal);
     assert.equal(cancelledWait.isError, false);
     assert.equal(cancelledWait.details.outcome, 'cancelled');
     const shell = registered.get('sprout_remote_shell');
@@ -177,25 +184,25 @@ export default function probe(pi) {
     assert.equal(missing.details.error.code, 'validation_failed');
     const get = registered.get('sprout_lease_get');
     for (const forged of [{projectId:'prj_11111111'}, {instanceId:'ins_11111111'}, {runId:'run_11111111'}]) {
-      const denied = await get.execute('forged', {machineId:${JSON.stringify(machineId)},...forged});
+      const denied = await get.execute('forged', {environmentId:${JSON.stringify(environmentId)},...forged});
       assert.equal(denied.isError, true);
       assert.equal(denied.details.error.code, 'validation_failed');
     }
-    const valid = await get.execute('valid', {machineId:${JSON.stringify(machineId)}});
+    const valid = await get.execute('valid', {environmentId:${JSON.stringify(environmentId)}});
     assert.equal(valid.isError, false, JSON.stringify(valid.details));
     assert.equal(valid.details.data.lease.projectId, ${JSON.stringify(projectId)});
     const cancel = registered.get('sprout_remote_execution_cancel');
-    const cancelled = await cancel.execute('cancel', {machineId:${JSON.stringify(machineId)},executionId:${JSON.stringify(executionId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,policy:'kill',termWaitMs:10001});
+    const cancelled = await cancel.execute('cancel', {environmentId:${JSON.stringify(environmentId)},executionId:${JSON.stringify(executionId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,policy:'kill',termWaitMs:10001});
     assert.equal(cancelled.isError, true);
     assert.equal(cancelled.details.error.code, 'validation_failed');
     const log = registered.get('sprout_remote_execution_log');
-    const oversized = await log.execute('log', {machineId:${JSON.stringify(machineId)},executionId:${JSON.stringify(executionId)},cursor:null,limitBytes:65537});
+    const oversized = await log.execute('log', {environmentId:${JSON.stringify(environmentId)},executionId:${JSON.stringify(executionId)},cursor:null,limitBytes:65537});
     assert.equal(oversized.isError, true);
     assert.equal(oversized.details.error.code, 'validation_failed');
     writeFileSync(${JSON.stringify(resultPath)}, JSON.stringify({
       toolNames: tools.map(tool=>tool.name).sort(),
       schemas: Object.fromEntries(tools.map(tool=>[tool.name,tool.parameters])),
-      missingMachineRejected:true, forgedIdentityRejected:true, validCallSucceeded:true,
+      missingEnvironmentRejected:true, forgedIdentityRejected:true, validCallSucceeded:true,
       termWaitRejected:true, limitBytesRejected:true, localSleepSucceeded:true, legacyWaitMsRejected:true, negativeBlockMsRejected:true, executionWaitCancelled:true
     }));
   });
@@ -304,7 +311,7 @@ try {
   };
   writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
   console.log(
-    `PASS real runner: ${probe.toolNames.length} tools (registry-derived); N12 missing Machine rejected; forged identity rejected; termWaitMs/limitBytes rejected; legacy waitMs rejected in favor of blockMs; execution wait tool cancels; 1 HTTP call with injected Project; safe evidence ${evidencePath}`,
+    `PASS real runner: ${probe.toolNames.length} tools (registry-derived); N12 missing Environment rejected; forged identity rejected; termWaitMs/limitBytes rejected; legacy waitMs rejected in favor of blockMs; execution wait tool cancels; 1 HTTP call with injected Project; safe evidence ${evidencePath}`,
   );
 } finally {
   if (runner && runner.exitCode === null) {

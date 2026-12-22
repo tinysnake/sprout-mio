@@ -1,7 +1,4 @@
-import {
-  approvalToolInputSchemas,
-  type ApprovalToolName,
-} from "../contracts/approval-card";
+import { approvalToolInputSchemas, type ApprovalToolName } from "../contracts/approval-card";
 import { remoteAgentRequestSchema } from "../contracts/remote";
 import type { RemoteAgentRequest } from "../contracts/remote";
 import { objectToolParameters } from "./tool-parameters";
@@ -15,7 +12,8 @@ const descriptions: Record<ApprovalToolName, string> = {
     "Create an approval card for the Human in this DM, Crew, or ordinary thread (forbidden in delegation child chats). kind=blocking waits by default for the first answer and returns the blocking outcome; kind=answer_needed posts questions and continues; kind=report is read-only and archives once read. Questions carry stable ids, types, required flags, and isolated HTML stems/options; Sprout owns controls and whole-card submission. Set wait=false to return immediately after creating a blocking card.",
   sprout_approval_await:
     "Wait for an existing blocking card of this Agent to resolve (answer, cancel, timeout, or interruption). Safe to call again after a restart: the outcome is delivered once and repeated calls are deduplicated.",
-  sprout_approval_get: "Read one approval card authored by this Agent, including latest answer revision.",
+  sprout_approval_get:
+    "Read one approval card authored by this Agent, including latest answer revision.",
   sprout_approval_cancel:
     "Cancel one approval card authored by this Agent, including while editing. Submitted answers are preserved; opening the card shows it is canceled.",
 };
@@ -46,15 +44,22 @@ function result(response: RemoteToolResponse): SproutToolResult {
   };
 }
 
-function parseTool(name: ApprovalToolName, raw: unknown, projectId: string): { request: RemoteAgentRequest; wait: boolean; cardId?: string } {
+function parseTool(
+  name: ApprovalToolName,
+  raw: unknown,
+  projectId: string,
+): { request: RemoteAgentRequest; wait: boolean; cardId?: string } {
   if (name === "sprout_approval_create") {
     const input = approvalToolInputSchemas.sprout_approval_create.parse(raw);
     const { wait, ...rest } = input;
-    const shouldWait = wait ?? rest.kind === "blocking";
+    const shouldWait = rest.kind === "blocking" && wait !== false;
     return {
       request: remoteAgentRequestSchema.parse({
         version: 2,
-        call: { type: "approval_mutate", input: { ...rest, projectId, action: "create" } },
+        call: {
+          type: "approval_mutate",
+          input: { ...rest, projectId, action: "create", wait: shouldWait },
+        },
       }),
       wait: shouldWait,
     };
@@ -144,8 +149,14 @@ export function registerApprovalTools(
         try {
           const response = await client.request(parsed.request, signal);
           if (!parsed.wait) {
-            if (name === "sprout_approval_await" && response.outcome === "response" && response.result.ok) {
-              return result(await awaitResolved(client, client.projectId, parsed.cardId!, signal, response));
+            if (
+              name === "sprout_approval_await" &&
+              response.outcome === "response" &&
+              response.result.ok
+            ) {
+              return result(
+                await awaitResolved(client, client.projectId, parsed.cardId!, signal, response),
+              );
             }
             return result(response);
           }

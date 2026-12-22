@@ -240,6 +240,7 @@ export const approvalMutateInputSchema = z.discriminatedUnion("action", [
   approvalCreateInputSchema.extend({
     projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
     action: z.literal("create"),
+    wait: z.boolean().optional(),
   }),
   approvalAwaitInputSchema.extend({ action: z.literal("await") }),
   approvalGetInputSchema.extend({ action: z.literal("get") }),
