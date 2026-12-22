@@ -25,6 +25,8 @@ export const chatsSearchSchema = z.object({
    * 机器在不在线、能不能读由服务端判，URL 只记用户点了哪台。
    */
   machine: z.string().min(1).optional().catch(undefined),
+  /** 可直接打开并滚动到的一条历史消息（例如审批卡片跳回来源 Chat）。 */
+  anchor: z.string().min(1).optional().catch(undefined),
 });
 
 export type ChatsSearch = z.infer<typeof chatsSearchSchema>;

@@ -14,7 +14,7 @@ import {
 } from "../../lib/browser-notifications";
 import { listChatUnreadFn, markChatReadFn } from "../../server/functions/chat";
 import { Icon } from "../ui/icon";
-import { ToastHost, useToast } from "../ui/toast";
+import { useToast } from "../ui/toast";
 import { chatListName } from "./chat-list";
 import type { ChatAgent } from "./chat-loader";
 import { createChatUnreadTracker } from "./chat-unread-tracker";
@@ -66,17 +66,15 @@ export function ChatNotificationsProvider({
   children: React.ReactNode;
 }) {
   return (
-    <ToastHost>
-      <ChatNotifications
-        projectId={projectId}
-        activeChatId={activeChatId}
-        chats={chats}
-        chatAgents={chatAgents}
-        profiles={profiles}
-      >
-        {children}
-      </ChatNotifications>
-    </ToastHost>
+    <ChatNotifications
+      projectId={projectId}
+      activeChatId={activeChatId}
+      chats={chats}
+      chatAgents={chatAgents}
+      profiles={profiles}
+    >
+      {children}
+    </ChatNotifications>
   );
 }
 

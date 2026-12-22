@@ -56,6 +56,7 @@ export function ChatPane({
   filesOpen = false,
   onToggleFiles,
   onChanged,
+  anchorMessageId,
 }: {
   projectId: string;
   session: ChatSession;
@@ -75,6 +76,7 @@ export function ChatPane({
   filesOpen?: boolean;
   onToggleFiles?: () => void;
   onChanged: () => void;
+  anchorMessageId?: string;
 }) {
   const chat = session.chat;
   const parentLink = chatParentLink(chat);
@@ -333,6 +335,7 @@ export function ChatPane({
           history={history}
           unreadCount={unread?.counts.get(chat.id) ?? 0}
           onReadThrough={(messageId) => unread?.markRead(chat.id, messageId)}
+          anchorMessageId={anchorMessageId}
           runState={runState}
           inspectorOpen={inspectorOpen}
           onToggleInspector={onToggleInspector}

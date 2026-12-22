@@ -35,6 +35,12 @@ function ToastViewport() {
               {toast.description}
             </ToastPrimitive.Description>
           ) : null}
+          {toast.actionProps ? (
+            <ToastPrimitive.Action
+              data-testid="chat-toast-action"
+              className="mt-0.5 w-fit rounded-control px-1.5 py-0.5 text-[11px] font-medium text-primary hover:bg-hover"
+            />
+          ) : null}
           <ToastPrimitive.Close
             aria-label="关闭提醒"
             data-testid="chat-toast-close"
@@ -65,8 +71,23 @@ export function useToast() {
   const manager = ToastPrimitive.useToastManager();
   return React.useMemo(
     () => ({
-      show: ({ title, description }: { title: string; description?: string }) =>
-        manager.add({ title, description, timeout: TOAST_TIMEOUT_MS }),
+      show: ({
+        title,
+        description,
+        action,
+      }: {
+        title: string;
+        description?: string;
+        action?: { label: string; onClick: () => void };
+      }) =>
+        manager.add({
+          title,
+          description,
+          timeout: TOAST_TIMEOUT_MS,
+          ...(action
+            ? { actionProps: { children: action.label, onClick: action.onClick } }
+            : {}),
+        }),
     }),
     [manager],
   );
