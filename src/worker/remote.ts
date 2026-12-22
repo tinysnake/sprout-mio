@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { prepareMachineRepository } from "./project-repository";
 import { existsSync } from "node:fs";
 import { open } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
@@ -633,11 +634,25 @@ export class RemoteDispatcher {
       if (operation.kind === "shell") {
         const shell = this.capability.shells.find((shell) => shell.probe.kind === "success");
         if (!shell) throw new AdmissionError("capability_unavailable");
+        let cwd = operation.cwd;
+        if (entry.command.repository) {
+          try {
+            cwd = await prepareMachineRepository(
+              cwd,
+              entry.command.projectId,
+              entry.command.repository,
+              entry.controller.signal,
+            );
+          } catch {
+            this.gate(entry);
+            throw new AdmissionError("directory_unavailable");
+          }
+        }
         this.gate(entry);
         const launched = this.shellCommand(entry.command, shell, operation.command);
         const runnerBacked = launched.runner;
         const child = spawn(launched.file, launched.args, {
-          cwd: operation.cwd,
+          cwd,
           detached: true,
           env: launched.env,
           stdio: ["ignore", "pipe", "pipe"],

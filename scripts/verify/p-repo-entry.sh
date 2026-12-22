@@ -221,7 +221,7 @@ try {
 
   const managed = seedRemote('p3c-managed', { 'NOTES.md': marker, 'src/app.ts': 'export const APP = 1;' })
   const managedProject = await project('P3C managed')
-  await callOk('updateProjectProfileFn', { projectId: managedProject.projectId, gitRemote: 'file://' + managed.remote, defaultBranch: 'main' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: managedProject.projectId, gitRemote: 'file://' + managed.remote, defaultBranch: 'main' })
   await send(managedProject.chatId, 'analyze the repository')
   const managedRun = await waitRun(managedProject.chatId, 'completed')
   const managedProvenance = provenanceOf(managedRun.id)
@@ -258,7 +258,7 @@ try {
   mkdirSync(repoRoot, { recursive: true })
   git(['clone', '-q', bound.remote, join(repoRoot, 'bound-copy')])
   const boundProject = await project('P3C bound')
-  await callOk('updateProjectProfileFn', { projectId: boundProject.projectId, gitRemote: 'file://' + bound.remote, defaultBranch: 'main', workDirectory: 'bound-copy' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: boundProject.projectId, gitRemote: 'file://' + bound.remote, defaultBranch: 'main', workDirectory: 'bound-copy' })
   await send(boundProject.chatId, 'read my existing copy')
   const boundRun = await waitRun(boundProject.chatId, 'completed')
   const boundProvenance = provenanceOf(boundRun.id)
@@ -273,7 +273,7 @@ try {
   pass('bound copy: existing local clone is reused with honest provenance', { runId: boundRun.id, commit: boundProvenance.commit, copyHead, fetchedAt: boundProvenance.fetched_at })
 
   const ghostProject = await project('P3C ghost')
-  await callOk('updateProjectProfileFn', { projectId: ghostProject.projectId, defaultBranch: 'main', workDirectory: 'ghost-dir' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: ghostProject.projectId, defaultBranch: 'main', workDirectory: 'ghost-dir' })
   await send(ghostProject.chatId, 'analyze the missing copy')
   const ghostRun = await waitRun(ghostProject.chatId, 'failed')
   assert.equal(ghostRun.error_code, 'repo_workdir_missing')
@@ -285,7 +285,7 @@ try {
 
   const missingRemote = seedRemote('p3c-missing-remote', { 'FILE.md': 'v1' })
   const missingProject = await project('P3C missing remote')
-  await callOk('updateProjectProfileFn', { projectId: missingProject.projectId, gitRemote: 'file://' + join(remotes, 'p3c-missing-remote', 'no-such.git'), defaultBranch: 'main' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: missingProject.projectId, gitRemote: 'file://' + join(remotes, 'p3c-missing-remote', 'no-such.git'), defaultBranch: 'main' })
   await send(missingProject.chatId, 'analyze an unreachable remote')
   const missingRun = await waitRun(missingProject.chatId, 'failed')
   assert.equal(missingRun.error_code, 'repo_remote_not_found')
@@ -293,7 +293,7 @@ try {
   assert(!existsSync(join(repoRoot, missingProject.projectId)), 'failed clone leaves nothing behind')
 
   const badRefProject = await project('P3C bad ref')
-  await callOk('updateProjectProfileFn', { projectId: badRefProject.projectId, gitRemote: 'file://' + missingRemote.remote, defaultBranch: 'no-such-branch' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: badRefProject.projectId, gitRemote: 'file://' + missingRemote.remote, defaultBranch: 'no-such-branch' })
   await send(badRefProject.chatId, 'analyze a missing ref')
   const badRefRun = await waitRun(badRefProject.chatId, 'failed')
   assert.equal(badRefRun.error_code, 'repo_ref_not_found')
@@ -307,7 +307,7 @@ try {
     try { return (await fetch(`http://127.0.0.1:${authPort}/repo.git`, { signal: AbortSignal.timeout(1000) })).status === 401 } catch { return false }
   }, 'auth stub ready')
   const authProject = await project('P3C auth')
-  await callOk('updateProjectProfileFn', { projectId: authProject.projectId, gitRemote: `http://127.0.0.1:${authPort}/repo.git`, defaultBranch: 'main' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: authProject.projectId, gitRemote: `http://127.0.0.1:${authPort}/repo.git`, defaultBranch: 'main' })
   await send(authProject.chatId, 'analyze an auth-gated remote')
   const authRun = await waitRun(authProject.chatId, 'failed')
   assert.equal(authRun.error_code, 'repo_auth_failed')
@@ -330,7 +330,7 @@ try {
   await health(server)
   const bulky = seedRemote('p3c-bulky', { 'BIG.bin': Buffer.alloc(16384, 7) })
   const bulkyProject = await project('P3C bulky')
-  await callOk('updateProjectProfileFn', { projectId: bulkyProject.projectId, gitRemote: 'file://' + bulky.remote, defaultBranch: 'main' })
+  await callOk('updateProjectProfileFn', { environmentKind: 'localmachine', projectId: bulkyProject.projectId, gitRemote: 'file://' + bulky.remote, defaultBranch: 'main' })
   await send(bulkyProject.chatId, 'analyze the bulky repository')
   const bulkyRun = await waitRun(bulkyProject.chatId, 'failed')
   assert.equal(bulkyRun.error_code, 'repo_disk_limit')
@@ -372,7 +372,7 @@ try {
     assert(!(await page.locator('[data-testid="repo-panel-error"]').count()), 'successful preparation shows no error')
     pass('settings page shows the working copy provenance and prepares on demand', { screenshot: settingsShot, commit: git(['--git-dir', managed.remote, 'rev-parse', 'refs/heads/main']).trim() })
 
-    await page.goto(`${base}/projects/${ghostProject.projectId}/settings`, { waitUntil: 'domcontentloaded', timeout: 30000 })
+    await page.goto(`${base}/projects/${missingProject.projectId}/settings`, { waitUntil: 'domcontentloaded', timeout: 30000 })
     await page.waitForSelector('[data-testid="repo-prepare"]', { timeout: 20000 })
     await page.locator('[data-testid="repo-prepare"]').click()
     await page.waitForSelector('[data-testid="repo-panel-error"]', { timeout: 20000 })
@@ -380,7 +380,7 @@ try {
     // 裁定 d43：普通失败页只给错误码，requestId 只在 not_found 诊断块里出现。
     assert.match(errorMeta, /conflict/, 'failure shows the error code')
     assert.doesNotMatch(errorMeta, /req_/, 'failure page hides the internal request id')
-    assert.match(await page.locator('[data-testid="repo-panel-error"]').textContent(), /不存在/)
+    assert.match(await page.locator('[data-testid="repo-panel-error"]').textContent(), /no-such\.git|不存在/)
     const errorShot = join(screenshotDir, 'p3-c-repo-error.png')
     await page.screenshot({ path: errorShot, fullPage: true })
     assert.deepEqual(consoleErrors, [], 'settings page must render without console errors')

@@ -92,7 +92,9 @@ beforeAll(() => {
       if (!turn0.ok) throw new Error("轮初上下文查询失败");
       transitionAgentRun(runRow.id, "failed", { errorCode: "repo_workdir_missing", errorMessage: "工作副本不存在：/ghost" }, { userId: userA.userId, requestId: "req_fail" });
       const fixtureCommit = "${FIXTURE_COMMIT}";
-      sqlite.prepare('INSERT INTO repo_checkout (id, project_id, path, source_kind, source, ref, "commit", resolved_at, size_bytes, status) VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch(), ?, ?)').run("repoc_00000001", projectId, "/verify/repos/prj-fixture", "bound_copy", "/verify/repos/prj-fixture", "main", fixtureCommit, 64, "ready");
+      const fixturePath = (await import("node:path")).join(process.env.SPROUT_REPO_DIR, "prj-fixture");
+      sqlite.prepare("INSERT INTO project_profile (project_id, work_directory) VALUES (?, ?) ON CONFLICT(project_id) DO UPDATE SET work_directory=excluded.work_directory").run(projectId, "prj-fixture");
+      sqlite.prepare('INSERT INTO repo_checkout (id, project_id, path, source_kind, source, ref, "commit", resolved_at, size_bytes, status) VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch(), ?, ?)').run("repoc_00000001", projectId, fixturePath, "bound_copy", fixturePath, "main", fixtureCommit, 64, "ready");
 
       const turn1 = unwrap(await infoHub.readTurnContextBoundary(readInput, userA.headers, "req_t1"));
       await chats.sendMessageBoundary({chatId, body: "下一轮"}, userA.headers, "req_next");
@@ -128,6 +130,7 @@ beforeAll(() => {
         env: {
           ...process.env,
           DATABASE_URL: join(directory, "info-hub-runs.sqlite"),
+          SPROUT_REPO_DIR: join(directory, "repos"),
           BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"),
           NODE_ENV: "test",
         },

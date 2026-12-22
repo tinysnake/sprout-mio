@@ -6,6 +6,7 @@ export const OFFLINE_READ_FUNCTIONS = [
   "getAgentProfileFn",
   "listProjectMembersFn",
   "getChatSessionFn",
+  "listChildSessionsFn",
   "listChatsFn",
   "getChatFn",
   "listChatMembersFn",

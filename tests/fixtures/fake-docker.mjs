@@ -158,9 +158,8 @@ if (command === "image" && argv[1] === "inspect") {
     fail(`Error response from daemon: No such image: ${image}`);
   }
   const digest = image.slice(image.indexOf("@") + 1);
-  process.stdout.write(
-    imageFlag ? `sha256:${"0".repeat(64)}\n` : `${digest === image ? "" : digest}\n`,
-  );
+  const repo = image.slice(0, image.indexOf("@"));
+  process.stdout.write(`${repo}@${imageFlag ? `sha256:${"0".repeat(64)}` : digest}\n`);
   process.exit(0);
 }
 
@@ -421,6 +420,55 @@ async function execContainer(args) {
   });
   rmSync(processFile, { force: true });
   return code;
+}
+
+if (command === "run") {
+  const valueFlags = new Set([
+    "--user",
+    "--tmpfs",
+    "--network",
+    "--cap-drop",
+    "--cap-add",
+    "--security-opt",
+    "--pids-limit",
+    "--mount",
+    "--entrypoint",
+  ]);
+  const { values, booleans, rest } = parseFlags(
+    argv.slice(1),
+    valueFlags,
+    new Set(["--rm", "--read-only"]),
+  );
+  if (!booleans.has("--rm") || !booleans.has("--read-only")) fail("invalid init container");
+  if (values.get("--user") !== "0:0") fail("invalid init user");
+  if (values.get("--network") !== "none") fail("init container requires --network none");
+  const rawArgs = argv.slice(1);
+  const capAdds = rawArgs.flatMap((arg, index) =>
+    arg === "--cap-add" ? [rawArgs[index + 1]] : [],
+  );
+  if (
+    values.get("--cap-drop") !== "ALL" ||
+    !capAdds.includes("CHOWN") ||
+    !capAdds.includes("DAC_OVERRIDE") ||
+    values.get("--security-opt") !== "no-new-privileges"
+  )
+    fail("invalid init capabilities");
+  const mount = /^type=volume,source=([^,]+),target=\/workspace$/.exec(values.get("--mount") ?? "");
+  if (!mount) fail("invalid init mount");
+  const volume = resolveVolume(mount[1]);
+  if (!volume) fail("init container requires a volume");
+  const [image, scriptFlag, script, shellName, owner] = rest;
+  if (
+    values.get("--entrypoint") !== "/bin/sh" ||
+    scriptFlag !== "-ec" ||
+    shellName !== "sh" ||
+    !script.includes("/workspace/.sprout-volume")
+  )
+    fail("init container must initialize /workspace ownership");
+  if (!/@sha256:[0-9a-f]{64}$/.test(image ?? "")) fail("invalid init image");
+  if (!/^[1-9][0-9]*:[1-9][0-9]*$/.test(owner ?? "")) fail("invalid init owner");
+  writeJson(join(volumesDir, `${mount[1]}.json`), { ...volume, Owner: owner });
+  process.exit(0);
 }
 
 const containerSub = command === "container" ? argv[1] : null;

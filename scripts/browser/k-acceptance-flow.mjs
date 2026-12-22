@@ -216,9 +216,8 @@ async function registerProject(page, role) {
 }
 async function config(page) {
   return {
-    gitRemote: await test(page, "config-git-remote").inputValue(),
+    source: await test(page, "config-project-source").inputValue(),
     defaultBranch: await test(page, "config-default-branch").inputValue(),
-    workDirectory: await test(page, "config-work-directory").inputValue(),
   };
 }
 async function chat(page) {
@@ -377,14 +376,12 @@ async function before() {
   await test(page, "agent-edit-save").click();
   await test(page, "agent-edit-saved").waitFor();
   const configuration = {
-    gitRemote: "https://example.test/acceptance/a.git",
+    source: "https://example.test/acceptance/a.git",
     defaultBranch: "acceptance-main",
-    workDirectory: "workspaces/acceptance-a",
   };
   await goto(page, `${project.path}/settings`);
-  await test(page, "config-git-remote").fill(configuration.gitRemote);
+  await test(page, "config-project-source").fill(configuration.source);
   await test(page, "config-default-branch").fill(configuration.defaultBranch);
-  await test(page, "config-work-directory").fill(configuration.workDirectory);
   await test(page, "config-save").click();
   await test(page, "config-saved").waitFor();
   await page.reload({ waitUntil: "networkidle" });
@@ -461,7 +458,7 @@ async function before() {
       key: "settings",
       path: `${project.path}/settings`,
       assert: async () => {
-        await test(page, "config-git-remote").waitFor();
+        await test(page, "config-project-source").waitFor();
         assert.deepEqual(await config(page), configuration);
         // Project 基本事实已并入 Settings，Project Info Hub 面板也在这里的折叠区。
         const facts = await readProjectFacts(page);
@@ -688,18 +685,10 @@ async function after() {
   });
   await shot(page, "after-chat");
   await goto(page, `${state.project.path}/settings`);
-  await test(page, "config-git-remote").waitFor();
+  await test(page, "config-project-source").waitFor();
   Object.assign(actual, await config(page));
   save("after.json", actual);
-  for (const field of [
-    "chatId",
-    "instanceId",
-    "messages",
-    "gitRemote",
-    "defaultBranch",
-    "workDirectory",
-    "persona",
-  ]) {
+  for (const field of ["chatId", "instanceId", "messages", "source", "defaultBranch", "persona"]) {
     await check(`restart_literal_${field}`, page, async () => {
       assert.deepEqual(actual[field], before[field]);
       return { before: before[field], after: actual[field], equal: true };
@@ -740,7 +729,7 @@ async function hostDisabled() {
   const page = await newPage(context);
   await check("host_disabled_settings_says_host_off", page, async () => {
     await goto(page, `${state.project.path}/settings`);
-    await test(page, "config-git-remote").waitFor();
+    await test(page, "config-project-source").waitFor();
     await openProjectInfoHub(page);
     const facts = await assertHostState(page, "info-hub-project-runs", HOST_DISABLED);
     await test(page, "info-hub-project-runs-active").waitFor();

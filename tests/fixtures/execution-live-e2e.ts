@@ -260,6 +260,7 @@ async function accept<T>(name: string, parameters: Record<string, unknown>): Pro
 
 let sqlite!: typeof import("../../src/db").sqlite;
 let machineId = "";
+let environmentId = "";
 let projectId = "";
 let userId = "";
 let cookie = "";
@@ -271,7 +272,7 @@ let marker = "";
  * 读取路径必须容忍这一点，不能把 unknown 当成「工具被拒」。
  */
 async function getView(id: string): Promise<ExecutionView> {
-  const result = await call("sprout_remote_execution_get", { machineId, executionId: id });
+  const result = await call("sprout_remote_execution_get", { environmentId, executionId: id });
   const details = result.details as { data?: ExecutionView; outcome?: string };
   assert(details.data, `execution_get must return a view, got ${JSON.stringify(details)}`);
   assert.equal(details.data.executionId, id);
@@ -283,7 +284,7 @@ const readLog = async (
   limitBytes = 65536,
 ) =>
   accept<LogDetails>("sprout_remote_execution_log", {
-    machineId,
+    environmentId,
     executionId,
     cursor,
     limitBytes,
@@ -299,7 +300,7 @@ async function submitShell(parameters: {
   for (;;) {
     try {
       return await accept<ExecutionDetails>("sprout_remote_shell", {
-        machineId,
+        environmentId,
         requestId: parameters.requestId,
         authorizationGeneration: generation,
         command: parameters.command,
@@ -430,6 +431,13 @@ try {
     { projectId, machineId, description: "live", expectedRevision: null },
     now(),
   );
+  environmentId = (
+    sqlite
+      .prepare(
+        "SELECT environment_id AS environmentId FROM project_environment WHERE project_id=? AND kind='remote_machine'",
+      )
+      .get(projectId) as { environmentId: string }
+  ).environmentId;
   sqlite
     .prepare("UPDATE agent_run SET status='queued',started_at=NULL WHERE id=?")
     .run(actor.runId);
@@ -442,7 +450,7 @@ try {
     .prepare("UPDATE agent_run SET status='running',started_at=? WHERE id=?")
     .run(Math.floor(Date.now() / 1000), actor.runId);
   await accept("sprout_lease_acquire", {
-    machineId,
+    environmentId,
     requestId: newId(ID_PREFIXES.request),
     expectedGeneration: 0,
   });
@@ -588,7 +596,7 @@ try {
       30000,
     );
     const cross = await call("sprout_remote_execution_log", {
-      machineId,
+      environmentId,
       executionId: shortExecution.executionId,
       cursor: { executionId: primary.executionId, nextSequence: 40 },
       limitBytes: 4096,
@@ -646,7 +654,7 @@ try {
     assert(bigFinal.availableFromSequence !== null && bigFinal.availableFromSequence > 1);
     // 不带游标时从可读起点开始读：裁剪过的执行也能读到，不必先撞一次 gap。
     const firstPage = await call("sprout_remote_execution_log", {
-      machineId,
+      environmentId,
       executionId: big.executionId,
       cursor: null,
       limitBytes: 4096,
@@ -671,7 +679,7 @@ try {
     );
     // 显式早于可读起点的游标仍必须报 gap，不静默从新起点称完整。
     const staleRead = await call("sprout_remote_execution_log", {
-      machineId,
+      environmentId,
       executionId: big.executionId,
       cursor: { executionId: big.executionId, nextSequence: 0 },
       limitBytes: 4096,
@@ -799,7 +807,7 @@ try {
     afterWindow = await getView(longRun.executionId);
     assert.equal(afterWindow.state, "running");
     const longCancel = await accept<CancelDetails>("sprout_remote_execution_cancel", {
-      machineId,
+      environmentId,
       executionId: longRun.executionId,
       requestId: newId(ID_PREFIXES.request),
       authorizationGeneration: generation,
@@ -964,7 +972,7 @@ try {
     childrenPids.add(Number(cancelledPid));
     const cancelRequest = newId(ID_PREFIXES.request);
     const cancelResult = await accept<CancelDetails>("sprout_remote_execution_cancel", {
-      machineId,
+      environmentId,
       executionId: doomed.executionId,
       requestId: cancelRequest,
       authorizationGeneration: generation,
@@ -1079,7 +1087,7 @@ try {
     childrenPids.add(Number(gracePid));
     const graceRequest = newId(ID_PREFIXES.request);
     const graceCancel = await accept<CancelDetails>("sprout_remote_execution_cancel", {
-      machineId,
+      environmentId,
       executionId: graceTarget.executionId,
       requestId: graceRequest,
       authorizationGeneration: generation,
@@ -1164,7 +1172,7 @@ try {
     assert(absentPid, "absent-runner command pid");
     childrenPids.add(Number(absentPid));
     const absentCancel = await accept<CancelDetails>("sprout_remote_execution_cancel", {
-      machineId,
+      environmentId,
       executionId: absentTarget.executionId,
       requestId: newId(ID_PREFIXES.request),
       authorizationGeneration: generation,

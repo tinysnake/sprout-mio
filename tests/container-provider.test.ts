@@ -382,6 +382,23 @@ test("container create uses labels, pinned image, non-root and no host surface",
     false,
   );
 
+  const lifecycle = calls();
+  const createIndex = lifecycle.findIndex(
+    (argv) => argv[0] === "container" && argv.includes(ref.containerName),
+  );
+  const ownershipIndex = lifecycle.findIndex(
+    (argv) =>
+      argv[0] === "run" && argv.includes(`type=volume,source=${ref.volumeName},target=/workspace`),
+  );
+  const startIndex = lifecycle.findIndex(
+    (argv) => argv[0] === "start" && argv[1] === ref.containerId,
+  );
+  assert.ok(createIndex >= 0 && ownershipIndex > createIndex && startIndex > ownershipIndex);
+  const volumeMeta = JSON.parse(
+    readFileSync(join(dockerState, "volumes", `${ref.volumeName}.json`), "utf8"),
+  ) as { Owner?: string };
+  assert.equal(volumeMeta.Owner, "1000:1000");
+
   const container = fakeContainer(ref.containerId);
   assert.equal(container.labels["sprout.managed"], "true");
   assert.equal(container.labels["sprout.provider"], "container");

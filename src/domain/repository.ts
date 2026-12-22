@@ -1,6 +1,7 @@
-import { and, eq } from "drizzle-orm";
-import { existsSync, mkdirSync, rmSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { and, eq, isNull } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type {
   ProjectRepoState,
   RepoCheckout,
@@ -11,14 +12,27 @@ import type {
 } from "../contracts/repository";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
-import { agentRun, chat, diagnosticEvent, repoCheckout, repoProvenance } from "../db/schema";
+import {
+  agentRun,
+  chat,
+  diagnosticEvent,
+  projectEnvironment,
+  repoCheckout,
+  repoProvenance,
+} from "../db/schema";
 import { config } from "../lib/config";
 import { directorySizeBytes, GitOpError, runGit, withRepoLock } from "../server/git";
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
 import { ProjectAccessError } from "./access";
+import type { ProjectProfile } from "../contracts/project-config";
 import { getProjectProfile } from "./project-config";
-import { projectRepositoryPath } from "../lib/repository-path";
+import { projectRepositoryPath, projectWorkspacePath } from "../lib/repository-path";
+import {
+  boundProjectPath,
+  projectDirectoryHasCommit,
+  projectDirectoryIsGit,
+} from "./project-source";
 
 export class RepositoryError extends Error {
   constructor(
@@ -131,63 +145,103 @@ async function prepareWorkingCopy(
   hooks: RepositoryHooks,
 ): Promise<PreparedRepo> {
   const managedRoot = config.SPROUT_REPO_DIR;
-  const sourceKind: RepoSourceKind = profile.workDirectory ? "bound_copy" : "managed_clone";
-  const path = projectRepositoryPath(managedRoot, projectId, profile.workDirectory);
+  const sourceKind: RepoSourceKind =
+    profile.workDirectory || !profile.gitRemote ? "bound_copy" : "managed_clone";
+  let path =
+    sourceKind === "bound_copy"
+      ? profile.workDirectory
+        ? boundProjectPath(profile.workDirectory)
+        : projectWorkspacePath(projectId)
+      : projectRepositoryPath(managedRoot, projectId);
   const source = profile.gitRemote ?? path;
+  if (sourceKind === "managed_clone" && existsSync(path)) {
+    const origin = existsSync(join(path, ".git"))
+      ? await git(["-C", path, "remote", "get-url", "origin"], hooks)
+      : undefined;
+    if (origin !== source) {
+      const suffix = createHash("sha256").update(source).digest("hex").slice(0, 24);
+      path = join(managedRoot, ".clones", projectId, suffix);
+    }
+  }
   markPreparing(projectId);
 
+  let cloned = false;
   let fresh = false;
   let fetchedAt: Date | undefined;
   let ref: string;
   let commit: string;
 
   if (sourceKind === "bound_copy") {
-    let stat;
-    try {
-      stat = statSync(path);
-    } catch {
-      throw new RepositoryError("repo_workdir_missing", `工作副本不存在：${path}`);
-    }
-    if (!stat.isDirectory())
-      throw new RepositoryError("repo_workdir_missing", `工作副本不是目录：${path}`);
-    try {
-      await git(["-C", path, "rev-parse", "--git-dir"], hooks);
-    } catch (error) {
-      throw wrap(error, "repo_workdir_invalid");
-    }
+    commit = await git(["-C", path, "rev-parse", "--verify", "HEAD"], hooks).catch((error) => {
+      if (error instanceof RepositoryError && error.code === "repo_ref_not_found") {
+        throw new RepositoryError(
+          "repo_workdir_invalid",
+          "请在项目文件夹中创建首个 Git 提交，再获取工作副本。",
+        );
+      }
+      throw error;
+    });
     if (profile.gitRemote) {
       await git(["-C", path, "fetch", profile.gitRemote, profile.defaultBranch], hooks);
       fetchedAt = new Date();
     }
     ref = await git(["-C", path, "rev-parse", "--abbrev-ref", "HEAD"], hooks);
-    commit = await git(["-C", path, "rev-parse", "HEAD"], hooks);
   } else {
     const isManagedRepo = existsSync(join(path, ".git"));
     if (!isManagedRepo) {
-      if (existsSync(path)) rmSync(path, { recursive: true, force: true });
-      mkdirSync(managedRoot, { recursive: true });
+      if (existsSync(path)) {
+        throw new RepositoryError(
+          "repo_workdir_invalid",
+          `托管目录已存在且缺少 Git 元数据：${path}`,
+        );
+      }
+      mkdirSync(dirname(path), { recursive: true });
       await git(
         ["clone", "--branch", profile.defaultBranch, "--single-branch", source, path],
         hooks,
       );
+      cloned = true;
+      fresh = true;
     } else {
-      await git(["-C", path, "remote", "set-url", "origin", source], hooks);
+      const origin = await git(["-C", path, "remote", "get-url", "origin"], hooks);
+      if (origin !== source) {
+        throw new RepositoryError(
+          "repo_workdir_invalid",
+          `托管目录已有另一仓库的工作副本：${path}`,
+        );
+      }
       await git(["-C", path, "fetch", "origin", profile.defaultBranch], hooks);
-      await git(["-C", path, "checkout", "-f", "-B", profile.defaultBranch, "FETCH_HEAD"], hooks);
+      const current = await git(["-C", path, "rev-parse", "--abbrev-ref", "HEAD"], hooks);
+      if (current !== profile.defaultBranch) {
+        const branches = await git(
+          ["-C", path, "branch", "--list", "--format=%(refname:short)", profile.defaultBranch],
+          hooks,
+        );
+        await git(
+          [
+            "-C",
+            path,
+            "switch",
+            ...(branches ? [profile.defaultBranch] : ["-c", profile.defaultBranch, "FETCH_HEAD"]),
+          ],
+          hooks,
+        );
+      }
+      await git(["-C", path, "merge", "--ff-only", "FETCH_HEAD"], hooks);
+      fresh = true;
     }
-    fresh = true;
-    fetchedAt = new Date();
-    ref = profile.defaultBranch;
+    if (fresh) fetchedAt = new Date();
+    ref = await git(["-C", path, "rev-parse", "--abbrev-ref", "HEAD"], hooks);
     commit = await git(["-C", path, "rev-parse", "HEAD"], hooks);
   }
 
   const sizeBytes = directorySizeBytes(path);
   if (sizeBytes > config.SPROUT_REPO_MAX_BYTES) {
-    if (sourceKind === "managed_clone") rmSync(path, { recursive: true, force: true });
+    if (cloned) rmSync(path, { recursive: true, force: true });
     throw new RepositoryError(
       "repo_disk_limit",
       `工作副本占用 ${sizeBytes} 字节，超过上限 ${config.SPROUT_REPO_MAX_BYTES} 字节` +
-        (sourceKind === "managed_clone" ? "，半成品已清理" : "，未修改用户副本"),
+        (cloned ? "，半成品已清理" : ""),
     );
   }
 
@@ -238,14 +292,13 @@ export async function prepareProjectRepo(
   ctx: ProjectContext,
   hooks: RepositoryHooks = {},
 ): Promise<RepoCheckout> {
-  const profile = getProjectProfile(projectId, ctx);
-  if (!profile.gitRemote && !profile.workDirectory)
-    throw new RepositoryError(
-      "repo_unconfigured",
-      "Project 未配置 gitRemote 或 workDirectory，无法获取工作副本",
-    );
   return withRepoLock(projectId, async () => {
     try {
+      const profile = getProjectProfile(projectId, ctx);
+      const path = projectWorkspacePath(projectId, profile.workDirectory);
+      if (!profile.gitRemote && (!existsSync(path) || !projectDirectoryIsGit(path))) {
+        throw new RepositoryError("repo_unconfigured", "当前项目文件夹还没有 Git 仓库。");
+      }
       await prepareWorkingCopy(projectId, ctx, profile, hooks);
       const row = db.select().from(repoCheckout).where(eq(repoCheckout.projectId, projectId)).get();
       if (!row) throw new RepositoryError("repo_git_failed", "工作副本状态未保存");
@@ -267,20 +320,24 @@ function runRow(runId: string, ctx: ProjectContext): { runId: string; projectId:
   return { runId, projectId: found.run.projectId };
 }
 
-/**
- * run 调度时的准备入口：Project 未配置仓库时返回 undefined（沿用分身实例目录），
- * 配置了就取用工作副本；任何取不到的状态都显式失败，不回退旧副本。
- */
+/** Resolve the repository basis when the project workspace has a commit. */
 export async function prepareRunRepo(
   runId: string,
   ctx: ProjectContext,
   hooks: RepositoryHooks = {},
 ): Promise<PreparedRepo | undefined> {
   const { projectId } = runRow(runId, ctx);
-  const profile = getProjectProfile(projectId, ctx);
-  if (!profile.gitRemote && !profile.workDirectory) return undefined;
   return withRepoLock(projectId, async () => {
     try {
+      const profile = getProjectProfile(projectId, ctx);
+      const localPath = projectWorkspacePath(projectId, profile.workDirectory);
+      if (!profile.gitRemote || profile.workDirectory) {
+        if (profile.workDirectory && !existsSync(localPath)) {
+          throw new RepositoryError("repo_workdir_missing", `工作副本不存在：${localPath}`);
+        }
+        const path = profile.workDirectory ? boundProjectPath(profile.workDirectory) : localPath;
+        if (!projectDirectoryIsGit(path) || !projectDirectoryHasCommit(path)) return undefined;
+      }
       return await prepareWorkingCopy(projectId, ctx, profile, hooks);
     } catch (error) {
       throw wrap(error, "repo_git_failed");
@@ -331,14 +388,74 @@ export function recordRunRepoBasis(
     .immediate();
 }
 
+type WorkspaceProfile = Pick<
+  ProjectProfile,
+  "projectId" | "workDirectory" | "gitRemote" | "environmentKind"
+>;
+
+export function usesTargetRepository(profile: WorkspaceProfile): boolean {
+  if (
+    profile.workDirectory ||
+    !profile.gitRemote ||
+    (profile.environmentKind !== "container" && profile.environmentKind !== "remote_machine")
+  ) {
+    return false;
+  }
+  const target = db
+    .select({ environmentId: projectEnvironment.environmentId })
+    .from(projectEnvironment)
+    .where(
+      and(
+        eq(projectEnvironment.projectId, profile.projectId),
+        eq(projectEnvironment.kind, profile.environmentKind),
+        isNull(projectEnvironment.retiredAt),
+      ),
+    )
+    .get();
+  return target !== undefined;
+}
+
+export function projectHostWorkspace(
+  profile: WorkspaceProfile,
+  checkout?: { path: string },
+): string {
+  if (profile.workDirectory) return boundProjectPath(profile.workDirectory);
+  if (profile.gitRemote && !usesTargetRepository(profile)) {
+    return checkout?.path ?? projectRepositoryPath(config.SPROUT_REPO_DIR, profile.projectId);
+  }
+  return projectWorkspacePath(profile.projectId);
+}
+
 export function getProjectRepoState(projectId: string, ctx: ProjectContext): ProjectRepoState {
-  assertProjectAccess(ctx, projectId);
+  const profile = getProjectProfile(projectId, ctx);
   const row = db.select().from(repoCheckout).where(eq(repoCheckout.projectId, projectId)).get();
+  const directory = projectWorkspacePath(projectId, profile.workDirectory);
+  const current =
+    row &&
+    (profile.workDirectory || !profile.gitRemote
+      ? row.sourceKind === "bound_copy" && row.path === directory
+      : row.sourceKind === "managed_clone" && row.source === profile.gitRemote);
+  const checkout = current && row ? toCheckout(row) : undefined;
+  const workspacePath =
+    profile.workDirectory || !profile.gitRemote
+      ? directory
+      : projectHostWorkspace(profile, checkout);
+  const preparation = usesTargetRepository(profile)
+    ? "target"
+    : profile.gitRemote
+      ? "ready_to_prepare"
+      : !projectDirectoryIsGit(workspacePath)
+        ? "directory"
+        : projectDirectoryHasCommit(workspacePath)
+          ? "ready_to_prepare"
+          : "waiting_for_commit";
   return {
     projectId,
     managedRoot: config.SPROUT_REPO_DIR,
     maxBytes: config.SPROUT_REPO_MAX_BYTES,
-    ...(row ? { checkout: toCheckout(row) } : {}),
+    workspacePath,
+    preparation,
+    ...(checkout ? { checkout } : {}),
   };
 }
 

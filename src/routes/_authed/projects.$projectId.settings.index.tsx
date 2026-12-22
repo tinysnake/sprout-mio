@@ -23,7 +23,11 @@ import { ProjectEnvironmentsSection } from "../../components/environment/project
 import { ProjectRepoPanel } from "../../components/project-config/project-repo-panel";
 import { ResultError } from "../../components/project/result-error";
 import { Icon } from "../../components/ui/icon";
-import { getProjectProfileFn, updateProjectProfileFn } from "../../server/functions/project-config";
+import {
+  getProjectProfileFn,
+  previewProjectSourceFn,
+  updateProjectProfileFn,
+} from "../../server/functions/project-config";
 import { listProjectEnvironmentsFn } from "../../server/functions/environments";
 import { getProjectFn, updateProjectFn } from "../../server/functions/project";
 import { listMachinesFn, saveProjectMachineBindingFn } from "../../server/functions/machine";
@@ -215,13 +219,22 @@ function ProjectSettingsView() {
               <ProjectConfigForm
                 key={`profile-${profile.data.projectId}`}
                 profile={profile.data}
-                submit={(draft) =>
+                preview={(draft) =>
+                  previewProjectSourceFn({
+                    data: {
+                      projectId,
+                      source: draft.source,
+                      environmentKind: draft.environmentKind,
+                    },
+                  })
+                }
+                submit={(draft, selection) =>
                   updateProjectProfileFn({
                     data: {
                       projectId,
-                      gitRemote: draft.gitRemote.trim() || null,
+                      source: selection?.value,
+                      initializeGit: selection?.initializeGit,
                       defaultBranch: draft.defaultBranch,
-                      workDirectory: draft.workDirectory.trim() || null,
                       environmentKind: draft.environmentKind,
                       containerImage: draft.containerImage.trim() || null,
                     },

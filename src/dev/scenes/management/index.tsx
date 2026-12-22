@@ -19,6 +19,7 @@ import { ProjectFacts } from "../../../components/project/project-facts";
 import { ProjectMembers } from "../../../components/project/project-members";
 import { ResultError } from "../../../components/project/result-error";
 import { Facts, SettingsSection } from "../../../components/project/settings-section";
+import { gitRemoteInput } from "../../../contracts/project-config";
 import { ProjectConfigForm } from "../../../components/project-config/project-config-form";
 import type { ProjectConfigDraft } from "../../../components/project-config/project-config-form";
 import { ProjectRepoPanel } from "../../../components/project-config/project-repo-panel";
@@ -491,15 +492,19 @@ function SettingsScene({ embedded }: { embedded: boolean }) {
     return demoSuccess(next);
   }
 
-  async function submitConfig(draft: ProjectConfigDraft): Promise<AppResult<ProjectProfile>> {
+  async function submitConfig(
+    draft: ProjectConfigDraft,
+    selection?: { value: string },
+  ): Promise<AppResult<ProjectProfile>> {
+    const source = selection?.value ?? draft.source;
+    const remote = gitRemoteInput.safeParse(source);
     await delay(600);
     if (fail) return demoFailure("validation_failed", "演示：配置未通过校验。");
     const next: ProjectProfile = {
       projectId: project.id,
       defaultBranch: draft.defaultBranch,
       environmentKind: draft.environmentKind,
-      ...(draft.gitRemote.trim() ? { gitRemote: draft.gitRemote.trim() } : {}),
-      ...(draft.workDirectory.trim() ? { workDirectory: draft.workDirectory.trim() } : {}),
+      ...(remote.success ? { gitRemote: remote.data } : source ? { workDirectory: source } : {}),
       ...(draft.containerImage.trim() ? { containerImage: draft.containerImage.trim() } : {}),
       updatedAt: new Date().toISOString(),
     };
@@ -528,7 +533,25 @@ function SettingsScene({ embedded }: { embedded: boolean }) {
         >
           <ProjectFacts project={project} requestId={DEMO_REQUEST_ID} />
         </SettingsSection>
-        <ProjectConfigForm profile={profile} submit={submitConfig} onSaved={() => undefined} />
+        <ProjectConfigForm
+          profile={profile}
+          preview={async (draft) => {
+            const remote = gitRemoteInput.safeParse(draft.source);
+            if (remote.success) return demoSuccess({ kind: "remote", url: remote.data });
+            if (
+              draft.environmentKind === "container" ||
+              draft.environmentKind === "remote_machine"
+            ) {
+              return demoSuccess({ kind: "needs_remote" });
+            }
+            if (draft.environmentKind === "worktree") {
+              return demoSuccess({ kind: "needs_init", path: draft.source || "项目目录" });
+            }
+            return demoSuccess({ kind: "directory", path: draft.source || undefined });
+          }}
+          submit={submitConfig}
+          onSaved={() => undefined}
+        />
         <ProjectRepoPanel
           state={demoRepoState}
           prepare={async () => {
