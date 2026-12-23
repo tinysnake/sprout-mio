@@ -65,7 +65,6 @@
   .button:hover:enabled { background: var(--mio-selected); }
   .button.primary { background: var(--mio-primary); color: var(--mio-on-primary); border-color: transparent; font-weight: 650; }
   .button.primary:hover:enabled { filter: brightness(.92); }
-  .button.danger { color: var(--mio-error); }
   .text-button { min-height: 30px; max-width: 100%; padding: 2px 3px; text-align: start; border: 0; background: transparent; text-decoration: underline; text-underline-offset: 2px; }
   .nav-button { min-height: 27px; padding: 2px 5px; border: 0; background: transparent; border-radius: 6px; }
   :is(.nav-button:hover,.nav-button[aria-current]) { background: var(--mio-selected); }
@@ -142,7 +141,7 @@
   <section class="comparison" aria-labelledby="recommendation">
     <h2 id="recommendation">Human 已选 B · 弹窗与详情</h2>
     <dl>
-      <dt>任命</dt><dd>A 在设置区选择并保存，换任和清除会先显示影响。B 在独立对话框中选人或清除，确认点更集中，手机上多一次打开操作。</dd>
+      <dt>任命</dt><dd>首位 Agent 自动任命。A 在设置区选择并确认换任。B 在弹窗中选择新负责人并确认换任。</dd>
       <dt>协作</dt><dd>A 在入口行显示对端和最近投递状态，进入后随消息查看。B 保持入口紧凑，在会话内展开分端运行状态；适合先浏览较长的协作列表。</dd>
       <dt>系统事件</dt><dd>A 在会话开头显示事件状态与 Lead 投递状态。B 把跨事件状态收在事件详情，历史较长时更紧凑，需要展开才能分辨阻塞原因。</dd>
     </dl>
@@ -151,9 +150,9 @@
 </main>
 <script>
   const options = {
-    settings: { label: '任命样例', values: { assigned: 'Amenda 已任命', vacant: '未任命' }, help: '分别在两套方案试选 Lead、取消换任或清除负责人。切换任命样例可复位。' },
+    settings: { label: '任命样例', values: { assigned: '首位 Agent 已自动任命', initial: '等待首位 Agent' }, help: '切换样例查看默认任命与项目初始化状态。已任命时可以试换负责人。' },
     collab: { label: '投递样例', values: { queued: '唤醒已排队', running: '对端运行中', recorded: '仅写入记录', failed: '记录已写入 · 唤醒失败' }, help: '从 Amenda 和 Crew 两端打开同一条协作。桌面示意聚焦 Chat 和右栏，窄屏可依次点击「会话详情 → 协作 → 日志核对」。' },
-    system: { label: '事件样例', values: { pending: '待处理', absent: 'Lead 缺席', upstream: '上游不可用', recovered: '上游已恢复' }, help: '切换事件样例查看投递状态。Lead 缺席时查看设置，恢复后从 Inbox 的「等待答复」打开事件出处。' }
+    system: { label: '事件样例', values: { pending: '待处理', initial: '等待首位 Agent', upstream: '上游不可用', recovered: '上游已恢复' }, help: '切换事件样例查看投递状态。项目尚无 Agent 时查看设置，恢复后从 Inbox 的「等待答复」打开事件出处。' }
   };
   const runSamples = {
     queued: { label: 'Lead · 已排队', tone: 'warning', mode: '请求唤醒', result: '唤醒已排队，等待 Crew Lead 接手。' },
@@ -163,7 +162,7 @@
   };
   const systemSamples = {
     pending: { fact: '待处理', factTone: 'warning', handoff: 'Lead 已排队', handoffTone: 'warning', detail: '10:24 · 两次独立 run 出现同类上游错误，等待 Project Lead 接手。' },
-    absent: { fact: '待处理', factTone: 'warning', handoff: '等待任命 Project Lead', handoffTone: 'warning', detail: '10:24 · 事件已保存。任命后会继续投递。' },
+    initial: { fact: '待处理', factTone: 'warning', handoff: '等待首位 Agent', handoffTone: 'warning', detail: '10:24 · 事件已保存。首位 Agent 加入后会继续投递。' },
     upstream: { fact: '待处理', factTone: 'warning', handoff: '上游不可用 · 等待重试', handoffTone: 'error', detail: '10:26 · Amenda 的处理 run 遇到同一上游错误。事件和投递保持待处理。' },
     recovered: { fact: '上游已恢复', factTone: 'success', handoff: '等待 Human 答复', handoffTone: 'warning', detail: '10:43 · 同一上游已有一次成功 run。Amenda 已请求 Human 决定是否补跑涉及写入的同步。' }
   };
@@ -202,27 +201,23 @@
     return `<nav class="app-nav" aria-label="Project 导航"><strong>我的项目</strong>${view.device === 'narrow' ? `<details class="nav-menu"><summary>Project 导航</summary><div class="toolbar">${items}</div></details>` : items}</nav>`;
   }
 
-  function leadImpact({ mode, lead, draft }) {
-    if (mode === 'clear') return '系统事件仍会记录，待处理投递将等待下一位 Project Lead。已开始的 run 保留执行者。';
-    if (!draft || draft === lead) return '';
-    if (lead) return '系统事件入口与未接手的投递会移到新负责人。已开始的 run 由原执行者继续。';
-    return '系统事件入口会显示在新负责人的 Chat，待处理投递将继续。';
+  function leadImpact({ lead, draft }) {
+    if (draft === lead) return '';
+    return '系统事件入口与未接手的投递会移到新负责人。已开始的 run 由原执行者继续。';
   }
 
   function leadForm(id, state) {
-    const clearing = state.mode === 'clear';
     const names = Object.entries(agentMeta).map(([name, meta]) => `<option value="${name}"${name === state.draft ? ' selected' : ''}>${name} · ${meta}</option>`).join('');
     const impact = leadImpact(state);
     return `<div class="stack">
-      ${clearing ? `<p>清除 <strong>${escapeHTML(state.lead)}</strong> 的 Project Lead 任命？</p>` : `<label for="lead-${id}">负责人</label><select id="lead-${id}" data-lead-select><option value=""${state.draft ? '' : ' selected'}>选择 Agent</option>${names}</select>`}
+      <label for="lead-${id}">负责人</label><select id="lead-${id}" data-lead-select>${names}</select>
       <p class="muted tiny" data-impact${impact ? '' : ' hidden'}>${impact}</p>
-      <div class="actions">${button(clearing ? '确认清除' : state.lead ? '保存换任' : '任命', 'save', { appearance: clearing ? 'button danger' : 'button primary', disabled: !impact })}${button('取消', 'cancel')}${id === 'a' && state.lead && !clearing ? button('清除任命', 'clear', { appearance: 'button danger' }) : ''}</div>
+      <div class="actions">${button('确认换任', 'save', { appearance: 'button primary', disabled: !impact })}${button('取消', 'cancel')}</div>
     </div>`;
   }
 
   function settingsContent(id, state) {
     const inline = id === 'a';
-    const absent = !state.lead && view.sheet === 'system';
     const openDialog = id === 'b' && state.mode;
     return `${nav('settings')}
       <div class="page-head">
@@ -234,12 +229,12 @@
       <section class="area stack" aria-label="Project Lead">
         <h4>Project Lead</h4>
         <p class="muted">负责项目级协调与系统事件。</p>
-        <div class="lead-value"><strong>${state.lead || '未任命'}</strong>${state.lead ? `<span class="muted">${agentMeta[state.lead]}</span>` : ''}</div>
-        ${absent ? `<p class="setup-note">${status(systemSamples.absent.handoff, systemSamples.absent.handoffTone)}<br>${systemSamples.absent.detail}</p>` : ''}
-        ${inline ? leadForm(id, state) : `<div class="actions">${button(state.lead ? '换任' : '任命负责人', 'edit', { appearance: state.lead ? 'button' : 'button primary' })}${state.lead ? button('清除任命', 'clear', { appearance: 'button danger' }) : ''}</div>`}
+        <div class="lead-value"><strong>${state.lead || '等待首位 Agent'}</strong>${state.lead ? `<span class="muted">${agentMeta[state.lead]}</span>` : ''}</div>
+        ${!state.lead && view.sheet === 'system' ? `<p class="setup-note">${systemSamples.initial.detail}</p>` : ''}
+        ${!state.lead ? '<p class="muted">首位加入项目的普通 Agent 将自动担任 Project Lead。</p>' : inline ? leadForm(id, state) : `<div class="actions">${button('换任', 'edit')}</div>`}
         <p class="feedback" role="status">${state.feedback}</p>
       </section>
-      ${openDialog ? `<dialog class="dialog" data-dialog aria-labelledby="dialog-title-${id}"><div class="subhead"><h3 id="dialog-title-${id}">${state.mode === 'clear' ? '清除任命' : state.lead ? '换任 Project Lead' : '任命 Project Lead'}</h3></div><div class="area">${leadForm(id, state)}</div></dialog>` : ''}`;
+      ${openDialog ? `<dialog class="dialog" data-dialog aria-labelledby="dialog-title-${id}"><div class="subhead"><h3 id="dialog-title-${id}">换任 Project Lead</h3></div><div class="area">${leadForm(id, state)}</div></dialog>` : ''}`;
   }
 
   function originLabel(state) {
@@ -301,8 +296,7 @@
   }
 
   function eventFor(state) {
-    if (!state.lead && selected.system !== 'recovered') return systemSamples.absent;
-    if (state.lead && selected.system === 'absent') return systemSamples.pending;
+    if (!state.lead) return systemSamples.initial;
     return systemSamples[selected.system];
   }
 
@@ -338,9 +332,9 @@
       const state = makeSample();
       if (view.sheet === 'settings') {
         state.screen = 'settings';
-        if (selected.settings === 'vacant') state.lead = '';
+        if (selected.settings === 'initial') state.lead = '';
       }
-      if (view.sheet === 'system' && selected.system === 'absent') {
+      if (view.sheet === 'system' && selected.system === 'initial') {
         state.lead = '';
         state.screen = 'settings';
       }
@@ -379,26 +373,22 @@
     let focus;
     switch (action) {
       case 'edit':
-      case 'clear':
         state.mode = action;
         state.draft = state.lead;
         state.feedback = '';
-        focus = action === 'edit' ? '[data-lead-select]' : '[data-action="cancel"]';
+        focus = '[data-lead-select]';
         break;
       case 'cancel':
-        focus = state.mode === 'clear' ? '[data-action="clear"]' : id === 'a' ? '[data-lead-select]' : '[data-action="edit"]';
+        focus = id === 'a' ? '[data-lead-select]' : '[data-action="edit"]';
         state.mode = '';
         state.draft = state.lead;
         break;
-      case 'save': {
-        const cleared = state.mode === 'clear';
-        state.lead = cleared ? '' : state.draft;
-        state.feedback = cleared ? '已清除 Project Lead 任命。' : `已任命 ${escapeHTML(state.lead)} 为 Project Lead。`;
+      case 'save':
+        state.lead = state.draft;
+        state.feedback = `已换任 ${escapeHTML(state.lead)} 为 Project Lead。`;
         state.mode = '';
-        state.draft = state.lead;
         focus = id === 'a' ? '[data-lead-select]' : '[data-action="edit"]';
         break;
-      }
       case 'origin':
         state.screen = 'parent';
         state.origin = value;
