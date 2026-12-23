@@ -27,33 +27,28 @@ function log(entry) { appendFileSync(logPath, JSON.stringify(entry) + "\n"); }
 function out(value) { process.stdout.write(JSON.stringify(value) + "\n"); }
 function readState() { try { return JSON.parse(readFileSync(statePath, "utf8")); } catch { return {}; } }
 function writeState(value) { writeFileSync(statePath, JSON.stringify(value)); }
-function appendSession(file, entry) {
+function appendLine(file, entry) {
   mkdirSync(dirname(file), { recursive: true });
-  if (!existsSync(file)) writeFileSync(file, JSON.stringify({ type: "session", id: entry.id ?? "session" }) + "\n");
   appendFileSync(file, JSON.stringify(entry) + "\n");
 }
+function withdrawState() { return readState(); }
 let config;
-let sessionFile;
-let currentPrompt = null;
+let sessionFile = "";
 let waitingSteer = false;
 let steerText = null;
 
-async function submit(kind, text) {
-  const body = {
-    version: 2,
-    call: {
-      type: "assistant_brain_submit",
-      input: { projectId: config.remote.projectId, kind, text },
-    },
-  };
+async function submit(kind, text, contextSteerMessageIds) {
+  const input = { projectId: config.remote.projectId, kind, text };
+  if (contextSteerMessageIds !== undefined) input.contextSteerMessageIds = contextSteerMessageIds;
+  const body = { version: 2, call: { type: "assistant_brain_submit", input } };
   let response;
   try {
     response = await fetch(config.remote.endpoint, {
-    method: "POST",
-    headers: {
-      "content-type": "application/json",
-      authorization: "Bearer " + config.remote.secret,
-    },
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        authorization: "Bearer " + config.remote.secret,
+      },
       body: JSON.stringify(body),
     });
   } catch (error) {
@@ -65,15 +60,102 @@ async function submit(kind, text) {
   return json;
 }
 
+function appendSteerMarker(messageId) {
+  mkdirSync(dirname(sessionFile), { recursive: true });
+  if (!existsSync(sessionFile)) writeFileSync(sessionFile, JSON.stringify({ type: "session", id: config.sessionId }) + "\n");
+  appendLine(sessionFile, { type: "custom_message", customType: "sprout_brain_steer", details: { messageId }, content: "[brain_steer:" + messageId + "]" });
+}
+
+async function settleOk() {
+  out({ type: "settled", id: config.id, text: "ok", stopReason: "stop", usage: { inputTokens: 3, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 5 } });
+}
+
 async function handlePrompt(cmd) {
-  currentPrompt = cmd;
-  out({ type: "input_delivered", id: config.id, messageId: cmd.messageId });
-  log({ type: "prompt", id: cmd.id, messageId: cmd.messageId, text: cmd.text });
+  log({ type: "prompt", id: cmd.id, attemptId: cmd.id, pid: process.pid, messageId: cmd.messageId, text: cmd.text });
   const text = cmd.text;
+  const markers = [...text.matchAll(/\[brain_steer:([^\]]+)\]/g)].map((match) => match[1]);
+  const crashState = readState();
+  if (crashState.crashOnPromptOnce) {
+    crashState.crashOnPromptOnce = false;
+    writeState(crashState);
+    process.exit(1);
+  }
+  if (markers.length > 0) {
+    for (const messageId of markers) {
+      appendSteerMarker(messageId);
+      out({ type: "input_consumed", id: config.id, messageId });
+    }
+    await submit("message", "replayed:" + markers.join(","), markers);
+    await settleOk();
+    return;
+  }
+  out({ type: "input_delivered", id: config.id, messageId: cmd.messageId });
+  if (text.includes("OLD_SUBMIT_CRASH")) {
+    const state = withdrawState();
+    const run = (state.oldCrashRuns ?? 0) + 1;
+    state.oldCrashRuns = run;
+    if (run === 1) state.oldSubmitWaiting = true;
+    else state.oldReplayWaiting = true;
+    writeState(state);
+    return;
+  }
+  if (text.includes("QUEUED_STEER_CRASH")) {
+    const state = withdrawState();
+    const run = (state.queuedCrashRuns ?? 0) + 1;
+    state.queuedCrashRuns = run;
+    if (run === 1) state.queuedCrashWaiting = true;
+    state.queuedCrashConsume = run > 1;
+    writeState(state);
+    return;
+  }
+  if (text.includes("USAGE_CANCEL")) {
+    const usage = { inputTokens: 7, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 11 };
+    const receiptId = config.id + ":u1";
+    out({ type: "usage_receipt", id: config.id, receiptId, usage });
+    out({ type: "usage_receipt", id: config.id, receiptId, usage });
+    return;
+  }
+  if (text.includes("USAGE_TWO")) {
+    const state = withdrawState();
+    const run = (state.usageTwoRuns ?? 0) + 1;
+    state.usageTwoRuns = run;
+    writeState(state);
+    if (run === 1) {
+      out({ type: "usage_receipt", id: config.id, receiptId: config.id + ":u1", usage: { inputTokens: 4, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 7 } });
+      out({ type: "failure", id: config.id, code: "provider_unavailable", message: "usage retry" });
+      return;
+    }
+    out({ type: "usage_receipt", id: config.id, receiptId: config.id + ":u2", usage: { inputTokens: 2, outputTokens: 3, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 5 } });
+    log({ type: "usage_two_waiting", id: config.id, pid: process.pid });
+    return;
+  }
+  if (text.includes("USAGE_CRASH")) {
+    const state = withdrawState();
+    const run = (state.usageCrashRuns ?? 0) + 1;
+    state.usageCrashRuns = run;
+    writeState(state);
+    if (run === 1) {
+      out({ type: "usage_receipt", id: config.id, receiptId: config.id + ":u1", usage: { inputTokens: 8, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 13 } });
+      log({ type: "usage_crash_pid", id: config.id, pid: process.pid });
+      return;
+    }
+    out({ type: "usage_receipt", id: config.id, receiptId: config.id + ":u2", usage: { inputTokens: 3, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 4 } });
+    await submit("message", "after crash usage");
+    out({ type: "settled", id: config.id, text: "ok", stopReason: "stop", usage: { inputTokens: 3, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 4 } });
+    return;
+  }
+  if (text.includes("BAD_JSON")) {
+    process.stdout.write("not-json\n");
+    return;
+  }
+  if (text.includes("BAD_SCHEMA")) {
+    out({ type: "settled", id: config.id, text: "bad schema", stopReason: 42 });
+    return;
+  }
+  if (text.includes("DELAY_CLOSE")) return;
   if (text.includes("CANCEL_TEST")) return;
   if (text.includes("STEER_TEST")) {
     if (text.includes("brain_steer:")) {
-      // steer arrives as a separate steer command; prompt itself should not be re-issued
       return;
     }
     if (!waitingSteer) {
@@ -87,7 +169,7 @@ async function handlePrompt(cmd) {
     return;
   }
   if (text.includes("TRANSIENT_ONCE")) {
-    const state = readState();
+    const state = withdrawState();
     if (!state.transientOnce) {
       state.transientOnce = true;
       writeState(state);
@@ -107,7 +189,7 @@ async function handlePrompt(cmd) {
     out({ type: "settled", id: config.id, text: "ok", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 3 } });
     return;
   }
-  await submit("message", "done:" + text.split("\n").find((line) => line.startsWith("任务 ID")) ?? "task");
+  await submit("message", "done:" + (text.split("\n").find((line) => line.startsWith("任务 ID")) ?? "task"));
   out({ type: "settled", id: config.id, text: "ok", stopReason: "stop", usage: { inputTokens: 5, outputTokens: 6, cacheReadTokens: 1, cacheWriteTokens: 2, totalTokens: 14 } });
 }
 
@@ -116,21 +198,41 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   try { cmd = JSON.parse(line); } catch { return; }
   if (cmd.type === "open") {
     config = cmd;
-    log({ type: "open", config });
+    log({ type: "open", config, pid: process.pid });
     mkdirSync(cmd.sessionDirectory, { recursive: true });
     sessionFile = cmd.sessionFile ?? join(cmd.sessionDirectory, cmd.sessionId + ".jsonl");
-    const existing = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8") : "";
-    const seen = new Set();
-    for (const row of existing.split("\n").filter(Boolean)) {
-      try { const entry = JSON.parse(row); if (entry.messageId) seen.add(entry.messageId); } catch {}
+    const state = withdrawState();
+    let skipPersist = false;
+    if (state.unpersistedSeedOnce && !state.unpersistedSeedDone) {
+      skipPersist = true;
+      state.unpersistedSeedDone = true;
+      writeState(state);
     }
-    if (!existsSync(sessionFile)) appendSession(sessionFile, { type: "session", id: cmd.sessionId });
-    for (const item of cmd.brainHistory?.entries ?? []) {
-      if (seen.has(item.messageId)) continue;
-      appendSession(sessionFile, { type: "history", messageId: item.messageId, role: item.role, text: item.text, seed: cmd.brainHistory.seed });
-      seen.add(item.messageId);
+    if (!skipPersist) {
+      const existing = existsSync(sessionFile) ? readFileSync(sessionFile, "utf8") : "";
+      const seen = new Set();
+      for (const row of existing.split("\n").filter(Boolean)) {
+        try {
+          const entry = JSON.parse(row);
+          const messageId = entry.details?.messageId ?? entry.messageId;
+          if (messageId) seen.add(messageId);
+        } catch {}
+      }
+      if (!existsSync(sessionFile)) writeFileSync(sessionFile, JSON.stringify({ type: "session", id: cmd.sessionId }) + "\n");
+      for (const item of cmd.brainHistory?.entries ?? []) {
+        if (seen.has(item.messageId)) continue;
+        appendLine(sessionFile, {
+          type: "custom_message",
+          customType: "sprout_brain_history",
+          details: { messageId: item.messageId, role: item.role },
+          content: item.text,
+        });
+        seen.add(item.messageId);
+      }
+      if (cmd.brainHistory?.seed && !existing.includes("sprout_brain_seed")) {
+        appendLine(sessionFile, { type: "custom_entry", customType: "sprout_brain_seed" });
+      }
     }
-    if (cmd.brainHistory?.seed) appendSession(sessionFile, { type: "seed_marker" });
     out({
       type: "ready",
       id: cmd.id,
@@ -152,6 +254,47 @@ createInterface({ input: process.stdin }).on("line", (line) => {
     void handlePrompt(cmd);
   } else if (cmd.type === "steer") {
     log({ type: "steer", id: cmd.id, messageId: cmd.messageId, text: cmd.text });
+    const state = withdrawState();
+    if (state.queuedCrashWaiting) {
+      state.queuedCrashWaiting = false;
+      writeState(state);
+      out({ type: "input_queued", id: config.id, messageId: cmd.messageId });
+      log({ type: "queued_crash_ready", id: config.id, pid: process.pid, messageId: cmd.messageId });
+      return;
+    }
+    if (state.queuedCrashConsume) {
+      state.queuedCrashConsume = false;
+      writeState(state);
+      appendSteerMarker(cmd.messageId);
+      out({ type: "input_consumed", id: config.id, messageId: cmd.messageId });
+      void (async () => {
+        await submit("message", "replayed:" + cmd.messageId, [cmd.messageId]);
+        await settleOk();
+      })();
+      return;
+    }
+    if (state.oldSubmitWaiting) {
+      state.oldSubmitWaiting = false;
+      writeState(state);
+      out({ type: "input_queued", id: config.id, messageId: cmd.messageId });
+      void (async () => {
+        await new Promise((resolve) => setTimeout(resolve, 40));
+        const response = await submit("message", "OLD_RESULT", []);
+        log({ type: "old_submitted", ok: response?.ok, id: config.id });
+      })();
+      return;
+    }
+    if (state.oldReplayWaiting) {
+      state.oldReplayWaiting = false;
+      writeState(state);
+      appendSteerMarker(cmd.messageId);
+      out({ type: "input_consumed", id: config.id, messageId: cmd.messageId });
+      void (async () => {
+        await submit("message", "REPLAY_RESULT", [cmd.messageId]);
+        await settleOk();
+      })();
+      return;
+    }
     out({ type: "input_delivered", id: config.id, messageId: cmd.messageId });
     if (waitingSteer) {
       waitingSteer = false;
@@ -163,7 +306,16 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       })();
     }
   } else if (cmd.type === "close") {
-    process.exit(0);
+    const state = withdrawState();
+    if (state.delayCloseMs) {
+      log({ type: "close_received", id: config.id, pid: process.pid });
+      setTimeout(() => {
+        log({ type: "close_exit", id: config.id, pid: process.pid });
+        process.exit(0);
+      }, state.delayCloseMs);
+    } else {
+      process.exit(0);
+    }
   } else if (cmd.type === "abort") {
     // cancellation test: close comes next
   }
@@ -257,7 +409,7 @@ async function until<T>(read: () => T | undefined | null, label: string, timeout
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     const value = read();
-    if (value !== undefined && value !== null) return value;
+    if (value !== undefined && value !== null && value !== false) return value;
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new Error(`timeout: ${label}`);
@@ -265,6 +417,15 @@ async function until<T>(read: () => T | undefined | null, label: string, timeout
 
 function taskById(id: string) {
   return brain.getAssistantBrainTask(id);
+}
+
+function updateRunnerState(patch: Record<string, unknown>) {
+  const statePath = process.env.SPROUT_TEST_BRAIN_STATE!;
+  let current: Record<string, unknown> = {};
+  if (existsSync(statePath)) {
+    try { current = JSON.parse(readFileSync(statePath, "utf8")); } catch { current = {}; }
+  }
+  writeFileSync(statePath, JSON.stringify({ ...current, ...patch }));
 }
 
 beforeAll(async () => {
@@ -725,5 +886,462 @@ describe("assistant brain M2 host execution", () => {
     expect(done.status).toBe("completed");
     const sessions = sqlite.prepare("SELECT count(*) n FROM assistant_brain_session").get() as { n: number };
     expect(sessions.n).toBeGreaterThan(0);
+  });
+});
+
+
+describe("assistant brain M2 review regressions", () => {
+  it("binds submit watermark to actual steer consumption and replays unconsumed steer after runner crash", async () => {
+    updateRunnerState({ oldCrashRuns: 0, oldSubmitWaiting: false, oldReplayWaiting: false });
+    const { dm } = setupAssistant();
+    const queued = brain.enqueueAssistantBrainTask(dm.id, { brief: "OLD_SUBMIT_CRASH", context: [] });
+    await until(
+      () => logEntries().some((e) => e.type === "prompt" && String(e.text).includes("OLD_SUBMIT_CRASH")),
+      "old submit prompt started",
+    );
+    const attemptsBefore = brain.listAssistantBrainAttempts(queued.id);
+    const attempt1 = attemptsBefore[0]!;
+    const promptLog = logEntries().find(
+      (e) => e.type === "prompt" && e.attemptId === attempt1.id && String(e.text).includes("OLD_SUBMIT_CRASH"),
+    )!;
+    const steer = brain.appendAssistantBrainSteer(queued.id, "must be handled before completion");
+    await until(
+      () => logEntries().some((e) => e.type === "old_submitted" && e.id === attempt1.id),
+      "old submit generated after steer queued",
+    );
+    const attemptRow = sqlite
+      .prepare("SELECT status, consumed_steer_sequence, submitted_steer_sequence, submitted_text FROM assistant_brain_attempt WHERE id=?")
+      .get(attempt1.id) as any;
+    const steerRow = sqlite
+      .prepare("SELECT delivered_at FROM assistant_brain_steer WHERE id=?")
+      .get(steer.id) as any;
+    expect(attemptRow.status).toBe("running");
+    expect(attemptRow.consumed_steer_sequence).toBe(0);
+    expect(attemptRow.submitted_steer_sequence).toBe(0);
+    expect(attemptRow.submitted_text).toBe("OLD_RESULT");
+    expect(steerRow.delivered_at).toBeNull();
+    expect(taskById(queued.id).status).toBe("running");
+
+    process.kill(Number(promptLog.pid), "SIGKILL");
+    await until(() => taskById(queued.id).status === "retrying", "crashed old attempt retrying");
+    expect(sqlite.prepare("SELECT delivered_at FROM assistant_brain_steer WHERE id=?").get(steer.id)?.delivered_at).toBeNull();
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, queued.id);
+    const done = await until(() => {
+      const t = taskById(queued.id);
+      return t.status === "completed" || t.status === "failed" ? t : undefined;
+    }, "replayed steer task completed");
+    expect(done.status).toBe("completed");
+    const attempts = brain.listAssistantBrainAttempts(queued.id);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0]!.status).toBe("failed");
+    expect(attempts[1]!.status).toBe("succeeded");
+    expect(attempts[1]!.consumedSteerSequence).toBe(1);
+    const replaySteer = sqlite.prepare("SELECT delivered_at FROM assistant_brain_steer WHERE id=?").get(steer.id) as any;
+    expect(replaySteer.delivered_at).not.toBeNull();
+    expect(brain.listAssistantBrainResults(dm.id)[0]!.result).toEqual({
+      kind: "message",
+      text: "REPLAY_RESULT",
+    });
+  });
+
+  it("replays a steer after the runner is killed immediately on its queued receipt", async () => {
+    updateRunnerState({ queuedCrashWaiting: false, queuedCrashConsume: false, queuedCrashRuns: 0 });
+    const { dm } = setupAssistant();
+    const queued = brain.enqueueAssistantBrainTask(dm.id, { brief: "QUEUED_STEER_CRASH", context: [] });
+    const promptLog = await until(
+      () =>
+        logEntries().find(
+          (e) => e.type === "prompt" && String(e.text).includes("QUEUED_STEER_CRASH"),
+        ),
+      "queued crash prompt started",
+    );
+    const steer = brain.appendAssistantBrainSteer(queued.id, "consume after recovery");
+    const queuedLog = await until(
+      () =>
+        logEntries().find(
+          (e) => e.type === "queued_crash_ready" && e.messageId === steer.id,
+        ),
+      "queued receipt observed",
+    );
+    expect(queuedLog.pid).toBe(promptLog.pid);
+    const queuedRow = sqlite
+      .prepare("SELECT delivered_at FROM assistant_brain_steer WHERE id=?")
+      .get(steer.id) as any;
+    expect(queuedRow.delivered_at).toBeNull();
+    expect(brain.listAssistantBrainAttempts(queued.id)[0]!.consumedSteerSequence).toBe(0);
+
+    process.kill(Number(promptLog.pid), "SIGKILL");
+    await until(() => taskById(queued.id).status === "retrying", "queued crash attempt retrying");
+    expect(
+      (sqlite.prepare("SELECT delivered_at FROM assistant_brain_steer WHERE id=?").get(steer.id) as any)
+        .delivered_at,
+    ).toBeNull();
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, queued.id);
+    const done = await until(() => {
+      const t = taskById(queued.id);
+      return t.status === "completed" || t.status === "failed" ? t : undefined;
+    }, "queued crash task completed");
+    expect(done.status).toBe("completed");
+    const attempts = brain.listAssistantBrainAttempts(queued.id);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1]!.status).toBe("succeeded");
+    expect(attempts[1]!.consumedSteerSequence).toBe(1);
+    expect(brain.listAssistantBrainResults(dm.id)[0]!.result).toEqual({
+      kind: "message",
+      text: `replayed:${steer.id}`,
+    });
+  });
+
+  it("keeps the persistent session writer exclusive until a cancelled runner actually exits", async () => {
+    updateRunnerState({ delayCloseMs: 500 });
+    try {
+      const { dm } = setupAssistant();
+      const before = logEntries().length;
+      const first = brain.enqueueAssistantBrainTask(dm.id, { brief: "DELAY_CLOSE", context: [] });
+      await until(() => {
+        const attempt = brain.listAssistantBrainAttempts(first.id)[0];
+        return (
+          taskById(first.id).status === "running" &&
+          attempt !== undefined &&
+          logEntries().slice(before).some((e) => e.type === "prompt" && e.id === attempt.id)
+        );
+      }, "slow close runner active");
+      const attemptId = brain.listAssistantBrainAttempts(first.id)[0]!.id;
+      brain.cancelAssistantBrainTask(first.id, "user");
+      const second = brain.enqueueAssistantBrainTask(dm.id, { brief: "after delayed close", context: [] });
+      const done = await until(() => {
+        const t = taskById(second.id);
+        return t.status === "completed" || t.status === "failed" ? t : undefined;
+      }, "second task completed after close");
+      expect(done.status).toBe("completed");
+      const entries = logEntries().slice(before);
+      const closeExit = entries.findIndex((e) => e.type === "close_exit" && e.id === attemptId);
+      const secondOpen = entries.findIndex(
+        (e) => e.type === "open" && e.config.instanceId === done.brainId && e.config.brainHistory !== undefined,
+      );
+      const opens = entries.filter((e) => e.type === "open" && e.config.instanceId === done.brainId);
+      expect(closeExit).toBeGreaterThanOrEqual(0);
+      expect(opens).toHaveLength(2);
+      const secondOpenIndex = entries.indexOf(opens[1]!);
+      expect(secondOpen).toBeGreaterThanOrEqual(0);
+      expect(secondOpenIndex).toBeGreaterThan(closeExit);
+    } finally {
+      updateRunnerState({ delayCloseMs: 0 });
+    }
+  });
+
+  it("does not confirm seed/history until the session file is durable and replays without loss or duplication", async () => {
+    updateRunnerState({ unpersistedSeedOnce: true, unpersistedSeedDone: false, crashOnPromptOnce: false });
+    const first = setupAssistant();
+    const steerHistory = chats.sendMessage(first.dm.id, { senderKind: "human", senderId: ctx.userId, body: "durable history" }, ctx);
+    expect(steerHistory).toBeTruthy();
+    const task1 = brain.enqueueAssistantBrainTask(first.dm.id, { brief: "SEED_DELAY", context: [] });
+    await until(() => taskById(task1.id).status === "retrying", "unpersisted seed rejected");
+    const attempts1 = brain.listAssistantBrainAttempts(task1.id);
+    expect(attempts1).toHaveLength(1);
+    expect(attempts1[0]!.status).toBe("failed");
+    expect(attempts1[0]!.errorCode).toBe("session_open_failed");
+    const session1 = sqlite.prepare("SELECT * FROM assistant_brain_session WHERE brain_id=?").get(task1.brainId) as any;
+    expect(session1.seeded_at).toBeNull();
+    expect(session1.history_cursor).toBeNull();
+    expect(session1.history_synced_at).toBeNull();
+    const opens1 = logEntries().filter((e) => e.type === "open" && e.config.instanceId === task1.brainId);
+    expect(opens1).toHaveLength(1);
+    expect(existsSync(opens1[0]!.config.sessionFile)).toBe(false);
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, task1.id);
+    const done1 = await until(() => {
+      const t = taskById(task1.id);
+      return t.status === "completed" || t.status === "failed" ? t : undefined;
+    }, "seed replay completed");
+    expect(done1.status).toBe("completed");
+    expect(done1.attemptCount).toBe(2);
+    const opens2 = logEntries().filter((e) => e.type === "open" && e.config.instanceId === task1.brainId);
+    expect(opens2).toHaveLength(2);
+    expect(opens2[1]!.config.sessionId).toBe(opens1[0]!.config.sessionId);
+    const persisted1 = sqlite.prepare("SELECT * FROM assistant_brain_session WHERE brain_id=?").get(task1.brainId) as any;
+    expect(persisted1.seeded_at).not.toBeNull();
+    expect(persisted1.session_file).toBe(join(opens1[0]!.config.sessionDirectory, `${opens1[0]!.config.sessionId}.jsonl`));
+    const lines1 = readFileSync(persisted1.session_file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines1.filter((e) => e.type === "session")).toHaveLength(1);
+    expect(lines1.filter((e) => e.customType === "sprout_brain_seed")).toHaveLength(1);
+    const hist1 = lines1.filter((e) => e.customType === "sprout_brain_history").map((e) => e.details.messageId);
+    expect(new Set(hist1).size).toBe(hist1.length);
+    expect(hist1.length).toBeGreaterThan(0);
+
+    updateRunnerState({ crashOnPromptOnce: true });
+    const second = setupAssistant();
+    chats.sendMessage(second.dm.id, { senderKind: "human", senderId: ctx.userId, body: "crash durable history" }, ctx);
+    const task2 = brain.enqueueAssistantBrainTask(second.dm.id, { brief: "SEED_CRASH", context: [] });
+    await until(() => taskById(task2.id).status === "retrying", "crashed prompt retrying");
+    const opensCrash = logEntries().filter((e) => e.type === "open" && e.config.instanceId === task2.brainId);
+    expect(opensCrash).toHaveLength(1);
+    const expectedCrashFile = join(opensCrash[0]!.config.sessionDirectory, `${opensCrash[0]!.config.sessionId}.jsonl`);
+    expect(existsSync(expectedCrashFile)).toBe(true);
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, task2.id);
+    const done2 = await until(() => {
+      const t = taskById(task2.id);
+      return t.status === "completed" || t.status === "failed" ? t : undefined;
+    }, "crash replay completed");
+    expect(done2.status).toBe("completed");
+    const opensReplay = logEntries().filter((e) => e.type === "open" && e.config.instanceId === task2.brainId);
+    expect(opensReplay).toHaveLength(2);
+    expect(opensReplay[1]!.config.sessionId).toBe(opensCrash[0]!.config.sessionId);
+    expect(opensReplay[1]!.config.brainHistory.seed).toBe(false);
+    const session2 = sqlite.prepare("SELECT * FROM assistant_brain_session WHERE brain_id=?").get(task2.brainId) as any;
+    const lines2 = readFileSync(session2.session_file, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    expect(lines2.filter((e) => e.type === "session")).toHaveLength(1);
+    expect(lines2.filter((e) => e.customType === "sprout_brain_seed")).toHaveLength(1);
+    const hist2 = lines2.filter((e) => e.customType === "sprout_brain_history").map((e) => e.details.messageId);
+    expect(new Set(hist2).size).toBe(hist2.length);
+    expect(hist2.length).toBeGreaterThan(0);
+  });
+
+  it("records preflight model resolution failure with nullable snapshot and advances the queue", async () => {
+    const { createAssistantBrainScheduler } = await import("../src/server/assistant-brain-scheduler");
+    let calls = 0;
+    const scheduler = createAssistantBrainScheduler({
+      pollMs: 600_000,
+      onError: () => {},
+      resolveHostModel: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("缺少凭据");
+        return { model: "resolved/model", effort: "high" };
+      },
+    });
+    try {
+      const { dm } = setupAssistant({ model: null, effort: null });
+      const first = brain.enqueueAssistantBrainTask(dm.id, { brief: "null model preflight", context: [] });
+      expect(first.model).toBeNull();
+      expect(first.effort).toBeNull();
+      void scheduler.tick().catch(() => {});
+      const failed = await until(() => {
+        const t = taskById(first.id);
+        return t.status === "failed" ? t : undefined;
+      }, "preflight failed");
+      expect(failed.errorCode).toBe("invalid_config");
+      expect(failed.attemptCount).toBe(1);
+      expect(failed.model).toBeNull();
+      expect(failed.effort).toBeNull();
+      const attempts = brain.listAssistantBrainAttempts(first.id);
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0]).toMatchObject({ status: "failed", model: null, effort: null, errorCode: "invalid_config" });
+      expect(logEntries().filter((e) => e.type === "open" && e.config.instanceId === failed.brainId)).toHaveLength(0);
+      expect(brain.listAssistantBrainResults(dm.id)).toHaveLength(0);
+
+      const next = brain.enqueueAssistantBrainTask(dm.id, { brief: "after preflight failure", context: [] });
+      await scheduler.tick();
+      const done = await until(() => {
+        const t = taskById(next.id);
+        return t.status === "completed" || t.status === "failed" ? t : undefined;
+      }, "next queued completed");
+      expect(done.status).toBe("completed");
+      expect(done.model).toBe("resolved/model");
+      expect(done.effort).toBe("high");
+
+      const partial = setupAssistant({ model: null, brainModel: "resolved/partial-model" });
+      const partialTask = brain.enqueueAssistantBrainTask(partial.dm.id, { brief: "partial null preflight", context: [] });
+      expect(partialTask.model).toBe("resolved/partial-model");
+      expect(partialTask.effort).toBeNull();
+      const failedPartial = brain.failAssistantBrainQueuedTask(partialTask.id, {
+        code: "invalid_config",
+        message: "只解析出模型",
+        transient: false,
+      });
+      expect(failedPartial.task.status).toBe("failed");
+      expect(failedPartial.attempt).toMatchObject({ status: "failed", model: "resolved/partial-model", effort: null });
+    } finally {
+      await scheduler.stop();
+    }
+  });
+
+  it("recovers only the stale attempt lease without killing unrelated or shared-PID services", async () => {
+    const { createAssistantBrainScheduler } = await import("../src/server/assistant-brain-scheduler");
+    const { claimAssistantBrainAttemptExecutor } = await import("../src/domain/assistant-brain-runtime");
+    const first = setupAssistant();
+    const second = setupAssistant();
+    const taskA = brain.enqueueAssistantBrainTask(first.dm.id, { brief: "stale lease A", context: [] });
+    const claimA = brain.claimNextAssistantBrainTask(first.dm.id, new Date(), {
+      model: taskA.model!,
+      effort: taskA.effort!,
+    })!;
+    expect(claimA.task.id).toBe(taskA.id);
+    expect(
+      claimAssistantBrainAttemptExecutor(claimA.attempt.id, claimA.task.id, `sprout-brain:${process.pid}:stale`),
+    ).toBe(true);
+    sqlite
+      .prepare("UPDATE assistant_brain_attempt SET executor_heartbeat_at=? WHERE id=?")
+      .run(Date.now() - 60_000, claimA.attempt.id);
+
+    const taskB = brain.enqueueAssistantBrainTask(second.dm.id, { brief: "fresh lease B", context: [] });
+    const claimB = brain.claimNextAssistantBrainTask(second.dm.id, new Date(), {
+      model: taskB.model!,
+      effort: taskB.effort!,
+    })!;
+    const freshExecutor = `sprout-brain:${process.pid}:fresh`;
+    expect(claimAssistantBrainAttemptExecutor(claimB.attempt.id, claimB.task.id, freshExecutor)).toBe(true);
+    const freshHeartbeat = Date.now();
+    sqlite
+      .prepare("UPDATE assistant_brain_attempt SET executor_heartbeat_at=? WHERE id=?")
+      .run(freshHeartbeat, claimB.attempt.id);
+
+    const s1 = createAssistantBrainScheduler({ pollMs: 25, heartbeatMs: 1000, leaseStaleMs: 5000, onError: () => {} });
+    const s2 = createAssistantBrainScheduler({ pollMs: 25, heartbeatMs: 1000, leaseStaleMs: 5000, onError: () => {} });
+    s1.start();
+    s2.start();
+    try {
+      const recovered = await until(() => {
+        const t = taskById(taskA.id);
+        return t.status === "retrying" ? t : undefined;
+      }, "stale attempt recovered");
+      expect(recovered.errorCode).toBe("runner_interrupted");
+      expect(() => process.kill(process.pid, 0)).not.toThrow();
+      const attemptA = brain.listAssistantBrainAttempts(taskA.id)[0]!;
+      expect(attemptA.status).toBe("failed");
+      expect(attemptA.errorCode).toBe("runner_interrupted");
+      expect(taskById(taskB.id).status).toBe("running");
+      const attemptB = sqlite
+        .prepare("SELECT status, executor_id, executor_heartbeat_at FROM assistant_brain_attempt WHERE id=?")
+        .get(claimB.attempt.id) as any;
+      expect(attemptB.status).toBe("running");
+      expect(attemptB.executor_id).toBe(freshExecutor);
+      expect(attemptB.executor_heartbeat_at).toBe(freshHeartbeat);
+    } finally {
+      await Promise.all([s1.stop(), s2.stop()]);
+      try { brain.cancelAssistantBrainTask(taskA.id, "user"); } catch {}
+      try { brain.cancelAssistantBrainTask(taskB.id, "user"); } catch {}
+    }
+  });
+
+  it("re-resolves after queue head changes during async model resolution and applies the new snapshot to the new task", async () => {
+    const { createAssistantBrainScheduler } = await import("../src/server/assistant-brain-scheduler");
+    let calls = 0;
+    let trackedProfileId = "";
+    let releaseFirst!: (value: { model: string; effort: string }) => void;
+    const resolvedInputs: string[] = [];
+    const scheduler = createAssistantBrainScheduler({
+      pollMs: 600_000,
+      onError: () => {},
+      resolveHostModel: async (input) => {
+        if (input.profile.id !== trackedProfileId) {
+          return { model: input.model ?? "resolved/other", effort: input.effort ?? "low" };
+        }
+        calls += 1;
+        resolvedInputs.push(`${input.model ?? "null"}/${input.effort ?? "null"}`);
+        if (calls === 1) {
+          return new Promise((resolve) => {
+            releaseFirst = resolve;
+          });
+        }
+        return { model: "resolved/model-b", effort: "high" };
+      },
+    });
+    try {
+      const { dm, profile } = setupAssistant({ model: null, effort: null });
+      trackedProfileId = profile.id;
+      const taskA = brain.enqueueAssistantBrainTask(dm.id, { brief: "cancelled while resolving A", context: [] });
+      void scheduler.tick().catch(() => {});
+      expect(calls).toBe(1);
+      brain.cancelAssistantBrainTask(taskA.id, "user");
+      const taskB = brain.enqueueAssistantBrainTask(dm.id, { brief: "must use B resolution", context: [] });
+      releaseFirst({ model: "resolved/model-a", effort: "low" });
+      for (let i = 0; i < 12; i += 1) await Promise.resolve();
+      expect(calls).toBeGreaterThanOrEqual(2);
+      const attemptB = await until(() => brain.listAssistantBrainAttempts(taskB.id)[0], "task B attempt");
+      expect(attemptB.model).toBe("resolved/model-b");
+      expect(attemptB.effort).toBe("high");
+      expect(brain.listAssistantBrainAttempts(taskA.id)).toHaveLength(0);
+      expect(taskById(taskA.id).status).toBe("cancelled");
+      expect(resolvedInputs).toHaveLength(2);
+      const done = await until(() => {
+        const t = taskById(taskB.id);
+        return t.status === "completed" || t.status === "failed" ? t : undefined;
+      }, "task B completed");
+      expect(done.status).toBe("completed");
+      expect(done.model).toBe("resolved/model-b");
+      expect(done.effort).toBe("high");
+    } finally {
+      await scheduler.stop();
+    }
+  });
+
+  it("fails attempts on invalid runner protocol messages without leaving the queue blocked", async () => {
+    const { dm } = setupAssistant();
+    for (const brief of ["BAD_JSON", "BAD_SCHEMA"]) {
+      const bad = brain.enqueueAssistantBrainTask(dm.id, { brief, context: [] });
+      const failed = await until(() => {
+        const t = taskById(bad.id);
+        return t.status === "failed" || t.status === "completed" ? t : undefined;
+      }, `${brief} finalized`, 20_000);
+      expect(failed.status).toBe("failed");
+      expect(failed.errorCode).toBe("runner_protocol_error");
+      const attempt = brain.listAssistantBrainAttempts(bad.id)[0]!;
+      expect(attempt.status).toBe("failed");
+      expect(attempt.errorCode).toBe("runner_protocol_error");
+    }
+    const healthy = brain.enqueueAssistantBrainTask(dm.id, { brief: "healthy after protocol errors", context: [] });
+    const done = await until(() => {
+      const t = taskById(healthy.id);
+      return t.status === "completed" || t.status === "failed" ? t : undefined;
+    }, "healthy task completed");
+    expect(done.status).toBe("completed");
+  });
+
+  it("persists usage receipts durably across cancel, retry and runner crash without double counting", async () => {
+    updateRunnerState({ usageTwoRuns: 0, usageCrashRuns: 0 });
+    const cancelCase = setupAssistant();
+    const cancelTask = brain.enqueueAssistantBrainTask(cancelCase.dm.id, { brief: "USAGE_CANCEL", context: [] });
+    await until(() => {
+      const a = brain.listAssistantBrainAttempts(cancelTask.id)[0];
+      return a && a.status === "running" && a.usage.totalTokens === 11 ? a : undefined;
+    }, "usage receipt persisted");
+    await new Promise((resolve) => setTimeout(resolve, 75));
+    expect(brain.listAssistantBrainAttempts(cancelTask.id)[0]!.usage.totalTokens).toBe(11);
+    brain.cancelAssistantBrainTask(cancelTask.id, "user");
+    await until(() => taskById(cancelTask.id).status === "cancelled", "usage cancel task cancelled");
+    expect(taskById(cancelTask.id).usage.totalTokens).toBe(11);
+    expect(brain.listAssistantBrainAttempts(cancelTask.id)[0]!.usage.totalTokens).toBe(11);
+
+    const retryCase = setupAssistant();
+    const retryTask = brain.enqueueAssistantBrainTask(retryCase.dm.id, { brief: "USAGE_TWO", context: [] });
+    await until(() => taskById(retryTask.id).status === "retrying", "usage retry scheduled");
+    expect(taskById(retryTask.id).usage.totalTokens).toBe(7);
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, retryTask.id);
+    await until(() => {
+      const attempts = brain.listAssistantBrainAttempts(retryTask.id);
+      return attempts.length === 2 && attempts[1]!.usage.totalTokens === 5 ? attempts[1] : undefined;
+    }, "second attempt usage persisted");
+    expect(brain.listAssistantBrainAttempts(retryTask.id)[0]!.usage.totalTokens).toBe(7);
+    brain.cancelAssistantBrainTask(retryTask.id, "user");
+    await until(() => taskById(retryTask.id).status === "cancelled", "usage retry cancelled");
+    expect(taskById(retryTask.id).usage.totalTokens).toBe(12);
+    const retryAttempts = brain.listAssistantBrainAttempts(retryTask.id);
+    expect(retryAttempts[0]!.usage.totalTokens).toBe(7);
+    expect(retryAttempts[1]!.usage.totalTokens).toBe(5);
+
+    const crashCase = setupAssistant();
+    const crashTask = brain.enqueueAssistantBrainTask(crashCase.dm.id, { brief: "USAGE_CRASH", context: [] });
+    await until(() => {
+      const a = brain.listAssistantBrainAttempts(crashTask.id)[0];
+      return a && a.status === "running" && a.usage.totalTokens === 13 ? a : undefined;
+    }, "crash case first usage persisted");
+    const crashLog = logEntries().find((e) => e.type === "usage_crash_pid");
+    expect(crashLog).toBeTruthy();
+    process.kill(Number(crashLog.pid), "SIGKILL");
+    await until(() => taskById(crashTask.id).status === "retrying", "usage crash retrying");
+    expect(taskById(crashTask.id).usage.totalTokens).toBe(13);
+    const crashAttempts1 = brain.listAssistantBrainAttempts(crashTask.id);
+    expect(crashAttempts1).toHaveLength(1);
+    expect(crashAttempts1[0]!.usage.totalTokens).toBe(13);
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, crashTask.id);
+    const crashDone = await until(() => {
+      const t = taskById(crashTask.id);
+      return t.status === "completed" || t.status === "failed" ? t : undefined;
+    }, "usage crash completed");
+    expect(crashDone.status).toBe("completed");
+    expect(crashDone.usage.totalTokens).toBe(17);
+    const crashAttempts2 = brain.listAssistantBrainAttempts(crashTask.id);
+    expect(crashAttempts2).toHaveLength(2);
+    expect(crashAttempts2[0]!.usage.totalTokens).toBe(13);
+    expect(crashAttempts2[1]!.usage.totalTokens).toBe(4);
   });
 });

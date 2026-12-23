@@ -635,7 +635,7 @@ export const assistantBrainTask = sqliteTable(
         or (${table.status} = 'running' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
         or (${table.status} = 'retrying' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is not null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 2 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
         or (${table.status} = 'completed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
-        or (${table.status} = 'failed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
+        or (${table.status} = 'failed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 3 and (${table.model} is null or (${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)) and (${table.effort} is null or (${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)))
         or (${table.status} = 'cancelled' and ((${table.startedAt} is null and ${table.attemptCount} = 0) or (${table.startedAt} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)) and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
       )`,
     ),
@@ -726,7 +726,7 @@ export const assistantBrainAttempt = sqliteTable(
     ),
     check(
       "assistant_brain_attempt_model_check",
-      sql`${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200`,
+      sql`((${table.status} = 'failed' and (${table.model} is null or (${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)) and (${table.effort} is null or (${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200))) or (${table.status} <> 'failed' and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200))`,
     ),
     check(
       "assistant_brain_attempt_usage_check",
@@ -744,6 +744,31 @@ export const assistantBrainAttempt = sqliteTable(
         or (${table.status} = 'failed' and ${table.finishedAt} is not null and ${table.errorCode} is not null)
         or (${table.status} = 'cancelled' and ${table.finishedAt} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
       )`,
+    ),
+  ],
+);
+
+/** 每次真实 Pi assistant 轮次的 usage 回执；按 (attempt, receiptId) 幂等累计。 */
+export const assistantBrainUsageReceipt = sqliteTable(
+  "assistant_brain_usage_receipt",
+  {
+    attemptId: text("attempt_id")
+      .notNull()
+      .references(() => assistantBrainAttempt.id, { onDelete: "cascade" }),
+    receiptId: text("receipt_id").notNull(),
+    inputTokens: integer("input_tokens").notNull().default(0),
+    outputTokens: integer("output_tokens").notNull().default(0),
+    cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
+    cacheWriteTokens: integer("cache_write_tokens").notNull().default(0),
+    totalTokens: integer("total_tokens").notNull().default(0),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.attemptId, table.receiptId] }),
+    check("assistant_brain_usage_receipt_id_check", sql`length(trim(${table.receiptId})) between 1 and 200`),
+    check(
+      "assistant_brain_usage_receipt_usage_check",
+      sql`typeof(${table.inputTokens}) = 'integer' and ${table.inputTokens} >= 0 and typeof(${table.outputTokens}) = 'integer' and ${table.outputTokens} >= 0 and typeof(${table.cacheReadTokens}) = 'integer' and ${table.cacheReadTokens} >= 0 and typeof(${table.cacheWriteTokens}) = 'integer' and ${table.cacheWriteTokens} >= 0 and typeof(${table.totalTokens}) = 'integer' and ${table.totalTokens} >= 0`,
     ),
   ],
 );

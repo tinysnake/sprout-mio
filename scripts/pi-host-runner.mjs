@@ -1,6 +1,19 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { promptWithTurnContext } from "./pi-host-turn-context.mjs";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { createPiModelRuntime } from "./pi-model-runtime.mjs";
 import { jsonFile } from "./pi-host-skills.mjs";
@@ -20,7 +33,10 @@ function cleanupMemory() {
   memoryConfigDir = undefined;
 }
 clearMemoryEnvironment();
-process.once("exit", cleanupMemory);
+process.once("exit", () => {
+  releaseBrainSessionLock();
+  cleanupMemory();
+});
 
 const input = createInterface({ input: process.stdin });
 const line = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -35,7 +51,148 @@ let assistantMode = false;
 let brainMode = false;
 let brainHistorySeeded = false;
 let infoHubHintSchema;
+let sessionLockPath;
+let usageReceiptCounter = 0;
 const submittedContexts = new Set();
+const queuedBrainSteerMessageIds = new Set();
+const consumedBrainSteerMessageIds = new Set();
+const steerMarkerPattern = /\[brain_steer:([A-Za-z0-9_-]+)\]/g;
+
+function steerMarkerIds(value) {
+  const serialized = typeof value === "string" ? value : JSON.stringify(value ?? "");
+  const found = new Set();
+  for (const match of serialized.matchAll(steerMarkerPattern)) found.add(match[1]);
+  return [...found];
+}
+
+function processStartIdentity(pid) {
+  try {
+    const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
+    const rest = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
+    return rest[19] ? `linux:${rest[19]}` : null;
+  } catch {
+    // 非 Linux 或进程不存在。
+  }
+  try {
+    const started = execFileSync("ps", ["-p", String(pid), "-o", "lstart="], {
+      encoding: "utf8",
+      timeout: 1000,
+    }).trim();
+    return started ? `ps:${started}` : null;
+  } catch {
+    return null;
+  }
+}
+
+function lockOwnerAlive(owner) {
+  if (!owner || !Number.isInteger(owner.pid) || owner.pid <= 0) return false;
+  try {
+    process.kill(owner.pid, 0);
+  } catch (error) {
+    if (error?.code !== "EPERM") return false;
+  }
+  const current = processStartIdentity(owner.pid);
+  if (owner.startIdentity && current) return owner.startIdentity === current;
+  return true;
+}
+
+async function acquireBrainSessionLock(sessionDirectory, sessionId) {
+  mkdirSync(sessionDirectory, { recursive: true, mode: 0o700 });
+  const lockPath = join(sessionDirectory, `.brain-session-${sessionId}.lock`);
+  const token = randomUUID();
+  const startIdentity = processStartIdentity(process.pid);
+  const deadline = Date.now() + 10_000;
+  for (;;) {
+    try {
+      const fd = openSync(lockPath, "wx", 0o600);
+      try {
+        writeFileSync(
+          fd,
+          JSON.stringify({ pid: process.pid, startIdentity, token, sessionId }),
+        );
+        fsyncSync(fd);
+      } finally {
+        closeSync(fd);
+      }
+      sessionLockPath = lockPath;
+      return;
+    } catch (error) {
+      if (error?.code !== "EEXIST") throw error;
+    }
+    let owner = null;
+    try {
+      owner = JSON.parse(readFileSync(lockPath, "utf8"));
+    } catch {
+      owner = null;
+    }
+    if (lockOwnerAlive(owner)) {
+      if (Date.now() >= deadline)
+        throw new Error("持久 Pi session 正被另一个 runner 占用，拒绝并发写入");
+      await new Promise((done) => setTimeout(done, 25));
+      continue;
+    }
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // 另一个等待者已清理。
+    }
+  }
+}
+
+function releaseBrainSessionLock() {
+  if (!sessionLockPath) return;
+  const lockPath = sessionLockPath;
+  sessionLockPath = undefined;
+  try {
+    const owner = JSON.parse(readFileSync(lockPath, "utf8"));
+    if (owner?.pid !== process.pid) return;
+    unlinkSync(lockPath);
+  } catch {
+    // 已被清理。
+  }
+}
+
+function persistBrainSessionSnapshot(manager, sessionFile) {
+  const header = manager.getHeader();
+  const entries = manager.getEntries();
+  if (!header || typeof header !== "object") throw new Error("持久 Pi session 缺少 header");
+  const body = `${[header, ...entries].map((entry) => JSON.stringify(entry)).join("\n")}\n`;
+  const temp = `${sessionFile}.tmp-${process.pid}-${randomUUID()}`;
+  const fd = openSync(temp, "wx", 0o600);
+  try {
+    writeFileSync(fd, body);
+    fsyncSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+  renameSync(temp, sessionFile);
+  // SessionManager 后续 append 使用 appendFileSync；只有真实转换后才允许。
+  manager.flushed = true;
+}
+
+function verifyBrainSessionFile(sessionFile, sessionId, history, historySeeded) {
+  if (!existsSync(sessionFile)) throw new Error("持久 Pi session 文件缺失，seed/历史未落盘");
+  const raw = readFileSync(sessionFile, "utf8");
+  const lines = raw.split("\n").filter((line) => line.trim());
+  if (lines.length === 0) throw new Error("持久 Pi session 文件为空");
+  const header = JSON.parse(lines[0]);
+  if (header.id !== sessionId) throw new Error("Pi session 身份不匹配");
+  const customIds = new Set();
+  let seedSeen = false;
+  for (let index = 1; index < lines.length; index += 1) {
+    const entry = JSON.parse(lines[index]);
+    if (entry.type === "custom_message" && entry.customType === "sprout_brain_history") {
+      if (typeof entry.details?.messageId === "string") customIds.add(entry.details.messageId);
+    }
+    if (entry.type === "custom_entry" && entry.customType === "sprout_brain_seed") seedSeen = true;
+  }
+  if (historySeeded && !seedSeen) throw new Error("持久 Pi session 缺少 seed 标记");
+  for (const item of history?.entries ?? []) {
+    if (!customIds.has(item.messageId))
+      throw new Error(`持久 Pi session 缺少公开历史 ${item.messageId}`);
+  }
+  return { seedSeen, customIds };
+}
 
 /** 个人助理的表达约定，只有 assistant 职责挂。 */
 const ASSISTANT_GUIDE = `
@@ -190,6 +347,8 @@ async function open(config) {
   assistantMode = assistant;
   brainMode = assistant && config.brain === true;
   brainHistorySeeded = false;
+  queuedBrainSteerMessageIds.clear();
+  consumedBrainSteerMessageIds.clear();
   const remoteClient = createRemoteClient(config.remote, {
     instanceId: config.instanceId,
     runId: config.id,
@@ -305,7 +464,8 @@ async function open(config) {
                 remoteClient,
                 brainMode ? { exclude: new Set(["sprout_assistant_brain"]) } : {},
               );
-              if (brainMode) registerBrainTools(pi, remoteClient);
+              if (brainMode)
+                registerBrainTools(pi, remoteClient, () => [...consumedBrainSteerMessageIds]);
               registerSproutStatus(pi);
             },
           },
@@ -449,6 +609,8 @@ async function open(config) {
   if (extensions.errors.some((error) => error.path === "<inline:hindsight-memory>"))
     await reloadWithoutMemory();
   if (extensions.errors.length) throw new Error("Sprout extension 加载失败");
+  if (brainMode)
+    await acquireBrainSessionLock(config.sessionDirectory, config.sessionId);
   const existing = sdk.SessionManager.findById(
     config.cwd,
     config.sessionId,
@@ -463,6 +625,7 @@ async function open(config) {
   if (manager.getSessionId() !== config.sessionId) throw new Error("Pi session 身份不匹配");
   if (brainMode) {
     const entries = manager.getEntries();
+    let appendedBrainEntry = false;
     const seen = new Set(
       entries
         .filter((entry) => entry.type === "custom_message" && entry.customType === "sprout_brain_history")
@@ -489,6 +652,12 @@ async function open(config) {
         manager.appendCustomEntry("sprout_brain_seed", { version: 1 });
       brainHistorySeeded = alreadySeeded || history.seed;
     } else if (alreadySeeded) brainHistorySeeded = true;
+    const persistedFile = manager.getSessionFile();
+    if (!persistedFile) throw new Error("持久 Pi session 尚未分配文件路径");
+    // SDK 在首条 user/assistant message 之前只把 custom 历史留在内存；此处原子落盘并核对，
+    // 否则首个 prompt 前崩溃会让宿主持有 seededAt 却指向不存在的 sessionFile。
+    persistBrainSessionSnapshot(manager, persistedFile);
+    verifyBrainSessionFile(persistedFile, config.sessionId, history, brainHistorySeeded);
   }
   const createSession = () =>
     sdk.createAgentSession({
@@ -567,6 +736,44 @@ async function open(config) {
   }
   const subscribeSession = () =>
     session.subscribe((event) => {
+      if (brainMode && event.type === "message_end" && event.message) {
+        if (event.message.role === "assistant") {
+          const usage = brainUsage([event.message]);
+          if (usage) {
+            line({
+              type: "usage_receipt",
+              id: config.id,
+              receiptId: `${config.id}:${Date.now()}:${++usageReceiptCounter}`,
+              usage,
+            });
+          }
+        } else if (event.message.role === "user") {
+          for (const messageId of steerMarkerIds(event.message.content)) {
+            const confirmConsumed = (retriesLeft) => {
+              if (closing) return;
+              const currentFile = manager.getSessionFile();
+              let persisted = false;
+              try {
+                persisted =
+                  Boolean(currentFile) &&
+                  existsSync(currentFile) &&
+                  readFileSync(currentFile, "utf8").includes(`[brain_steer:${messageId}]`);
+              } catch {
+                persisted = false;
+              }
+              if (!persisted) {
+                if (retriesLeft > 0) setTimeout(() => confirmConsumed(retriesLeft - 1), 10);
+                return;
+              }
+              if (consumedBrainSteerMessageIds.has(messageId)) return;
+              consumedBrainSteerMessageIds.add(messageId);
+              queuedBrainSteerMessageIds.delete(messageId);
+              line({ type: "input_consumed", id: config.id, messageId });
+            };
+            setImmediate(() => confirmConsumed(20));
+          }
+        }
+      }
       if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
         line({
           type: "progress",
@@ -706,6 +913,16 @@ async function open(config) {
     if (JSON.stringify(registered) !== JSON.stringify(allowed))
       throw new Error("Assistant tool registry violates purpose boundary");
   }
+  if (brainMode) {
+    for (const entry of session.messages) {
+      if (entry.role !== "user") continue;
+      for (const messageId of steerMarkerIds(entry.content)) {
+        if (consumedBrainSteerMessageIds.has(messageId)) continue;
+        consumedBrainSteerMessageIds.add(messageId);
+        line({ type: "input_consumed", id: config.id, messageId });
+      }
+    }
+  }
   // 边界证据随 ready 快照返回：谁被加载、谁没被加载由 loader 自己的读取结果回答，
   // 不靠读代码推断。只写名字与计数，不写 skill/prompt 正文。
   line({
@@ -780,7 +997,9 @@ async function prompt(command) {
       )
       .join("\n\n")
       .trim();
-  line({ type: "input_delivered", id: command.id, messageId: command.messageId });
+  const promptSteerIds = brainMode ? steerMarkerIds(command.text) : [];
+  if (!brainMode || promptSteerIds.length === 0)
+    line({ type: "input_delivered", id: command.id, messageId: command.messageId });
   try {
     if (brainMode) {
       if (command.turnContext) throw new Error("brain prompt must not carry turn context");
@@ -793,6 +1012,10 @@ async function prompt(command) {
         submittedContexts,
         line,
       );
+    for (const messageId of [...queuedBrainSteerMessageIds]) {
+      if (!consumedBrainSteerMessageIds.has(messageId))
+        queuedBrainSteerMessageIds.delete(messageId);
+    }
     const assistants = assistantMessages();
     const text = replyText();
     const usage = brainMode ? brainUsage(assistants) : undefined;
@@ -867,12 +1090,32 @@ async function deliverSteer(command) {
     const marker = brainMode ? `[brain_steer:${command.messageId}]\n` : "";
     const base = context ? `${context.serializedText}\n\n${command.text}` : command.text;
     const text = `${marker}${base}`;
-    const alreadyDelivered =
+    const alreadyInContext =
       brainMode &&
       session.messages.some((entry) =>
         JSON.stringify(entry).includes(`[brain_steer:${command.messageId}]`),
       );
-    if (!alreadyDelivered) await session.steer(text, undefined, { source: "rpc" });
+    if (brainMode) {
+      if (alreadyInContext) {
+        if (!consumedBrainSteerMessageIds.has(command.messageId)) {
+          consumedBrainSteerMessageIds.add(command.messageId);
+          line({ type: "input_consumed", id: command.id, messageId: command.messageId });
+        }
+        return;
+      }
+      if (!queuedBrainSteerMessageIds.has(command.messageId)) {
+        queuedBrainSteerMessageIds.add(command.messageId);
+        try {
+          await session.steer(text, undefined, { source: "rpc" });
+        } catch (error) {
+          queuedBrainSteerMessageIds.delete(command.messageId);
+          throw error;
+        }
+      }
+      line({ type: "input_queued", id: command.id, messageId: command.messageId });
+      return;
+    }
+    if (!alreadyInContext) await session.steer(text, undefined, { source: "rpc" });
     line({
       type: "input_delivered",
       id: command.id,
@@ -896,6 +1139,7 @@ async function close() {
     await session?.abort();
   } finally {
     session?.dispose();
+    releaseBrainSessionLock();
     cleanupMemory();
     input.close();
     process.exit(0);
@@ -937,6 +1181,7 @@ input.on("line", (raw) => {
       if (!known) console.error(`pi-host-runner open failed: ${error?.stack ?? error}`);
       failure(command.id, "session_open_failed", message);
       session?.dispose();
+      releaseBrainSessionLock();
       input.close();
       process.exitCode = 1;
     });

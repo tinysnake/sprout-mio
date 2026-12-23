@@ -169,20 +169,30 @@ export const assistantBrainSteerSchema = z.strictObject({
 });
 export type AssistantBrainSteer = z.infer<typeof assistantBrainSteerSchema>;
 
-export const assistantBrainAttemptSchema = z.strictObject({
-  id: assistantBrainAttemptIdSchema,
-  taskId: assistantBrainTaskIdSchema,
-  attemptNumber: z.number().int().min(1).max(ASSISTANT_BRAIN_MAX_ATTEMPTS),
-  status: z.enum(ASSISTANT_BRAIN_ATTEMPT_STATUSES),
-  model: z.string().trim().min(1).max(200),
-  effort: z.string().trim().min(1).max(200),
-  consumedSteerSequence: z.number().int().nonnegative(),
-  usage: assistantBrainUsageSchema,
-  errorCode: z.string().trim().min(1).max(100).nullable(),
-  errorMessage: z.string().trim().min(1).max(4000).nullable(),
-  startedAt: assistantBrainTimestampSchema,
-  finishedAt: assistantBrainTimestampSchema.nullable(),
-});
+export const assistantBrainAttemptSchema = z
+  .strictObject({
+    id: assistantBrainAttemptIdSchema,
+    taskId: assistantBrainTaskIdSchema,
+    attemptNumber: z.number().int().min(1).max(ASSISTANT_BRAIN_MAX_ATTEMPTS),
+    status: z.enum(ASSISTANT_BRAIN_ATTEMPT_STATUSES),
+    model: z.string().trim().min(1).max(200).nullable(),
+    effort: z.string().trim().min(1).max(200).nullable(),
+    consumedSteerSequence: z.number().int().nonnegative(),
+    usage: assistantBrainUsageSchema,
+    errorCode: z.string().trim().min(1).max(100).nullable(),
+    errorMessage: z.string().trim().min(1).max(4000).nullable(),
+    startedAt: assistantBrainTimestampSchema,
+    finishedAt: assistantBrainTimestampSchema.nullable(),
+  })
+  .superRefine((attempt, ctx) => {
+    // 仅预检阶段（模型尚未解析）的 failed 终态允许缺失 model/effort；
+    // 真正启动过的尝试以及所有非失败状态仍必须有完整快照。
+    if (attempt.status === "failed") return;
+    if (attempt.model === null)
+      ctx.addIssue({ code: "custom", path: ["model"], message: "非失败尝试必须有 model" });
+    if (attempt.effort === null)
+      ctx.addIssue({ code: "custom", path: ["effort"], message: "非失败尝试必须有 effort" });
+  });
 export type AssistantBrainAttempt = z.infer<typeof assistantBrainAttemptSchema>;
 
 export const assistantBrainResultRecordSchema = z.strictObject({
@@ -406,6 +416,8 @@ export const assistantBrainSubmitInputSchema = z.strictObject({
   projectId: z.string().trim().min(1).max(100),
   kind: z.enum(ASSISTANT_BRAIN_RESULT_KINDS),
   text: assistantBrainTextSchema,
+  /** 生成该工具调用的模型轮次实际已消费进入上下文的大脑 steer；用于绑定提交水位。 */
+  contextSteerMessageIds: z.array(assistantBrainSteerIdSchema).max(2000).optional(),
 });
 export const assistantBrainSubmitResponseSchema = z.strictObject({ accepted: z.literal(true) });
 export const ASSISTANT_BRAIN_SUBMIT_TOOL = "sprout_brain_submit";

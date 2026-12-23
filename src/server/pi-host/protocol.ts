@@ -162,6 +162,14 @@ export const piHostEvent = z.discriminatedUnion("type", [
     stopReason: z.string(),
     usage: assistantBrainUsageSchema.optional(),
   }),
+  z.object({ type: z.literal("input_queued"), id: z.string(), messageId: z.string() }),
+  z.object({ type: z.literal("input_consumed"), id: z.string(), messageId: z.string() }),
+  z.object({
+    type: z.literal("usage_receipt"),
+    id: z.string(),
+    receiptId: z.string().min(1).max(200),
+    usage: assistantBrainUsageSchema,
+  }),
   z.object({
     type: z.literal("failure"),
     id: z.string(),

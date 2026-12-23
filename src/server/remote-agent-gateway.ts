@@ -14,6 +14,7 @@ import {
 } from "../contracts/assistant-brain";
 import {
   getAssistantBrainAttemptRuntime,
+  resolveAssistantBrainContextSteerSequence,
   recordAssistantBrainSubmission,
 } from "../domain/assistant-brain-runtime";
 import { readRunActivity } from "./pi-host/run-activity";
@@ -551,11 +552,17 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             return dispatchAssistantBrainCall(brainContext, assistant.data, readRunActivity);
           if (parsed.call.type === "assistant_brain_submit") {
             const input = assistantBrainSubmitInputSchema.parse(parsed.call.input);
-            const runtime = getAssistantBrainAttemptRuntime(actorContext.attemptId);
+            const steerSequence =
+              input.contextSteerMessageIds === undefined
+                ? getAssistantBrainAttemptRuntime(actorContext.attemptId).attempt.appliedSteerSequence
+                : resolveAssistantBrainContextSteerSequence(
+                    actorContext.attemptId,
+                    input.contextSteerMessageIds,
+                  );
             recordAssistantBrainSubmission(
               actorContext.attemptId,
               { kind: input.kind, text: input.text },
-              runtime.attempt.appliedSteerSequence,
+              steerSequence,
               current.now,
             );
             return assistantBrainSubmitResponseSchema.parse({ accepted: true });
