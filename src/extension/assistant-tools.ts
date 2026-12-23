@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { ASSISTANT_TOOL_SPEC } from "../contracts/assistant";
+import { ASSISTANT_BRAIN_CONTROL_TOOL_SPEC } from "../contracts/assistant-brain";
 import { remoteAgentRequestSchema } from "../contracts/remote";
 import type { RemoteToolClient } from "./remote-client";
 import { objectToolParameters } from "./tool-parameters";
@@ -9,7 +10,11 @@ export function registerAssistantTools(
   client: RemoteToolClient,
   options: { exclude?: ReadonlySet<string> } = {},
 ) {
-  for (const [name, spec] of Object.entries(ASSISTANT_TOOL_SPEC)) {
+  const specs = {
+    ...ASSISTANT_TOOL_SPEC,
+    ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC,
+  };
+  for (const [name, spec] of Object.entries(specs)) {
     if (options.exclude?.has(name)) continue;
     const { projectId: _projectId, ...shape } = spec.input.shape;
     const input = z.strictObject(shape);
@@ -19,7 +24,11 @@ export function registerAssistantTools(
       description: spec.description,
       parameters: objectToolParameters(input),
       async execute(_id, parameters, signal) {
-        const parsed = input.safeParse(parameters);
+        const raw =
+          parameters && typeof parameters === "object" && !Array.isArray(parameters)
+            ? (parameters as Record<string, unknown>)
+            : {};
+        const parsed = spec.input.safeParse({ ...raw, projectId: client.projectId });
         if (!parsed.success)
           return {
             content: [{ type: "text", text: "Invalid assistant input" }],
@@ -28,7 +37,7 @@ export function registerAssistantTools(
           };
         const request = remoteAgentRequestSchema.parse({
           version: 2,
-          call: { type: spec.call, input: { ...parsed.data, projectId: client.projectId } },
+          call: { type: spec.call, input: parsed.data },
         });
         const response = await client.request(request, signal);
         return {

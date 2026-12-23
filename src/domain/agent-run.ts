@@ -843,6 +843,7 @@ export function pendingRunInputs(
   automationTriggerId: string | null;
   assistantProposalId: string | null;
   delegationPromptForChatId: string | null;
+  senderKind: typeof message.$inferSelect.senderKind;
 }[] {
   const row = runRow(id, ctx);
   cancelInvalidTaskStartInputs(id);
@@ -856,6 +857,7 @@ export function pendingRunInputs(
       automationTriggerId: message.automationTriggerId,
       assistantProposalId: message.assistantProposalId,
       delegationPromptForChatId: message.delegationPromptForChatId,
+      senderKind: message.senderKind,
     })
     .from(agentRunInput)
     .innerJoin(

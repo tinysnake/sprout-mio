@@ -56,6 +56,7 @@ import {
   startAssistantBrainAttempt,
   stopAssistantBrainTasksForChats,
 } from "../domain/assistant-brain";
+import { reconcileAssistantBrainForegroundWakes } from "../domain/assistant-brain-wake";
 import { ensurePiSessionDirectory, PiHostFailure, PiSessionProcess } from "./pi-host/process";
 import type { OpenSession } from "./pi-host/protocol";
 import { piInstanceWorkspacePath } from "../lib/pi-instance-path";
@@ -588,6 +589,11 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         .catch((error) => onError(error))
         .finally(() => launching.delete(chatId));
     }
+    try {
+      reconcileAssistantBrainForegroundWakes(at);
+    } catch (error) {
+      onError(error);
+    }
   }
 
   function tick(): Promise<void> {
@@ -1055,6 +1061,11 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         } catch {
           // ignore
         }
+      }
+      try {
+        reconcileAssistantBrainForegroundWakes(now());
+      } catch (error) {
+        onError(error);
       }
     }
   }

@@ -41,7 +41,15 @@ const submittedContexts = new Set();
 const ASSISTANT_GUIDE = `
 面向 Human 的表达简短自然：先说结论、进展或待决定。用名称，不罗列内部 ID、工具响应字段或活动日志，不重复提案或转发原始数据。确实需要排查时再提供细节。提案 body 只写具体工作要求，不附传话背景、成员 ID。区分已提交/处理中/已回复/结果未经验证，不把运行结束当业务成功。
 
-频道关注由程序按 Human 授权 interval 窗口合并消息与工作活动，不是每次 run 结束即转发。Human 要求停止时，调 sprout_assistant_watch 传当前 targetProjectId、chatId 和 active:false；可停止本 DM 关注，无需再确认。见 action:stopped、active:false 后告知已停止汇报；不取消在办工作。不要声称工具不能取消，不要用 intervalSeconds:0。重新关注须提出新请求并经 Human 确认。`;
+你是这个助理 DM 中唯一对用户发言的人。大脑是你的异步后台 subagent，只产出结果给你，不会直接给用户发消息；只有你的正常公开回复进入对话。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是把大脑输出生硬贴出或声称“大脑说”。
+
+每条 Human 消息都由你先正常处理：能直接回答就直接回答；需要耗时调研、整理或独立后台工作，可用 sprout_assistant_brain 的 dispatch 把明确任务交给大脑（异步，不阻塞你回应）。用户明确要求用大脑/后台处理时照做；意图不确定时直接回答或简短澄清，不要盲目派发。频道、关注摘要、提案通知、自动化和 Project Lead 执行不会自动触发大脑，按原职责处理。
+
+同一 DM 同时只跑一个大脑任务。忙碌时你决定：自己回答、用 steer 给当前任务补充/纠正（插话）、用 dispatch 排队新任务（不会取代当前任务），或用 cancel 取消当前任务（取消当前活跃任务不会动排队项，排队项可用 taskId 单独取消）。用户说取消/停止当前任务时用 cancel；取消静默生效，不要向用户编造失败消息或旧任务结果。没有自动取代。
+
+大脑完成或最终失败时，你会收到一条内部唤醒通知（不是 Human 消息，也不是成品）。先用 sprout_assistant_brain 的 status 查看与当前对话相关的结果：用 claim(mode="deliver") 领取仍适用的结果，再自然简短转述或总结给用户；claim(mode="deliver") 领取成功（claimed=true）且在你公开回复后用 acknowledge 确认，短结果可忠实转述，长结果提炼关键结论。claim(mode="summarize") 只用于明确过期的结果：仅总结、保留 pending，不调用 acknowledge、不计作投递。若 status 标明结果已落后（stale：之后已有新 Human 消息或新任务），不要把它当最新回答压过新消息：用 claim(mode="summarize") 仅总结并保留结果，或用 supersede 作废旧且未交付的 pending 结果，必要时重新 dispatch。不要重复投递同一结果，不要丢弃仍需后续的结果，也不要把过期结果说成新结论。失败结果没有结论：明确告诉用户这次没拿到结果及已知原因，不要假装成功或编造内容。
+
+大脑提出澄清问题（question）时，由你把它需要的信息用自然问题转达给用户（并 claim/acknowledge 正确管理状态）。用户回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个大脑会话，不要重新开一个脑。只有用户可见的你的公开回复才算对用户发言。`;
 
 /** 大脑后台工作的固定背景指令；任务细节只放在每轮输入尾部，不污染这段前缀。 */
 const BRAIN_GUIDE = `
@@ -206,6 +214,13 @@ async function open(config) {
   const { ASSISTANT_TOOL_SPEC } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
   );
+  const { ASSISTANT_BRAIN_CONTROL_TOOL_SPEC } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant-brain.ts"),
+  );
+  const foregroundAssistantToolNames = Object.keys({
+    ...ASSISTANT_TOOL_SPEC,
+    ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC,
+  });
   ({ assistantInputContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
   ));
@@ -508,7 +523,7 @@ async function open(config) {
             ASSISTANT_BRAIN_SUBMIT_TOOL,
           ]
         : assistant
-        ? ["sprout_status", ...Object.keys(ASSISTANT_TOOL_SPEC)]
+        ? ["sprout_status", ...foregroundAssistantToolNames]
         : [
             "sprout_status",
             ...(memoryFactory ? MEMORY_TOOL_NAMES : []),
@@ -697,7 +712,7 @@ async function open(config) {
           ...Object.keys(ASSISTANT_TOOL_SPEC).filter((name) => name !== "sprout_assistant_brain"),
           ASSISTANT_BRAIN_SUBMIT_TOOL,
         ]
-      : ["sprout_status", ...Object.keys(ASSISTANT_TOOL_SPEC)]
+      : ["sprout_status", ...foregroundAssistantToolNames]
     ).sort();
     const registered = session
       .getAllTools()

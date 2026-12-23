@@ -52,6 +52,7 @@ import {
   assistantBrainTask,
   chat,
   chatEffectiveMember,
+  message,
   projectMember,
 } from "../db/schema";
 
@@ -725,6 +726,7 @@ export function enqueueAssistantBrainTask(
   assistantChatId: string,
   rawInput: Parameters<typeof enqueueAssistantBrainTaskInputSchema.parse>[0],
   now = new Date(),
+  options: { sourceMessageId?: string } = {},
 ): AssistantBrainTask {
   const input = enqueueAssistantBrainTaskInputSchema.parse(rawInput);
   const brief = assistantBrainBriefSchema.parse(input.brief);
@@ -736,6 +738,28 @@ export function enqueueAssistantBrainTask(
       (existingBrain.projectId !== current.projectId || existingBrain.agentProfileId !== profile.id)
     ) {
       throw new AssistantBrainError("conflict", "大脑记录与助理身份不一致");
+    }
+    if (options.sourceMessageId) {
+      const source = db.select().from(message).where(eq(message.id, options.sourceMessageId)).get();
+      if (!source || source.chatId !== assistantChatId) {
+        throw new AssistantBrainError("not_found", "触发消息不属于该助理 DM");
+      }
+      if (existingBrain) {
+        const duplicate = db
+          .select()
+          .from(assistantBrainTask)
+          .where(
+            and(
+              eq(assistantBrainTask.brainId, existingBrain.id),
+              eq(assistantBrainTask.sourceMessageId, options.sourceMessageId),
+            ),
+          )
+          .get();
+        if (duplicate) {
+          requireConsistentTaskAttemptModels(duplicate);
+          return toTask(duplicate);
+        }
+      }
     }
     const resolution = resolveAssistantBrainProfile(profile);
     if (!resolution.enabled) {
@@ -801,6 +825,7 @@ export function enqueueAssistantBrainTask(
         attemptCount: 0,
         queuedAt: now,
         updatedAt: now,
+        sourceMessageId: options.sourceMessageId ?? null,
       })
       .returning()
       .get();

@@ -2,7 +2,7 @@ import { freezeCrewResources, hasCrewResourceResponsibilities } from "./crew-res
 import { captureFeishuMessage } from "./feishu-delivery";
 import { automationSourceFor } from "./automation-source";
 import { assistantEventSummary } from "./assistant-display";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   CHAT_MESSAGE_PAGE_LIMIT_MAX,
   CHAT_MESSAGE_PAGE_SIZE,
@@ -49,6 +49,7 @@ import {
   ProjectMemberRemovalBlockedError,
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
+import { applyAssistantBrainHumanIntent } from "./assistant-brain-foreground";
 import { approvalMessageRef } from "./approval-message";
 import { readChatEffectiveMembers } from "./chat-members";
 import { assertChatCapability } from "./chat-capabilities";
@@ -271,6 +272,9 @@ function toMessage(
       attachments: [],
       attachmentSpans: [],
     };
+  if (row.senderKind === "assistant_brain_wake") {
+    throw new Error("assistant_brain_wake_not_public");
+  }
   if (row.senderKind === "automation") {
     if (!row.automationTriggerId) throw new Error("automation_message_corrupt");
     return {
@@ -853,6 +857,7 @@ export function readMessagesInChat(
       and(
         eq(message.chatId, chatId),
         eq(chat.projectId, current.projectId),
+        ne(message.senderKind, "assistant_brain_wake"),
         ...(cursor === null
           ? []
           : newer
@@ -1074,6 +1079,10 @@ export function sendMessage(
             .run();
         }
         const saved = toMessage(row, spans, skills, ctx, rewritten.spans, records);
+        // 显式句式是确定性兜底：仅在助理 DM 的 Human 消息上生效，其余消息不自动接大脑。
+        if (input.senderKind === "human" && current.kind === "dm") {
+          applyAssistantBrainHumanIntent(chatId, row.id, rewritten.body, row.createdAt);
+        }
         // Agent 之间的消息不再级联唤醒：Worker 的输入来自 lead 的显式委派，不是群里的点名。
         if (input.senderKind === "human" && options.wake !== false) appendHumanRunInput(saved, ctx);
         captureFeishuMessage(row.id, row.createdAt);

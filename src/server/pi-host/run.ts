@@ -322,7 +322,13 @@ export function executeRun(
                 return undefined;
               }
               const prepared =
-                selected.message.assistantProposalId || profile.purpose === "assistant"
+                selected.message.senderKind === "assistant_brain_wake"
+                  ? prepareSyntheticPiMessage({
+                      kind: "assistant_brain_wake",
+                      messageId: selected.message.id,
+                      text: selected.message.body,
+                    })
+                  : selected.message.assistantProposalId || profile.purpose === "assistant"
                   ? prepareSyntheticPiMessage({
                       kind: selected.message.assistantProposalId
                         ? "assistant_work"
@@ -417,7 +423,13 @@ export function executeRun(
                         if (sent.has(pending.messageId)) continue;
                         try {
                           const prepared =
-                            pending.assistantProposalId || profile.purpose === "assistant"
+                            pending.senderKind === "assistant_brain_wake"
+                              ? prepareSyntheticPiMessage({
+                                  kind: "assistant_brain_wake",
+                                  messageId: pending.messageId,
+                                  text: pending.text,
+                                })
+                              : pending.assistantProposalId || profile.purpose === "assistant"
                               ? prepareSyntheticPiMessage({
                                   kind: pending.assistantProposalId
                                     ? "assistant_work"

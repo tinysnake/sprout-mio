@@ -414,3 +414,128 @@ export const ASSISTANT_BRAIN_SUBMIT_TOOL_SPEC = {
   description:
     "Submit the final structured result of this brain task. Call once after your analysis: use kind='message' with the final deliverable for the foreground assistant, or kind='question' when Human input is required. The tool is private; the Human does not see this process or tool output.",
 } as const;
+
+/** 前台助理的内部大脑控制入口；只有前台 assistant run 本人可用，大脑与 worker 不可见。 */
+export const ASSISTANT_BRAIN_CONTROL_TOOL = "sprout_assistant_brain";
+export const assistantBrainControlInputSchema = z
+  .strictObject({
+    projectId: z.string().trim().min(1).max(100),
+    action: z.enum([
+      "status",
+      "dispatch",
+      "steer",
+      "cancel",
+      "claim",
+      "acknowledge",
+      "supersede",
+    ]),
+    brief: assistantBrainTextSchema.optional(),
+    context: assistantBrainContextSchema.optional(),
+    replyToResultId: assistantBrainResultIdSchema.optional(),
+    taskId: assistantBrainTaskIdSchema.optional(),
+    body: assistantBrainTextSchema.optional(),
+    resultId: assistantBrainResultIdSchema.optional(),
+    mode: z.enum(["deliver", "summarize"]).optional(),
+    reason: z.string().trim().min(1).max(500).optional(),
+  })
+  .superRefine((value, ctx) => {
+    const issue = (path: string, message: string) =>
+      ctx.addIssue({ code: "custom", path: [path], message });
+    if (value.action === "dispatch") {
+      if (!value.brief) issue("brief", "dispatch 需要 brief");
+      if (value.replyToResultId !== undefined && value.context?.length)
+        issue("context", "回答澄清问题时不能附带新 context");
+    } else if (value.brief !== undefined || value.replyToResultId !== undefined || value.context !== undefined)
+      issue("action", "只有 dispatch 可以携带 brief/context/replyToResultId");
+    if (value.action === "steer") {
+      if (!value.body) issue("body", "steer 需要 body");
+    } else if (value.body !== undefined) issue("body", "只有 steer 可以携带 body");
+    if (value.action === "cancel") {
+      // taskId 可省略（当前活跃任务）；保留显式取消排队项。
+    } else if (value.taskId !== undefined) issue("taskId", "只有 cancel 可以携带 taskId");
+    if (value.action === "claim" || value.action === "acknowledge" || value.action === "supersede") {
+      if (!value.resultId) issue("resultId", `${value.action} 需要 resultId`);
+    } else if (value.resultId !== undefined || value.mode !== undefined)
+      issue("resultId", "只有 claim/acknowledge/supersede 可以携带 resultId/mode");
+    if (value.action === "claim") {
+      // mode 默认 deliver；summarize 仅用于明确落后于新对话的结果。
+    } else if (value.mode !== undefined) issue("mode", "只有 claim 可以携带 mode");
+    if (value.action === "supersede") {
+      if (!value.reason) issue("reason", "supersede 需要 reason");
+    } else if (value.reason !== undefined) issue("reason", "只有 supersede 可以携带 reason");
+  });
+export type AssistantBrainControlInput = z.infer<typeof assistantBrainControlInputSchema>;
+
+export const ASSISTANT_BRAIN_CONTROL_TOOL_SPEC = {
+  [ASSISTANT_BRAIN_CONTROL_TOOL]: {
+    call: "assistant_brain_control",
+    description:
+      "Internal foreground-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing an unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body). cancel: stop only the current active task, or an explicitly named queued task by taskId; does not cancel other queued tasks; silent and idempotent. claim: take a pending result for delivery (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). acknowledge: confirm a delivered result is now surfaced. supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
+    input: assistantBrainControlInputSchema,
+  },
+} as const;
+
+export const assistantBrainForegroundResultViewSchema = z.strictObject({
+  result: assistantBrainResultRecordSchema,
+  stale: z.boolean(),
+  staleReasons: z.array(z.enum(["newer_human_message", "newer_task"])),
+  staleSinceMessageId: z.string().nullable(),
+});
+export type AssistantBrainForegroundResultView = z.infer<
+  typeof assistantBrainForegroundResultViewSchema
+>;
+export const assistantBrainForegroundFailureSchema = z.strictObject({
+  taskId: assistantBrainTaskIdSchema,
+  sequence: z.number().int().min(1),
+  errorCode: z.string().trim().min(1).max(100),
+  errorMessage: z.string().trim().min(1).max(4000).nullable(),
+  finishedAt: assistantBrainTimestampSchema,
+});
+export type AssistantBrainForegroundFailure = z.infer<typeof assistantBrainForegroundFailureSchema>;
+
+export const assistantBrainControlResponseSchema = z.discriminatedUnion("action", [
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("status"),
+    activeTask: assistantBrainTaskSchema.nullable(),
+    queuedTasks: z.array(assistantBrainTaskSchema),
+    pendingResults: z.array(assistantBrainForegroundResultViewSchema),
+    waitingQuestions: z.array(assistantBrainResultRecordSchema),
+    recentFailures: z.array(assistantBrainForegroundFailureSchema),
+  }),
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("dispatch"),
+    task: assistantBrainTaskSchema,
+    deduplicated: z.boolean(),
+  }),
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("steer"),
+    taskId: assistantBrainTaskIdSchema,
+    steer: assistantBrainSteerSchema,
+  }),
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("cancel"),
+    changed: z.boolean(),
+    task: assistantBrainTaskSchema.nullable(),
+  }),
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("claim"),
+    claimed: z.boolean(),
+    result: assistantBrainForegroundResultViewSchema,
+  }),
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("acknowledge"),
+    result: assistantBrainResultRecordSchema,
+  }),
+  z.strictObject({
+    projectId: z.string(),
+    action: z.literal("supersede"),
+    result: assistantBrainResultRecordSchema,
+  }),
+]);
+export type AssistantBrainControlResponse = z.infer<typeof assistantBrainControlResponseSchema>;

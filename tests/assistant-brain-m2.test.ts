@@ -294,7 +294,7 @@ describe("assistant brain M2 host execution", () => {
     sqlite
       .prepare("INSERT INTO message(id, chat_id, sender_kind, sender_id, body, delegation_id, created_at) VALUES (?,?,?,?,?,?,1)")
       .run("msg_internal_1", dm.id, "delegation_event", "d1", "hidden event", "del_m2_1");
-    const publicBefore = (sqlite.prepare("SELECT count(*) n FROM message").get() as { n: number }).n;
+    const publicBefore = (sqlite.prepare("SELECT count(*) n FROM message WHERE sender_kind <> 'assistant_brain_wake'").get() as { n: number }).n;
 
     const queued = brain.enqueueAssistantBrainTask(dm.id, { brief: "normal brief", context: [] });
     const done = await until(() => {
@@ -312,7 +312,7 @@ describe("assistant brain M2 host execution", () => {
     expect(results[0]!.result).toEqual({ kind: "message", text: expect.stringContaining("任务 ID") });
 
     // no public message/channel side effects from brain work
-    const afterMessages = (sqlite.prepare("SELECT count(*) n FROM message").get() as { n: number }).n;
+    const afterMessages = (sqlite.prepare("SELECT count(*) n FROM message WHERE sender_kind <> 'assistant_brain_wake'").get() as { n: number }).n;
     expect(afterMessages).toBe(publicBefore);
 
     const opens = logEntries().filter((e) => e.type === "open" && e.config.instanceId === done.brainId);
@@ -573,7 +573,7 @@ describe("assistant brain M2 host execution", () => {
     expect(observed.status).toBe(200);
     expect(observed.body.ok).toBe(true);
     // propose creates a pending Human-confirmed proposal and no public message
-    const beforeMessages = (sqlite.prepare("SELECT count(*) n FROM message").get() as { n: number }).n;
+    const beforeMessages = (sqlite.prepare("SELECT count(*) n FROM message WHERE sender_kind <> 'assistant_brain_wake'").get() as { n: number }).n;
     const proposed = await invokeBrain(secret, "assistant_propose", {
       projectId: project.id,
       target: { kind: "project_lead", projectId: project.id },
@@ -587,7 +587,7 @@ describe("assistant brain M2 host execution", () => {
     expect(proposal.status).toBe("pending");
     expect(proposal.source_brain_task_id).toBe(task.id);
     expect(proposal.source_brain_attempt_id).toBeTruthy();
-    expect((sqlite.prepare("SELECT count(*) n FROM message").get() as { n: number }).n).toBe(beforeMessages);
+    expect((sqlite.prepare("SELECT count(*) n FROM message WHERE sender_kind <> 'assistant_brain_wake'").get() as { n: number }).n).toBe(beforeMessages);
     // allowed watch stop path (no new consent needed)
     const watched = await invokeBrain(secret, "assistant_watch", {
       projectId: project.id,

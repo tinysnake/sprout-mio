@@ -9,9 +9,12 @@ import {
   dispatchAssistantBrainCall,
 } from "../domain/assistant";
 import {
+  assistantBrainControlInputSchema,
+  assistantBrainControlResponseSchema,
   assistantBrainSubmitInputSchema,
   assistantBrainSubmitResponseSchema,
 } from "../contracts/assistant-brain";
+import { dispatchAssistantBrainControl } from "../domain/assistant-brain-foreground";
 import {
   getAssistantBrainAttemptRuntime,
   recordAssistantBrainSubmission,
@@ -563,6 +566,27 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           throw new RemoteError("not_found");
         }
         if (actorContext.purpose === "assistant") {
+          if (parsed.call.type === "assistant_brain_control") {
+            const input = assistantBrainControlInputSchema.parse(parsed.call.input);
+            const principal = assistantPrincipal(
+              actorContext.runId,
+              actorContext.userId,
+              requestId,
+            );
+            return assistantBrainControlResponseSchema.parse(
+              dispatchAssistantBrainControl(
+                {
+                  chatId: principal.current.id,
+                  projectId: principal.current.projectId,
+                  runId: principal.run.id,
+                  userId: actorContext.userId,
+                  requestId,
+                },
+                input,
+                current.now,
+              ),
+            );
+          }
           if (!assistant.success) throw new RemoteError("not_found");
           return dispatchAssistantCall(
             actorContext.runId,
@@ -573,7 +597,11 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           );
         }
         if (assistant.success) throw new RemoteError("not_found");
-        if (parsed.call.type === "assistant_brain_submit") throw new RemoteError("not_found");
+        if (
+          parsed.call.type === "assistant_brain_submit" ||
+          parsed.call.type === "assistant_brain_control"
+        )
+          throw new RemoteError("not_found");
         switch (parsed.call.type) {
           case "crew_resource":
             try {

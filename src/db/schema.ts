@@ -572,6 +572,7 @@ export const assistantBrainTask = sqliteTable(
     status: text("status", { enum: ASSISTANT_BRAIN_TASK_STATUSES }).notNull(),
     brief: text("brief").notNull(),
     context: text("context", { mode: "json" }).$type<AssistantBrainContextFact[]>().notNull(),
+    sourceMessageId: text("source_message_id").references(() => message.id),
     model: text("model"),
     effort: text("effort"),
     attemptCount: integer("attempt_count").notNull().default(0),
@@ -591,6 +592,9 @@ export const assistantBrainTask = sqliteTable(
   },
   (table) => [
     uniqueIndex("assistant_brain_task_brain_sequence_unique").on(table.brainId, table.sequence),
+    uniqueIndex("assistant_brain_task_source_message_unique")
+      .on(table.brainId, table.sourceMessageId)
+      .where(sql`${table.sourceMessageId} is not null`),
     uniqueIndex("assistant_brain_task_id_brain_unique").on(table.id, table.brainId),
     // 同一大脑最多一个活跃任务（running/retrying）；排队数不设上限。
     uniqueIndex("assistant_brain_task_active_unique")
@@ -1690,6 +1694,7 @@ export const message = sqliteTable(
         "automation",
         "assistant_event",
         "assistant_work",
+        "assistant_brain_wake",
         "delegation_event",
         "system_event",
       ],
@@ -1728,7 +1733,11 @@ export const message = sqliteTable(
     }),
     check(
       "message_sender_kind_check",
-      sql`${table.senderKind} in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'delegation_event', 'system_event')`,
+      sql`${table.senderKind} in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'assistant_brain_wake', 'delegation_event', 'system_event')`,
+    ),
+    check(
+      "message_assistant_brain_wake_shape_check",
+      sql`${table.senderKind} <> 'assistant_brain_wake' or (length(trim(${table.senderId})) between 1 and 100 and ${table.delegationId} is null and ${table.delegationPromptForChatId} is null)`,
     ),
     check(
       "message_automation_shape_check",
@@ -1748,6 +1757,9 @@ export const message = sqliteTable(
       .on(table.delegationId)
       .where(sql`${table.senderKind} = 'delegation_event'`),
     uniqueIndex("message_assistant_proposal_unique").on(table.assistantProposalId),
+    uniqueIndex("message_assistant_brain_wake_unique")
+      .on(table.chatId, table.senderId)
+      .where(sql`${table.senderKind} = 'assistant_brain_wake'`),
     index("message_chat_created_at_idx").on(table.chatId, table.createdAt),
     uniqueIndex("message_id_chat_unique").on(table.id, table.chatId),
     index("message_delegation_prompt_idx").on(table.delegationPromptForChatId),
