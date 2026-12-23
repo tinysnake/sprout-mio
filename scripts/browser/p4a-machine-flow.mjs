@@ -765,15 +765,16 @@ try {
     // actor 走完一次转换。只改 changed_at 不行——时间类列刻意不进 revision。
     // 选租约而不是绑定，是为了不动本页后面要断言的绑定 revision 与目录观察。
     const autoRefresh = waitForRevisionRefresh(page, ids);
+    const leaseEnvironmentId = `env_${machineId.slice(4, 12)}${projectB.id.slice(4, 12)}`;
     const bumped = db
       .prepare(
-        "UPDATE machine_lease SET generation = generation + 1, changed_at = ? WHERE project_id=? AND machine_id=?",
+        "UPDATE environment_lease SET generation = generation + 1, changed_at = ? WHERE project_id=? AND environment_id=?",
       )
-      .run(Date.now(), projectB.id, machineId);
+      .run(Date.now(), projectB.id, leaseEnvironmentId);
     if (bumped.changes === 0)
       db.prepare(
-        "INSERT INTO machine_lease(project_id,machine_id,generation,state,holder_instance_id,changed_at) VALUES (?,?,0,'free',NULL,?)",
-      ).run(projectB.id, machineId, Date.now());
+        "INSERT INTO environment_lease(project_id,environment_id,generation,state,changed_at) VALUES (?,?,0,'free',?)",
+      ).run(projectB.id, leaseEnvironmentId, Date.now());
     await autoRefresh;
     assert.equal(await page.getByTestId("machine-binding-submit").isDisabled(), true);
     assert.equal(await page.getByTestId("machine-binding-form").getAttribute("aria-busy"), "true");
