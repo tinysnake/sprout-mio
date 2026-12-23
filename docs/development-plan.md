@@ -2,9 +2,9 @@
 
 > **当前工作入口。** 一期已交付，历史计划已归档。Project webhook、cron 与原生个人助理单元已有实现和专项技术验证。2026-11-09 的 Human 真实体验反馈已完成设置页、自动化目标与 secret、逐 watch 周期及助理观察工具修订，并通过专项技术复验和独立审查发现的修正；2026-11-09 Human 确认其余体验通过，并授权基础信息重复分隔线修复后由执行者截图复核再进入下一环节；桌面和手机截图条件已满足，本轮评审收尾。反馈范围与自主决定见[修订记录](review-feedback-decisions.md)。飞书 DM adapter 已按 F0/F1/F2a/F2b/F3 顺序实现并集成：绑定与连接 epoch、入站接纳、持久 outbox 投递、卡片授权、真实 SDK 装配与 Project 设置页的绑定界面都在全量 CI 内通过，真实凭证下的绑定、入站、出站与卡片动作已在评审实例跑通，绑定入口按管理页形态落地并经 Human 验收。仍未验证飞书移动端与多设备体验，以及真实租户的通讯录昵称权限；语音和其他后续功能仍不在范围内。
 
-## 待编排：Project Lead 与协作
+## Project Lead 与协作
 
-[Project Lead 与协作开发计划](plans/project-lead-collab.md)记录已确认的任命、协作和系统事件契约，以及 PL-1 到 PL-6 与 PL-UI 的依赖和验收。首个可派发单元是 PL-1。页面单元按[页面设计与实现约定](project-conventions.md#页面设计与实现的分工)取得所需设计结论后派发。
+PL-1 到 PL-6 与 PL-UI 已实现。Project Lead 负责项目级协调，普通协作共享一条 Chat，系统事件归集到当前负责人，并可从 Inbox 处理需要 Human 决定的事项。2026-12-23 Human 确认桌面与手机端界面，通过的修订包括协作左栏隐藏、返回箭头及手机端恢复来源右栏。契约见[开发计划](plans/project-lead-collab.md)，技术与体验验收见[交付记录](plans/project-lead-collab-pl-delivery.md)及 [PR #107](https://github.com/tinysnake/sprout-mio/pull/107)。
 
 ## 一期交付状态
 
