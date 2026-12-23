@@ -535,14 +535,14 @@ export const assistantBrainTask = sqliteTable(
       "assistant_brain_task_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
-    check("assistant_brain_task_brief_check", sql`length(trim(${table.brief})) between 1 and 8000`),
+    check("assistant_brain_task_brief_check", sql`length(trim(${table.brief}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`),
     check(
       "assistant_brain_task_context_check",
       sql`json_valid(${table.context}) and json_type(${table.context}) = 'array'`,
     ),
     check(
       "assistant_brain_task_model_check",
-      sql`(${table.model} is null or length(trim(${table.model})) between 1 and 200) and (${table.effort} is null or length(trim(${table.effort})) between 1 and 200)`,
+      sql`(${table.model} is null or length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200) and (${table.effort} is null or length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)`,
     ),
     check(
       "assistant_brain_task_attempt_count_check",
@@ -554,7 +554,7 @@ export const assistantBrainTask = sqliteTable(
     ),
     check(
       "assistant_brain_task_error_check",
-      sql`(${table.errorCode} is null or length(trim(${table.errorCode})) between 1 and 100) and (${table.errorMessage} is null or length(trim(${table.errorMessage})) between 1 and 4000)`,
+      sql`(${table.errorCode} is null or length(trim(${table.errorCode}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100) and (${table.errorMessage} is null or length(trim(${table.errorMessage}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 4000)`,
     ),
     check(
       "assistant_brain_task_cancel_reason_check",
@@ -565,11 +565,11 @@ export const assistantBrainTask = sqliteTable(
       "assistant_brain_task_status_check",
       sql`(
         (${table.status} = 'queued' and ${table.startedAt} is null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} = 0)
-        or (${table.status} = 'running' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
-        or (${table.status} = 'retrying' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is not null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 2 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
-        or (${table.status} = 'completed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
-        or (${table.status} = 'failed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
-        or (${table.status} = 'cancelled' and ((${table.startedAt} is null and ${table.attemptCount} = 0) or (${table.startedAt} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)) and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
+        or (${table.status} = 'running' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
+        or (${table.status} = 'retrying' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is not null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 2 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
+        or (${table.status} = 'completed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
+        or (${table.status} = 'failed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)
+        or (${table.status} = 'cancelled' and ((${table.startedAt} is null and ${table.attemptCount} = 0) or (${table.startedAt} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)) and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
       )`,
     ),
   ],
@@ -593,7 +593,7 @@ export const assistantBrainSteer = sqliteTable(
       "assistant_brain_steer_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
-    check("assistant_brain_steer_body_check", sql`length(trim(${table.body})) between 1 and 8000`),
+    check("assistant_brain_steer_body_check", sql`length(trim(${table.body}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`),
   ],
 );
 
@@ -637,7 +637,7 @@ export const assistantBrainAttempt = sqliteTable(
     ),
     check(
       "assistant_brain_attempt_model_check",
-      sql`${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200`,
+      sql`${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200`,
     ),
     check(
       "assistant_brain_attempt_usage_check",
@@ -645,7 +645,7 @@ export const assistantBrainAttempt = sqliteTable(
     ),
     check(
       "assistant_brain_attempt_error_check",
-      sql`(${table.errorCode} is null or length(trim(${table.errorCode})) between 1 and 100) and (${table.errorMessage} is null or length(trim(${table.errorMessage})) between 1 and 4000)`,
+      sql`(${table.errorCode} is null or length(trim(${table.errorCode}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100) and (${table.errorMessage} is null or length(trim(${table.errorMessage}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 4000)`,
     ),
     check(
       "assistant_brain_attempt_status_check",
@@ -719,15 +719,15 @@ export const assistantBrainResult = sqliteTable(
     ),
     check(
       "assistant_brain_result_content_check",
-      sql`json_valid(${table.content}) and json_type(${table.content}) IS 'object' and json_type(${table.content}, '$.kind') IS 'text' and json_extract(${table.content}, '$.kind') in ('message', 'question') and json_extract(${table.content}, '$.kind') = ${table.kind} and json_type(${table.content}, '$.text') IS 'text' and length(trim(json_extract(${table.content}, '$.text'))) between 1 and 8000`,
+      sql`json_valid(${table.content}) and json_type(${table.content}) IS 'object' and json_type(${table.content}, '$.kind') IS 'text' and json_extract(${table.content}, '$.kind') in ('message', 'question') and json_extract(${table.content}, '$.kind') = ${table.kind} and json_type(${table.content}, '$.text') IS 'text' and length(trim(json_extract(${table.content}, '$.text'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`,
     ),
     check(
       "assistant_brain_result_answer_check",
-      sql`${table.answeredByTaskId} is null or (${table.kind} = 'question' and ${table.answeredByTaskId} <> ${table.taskId})`,
+      sql`${table.answeredByTaskId} is null or (${table.kind} = 'question' and ${table.answeredByTaskId} <> ${table.taskId} and ${table.deliveryStatus} <> 'superseded')`,
     ),
     check(
       "assistant_brain_result_superseded_reason_check",
-      sql`${table.supersededReason} is null or length(trim(${table.supersededReason})) between 1 and 500`,
+      sql`${table.supersededReason} is null or length(trim(${table.supersededReason}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 500`,
     ),
     check(
       "assistant_brain_result_delivery_check",
@@ -735,7 +735,7 @@ export const assistantBrainResult = sqliteTable(
         (${table.deliveryStatus} = 'pending' and ${table.deliveredAt} is null and ${table.acknowledgedAt} is null and ${table.supersededAt} is null and ${table.supersededReason} is null)
         or (${table.deliveryStatus} = 'delivered' and ${table.deliveredAt} is not null and ${table.acknowledgedAt} is null and ${table.supersededAt} is null and ${table.supersededReason} is null)
         or (${table.deliveryStatus} = 'acknowledged' and ${table.deliveredAt} is not null and ${table.acknowledgedAt} is not null and ${table.supersededAt} is null and ${table.supersededReason} is null)
-        or (${table.deliveryStatus} = 'superseded' and ${table.deliveredAt} is null and ${table.acknowledgedAt} is null and ${table.supersededAt} is not null and ${table.supersededReason} is not null)
+        or (${table.deliveryStatus} = 'superseded' and ${table.answeredByTaskId} is null and ${table.deliveredAt} is null and ${table.acknowledgedAt} is null and ${table.supersededAt} is not null and ${table.supersededReason} is not null)
       )`,
     ),
   ],
@@ -783,14 +783,14 @@ export const assistantBrainEvent = sqliteTable(
               json_type(${table.payload}, '$.model') IS 'null'
               or (
                 json_type(${table.payload}, '$.model') IS 'text'
-                and length(trim(json_extract(${table.payload}, '$.model'))) between 1 and 200
+                and length(trim(json_extract(${table.payload}, '$.model'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200
               )
             )
             and (
               json_type(${table.payload}, '$.effort') IS 'null'
               or (
                 json_type(${table.payload}, '$.effort') IS 'text'
-                and length(trim(json_extract(${table.payload}, '$.effort'))) between 1 and 200
+                and length(trim(json_extract(${table.payload}, '$.effort'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200
               )
             )
           )
@@ -802,7 +802,7 @@ export const assistantBrainEvent = sqliteTable(
           or (
             json_extract(${table.payload}, '$.kind') = 'task_steered'
             and json_type(${table.payload}, '$.steerId') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.steerId'))) between 1 and 100
+            and length(trim(json_extract(${table.payload}, '$.steerId'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100
             and json_type(${table.payload}, '$.steerSequence') IS 'integer'
             and json_extract(${table.payload}, '$.steerSequence') >= 1
           )
@@ -811,18 +811,32 @@ export const assistantBrainEvent = sqliteTable(
             and json_type(${table.payload}, '$.attemptNumber') IS 'integer'
             and json_extract(${table.payload}, '$.attemptNumber') between 1 and 3
             and json_type(${table.payload}, '$.errorCode') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.errorCode'))) between 1 and 100
+            and length(trim(json_extract(${table.payload}, '$.errorCode'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100
             and (json_type(${table.payload}, '$.transient') IS 'true' or json_type(${table.payload}, '$.transient') IS 'false')
             and (
               json_type(${table.payload}, '$.nextAttemptAt') IS 'null'
               or (
                 json_type(${table.payload}, '$.nextAttemptAt') IS 'text'
-                and length(trim(json_extract(${table.payload}, '$.nextAttemptAt'))) between 20 and 40
                 and (
-                  json_extract(${table.payload}, '$.nextAttemptAt') GLOB '????-??-??T??:??:??Z'
-                  or json_extract(${table.payload}, '$.nextAttemptAt') GLOB '????-??-??T??:??:??.*Z'
+                  (
+                    length(json_extract(${table.payload}, '$.nextAttemptAt')) = 20
+                    and json_extract(${table.payload}, '$.nextAttemptAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'
+                    and substr(json_extract(${table.payload}, '$.nextAttemptAt'), 12, 2) between '00' and '23'
+                    and substr(json_extract(${table.payload}, '$.nextAttemptAt'), 15, 2) between '00' and '59'
+                    and substr(json_extract(${table.payload}, '$.nextAttemptAt'), 18, 2) between '00' and '59'
+                    and strftime('%Y-%m-%dT%H:%M:%SZ', json_extract(${table.payload}, '$.nextAttemptAt')) is not null
+                    and strftime('%Y-%m-%dT%H:%M:%SZ', json_extract(${table.payload}, '$.nextAttemptAt')) = json_extract(${table.payload}, '$.nextAttemptAt')
+                  )
+                  or (
+                    length(json_extract(${table.payload}, '$.nextAttemptAt')) = 24
+                    and json_extract(${table.payload}, '$.nextAttemptAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
+                    and substr(json_extract(${table.payload}, '$.nextAttemptAt'), 12, 2) between '00' and '23'
+                    and substr(json_extract(${table.payload}, '$.nextAttemptAt'), 15, 2) between '00' and '59'
+                    and substr(json_extract(${table.payload}, '$.nextAttemptAt'), 18, 2) between '00' and '59'
+                    and strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(${table.payload}, '$.nextAttemptAt')) is not null
+                    and strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(${table.payload}, '$.nextAttemptAt')) = json_extract(${table.payload}, '$.nextAttemptAt')
+                  )
                 )
-                and strftime('%Y-%m-%dT%H:%M:%S', json_extract(${table.payload}, '$.nextAttemptAt')) = substr(json_extract(${table.payload}, '$.nextAttemptAt'), 1, 19)
               )
             )
           )
@@ -831,7 +845,7 @@ export const assistantBrainEvent = sqliteTable(
             and json_type(${table.payload}, '$.attemptNumber') IS 'integer'
             and json_extract(${table.payload}, '$.attemptNumber') between 1 and 3
             and json_type(${table.payload}, '$.resultId') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.resultId'))) between 1 and 100
+            and length(trim(json_extract(${table.payload}, '$.resultId'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100
             and json_type(${table.payload}, '$.resultKind') IS 'text'
             and json_extract(${table.payload}, '$.resultKind') in ('message', 'question')
             and json_type(${table.payload}, '$.resultSequence') IS 'integer'
@@ -842,12 +856,12 @@ export const assistantBrainEvent = sqliteTable(
             and json_type(${table.payload}, '$.attemptCount') IS 'integer'
             and json_extract(${table.payload}, '$.attemptCount') between 1 and 3
             and json_type(${table.payload}, '$.errorCode') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.errorCode'))) between 1 and 100
+            and length(trim(json_extract(${table.payload}, '$.errorCode'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100
             and (
               json_type(${table.payload}, '$.errorMessage') IS 'null'
               or (
                 json_type(${table.payload}, '$.errorMessage') IS 'text'
-                and length(trim(json_extract(${table.payload}, '$.errorMessage'))) between 1 and 4000
+                and length(trim(json_extract(${table.payload}, '$.errorMessage'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 4000
               )
             )
           )
@@ -859,18 +873,18 @@ export const assistantBrainEvent = sqliteTable(
           or (
             json_extract(${table.payload}, '$.kind') in ('result_delivered', 'result_acknowledged')
             and json_type(${table.payload}, '$.resultId') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.resultId'))) between 1 and 100
+            and length(trim(json_extract(${table.payload}, '$.resultId'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100
             and json_type(${table.payload}, '$.resultSequence') IS 'integer'
             and json_extract(${table.payload}, '$.resultSequence') >= 1
           )
           or (
             json_extract(${table.payload}, '$.kind') = 'result_superseded'
             and json_type(${table.payload}, '$.resultId') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.resultId'))) between 1 and 100
+            and length(trim(json_extract(${table.payload}, '$.resultId'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100
             and json_type(${table.payload}, '$.resultSequence') IS 'integer'
             and json_extract(${table.payload}, '$.resultSequence') >= 1
             and json_type(${table.payload}, '$.reason') IS 'text'
-            and length(trim(json_extract(${table.payload}, '$.reason'))) between 1 and 500
+            and length(trim(json_extract(${table.payload}, '$.reason'), char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 500
           )
         )`,
     ),

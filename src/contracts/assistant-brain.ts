@@ -60,6 +60,18 @@ export const assistantBrainEventIdSchema = z
   .string()
   .regex(appIdPattern(ID_PREFIXES.assistantBrainEvent));
 
+function isCanonicalAssistantBrainTimestamp(value: string): boolean {
+  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.(\d{3}))?Z$/.exec(value);
+  if (!match) return false;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return false;
+  const expected = match[7] === undefined ? `${value.slice(0, -1)}.000Z` : value;
+  return date.toISOString() === expected;
+}
+
+export const assistantBrainTimestampSchema = z
+  .string()
+  .refine(isCanonicalAssistantBrainTimestamp, "时间必须是 canonical UTC 时间");
 export const assistantBrainTextSchema = z.string().trim().min(1).max(8000);
 export const assistantBrainBriefSchema = assistantBrainTextSchema;
 export const assistantBrainContextFactSchema = z.strictObject({
@@ -122,7 +134,7 @@ export const assistantBrainSchema = z.strictObject({
   assistantChatId: z.string().min(1),
   projectId: z.string().min(1),
   agentProfileId: z.string().min(1),
-  createdAt: z.iso.datetime(),
+  createdAt: assistantBrainTimestampSchema,
 });
 export type AssistantBrain = z.infer<typeof assistantBrainSchema>;
 
@@ -140,11 +152,11 @@ export const assistantBrainTaskSchema = z.strictObject({
   errorCode: z.string().trim().min(1).max(100).nullable(),
   errorMessage: z.string().trim().min(1).max(4000).nullable(),
   cancelReason: z.enum(ASSISTANT_BRAIN_CANCEL_REASONS).nullable(),
-  queuedAt: z.iso.datetime(),
-  startedAt: z.iso.datetime().nullable(),
-  finishedAt: z.iso.datetime().nullable(),
-  nextAttemptAt: z.iso.datetime().nullable(),
-  updatedAt: z.iso.datetime(),
+  queuedAt: assistantBrainTimestampSchema,
+  startedAt: assistantBrainTimestampSchema.nullable(),
+  finishedAt: assistantBrainTimestampSchema.nullable(),
+  nextAttemptAt: assistantBrainTimestampSchema.nullable(),
+  updatedAt: assistantBrainTimestampSchema,
 });
 export type AssistantBrainTask = z.infer<typeof assistantBrainTaskSchema>;
 
@@ -153,7 +165,7 @@ export const assistantBrainSteerSchema = z.strictObject({
   taskId: assistantBrainTaskIdSchema,
   sequence: z.number().int().min(1),
   body: z.string().trim().min(1).max(8000),
-  createdAt: z.iso.datetime(),
+  createdAt: assistantBrainTimestampSchema,
 });
 export type AssistantBrainSteer = z.infer<typeof assistantBrainSteerSchema>;
 
@@ -168,8 +180,8 @@ export const assistantBrainAttemptSchema = z.strictObject({
   usage: assistantBrainUsageSchema,
   errorCode: z.string().trim().min(1).max(100).nullable(),
   errorMessage: z.string().trim().min(1).max(4000).nullable(),
-  startedAt: z.iso.datetime(),
-  finishedAt: z.iso.datetime().nullable(),
+  startedAt: assistantBrainTimestampSchema,
+  finishedAt: assistantBrainTimestampSchema.nullable(),
 });
 export type AssistantBrainAttempt = z.infer<typeof assistantBrainAttemptSchema>;
 
@@ -182,10 +194,10 @@ export const assistantBrainResultRecordSchema = z.strictObject({
   result: assistantBrainResultSchema,
   consumedSteerSequence: z.number().int().nonnegative(),
   deliveryStatus: z.enum(ASSISTANT_BRAIN_DELIVERY_STATUSES),
-  createdAt: z.iso.datetime(),
-  deliveredAt: z.iso.datetime().nullable(),
-  acknowledgedAt: z.iso.datetime().nullable(),
-  supersededAt: z.iso.datetime().nullable(),
+  createdAt: assistantBrainTimestampSchema,
+  deliveredAt: assistantBrainTimestampSchema.nullable(),
+  acknowledgedAt: assistantBrainTimestampSchema.nullable(),
+  supersededAt: assistantBrainTimestampSchema.nullable(),
   supersededReason: z.string().trim().min(1).max(500).nullable(),
   answeredByTaskId: assistantBrainTaskIdSchema.nullable(),
 });
@@ -237,7 +249,7 @@ export const assistantBrainEventPayloadSchema = z.discriminatedUnion("kind", [
     attemptNumber: z.number().int().min(1).max(ASSISTANT_BRAIN_MAX_ATTEMPTS),
     errorCode: z.string().trim().min(1).max(100),
     transient: z.boolean(),
-    nextAttemptAt: z.iso.datetime().nullable(),
+    nextAttemptAt: assistantBrainTimestampSchema.nullable(),
   }),
   z.strictObject({
     kind: z.literal("task_completed"),
@@ -286,7 +298,7 @@ export const assistantBrainEventSchema = z.strictObject({
   brainId: assistantBrainIdSchema,
   sequence: z.number().int().min(1),
   taskId: assistantBrainTaskIdSchema,
-  at: z.iso.datetime(),
+  at: assistantBrainTimestampSchema,
   payload: assistantBrainEventPayloadSchema,
 });
 export type AssistantBrainEvent = z.infer<typeof assistantBrainEventSchema>;
