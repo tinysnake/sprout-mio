@@ -974,6 +974,27 @@ export function failAssistantBrainAttempt(
   input: FailAssistantBrainAttemptInput,
   now = new Date(),
 ): AssistantBrainAttemptOutcome {
+  return failAssistantBrainAttemptInternal(taskId, input, now, true);
+}
+
+/**
+ * 仅用于崩溃/重启恢复：runner 已失联，不能伪装成它消费了尚未送达的新 steer。
+ * 仍然只把任务推进到有界重试或最终失败，不产生结果；正常完成/失败入口继续严格拒绝旧水位。
+ */
+export function recoverAssistantBrainAttempt(
+  taskId: string,
+  input: FailAssistantBrainAttemptInput,
+  now = new Date(),
+): AssistantBrainAttemptOutcome {
+  return failAssistantBrainAttemptInternal(taskId, input, now, false);
+}
+
+function failAssistantBrainAttemptInternal(
+  taskId: string,
+  input: FailAssistantBrainAttemptInput,
+  now: Date,
+  requireLatestConsumedSteer: boolean,
+): AssistantBrainAttemptOutcome {
   const failure = {
     ...input.failure,
     code: input.failure.code.trim(),
@@ -992,7 +1013,8 @@ export function failAssistantBrainAttempt(
     const taskRow = requireTask(taskId);
     const attemptNumber = parseAttemptNumber(input.attemptNumber);
     const attemptRow = requireCurrentRunningAttempt(taskRow, attemptNumber);
-    requireConsumedLatestSteer(taskRow.id, consumedSteerSequence);
+    if (requireLatestConsumedSteer)
+      requireConsumedLatestSteer(taskRow.id, consumedSteerSequence);
     const errorMessage = failure.message ?? null;
     const attemptUpdated = db
       .update(assistantBrainAttempt)
@@ -1097,6 +1119,96 @@ export function failAssistantBrainAttempt(
       attempt: toAttempt(attemptUpdated),
       nextAttemptAt: null,
     };
+  });
+}
+
+/**
+ * 排队任务在领取前就发现宿主模型/配置无法解析时，按永久失败收尾。仍然留下一条失败 attempt，
+ * 保持“失败任务至少有一次 attempt”的数据库与审计不变量；不伪造实际模型值。
+ */
+export function failAssistantBrainQueuedTask(
+  taskId: string,
+  rawFailure: AssistantBrainFailure,
+  now = new Date(),
+): { task: AssistantBrainTask; attempt: AssistantBrainAttempt } {
+  const failure = {
+    ...rawFailure,
+    code: rawFailure.code.trim(),
+    ...(rawFailure.message === undefined ? {} : { message: rawFailure.message.trim() }),
+  };
+  if (
+    failure.code.length < 1 ||
+    failure.code.length > 100 ||
+    (failure.message !== undefined && (failure.message.length < 1 || failure.message.length > 4000))
+  ) {
+    throw new AssistantBrainError("conflict", "失败原因无效");
+  }
+  return immediate(() => {
+    const taskRow = requireTask(taskId);
+    if (taskRow.status !== "queued") {
+      throw new AssistantBrainError("conflict", "只有排队中的大脑任务可以在领取前失败");
+    }
+    requireActiveTaskBrain(taskRow);
+    const errorMessage = failure.message ?? null;
+    const attemptRow = db
+      .insert(assistantBrainAttempt)
+      .values({
+        id: newId(ID_PREFIXES.assistantBrainAttempt),
+        taskId: taskRow.id,
+        attemptNumber: 1,
+        status: "failed",
+        model: taskRow.model,
+        effort: taskRow.effort,
+        startedAt: now,
+        finishedAt: now,
+        errorCode: failure.code,
+        errorMessage,
+      })
+      .returning()
+      .get();
+    const taskUpdated = db
+      .update(assistantBrainTask)
+      .set({
+        status: "failed",
+        attemptCount: 1,
+        startedAt: now,
+        finishedAt: now,
+        nextAttemptAt: null,
+        errorCode: failure.code,
+        errorMessage,
+        cancelReason: null,
+        updatedAt: now,
+      })
+      .where(eq(assistantBrainTask.id, taskRow.id))
+      .returning()
+      .get();
+    releaseAnsweredQuestionForTask(taskRow.id);
+    appendBrainEvent(
+      taskRow.brainId,
+      taskRow.id,
+      {
+        kind: "attempt_failed",
+        taskId: taskRow.id,
+        attemptNumber: 1,
+        errorCode: failure.code,
+        transient: false,
+        nextAttemptAt: null,
+      },
+      now,
+    );
+    appendBrainEvent(
+      taskRow.brainId,
+      taskRow.id,
+      {
+        kind: "task_failed",
+        taskId: taskRow.id,
+        attemptCount: 1,
+        errorCode: failure.code,
+        errorMessage,
+      },
+      now,
+    );
+    return { task: toTask(taskUpdated), attempt: toAttempt(attemptRow) };
   });
 }
 

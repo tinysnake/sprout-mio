@@ -8,6 +8,9 @@ import {
   agentProfile,
   agentRun,
   agentRunInput,
+  assistantBrain,
+  assistantBrainAttempt,
+  assistantBrainTask,
   assistantInterest,
   assistantEvent,
   assistantWatchSummary,
@@ -95,6 +98,55 @@ export function assistantPrincipal(runId: string, userId: string, requestId: str
     throw new AssistantError("not_found");
   return { ...source, run, ctx };
 }
+/** 大脑调用只按 attempt/task/brain 与 DM 的实时有效状态授权，不伪造前台 run。 */
+export function assistantBrainPrincipal(input: {
+  userId: string;
+  projectId: string;
+  chatId: string;
+  agentProfileId: string;
+  taskId: string;
+  attemptId: string;
+  requestId: string;
+}) {
+  const attempt = db
+    .select()
+    .from(assistantBrainAttempt)
+    .where(eq(assistantBrainAttempt.id, input.attemptId))
+    .get();
+  const task = db
+    .select()
+    .from(assistantBrainTask)
+    .where(eq(assistantBrainTask.id, input.taskId))
+    .get();
+  const brain = task
+    ? db.select().from(assistantBrain).where(eq(assistantBrain.id, task.brainId)).get()
+    : undefined;
+  if (
+    !attempt ||
+    !task ||
+    !brain ||
+    attempt.taskId !== task.id ||
+    attempt.status !== "running" ||
+    task.status !== "running" ||
+    brain.id !== task.brainId ||
+    brain.assistantChatId !== input.chatId ||
+    brain.projectId !== input.projectId ||
+    brain.agentProfileId !== input.agentProfileId
+  )
+    throw new AssistantError("not_found");
+  const ctx = { userId: input.userId, requestId: input.requestId };
+  const source = assistantSource(input.chatId, ctx);
+  if (source.current.projectId !== input.projectId || source.profile.id !== input.agentProfileId)
+    throw new AssistantError("not_found");
+  return {
+    ...source,
+    ctx,
+    brain: { taskId: task.id, attemptId: attempt.id },
+  };
+}
+export type AssistantOperationSource =
+  | ReturnType<typeof assistantPrincipal>
+  | ReturnType<typeof assistantBrainPrincipal>;
 function visibleTarget(projectId: string, chatId: string, ctx: ProjectContext) {
   assertProjectAccess(ctx, projectId);
   const target = getChat(chatId, ctx);
@@ -122,11 +174,12 @@ export function captureAssistantFact(
   eventKey: string,
   fact: AssistantFact,
   now: Date,
+  deliveryMode: "public" | "internal" = "public",
 ) {
   return sqlite
     .transaction(() => {
       db.insert(assistantEvent)
-        .values({ id: id(), assistantChatId, eventKey, fact, createdAt: now })
+        .values({ id: id(), assistantChatId, eventKey, fact, createdAt: now, deliveryMode })
         .onConflictDoNothing()
         .run();
       const event = db
@@ -139,7 +192,7 @@ export function captureAssistantFact(
           ),
         )
         .get()!;
-      if (event.fact.watchWindow)
+      if (event.fact.watchWindow && event.deliveryMode === "public")
         db.insert(assistantWatchSummary)
           .values({
             eventId: event.id,
@@ -212,14 +265,26 @@ export function prepareAssistantSteerContext(
 }
 
 export function createAssistantProposal(
-  source: ReturnType<typeof assistantPrincipal>,
+  source: AssistantOperationSource,
   requestedTarget: AssistantTarget,
   body: string,
   now = new Date(),
+  deliveryMode: "public" | "internal" = "public",
 ) {
   return sqlite
     .transaction(() => {
-      assistantPrincipal(source.run.id, source.ctx.userId, source.ctx.requestId);
+      if ("run" in source)
+        assistantPrincipal(source.run.id, source.ctx.userId, source.ctx.requestId);
+      else
+        assistantBrainPrincipal({
+          userId: source.ctx.userId,
+          projectId: source.current.projectId,
+          chatId: source.current.id,
+          agentProfileId: source.profile.id,
+          taskId: source.brain.taskId,
+          attemptId: source.brain.attemptId,
+          requestId: source.ctx.requestId,
+        });
       const resolved = resolvedTarget(requestedTarget, source.ctx);
       const target = { ...requestedTarget, chatId: resolved.chatId };
       const proposalId = id();
@@ -227,7 +292,9 @@ export function createAssistantProposal(
         .values({
           id: proposalId,
           assistantChatId: source.current.id,
-          sourceRunId: source.run.id,
+          sourceRunId: "run" in source ? source.run.id : null,
+          sourceBrainTaskId: "brain" in source ? source.brain.taskId : null,
+          sourceBrainAttemptId: "brain" in source ? source.brain.attemptId : null,
           humanId: source.ctx.userId,
           target,
           targetProjectId: target.projectId,
@@ -252,8 +319,9 @@ export function createAssistantProposal(
           sampledAt: now.toISOString(),
         },
         now,
+        deliveryMode,
       );
-      deliverAssistantEvents(now);
+      if (deliveryMode === "public") deliverAssistantEvents(now);
       return {
         proposalId,
         status: "pending" as const,
@@ -514,10 +582,37 @@ export function dispatchAssistantCall(
   call: AssistantCall,
   liveActivity: (runId: string) => unknown,
 ) {
-  const source = assistantPrincipal(runId, userId, requestId);
+  return dispatchAssistantOperation(
+    assistantPrincipal(runId, userId, requestId),
+    call,
+    liveActivity,
+    "public",
+  );
+}
+
+export function dispatchAssistantBrainCall(
+  input: Parameters<typeof assistantBrainPrincipal>[0],
+  call: AssistantCall,
+  liveActivity: (runId: string) => unknown,
+) {
+  return dispatchAssistantOperation(
+    assistantBrainPrincipal(input),
+    call,
+    liveActivity,
+    "internal",
+  );
+}
+
+function dispatchAssistantOperation(
+  source: AssistantOperationSource,
+  call: AssistantCall,
+  liveActivity: (runId: string) => unknown,
+  deliveryMode: "public" | "internal",
+) {
+  const userId = source.ctx.userId;
   switch (call.type) {
     case "assistant_propose":
-      return createAssistantProposal(source, call.input.target, call.input.body);
+      return createAssistantProposal(source, call.input.target, call.input.body, new Date(), deliveryMode);
     case "assistant_watch": {
       const now = new Date();
       if (call.input.active === false)
@@ -565,8 +660,9 @@ export function dispatchAssistantCall(
           sampledAt: now.toISOString(),
         },
         now,
+        deliveryMode,
       );
-      deliverAssistantEvents(now);
+      if (deliveryMode === "public") deliverAssistantEvents(now);
       return { eventId: event.id, active: !!current, intervalSeconds };
     }
     case "assistant_observe": {
@@ -687,6 +783,7 @@ export function deliverAssistantEvents(now: Date) {
         .from(assistantEvent)
         .where(
           and(
+            eq(assistantEvent.deliveryMode, "public"),
             isNull(assistantEvent.messageId),
             isNull(assistantEvent.suppressedAt),
             sql`(json_extract(${assistantEvent.fact}, '$.watchWindow') IS NULL OR EXISTS (

@@ -92,9 +92,13 @@ export const assistantProposal = sqliteTable("assistant_proposal", {
   assistantChatId: text("assistant_chat_id")
     .notNull()
     .references((): AnySQLiteColumn => chat.id),
-  sourceRunId: text("source_run_id")
-    .notNull()
-    .references((): AnySQLiteColumn => agentRun.id),
+  sourceRunId: text("source_run_id").references((): AnySQLiteColumn => agentRun.id),
+  sourceBrainTaskId: text("source_brain_task_id").references(
+    (): AnySQLiteColumn => assistantBrainTask.id,
+  ),
+  sourceBrainAttemptId: text("source_brain_attempt_id").references(
+    (): AnySQLiteColumn => assistantBrainAttempt.id,
+  ),
   humanId: text("human_id")
     .notNull()
     .references(() => user.id),
@@ -122,7 +126,12 @@ export const assistantProposal = sqliteTable("assistant_proposal", {
   confirmedBy: text("confirmed_by"),
   confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
   workMessageId: text("work_message_id").unique(),
-});
+}, (table) => [
+  check(
+    "assistant_proposal_source_check",
+    sql`(${table.sourceRunId} is not null and ${table.sourceBrainTaskId} is null and ${table.sourceBrainAttemptId} is null) or (${table.sourceRunId} is null and ${table.sourceBrainTaskId} is not null and ${table.sourceBrainAttemptId} is not null)`,
+  ),
+]);
 export const assistantWatch = sqliteTable(
   "assistant_watch",
   {
@@ -224,10 +233,14 @@ export const assistantEvent = sqliteTable(
     decisionResolvedAt: integer("decision_resolved_at", { mode: "timestamp_ms" }),
     decisionRejectedAt: integer("decision_rejected_at", { mode: "timestamp_ms" }),
     attempts: integer("attempts").notNull().default(0),
+    deliveryMode: text("delivery_mode", { enum: ["public", "internal"] })
+      .notNull()
+      .default("public"),
   },
   (t) => [
     uniqueIndex("assistant_event_key_unique").on(t.assistantChatId, t.eventKey),
     index("assistant_event_pending_idx").on(t.messageId, t.suppressedAt),
+    check("assistant_event_delivery_mode_check", sql`${t.deliveryMode} in ('public', 'internal')`),
   ],
 );
 
@@ -494,6 +507,43 @@ export const assistantBrain = sqliteTable(
  * 大脑任务。brief/context 为完整输入，steer 追加在子表；模型与 effort 在入队时快照。
  * usage 为任务全部已结束尝试的累计值（含失败尝试），失败/重试不会丢失已消耗口径。
  */
+/**
+ * 大脑自己的持久 Pi 会话身份与公开历史同步水位。独立于任何前台 DM 实例；
+ * sessionId/directory 固定后跨 attempt、task 和重启复用，seededAt 保证首次 seed 只成功一次。
+ */
+export const assistantBrainSession = sqliteTable(
+  "assistant_brain_session",
+  {
+    brainId: text("brain_id")
+      .primaryKey()
+      .references(() => assistantBrain.id, { onDelete: "cascade" }),
+    sessionId: text("session_id").notNull(),
+    sessionDirectory: text("session_directory").notNull(),
+    sessionFile: text("session_file"),
+    seededAt: integer("seeded_at", { mode: "timestamp_ms" }),
+    historyCursor: text("history_cursor"),
+    historySyncedAt: integer("history_synced_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (t) => [
+    uniqueIndex("assistant_brain_session_session_id_unique").on(t.sessionId),
+    check("assistant_brain_session_id_check", sql`length(trim(${t.sessionId})) between 1 and 100`),
+    check(
+      "assistant_brain_session_directory_check",
+      sql`length(trim(${t.sessionDirectory})) between 1 and 1000`,
+    ),
+    check(
+      "assistant_brain_session_cursor_check",
+      sql`${t.historyCursor} is null or length(trim(${t.historyCursor})) between 1 and 200`,
+    ),
+    check(
+      "assistant_brain_session_seed_check",
+      sql`(${t.seededAt} is null and ${t.historyCursor} is null and ${t.historySyncedAt} is null) or (${t.seededAt} is not null and (${t.historyCursor} is null or ${t.historySyncedAt} is not null))`,
+    ),
+  ],
+);
+
 export const assistantBrainTask = sqliteTable(
   "assistant_brain_task",
   {
@@ -586,6 +636,8 @@ export const assistantBrainSteer = sqliteTable(
     sequence: integer("sequence").notNull(),
     body: text("body").notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    deliveredAt: integer("delivered_at", { mode: "timestamp_ms" }),
+    deliveredAttemptId: text("delivered_attempt_id"),
   },
   (table) => [
     uniqueIndex("assistant_brain_steer_task_sequence_unique").on(table.taskId, table.sequence),
@@ -594,6 +646,10 @@ export const assistantBrainSteer = sqliteTable(
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
     check("assistant_brain_steer_body_check", sql`length(trim(${table.body})) between 1 and 8000`),
+    check(
+      "assistant_brain_steer_delivery_check",
+      sql`(${table.deliveredAt} is null and ${table.deliveredAttemptId} is null) or (${table.deliveredAt} is not null and ${table.deliveredAttemptId} is not null and length(trim(${table.deliveredAttemptId})) between 1 and 100)`,
+    ),
   ],
 );
 
@@ -610,6 +666,14 @@ export const assistantBrainAttempt = sqliteTable(
     model: text("model"),
     effort: text("effort"),
     consumedSteerSequence: integer("consumed_steer_sequence").notNull().default(0),
+    dispatchedSteerSequence: integer("dispatched_steer_sequence").notNull().default(0),
+    appliedSteerSequence: integer("applied_steer_sequence").notNull().default(0),
+    executorId: text("executor_id"),
+    executorHeartbeatAt: integer("executor_heartbeat_at", { mode: "timestamp_ms" }),
+    submittedKind: text("submitted_kind"),
+    submittedText: text("submitted_text"),
+    submittedSteerSequence: integer("submitted_steer_sequence").notNull().default(0),
+    submittedAt: integer("submitted_at", { mode: "timestamp_ms" }),
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
@@ -633,7 +697,15 @@ export const assistantBrainAttempt = sqliteTable(
     ),
     check(
       "assistant_brain_attempt_consumed_steer_sequence_check",
-      sql`typeof(${table.consumedSteerSequence}) = 'integer' and ${table.consumedSteerSequence} >= 0`,
+      sql`typeof(${table.consumedSteerSequence}) = 'integer' and ${table.consumedSteerSequence} >= 0 and typeof(${table.dispatchedSteerSequence}) = 'integer' and ${table.dispatchedSteerSequence} >= 0 and typeof(${table.appliedSteerSequence}) = 'integer' and ${table.appliedSteerSequence} >= 0`,
+    ),
+    check(
+      "assistant_brain_attempt_submission_check",
+      sql`(${table.submittedKind} is null and ${table.submittedText} is null and ${table.submittedAt} is null and ${table.submittedSteerSequence} = 0) or (${table.submittedKind} in ('message', 'question') and ${table.submittedText} is not null and length(trim(${table.submittedText})) between 1 and 8000 and ${table.submittedAt} is not null and typeof(${table.submittedSteerSequence}) = 'integer' and ${table.submittedSteerSequence} >= 0)`,
+    ),
+    check(
+      "assistant_brain_attempt_executor_check",
+      sql`(${table.executorId} is null and ${table.executorHeartbeatAt} is null) or (${table.executorId} is not null and length(trim(${table.executorId})) between 1 and 200 and (${table.executorHeartbeatAt} is null or typeof(${table.executorHeartbeatAt}) = 'integer'))`,
     ),
     check(
       "assistant_brain_attempt_model_check",
@@ -655,6 +727,48 @@ export const assistantBrainAttempt = sqliteTable(
         or (${table.status} = 'failed' and ${table.finishedAt} is not null and ${table.errorCode} is not null)
         or (${table.status} = 'cancelled' and ${table.finishedAt} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
       )`,
+    ),
+  ],
+);
+
+/** 大脑 attempt 专用的受限控制面授权；与前台 agent_run 的 remote_tool_grant 完全分离。 */
+export const assistantBrainToolGrant = sqliteTable(
+  "assistant_brain_tool_grant",
+  {
+    id: text("id").primaryKey(),
+    secretHash: text("secret_hash").notNull(),
+    brainId: text("brain_id").notNull(),
+    taskId: text("task_id").notNull(),
+    attemptId: text("attempt_id").notNull(),
+    userId: text("user_id").notNull(),
+    projectId: text("project_id").notNull(),
+    chatId: text("chat_id").notNull(),
+    issuedAt: integer("issued_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
+  },
+  (table) => [
+    uniqueIndex("assistant_brain_tool_grant_secret_unique").on(table.secretHash),
+    uniqueIndex("assistant_brain_tool_grant_attempt_unique").on(table.attemptId),
+    foreignKey({
+      columns: [table.attemptId, table.taskId],
+      foreignColumns: [assistantBrainAttempt.id, assistantBrainAttempt.taskId],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.taskId, table.brainId],
+      foreignColumns: [assistantBrainTask.id, assistantBrainTask.brainId],
+    }).onDelete("cascade"),
+    foreignKey({
+      columns: [table.projectId, table.userId],
+      foreignColumns: [project.id, project.createdBy],
+    }),
+    check(
+      "assistant_brain_tool_grant_hash_check",
+      sql`length(${table.secretHash}) = 64 and ${table.secretHash} not glob '*[^0-9a-f]*'`,
+    ),
+    check(
+      "assistant_brain_tool_grant_time_check",
+      sql`typeof(${table.issuedAt}) = 'integer' and ${table.issuedAt} >= 0 and typeof(${table.expiresAt}) = 'integer' and ${table.expiresAt} > ${table.issuedAt} and (${table.revokedAt} is null or (typeof(${table.revokedAt}) = 'integer' and ${table.revokedAt} >= ${table.issuedAt}))`,
     ),
   ],
 );

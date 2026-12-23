@@ -1,9 +1,11 @@
 import { sampleAssistantRuns } from "../domain/assistant-observer";
 import { createAssistantWatchSummaryWorker } from "./assistant-watch-summary";
+import { createAssistantBrainScheduler } from "./assistant-brain-scheduler";
 export function createAssistantScheduler(onError: (error: unknown) => void = console.error) {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let started = false;
   let summaries = createAssistantWatchSummaryWorker(onError);
+  const brain = createAssistantBrainScheduler({ onError });
   function arm() {
     if (!started) return;
     timer = setTimeout(() => {
@@ -24,6 +26,7 @@ export function createAssistantScheduler(onError: (error: unknown) => void = con
       if (!started) {
         started = true;
         summaries = createAssistantWatchSummaryWorker(onError);
+        brain.start();
         arm();
       }
     },
@@ -32,6 +35,7 @@ export function createAssistantScheduler(onError: (error: unknown) => void = con
       summaries.stop();
       if (timer) clearTimeout(timer);
       timer = undefined;
+      return brain.stop();
     },
   };
 }

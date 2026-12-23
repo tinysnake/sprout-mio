@@ -101,10 +101,10 @@ it("real process prompt and steer expand fresh skill blocks without changing sto
     expect(command.text.startsWith("/skill:")).toBe(false);
   }
   expect(wire.find((c) => c.type === "sdk_prompt")?.text).toBe(
-    `${prompt.turnContext.serializedText}\n\n${prompt.text}`,
+    `${prompt.turnContext!.serializedText}\n\n${prompt.text}`,
   );
   expect(wire.find((c) => c.type === "turn_context_submitted")?.contentHash).toBe(
-    prompt.turnContext.contentHash,
+    prompt.turnContext!.contentHash,
   );
   expect(
     runs
