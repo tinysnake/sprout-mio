@@ -3,12 +3,12 @@ import { attachmentIdSchema, attachmentSchema } from "./attachment";
 import { automationSourceSchema } from "./automation";
 import { delegationStatusSchema } from "./delegation";
 import { agentProfileIdSchema } from "./agent";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import type { FieldErrors } from "./project";
 import type { AppResult } from "./result";
 import { messageSkillSpanSchema } from "./skill";
 
-const chatId = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatId = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
 const memberKind = z.enum(["human", "agent"]);
 

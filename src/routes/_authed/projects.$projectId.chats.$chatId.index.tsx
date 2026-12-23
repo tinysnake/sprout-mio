@@ -42,6 +42,9 @@ function ProjectChatDetailPage() {
   const { human } = useRouteContext({ from: "/_authed" });
   const { open, setOpen } = useChatInspector(projectId, chatId);
   const anchor = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.anchor });
+  const focusEventId = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.event });
+  const returnFrom = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.from });
+  const inboxCardId = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.inboxCard });
   // 右栏收起时也要能直接回到文件：按钮自带「再点收起」的切换语义。
   const { filesOpen, toggleFiles } = useChatFilesEntry(projectId, chatId);
   const live = useInfoHubLive();
@@ -98,6 +101,11 @@ function ProjectChatDetailPage() {
         onToggleFiles={toggleFiles}
         onChanged={() => void router.invalidate()}
         anchorMessageId={anchor}
+        collabSummary={loader.collabSummary}
+        systemEvents={loader.systemEvents}
+        focusEventId={focusEventId}
+        returnFrom={returnFrom}
+        inboxCardId={inboxCardId}
       />
     </>
   );

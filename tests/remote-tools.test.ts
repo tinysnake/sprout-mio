@@ -1038,12 +1038,12 @@ describe("真实 HTTP transport", () => {
   });
 
   it("assistant proposal success must describe the requested operation", async () => {
-    const target = { projectId, kind: "dm_agent" as const, agentProfileId: "agp_00000000" };
+    const target = { projectId, kind: "project_lead" as const };
     const data = {
       proposalId: "proposal_1",
       status: "pending",
       target: { ...target, chatId: "cnv_00000000" },
-      agentProfileId: target.agentProfileId,
+      agentProfileId: "agp_00000000",
       body: "Say hi",
     };
     const http = await service((_req, res) =>
@@ -1065,7 +1065,7 @@ describe("真实 HTTP transport", () => {
         reason: "invalid_response",
       });
       data.body = "Say hi";
-      data.target.agentProfileId = "agp_11111111";
+      data.target.projectId = "prj_11111111";
       expect(await client.request(request)).toMatchObject({
         outcome: "unknown",
         reason: "invalid_response",

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { runIdSchema } from "./agent-run";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import { machineIdSchema } from "./machine";
 import { INFO_HUB_LIMITS, infoHubUniqueArray } from "./info-hub";
 import { infoHubRevisionSchema } from "./info-hub-query";
@@ -14,7 +14,7 @@ export const INFO_HUB_HINT_KINDS = [
   "machine_connection",
   "machine_lease",
 ] as const;
-const chatId = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatId = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 export const infoHubHintChangeSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.enum(["chat_members", "chat_owner", "chat_archived", "task_summary", "agent_status"]),

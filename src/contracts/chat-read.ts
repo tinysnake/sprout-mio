@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import { projectIdInput } from "./project";
 
 /** 未读读的是「对话列表」这一层：按 Project 一次问，逐 chat 给未读数与最后一条他人消息。 */
@@ -7,7 +7,7 @@ export const listChatUnreadInput = z.object({ projectId: projectIdInput.shape.pr
 
 /** 已读游标只前进：客户端把当前看到的最新消息 id 报上来，服务端只在新 rowid 更大时写。 */
 export const markChatReadInput = z.object({
-  chatId: z.string().regex(appIdPattern(ID_PREFIXES.chat)),
+  chatId: z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab)),
   messageId: z.string().regex(appIdPattern(ID_PREFIXES.message)),
 });
 

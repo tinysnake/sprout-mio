@@ -139,20 +139,22 @@ export function MessageList({
           : message.senderKind === "assistant_event" || message.senderKind === "assistant_work"
             ? `${message.senderKind}:${message.senderId}`
             : senderKey(message.senderKind, message.senderId);
+    const explicitName =
+      message.senderKind === "system_event"
+        ? "系统"
+        : systemNotice
+          ? (attentionName ?? LEASE_TIMEOUT_SENDER_NAME)
+          : message.senderKind === "automation"
+            ? message.automationSource.kind === "project_cron"
+              ? "Project cron"
+              : "Project webhook"
+            : message.senderKind === "assistant_event"
+              ? "Assistant 通知"
+              : message.senderKind === "assistant_work"
+                ? "Human 已确认的工作提案"
+                : senderNames?.get(key);
     const name =
-      (systemNotice
-        ? (attentionName ?? LEASE_TIMEOUT_SENDER_NAME)
-        : message.senderKind === "automation"
-          ? message.automationSource.kind === "project_cron"
-            ? "Project cron"
-            : "Project webhook"
-          : message.senderKind === "assistant_event"
-            ? "Assistant 通知"
-            : message.senderKind === "assistant_work"
-              ? "Human 已确认的工作提案"
-              : senderNames?.get(key)) ??
-      (human ? humanName || "你" : dmAgentName) ??
-      (human ? "Human" : "Agent");
+      explicitName ?? (human ? humanName || "你" : dmAgentName) ?? (human ? "Human" : "Agent");
     const previous = messages[index - 1];
     const grouped =
       previous &&

@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
+import { chatKindSchema } from "./chat";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(appIdPattern(prefix));
@@ -12,8 +13,8 @@ export const projectMemberRemovalBlockerKindSchema = z.enum([
   "dm_assigned_tasks",
 ]);
 export const projectMemberRemovalChatRefSchema = z.object({
-  chatId: id(ID_PREFIXES.chat),
-  chatKind: z.enum(["dm", "crew"]),
+  chatId: z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab)),
+  chatKind: chatKindSchema,
   title: z.string().nullable(),
 });
 export const projectMemberRemovalRunRefSchema = z.object({

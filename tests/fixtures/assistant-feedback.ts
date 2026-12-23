@@ -131,12 +131,12 @@ try {
       {
         name: "sprout_assistant_propose",
         arguments: {
-          target: { kind: "dm_agent", projectId: project.id, agentProfileId: worker.id },
+          target: { kind: "project_lead", projectId: project.id },
           body: "hi",
         },
       },
     ],
-    reply: "Amenda is visible without an existing DM; hi is ready for Human confirmation.",
+    reply: "现 Project Lead 已可见；hi 已准备等待 Human 确认。",
   });
   chats.sendMessage(source.id, { senderKind: "human", senderId: ctx.userId, body: prompt }, ctx);
   const first = await finished(source.id);
@@ -161,7 +161,7 @@ try {
   );
   const proposal = assistant.assistantPanel(source.id, ctx).proposals[0];
   assert.equal(proposal.body, "hi");
-  assert.equal(proposal.target.kind, "dm_agent");
+  assert.equal(proposal.target.kind, "project_lead");
   const target = proposal.target.chatId!;
   assert.equal(
     (

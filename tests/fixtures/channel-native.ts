@@ -118,6 +118,7 @@ export async function channelNativeFixture() {
       project,
       helper,
       worker,
+      crewLead,
       dm,
       work,
       identity,

@@ -1,0 +1,1 @@
+ALTER TABLE `approval_card` ADD `system_event_id` text REFERENCES system_collab_event(id);

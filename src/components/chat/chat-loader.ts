@@ -66,6 +66,8 @@ export type ChatDetailLoaderData =
       runActivities: AgentRunResult<ChatRunActivity[]>;
       skills: ChatResult<import("../../contracts/skill").ChatSkillChoices>;
       childSessions?: AppResult<import("../../contracts/child-sessions").ChildSessionsRail>;
+      collabSummary?: AppResult<import("../../contracts/collab").CollabSummary>;
+      systemEvents?: AppResult<import("../../contracts/collab").SystemEvent[]>;
     };
 
 /** 分身身份优先取 instance 的 profile，其次取成员表里的 agent 成员。 */

@@ -20,6 +20,7 @@ const runs = await import("../src/domain/agent-run");
 const collab = await import("../src/domain/collab");
 const fault = await import("../src/domain/fault-store");
 const assistant = await import("../src/domain/assistant");
+const approvals = await import("../src/domain/approval-card");
 const { createCrewChat } = await import("./fixtures/crew-chat");
 
 const ctx = { userId: "pl-owner", requestId: "req_pl_test" };
@@ -79,13 +80,14 @@ const count = (sql: string, ...params: unknown[]) =>
 const collabRuns = (chatId: string, profileId?: string) =>
   sqlite
     .prepare(
-      `select r.id as id, r.instance_id as instanceId, i.agent_profile_id as profileId
+      `select r.id as id, r.instance_id as instanceId, r.session_id as sessionId, i.agent_profile_id as profileId
        from agent_run r join agent_instance i on i.id=r.instance_id
        where r.chat_id=? ${profileId ? "and i.agent_profile_id=?" : ""} order by r.queued_at, r.id`,
     )
     .all(chatId, ...(profileId ? [profileId] : [])) as {
     id: string;
     instanceId: string;
+    sessionId: string;
     profileId: string;
   }[];
 
@@ -147,6 +149,14 @@ describe("Project Lead 任命与协作", () => {
     expect(collabChat.kind).toBe("agent");
     expect(collabChat.participants).toHaveLength(2);
     expect(count("select count(*) n from collab_delivery where message_id=?", created.messageId)).toBe(0);
+    expect(collabChat.deliveries.find((row) => row.messageId === created.messageId)).toMatchObject({
+      status: "recorded",
+      targetProfileId: workerB.id,
+    });
+    expect(
+      collab.listCollabEntries(project.id, dmA.id, ctx)
+        .find((entry) => entry.chatId === created.collabChatId)?.lastDeliveryStatus,
+    ).toBe("recorded");
 
     const replay = collab.createCollab(
       {
@@ -426,6 +436,124 @@ describe("Project Lead 任命与协作", () => {
     expect(initHistory.some((event) => event.id === stored.event.id)).toBe(true);
   });
 
+  it("系统事件中的 Lead 生成真实审批请求，Inbox 决定保留来源并可回到具体授权事件", () => {
+    const lane = createProject({ name: "System approval project" }, ctx);
+    const leadProfile = createAgentProfile({ name: "Approval lead" }, ctx);
+    addProjectMember(lane.id, leadProfile.id, ctx);
+    const event = fault.recordSystemEvent(
+      {
+        projectId: lane.id,
+        category: "lease_contention",
+        scopeKey: "approval-machine",
+        impact: "Machine approval-machine 的租约被其他 Crew 持有",
+        summary: "需要 Human 决定是否继续等待",
+        detail: { observed: true, holder: "other" },
+        refs: { machineId: "approval-machine" },
+      },
+      { now },
+    );
+    const systemChatId = event.event.collabChatId;
+    const leadRun = collabRuns(systemChatId, leadProfile.id)[0]!;
+    runs.transitionAgentRun(
+      leadRun.id,
+      "running",
+      {
+        configSnapshot: {
+          provider: "test",
+          model: "test/model",
+          thinking: "off",
+          tools: ["read"],
+          extensions: ["sprout-extension"],
+          sessionId: leadRun.sessionId,
+          sessionFile: `/tmp/${leadRun.sessionId}.jsonl`,
+          cwd: "/tmp",
+          sdkVersion: "protocol-stub",
+          profile: {
+            id: leadProfile.id,
+            name: leadProfile.name,
+            persona: leadProfile.persona ?? "",
+            harness: "pi",
+            model: leadProfile.model ?? "test/model",
+            effort: leadProfile.effort ?? "off",
+            updatedAt: leadProfile.updatedAt,
+          },
+        },
+      },
+      ctx,
+    );
+    const agent = agentCtx(leadProfile.id, leadRun, ctx);
+    const created = approvals.createApprovalCard(
+      lane.id,
+      {
+        kind: "blocking",
+        title: "是否继续等待租约",
+        description: "系统事件需要 Human 决定",
+        systemEventId: event.event.id,
+        questions: [
+          {
+            id: "decision",
+            type: "single_choice",
+            html: "<p>继续等待还是终止占用</p>",
+            options: [
+              { id: "wait", label: "继续等待" },
+              { id: "stop", label: "终止占用" },
+            ],
+          },
+        ],
+      },
+      agent,
+      now,
+    );
+    expect(created).toMatchObject({
+      projectId: lane.id,
+      chatId: systemChatId,
+      kind: "blocking",
+      status: "waiting",
+    });
+    const dashboard = approvals.getApprovalDashboard({ projectId: lane.id }, ctx, now);
+    expect(dashboard.blocking.map((card) => card.id)).toContain(created.cardId);
+    const before = approvals.getApprovalCardDetail({ cardId: created.cardId }, ctx);
+    expect(before).toMatchObject({
+      id: created.cardId,
+      chatId: systemChatId,
+      systemEventId: event.event.id,
+      status: "waiting",
+    });
+    const submitted = approvals.submitApprovalAnswer(
+      {
+        cardId: created.cardId,
+        expectedRevision: 0,
+        answers: [{ questionId: "decision", value: "wait" }],
+      },
+      ctx,
+      later(1000),
+    );
+    expect(submitted).toMatchObject({
+      id: created.cardId,
+      systemEventId: event.event.id,
+      status: "answered",
+    });
+    expect(submitted.revisions[0]?.answers[0]).toMatchObject({
+      questionId: "decision",
+      value: "wait",
+    });
+    expect(
+      sqlite
+        .prepare("select system_event_id from approval_card where id=?")
+        .get(created.cardId),
+    ).toEqual({ system_event_id: event.event.id });
+    expect(
+      approvals.getApprovalCardDetail({ cardId: created.cardId }, ctx).systemEventId,
+    ).toBe(event.event.id);
+    const source = approvals.readApprovalSourceWindow({ cardId: created.cardId }, ctx);
+    expect(source.window.messages.some((row) => row.id === created.anchorMessageId)).toBe(true);
+    expect(
+      collab
+        .listSystemEvents(lane.id, ctx, { limit: 20 })
+        .some((item) => item.id === event.event.id),
+    ).toBe(true);
+  });
+
   it("多个不同 run 同项目同上游失败才归并为疑似共同故障，成功 run 作为恢复依据", () => {
     const failing = [workerA, workerB, lead];
     const snapshotFor = (run: { sessionId: string }, profile: typeof workerA) => ({
@@ -500,7 +628,7 @@ describe("Project Lead 任命与协作", () => {
     expect(profile.purpose).toBe("worker");
   });
 
-  it("小助手向当前 Project Lead 提案，确认后投递到系统协作；换任后旧提案不可确认", () => {
+  it("小助手向当前 Project Lead 提案，确认后投递到普通协作；换任后旧提案不可确认", () => {
     chats.sendMessage(
       dmHelper.id,
       { senderKind: "human", senderId: ctx.userId, body: "请提案" },
@@ -544,7 +672,12 @@ describe("Project Lead 任命与协作", () => {
       "请与 Human 核对当前故障并决定下一步",
       later(70000),
     );
-    expect(proposed.target.chatId).toBe(
+    expect(
+      sqlite
+        .prepare("select kind,collab_kind from chat where id=?")
+        .get(proposed.target.chatId),
+    ).toEqual({ kind: "collab", collab_kind: "agent" });
+    expect(proposed.target.chatId).not.toBe(
       sqlite
         .prepare("select id from chat where project_id=? and kind='collab' and collab_kind='system'")
         .get(project.id)!.id,

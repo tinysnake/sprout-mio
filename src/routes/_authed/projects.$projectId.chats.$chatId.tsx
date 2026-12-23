@@ -16,10 +16,16 @@ import {
   listChatSkillsFn,
 } from "../../server/functions/chat";
 import { listChildSessionsFn } from "../../server/functions/child-sessions";
+import { getCollabSummaryFn, listSystemEventsFn } from "../../server/functions/collab";
 
 /** Project 上下文从 URL 推导：chat 不属于 URL 中的 projectId 时按 not_found 呈现。 */
 export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId")({
-  validateSearch: z.object({ run: runIdSchema.optional().catch(undefined) }),
+  validateSearch: z.object({
+    run: runIdSchema.optional().catch(undefined),
+    event: z.string().min(1).optional().catch(undefined),
+    from: z.string().min(1).optional().catch(undefined),
+    inboxCard: z.string().min(1).optional().catch(undefined),
+  }),
   loaderDeps: ({ search }) => ({ run: search.run }),
   loader: async ({ params, deps }): Promise<ChatDetailLoaderData> => {
     const session = await getChatSessionFn({ data: { chatId: params.chatId } });
@@ -35,6 +41,16 @@ export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId
         : await listChildSessionsFn({
             data: { projectId: params.projectId, chatId: params.chatId },
           });
+    const collabSummary =
+      session.data.chat.kind === "collab"
+        ? await getCollabSummaryFn({
+            data: { projectId: params.projectId, collabChatId: params.chatId },
+          })
+        : undefined;
+    const systemEvents =
+      session.data.chat.kind === "collab" && session.data.chat.collabKind === "system"
+        ? await listSystemEventsFn({ data: { projectId: params.projectId } })
+        : undefined;
     const [members, messages, info, runState, runActivities, skills, selectedRun] =
       await Promise.all([
         listChatMembersFn({ data: { chatId: params.chatId } }),
@@ -71,6 +87,8 @@ export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId
       runActivities,
       childSessions,
       skills,
+      ...(collabSummary ? { collabSummary } : {}),
+      ...(systemEvents ? { systemEvents } : {}),
     };
   },
   pendingComponent: ChatDetailPending,

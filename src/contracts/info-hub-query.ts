@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import { agentProfileIdSchema } from "./agent";
 import { machineIdSchema } from "./machine";
 import {
@@ -17,7 +17,7 @@ import {
 } from "./info-hub";
 
 const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
-const chatId = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatId = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const instanceId = z.string().regex(appIdPattern(ID_PREFIXES.instance));
 export const infoHubRevisionSchema = z.string().min(1).max(256);
 export const infoHubCursorSchema = z.string().min(1).max(4096);

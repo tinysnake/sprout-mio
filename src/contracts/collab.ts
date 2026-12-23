@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { ID_PREFIXES } from "./ids";
+import { appIdRefPattern, ID_PREFIXES } from "./ids";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(new RegExp(`^${prefix}_[0-9a-f]{8,16}$`));
+const collabId = z.string().regex(appIdRefPattern(ID_PREFIXES.collab));
 
 export const collabKindSchema = z.enum(["agent", "system"]);
 export type CollabKind = z.infer<typeof collabKindSchema>;
@@ -30,7 +31,7 @@ export type CollabCreateInput = z.infer<typeof collabCreateInputSchema>;
 
 export const collabSendInputSchema = z.strictObject({
   projectId: id(ID_PREFIXES.project),
-  collabChatId: id(ID_PREFIXES.chat),
+  collabChatId: collabId,
   body: z.string().trim().min(1).max(8000),
   wake: z.boolean().optional(),
 });
@@ -56,7 +57,7 @@ export type CollabDeliveryStatus = z.infer<typeof collabDeliveryStatusSchema>;
 
 export const collabWriteResultSchema = z.strictObject({
   projectId: id(ID_PREFIXES.project),
-  collabChatId: id(ID_PREFIXES.chat),
+  collabChatId: collabId,
   messageId: id(ID_PREFIXES.message),
   messageIds: z.array(id(ID_PREFIXES.message)),
   deliveryStatus: collabDeliveryStatusSchema,
@@ -66,7 +67,7 @@ export const collabWriteResultSchema = z.strictObject({
 export type CollabWriteResult = z.infer<typeof collabWriteResultSchema>;
 
 export const collabEntryCardSchema = z.strictObject({
-  chatId: id(ID_PREFIXES.chat),
+  chatId: collabId,
   projectId: id(ID_PREFIXES.project),
   kind: collabKindSchema,
   title: z.string(),
@@ -77,6 +78,30 @@ export const collabEntryCardSchema = z.strictObject({
   lastDeliveryStatus: collabDeliveryStatusSchema.nullable(),
 });
 export type CollabEntryCard = z.infer<typeof collabEntryCardSchema>;
+
+export type CollabSummaryDelivery = {
+  messageId: string;
+  targetSide: CollabSide;
+  status: CollabDeliveryStatus;
+  attempts: number;
+  targetProfileId: string | null;
+  targetName: string | null;
+  lastError: string | null;
+  runId: string | null;
+  runStatus: string | null;
+  runError: string | null;
+  nextAttemptAt: string | null;
+  updatedAt: string;
+};
+
+export type CollabSummary = {
+  projectId: string;
+  chatId: string;
+  kind: CollabKind;
+  title: string;
+  participants: CollabParticipant[];
+  deliveries: CollabSummaryDelivery[];
+};
 
 export const systemEventCategorySchema = z.enum([
   "lease_contention",
@@ -119,7 +144,7 @@ export type SystemEventRefs = z.infer<typeof systemEventRefsSchema>;
 export const systemEventSchema = z.strictObject({
   id: id(ID_PREFIXES.systemEvent),
   projectId: id(ID_PREFIXES.project),
-  collabChatId: id(ID_PREFIXES.chat),
+  collabChatId: collabId,
   category: systemEventCategorySchema,
   scopeKey: z.string(),
   status: systemEventStatusSchema,
@@ -132,8 +157,21 @@ export const systemEventSchema = z.strictObject({
   resolvedAt: z.iso.datetime().nullable(),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  delivery: z
+    .strictObject({
+      state: z.enum(["pending", "delivered", "waiting_lead"]),
+      reason: z.string(),
+      attempts: z.number().int(),
+      messageId: z.string().nullable(),
+      lastError: z.string().nullable(),
+      nextAttemptAt: z.iso.datetime(),
+      updatedAt: z.iso.datetime(),
+    })
+    .nullable()
+    .optional(),
 });
 export type SystemEvent = z.infer<typeof systemEventSchema>;
+export type SystemEventDelivery = NonNullable<SystemEvent["delivery"]>;
 
 export const systemEventReportSchema = z.strictObject({
   projectId: id(ID_PREFIXES.project),

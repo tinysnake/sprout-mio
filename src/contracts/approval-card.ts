@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES, newId } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES, newId } from "./ids";
 import { messageSchema, type ApprovalCardMessageRef } from "./chat";
 
 export const APPROVAL_CARD_LIMITS = {
@@ -191,6 +191,8 @@ export const approvalCreateInputSchema = z
     title: z.string().trim().min(1).max(APPROVAL_CARD_LIMITS.titleMax),
     description: z.string().trim().max(APPROVAL_CARD_LIMITS.descriptionMax).optional(),
     questions: approvalQuestionsSchema.optional(),
+    /** 可选的系统事件来源：用于让 Inbox 中的决定回到触发它的授权事件。 */
+    systemEventId: z.string().regex(appIdPattern(ID_PREFIXES.systemEvent)).optional(),
     deadlineAt: z.iso.datetime().optional(),
     timeoutMessage: z.string().trim().min(1).max(APPROVAL_CARD_LIMITS.timeoutMessageMax).optional(),
   })
@@ -250,7 +252,7 @@ export const approvalMutateInputSchema = z.discriminatedUnion("action", [
 
 const cardIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.approvalCard));
 const projectIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.project));
-const chatIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatIdSchema = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const messageIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.message));
 const editSessionIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.approvalEditSession));
 
@@ -332,6 +334,7 @@ export const approvalCardViewSchema = z.strictObject({
   id: cardIdSchema,
   projectId: projectIdSchema,
   chatId: chatIdSchema,
+  systemEventId: z.string().nullable(),
   anchorMessageId: messageIdSchema,
   kind: approvalKindSchema,
   status: approvalStatusSchema,

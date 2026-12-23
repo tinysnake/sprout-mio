@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 
 /**
  * 单层最多回多少条：目录可能很大（依赖树、构建产物），一次全量回会把响应和 DOM 一起压垮。
@@ -10,7 +10,7 @@ export const WORKSPACE_TREE_MAX_ENTRIES = 2000;
 export const WORKSPACE_FILE_MAX_BYTES = 64 * 1024 * 1024;
 
 const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
-const chatIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatIdSchema = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 
 /**
  * 预览分流只决定「用哪个渲染器」，不决定安全边界：安全边界一律看真实路径是否在工作区内。

@@ -12,7 +12,7 @@ Gateway grant 冻结 purpose。身份只能沿 grant → running run → instanc
 
 ## 提案与确认
 
-提案目标为 `dm_agent` 与 `crew`；Crew 目标固定交给当前 lead。DM 提案允许只给 Project 与 Agent，由入口解析或创建规范 DM；观察结果提供名称和标识供模型选择，不要求 Human 手工填写 Chat ID。提案时解析并固定目标 Project、Chat、profile、instance、body、version 与 operation hash。提案有效期 24 小时；仅 Human 可确认。确认事务重新检查来源 DM、目标可见性、成员、purpose 和精确目标。Crew lead 变化要求重新提案。
+提案目标只有 `project_lead`（只带 `projectId`，不带 chatId）；目标解析为当前 Project Lead：以小助手 DM 为入口创建/定位该次操作的普通 Agent 协作（`collabKind: agent`）并投递，不写入系统事件协作，也不允许通过普通 DM 或 Crew 目标绕过。观察结果提供 Project 名称、标识与当前是否已有合格 Lead，供模型选择，不要求 Human 手工填写 Chat ID。提案时解析并固定目标 Project、当前 Lead、普通协作 Chat、profile、instance、body、version 与 operation hash；项目尚无合格 Lead 时拒绝并提示先添加成员。提案有效期 24 小时；仅 Human 可确认。确认事务重新检查来源 DM、目标可见性、成员、purpose、当前 Lead 与精确目标；换任导致目标变化时要求重新提案。重复确认幂等，不产生第二条工作消息。
 
 确认在 IMMEDIATE 事务内创建一个原生 `assistant_work` message，直接给所选 instance 分配 input，不经过 Human 消息 fanout。重复确认先校验当前权限与目标，再返回同一 message receipt。消息来源明确是 Human 已确认的程序提案，不伪装为 Human 或工作 Agent 发言。
 

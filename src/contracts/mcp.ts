@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import { workerSessionSchema } from "./worker-session";
 
 export const MCP_MAX_MESSAGE_BYTES = 131072;
@@ -52,6 +52,7 @@ export const MCP_FRAME_DISPOSITION_REASONS = [
 ] as const;
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(appIdPattern(prefix));
+const chatRef = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const natural = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const positive = natural.min(1);
 const timestamp = natural;
@@ -208,7 +209,7 @@ export const mcpSessionSchema = z
     holderInstanceId: id(ID_PREFIXES.instance),
     authorizationGeneration: natural,
     grantId: id(ID_PREFIXES.remoteToolGrant),
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     openRequestId: id(ID_PREFIXES.request),
     openHash: hash,
     state: z.enum(MCP_SESSION_STATES),

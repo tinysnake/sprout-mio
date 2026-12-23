@@ -45,7 +45,7 @@ import {
   mcpSessionCloseCall,
 } from "./mcp";
 import { runIdSchema } from "./agent-run";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import {
   leaseEscrowCommandInputSchema,
   leaseKeySchema,
@@ -63,6 +63,7 @@ import { workerSecretSchema, workerSessionSchema } from "./worker-session";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(appIdPattern(prefix));
+const chatRef = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const executionIdSchema = id(ID_PREFIXES.execution);
 const instanceIdSchema = id(ID_PREFIXES.instance);
 const mutationIdSchema = id(ID_PREFIXES.leaseMutation);
@@ -296,7 +297,7 @@ export const executionViewSchema = leaseKeySchema
     authority: z.enum(EXECUTION_AUTHORITIES),
     currentAuthorizationGeneration: nonnegativeSafeIntegerSchema.nullable(),
     runId: runIdSchema,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     requestId: requestIdSchema,
     operation: remoteOperationSchema,
     state: z.enum(REMOTE_EXECUTION_STATES),
@@ -647,7 +648,7 @@ export const chatSendInputSchema = taskToolInputSchemas.sprout_chat_send.extend(
 export const readChatInputSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     anchorMessageId: id(ID_PREFIXES.message).optional(),
     before: messageCursorSchema.optional(),
     after: messageCursorSchema.optional(),
@@ -660,7 +661,7 @@ export const readChatInputSchema = z
 export const readChatResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     window: z.strictObject({
       messages: z.array(messageSchema),
       tailCursor: messageCursorSchema.nullable(),
@@ -680,23 +681,23 @@ export const threadCreateInputSchema = z.strictObject({
 });
 export const threadCreateResponseSchema = z.strictObject({
   ...taskProjectFields,
-  chatId: id(ID_PREFIXES.chat),
-  parentChatId: id(ID_PREFIXES.chat),
+  chatId: chatRef,
+  parentChatId: chatRef,
   agentProfileId: z.string().min(1),
   anchorMessageId: id(ID_PREFIXES.message).optional(),
 });
 export const threadSendBackInputSchema = z.strictObject({
   ...taskProjectFields,
-  chatId: id(ID_PREFIXES.chat).optional(),
+  chatId: chatRef.optional(),
   body: z.string().trim().min(1).max(8000),
   requestId: z.string().min(1).max(200).optional(),
   wake: z.boolean().optional(),
 });
 export const threadSendBackResponseSchema = z.strictObject({
   ...taskProjectFields,
-  chatId: id(ID_PREFIXES.chat),
-  threadChatId: id(ID_PREFIXES.chat),
-  targetChatId: id(ID_PREFIXES.chat),
+  chatId: chatRef,
+  threadChatId: chatRef,
+  targetChatId: chatRef,
   messageId: id(ID_PREFIXES.message),
 });
 
@@ -705,7 +706,7 @@ export const taskMutateResponseSchema = taskCommandResultSchema;
 export const taskListResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     items: z.array(taskSummarySchema),
   })
   .refine(
@@ -718,7 +719,7 @@ export const taskListResponseSchema = z
 export const chatGetResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     session: chatSessionSchema,
     messages: z.array(messageSchema),
   })
@@ -752,7 +753,7 @@ export const collabSystemReportInputSchema = systemEventReportSchema;
 export const chatSendResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     message: messageSchema,
   })
   .refine((value) => value.message.chatId === value.chatId, "消息必须匹配 Chat");
@@ -882,7 +883,7 @@ export const remoteToolInputSchemas = {
   sprout_lease_escrow: z.strictObject({
     ...toolMutationBase,
     expectedGeneration: positiveSafeIntegerSchema,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     targetAgentProfileId: id(ID_PREFIXES.agentProfile).optional(),
   }),
   /** 领取：身份由 grant 注入，这里只给目标挂靠行与当前代次。 */

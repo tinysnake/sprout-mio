@@ -330,10 +330,8 @@ describe("assistant/worker gateway purpose and Human authority matrix", () => {
       assistant_propose: {
         ...projectScope,
         target: {
-          kind: "dm_agent",
+          kind: "project_lead",
           projectId: project.id,
-          chatId: active[1].chatId,
-          agentProfileId: active[1].configSnapshot!.profile.id,
         },
         body: "Forged",
       },

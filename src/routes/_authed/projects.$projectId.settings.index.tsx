@@ -30,6 +30,8 @@ import {
 } from "../../server/functions/project-config";
 import { listProjectEnvironmentsFn } from "../../server/functions/environments";
 import { getProjectFn, updateProjectFn } from "../../server/functions/project";
+import { listAgentProfilesFn, listProjectMembersFn } from "../../server/functions/agent";
+import { ProjectLeadSection } from "../../components/project/project-lead-section";
 import { listMachinesFn, saveProjectMachineBindingFn } from "../../server/functions/machine";
 import { MachineBindingForm } from "../../components/machine/machine-binding-form";
 import {
@@ -50,7 +52,7 @@ import { mergeProjectMachines } from "../../components/info-hub/merge-info-hub";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
   loader: async ({ params }) => {
-    const [project, profile, repo, infoHub, machines, executions, environments] = await Promise.all(
+    const [project, profile, repo, infoHub, machines, executions, environments, agentProfiles, projectMembers] = await Promise.all(
       [
         getProjectFn({ data: { projectId: params.projectId } }),
         getProjectProfileFn({ data: { projectId: params.projectId } }),
@@ -59,9 +61,11 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
         listMachinesFn({ data: {} }),
         listProjectExecutionsFn({ data: { projectId: params.projectId } }),
         listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
+        listAgentProfilesFn(),
+        listProjectMembersFn({ data: { projectId: params.projectId } }),
       ],
     );
-    return { project, profile, repo, infoHub, machines, executions, environments };
+    return { project, profile, repo, infoHub, machines, executions, environments, agentProfiles, projectMembers };
   },
   component: ProjectSettingsPage,
 });
@@ -125,7 +129,7 @@ const SETTINGS_LIVE_QUERY = { view: "project", section: "machines", limit: 25 } 
 const EXECUTIONS_REFRESH_MS = 5000;
 
 function ProjectSettingsView() {
-  const { project, profile, repo, infoHub, machines, executions, environments } =
+  const { project, profile, repo, infoHub, machines, executions, environments, agentProfiles, projectMembers } =
     Route.useLoaderData();
   const live = useInfoHubLive();
   const liveHub = infoHub.ok
@@ -206,6 +210,16 @@ function ProjectSettingsView() {
             }
             onSaved={invalidate}
           />
+          {project.ok && (
+            <ProjectLeadSection
+              key={`lead-${project.data.id}`}
+              projectId={projectId}
+              leadProfileId={project.data.leadProfileId}
+              profiles={agentProfiles}
+              members={projectMembers}
+              onChanged={invalidate}
+            />
+          )}
           <InfoHubPollingStatus />
           <SettingsSection
             title="基本事实"

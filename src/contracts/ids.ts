@@ -67,6 +67,10 @@ export function appIdSource(prefix: IdPrefix): string {
 export function appIdPattern(prefix: IdPrefix): RegExp {
   return new RegExp(`^${appIdSource(prefix)}$`);
 }
+/** 一般 Chat 引用可指向普通会话或协作会话；专指 DM/Crew 的入口仍用 appIdPattern(chat)。 */
+export function appIdRefPattern(...prefixes: IdPrefix[]): RegExp {
+  return new RegExp(`^(?:${prefixes.map(appIdSource).join("|")})$`);
+}
 /**
  * 全文随机 id。安全上下文（HTTPS、localhost）直接用 randomUUID；局域网 HTTP 这类不安全上下文里
  * 浏览器不提供 randomUUID，用 getRandomValues 自己拼一个 v4，避免整条 UI 路径直接抛错。

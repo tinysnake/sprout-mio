@@ -4091,6 +4091,7 @@ export const approvalCard = sqliteTable(
       .notNull()
       .references(() => project.id),
     chatId: text("chat_id").notNull(),
+    systemEventId: text("system_event_id").references(() => systemCollabEvent.id),
     anchorMessageId: text("anchor_message_id").notNull(),
     authorProfileId: text("author_profile_id")
       .notNull()

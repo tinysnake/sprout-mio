@@ -41,7 +41,7 @@ import {
 import { useApprovalLive } from "./approval-live";
 import { chatTimeLabel } from "../chat/format";
 
-/** 来源信息：Agent 与来源 Chat；原型里展示对话名，当前契约只给 chatId。 */
+/** 来源信息：Agent、来源 Chat；系统事件条目可直接回到触发事件。 */
 function Provenance({ card }: { card: ApprovalCardView }) {
   return (
     <span className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-[11px] text-muted-foreground">
@@ -50,6 +50,20 @@ function Provenance({ card }: { card: ApprovalCardView }) {
       <span className="truncate" title={`来源 Chat：${card.chatId}`}>
         Chat {card.chatId}
       </span>
+      {card.systemEventId ? (
+        <>
+          <span aria-hidden="true">·</span>
+          <Link
+            data-testid="approval-system-event-link"
+            to="/projects/$projectId/chats/$chatId"
+            params={{ projectId: card.projectId, chatId: card.chatId }}
+            search={{ event: card.systemEventId, inboxCard: card.id }}
+            className="min-h-6 truncate font-medium text-foreground underline decoration-input underline-offset-2 hover:decoration-foreground"
+          >
+            查看授权事件 {card.systemEventId}
+          </Link>
+        </>
+      ) : null}
     </span>
   );
 }

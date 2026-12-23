@@ -1,4 +1,4 @@
-import { ID_PREFIXES, appIdPattern } from "./ids";
+import { appIdRefPattern, ID_PREFIXES, appIdPattern } from "./ids";
 
 /**
  * 推送只回答「哪个主题变了」，页面仍走原来的 revision 读。
@@ -20,7 +20,7 @@ export type ChangeTopicKind = "project" | "chat";
 /** 主题里的 id 直接复用共享 id 契约，不另发明一套更宽的规则。 */
 const TOPIC_ID_PATTERN: Record<ChangeTopicKind, RegExp> = {
   project: appIdPattern(ID_PREFIXES.project),
-  chat: appIdPattern(ID_PREFIXES.chat),
+  chat: appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab),
 };
 
 export function projectTopic(projectId: string): string {

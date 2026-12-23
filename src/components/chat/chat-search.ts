@@ -27,6 +27,12 @@ export const chatsSearchSchema = z.object({
   machine: z.string().min(1).optional().catch(undefined),
   /** 可直接打开并滚动到的一条历史消息（例如审批卡片跳回来源 Chat）。 */
   anchor: z.string().min(1).optional().catch(undefined),
+  /** Inbox 审批条目回链的具体系统事件 ID。 */
+  event: z.string().min(1).optional().catch(undefined),
+  /** 协作 Chat 的来源入口 Chat ID，用于返回原窗口。 */
+  from: z.string().min(1).optional().catch(undefined),
+  /** 从系统事件返回 Inbox 时的具体审批条目 ID。 */
+  inboxCard: z.string().min(1).optional().catch(undefined),
 });
 
 export type ChatsSearch = z.infer<typeof chatsSearchSchema>;

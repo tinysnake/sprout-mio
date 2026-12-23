@@ -1,6 +1,6 @@
 # Project Lead 与协作开发计划
 
-状态为待编排。Project Lead、协作和系统事件的产品方向已确认。本文给出首版实现默认、派工依赖与验收条件。技术验证和 Human 体验确认随实现记录。
+状态：PL-1 到 PL-5、PL-UI 与 PL-6 技术集成已完成，待 Human 页面评审；技术验证记录见 [交付说明](project-lead-collab-pl-delivery.md)。Project Lead、协作和系统事件的产品方向已确认。
 
 ## 已确认的产品契约
 
