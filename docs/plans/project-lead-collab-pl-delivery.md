@@ -51,4 +51,4 @@
 - 原始候选 `ed826353`：独立复跑七个关键测试文件，48 项通过。完整 `pnpm verify` 执行 61 个门禁，51 通过、10 失败、0 跳过，报告 `.verify/runs/2026-12-23T10-48-47-275Z-92929-0/report.json`。
 - 修复新增文件格式、成员移除夹具的 Project Lead 换任与跨项目任命隔离断言；将浏览器专项登记进 suite plan 与 CI。候选 `c4092b7d` 的 `b-tooling`、`a-base`、`p6c-member-removal` 和 `project-lead-collab-ui` 已分别复跑通过，其中成员移除 78 个断言、浏览器 12 项检查。最后一轮 tooling 报告 `.verify/runs/2026-12-23T11-00-50-743Z-51837-0/report.json`，页面报告 `.verify/runs/2026-12-23T10-59-56-541Z-48499-0/report.json`。
 - 原基线 `26d1c51c` 独立复现了其余七项失败：`p8a-lease-integration`、`z-lease-integration` 的 fixture 工具参数与当前契约不一致；`u-machine-ui` 查询已移除的 `machine_lease` 表；`v-lease-contracts` 的 managed root 断言失败；`w-worker-remote` 收到 `validation_failed` 而预期 `not_found`；`y2-mcp-http-worker` 缺 `environmentId`；`z3-mcp-acceptance` 证据校验失败。基线输出位于 `.verify/pl-acceptance/run.jhQIEK/baseline.log` 和 `baseline-u.log`。全量门禁仍有这七项失败，暂未合入 main。
-- Human 评审使用隔离数据库，真实模型关闭。待 Human 页面确认、处理剩余门禁并完成集成收尾。
+- Human 评审使用隔离数据库，真实模型关闭。2026-12-23 Human 反馈要求左栏隐藏协作、返回按钮只显示箭头、移动端返回恢复来源右栏「协作」页签。`20aa31e2`、`714d0008` 已修复；后者的代码检查通过，专项浏览器 12 项全部通过（包含同时存在话题与协作的返回场景，证据 `.verify/project-lead-collab-ui/run.EVOMYe/evidence`）。Human 已确认通过，评审实例已停止。待处理剩余门禁并完成集成收尾。
