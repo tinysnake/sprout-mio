@@ -44,4 +44,11 @@
 - 相关回归：`pnpm exec vp test run tests/project-lead-collab.test.ts tests/project-lead-migration.test.ts tests/assistant-core.test.ts tests/assistant-gateway.test.ts tests/contracts.test.ts tests/task-domain.test.ts tests/approval-card-domain.test.ts tests/approval-gateway.test.ts tests/approval-tools.test.ts tests/lease-contracts.test.ts tests/p8c-forced-removal.test.ts tests/channel-delivery.test.ts tests/channel-actions.test.ts tests/feishu-ingress.test.ts tests/remote-tools.test.ts` 通过（15 files / 166 tests）；`pnpm typecheck` 与生产构建通过。
 - 浏览器端到端：`bash scripts/verify/project-lead-collab-ui.sh` 全部 12 项通过（隔离库、fixture、生产构建、Chromium 桌面 + 390px 窄屏）。覆盖等待首位 Agent、自动任命、换任与待处理系统投递迁移、系统事件历史连续、故障重试/恢复投影、Inbox 审批卡与事件回链及回答后来源保留、普通协作两端同一 Chat ID 与各投递状态、窄屏右栏、现任 Lead 移除阻塞与设置入口。证据目录：`.verify/project-lead-collab-ui/run.G2XL44/evidence`（最近一次运行的具体目录以脚本输出为准）。
 - 已知界限：浏览器脚本不启用真实模型/真实 Pi 执行；投递状态投影夹具直接更新隔离 SQLite 的持久化字段；真实 domain 的幂等、权限、恢复与换任由 `pnpm exec vp test run tests/project-lead-collab.test.ts tests/project-lead-migration.test.ts tests/assistant-core.test.ts` 等回归覆盖。完整 `pnpm verify` 留给父线程在合并后复跑。
-- Human 评审运行入口：`bash scripts/verify/project-lead-collab-ui.sh`（自动起停隔离生产实例）；可复现种子由脚本在隔离库每次创建（项目名带当前毫秒时间戳，含 Lead 甲/乙、工作 Agent、普通协作、系统事件、审批卡与未投递/恢复夹具）。人工预览可按 [Human Review](../human-review.md) 在本轮运行的隔离实例上进行，不触碰日常数据库。
+- 可复现种子由 `bash scripts/verify/project-lead-collab-ui.sh` 在隔离生产实例中创建（Lead 甲/乙、工作 Agent、普通协作、系统事件、审批卡与未投递/恢复夹具）。脚本执行完会停止实例；Human 评审可复制该隔离数据库，用开发登录启动独立预览，按 [Human Review](../human-review.md) 进行。
+
+## 父线程技术验收（2026-12-23）
+
+- 原始候选 `ed826353`：独立复跑七个关键测试文件，48 项通过。完整 `pnpm verify` 执行 61 个门禁，51 通过、10 失败、0 跳过，报告 `.verify/runs/2026-12-23T10-48-47-275Z-92929-0/report.json`。
+- 修复新增文件格式、成员移除夹具的 Project Lead 换任与跨项目任命隔离断言；将浏览器专项登记进 suite plan 与 CI。候选 `c4092b7d` 的 `b-tooling`、`a-base`、`p6c-member-removal` 和 `project-lead-collab-ui` 已分别复跑通过，其中成员移除 78 个断言、浏览器 12 项检查。最后一轮 tooling 报告 `.verify/runs/2026-12-23T11-00-50-743Z-51837-0/report.json`，页面报告 `.verify/runs/2026-12-23T10-59-56-541Z-48499-0/report.json`。
+- 原基线 `26d1c51c` 独立复现了其余七项失败：`p8a-lease-integration`、`z-lease-integration` 的 fixture 工具参数与当前契约不一致；`u-machine-ui` 查询已移除的 `machine_lease` 表；`v-lease-contracts` 的 managed root 断言失败；`w-worker-remote` 收到 `validation_failed` 而预期 `not_found`；`y2-mcp-http-worker` 缺 `environmentId`；`z3-mcp-acceptance` 证据校验失败。基线输出位于 `.verify/pl-acceptance/run.jhQIEK/baseline.log` 和 `baseline-u.log`。全量门禁仍有这七项失败，暂未合入 main。
+- Human 评审使用隔离数据库，真实模型关闭。待 Human 页面确认、处理剩余门禁并完成集成收尾。
