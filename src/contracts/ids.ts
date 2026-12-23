@@ -42,6 +42,12 @@ export const ID_PREFIXES = {
   approvalAnswer: "apa",
   approvalEditSession: "ape",
   approvalDelivery: "apd",
+  assistantBrain: "abn",
+  assistantBrainTask: "abt",
+  assistantBrainSteer: "abs",
+  assistantBrainAttempt: "aba",
+  assistantBrainResult: "abr",
+  assistantBrainEvent: "abe",
 } as const;
 /** 前缀只允许已登记的对象类别。 */
 export type IdPrefix = (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES];
