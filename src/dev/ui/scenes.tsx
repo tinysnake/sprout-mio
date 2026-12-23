@@ -214,6 +214,7 @@ function SceneContent() {
             data: {
               ...parsed.data,
               id: newId(ID_PREFIXES.project),
+              leadProfileId: null,
               createdAt: now,
               updatedAt: now,
             },

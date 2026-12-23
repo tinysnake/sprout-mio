@@ -4,6 +4,7 @@ import {
   createProjectInput,
   fieldErrorsFrom,
   projectIdInput,
+  setProjectLeadInput,
   updateProjectInput,
 } from "../../contracts/project";
 import type { Project, ProjectResult } from "../../contracts/project";
@@ -129,6 +130,26 @@ export async function updateProjectBoundary(
   });
 }
 
+export async function setProjectLeadBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ProjectResult<Project>> {
+  return projectBoundary<Project>(headers, requestId, (deps, context) => {
+    const parsed = setProjectLeadInput.safeParse(raw);
+    if (!parsed.success) {
+      return {
+        ...fail(toAppError(parsed.error, requestId)),
+        fieldErrors: fieldErrorsFrom(parsed.error),
+      };
+    }
+    return ok(
+      deps.setProjectLead(parsed.data.projectId, parsed.data.leadProfileId, context),
+      requestId,
+    );
+  });
+}
+
 export const createProjectFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)
   .handler(async ({ data }) =>
@@ -149,4 +170,10 @@ export const updateProjectFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)
   .handler(async ({ data }) =>
     updateProjectBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
+
+export const setProjectLeadFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    setProjectLeadBoundary(data, getRequestHeaders(), getRequestContext().requestId),
   );

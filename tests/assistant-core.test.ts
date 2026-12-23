@@ -12,7 +12,7 @@ const { createCrewChat, setChatOwnerCompat } = await import("./fixtures/crew-cha
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
-const { createProject } = await import("../src/domain/project");
+const { createProject, setProjectLead } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember, removeProjectMember } =
   await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
@@ -831,6 +831,9 @@ describe("native assistant authority and durable work", () => {
     const source = chats.createDirectChat(lane.id, helper.id, ctx).chat;
     const target = chats.createDirectChat(lane.id, targetWorker.id, ctx).chat;
     const watch = observer.setAssistantWatch(source.id, lane.id, target.id, true, ctx, instant);
+    const replacement = createAgentProfile({ name: "Archived watch replacement" }, ctx);
+    addProjectMember(lane.id, replacement.id, ctx);
+    setProjectLead(lane.id, replacement.id, ctx, instant);
     removeProjectMember(lane.id, targetWorker.id, ctx);
     expect(chats.getChat(target.id, ctx).archivedAt).not.toBeNull();
     expect(

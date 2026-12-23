@@ -44,6 +44,9 @@ export function getChatSession(chatId: string, ctx: ProjectContext): ChatSession
       ...(active ? { activeRun: active } : {}),
     };
   });
+  if (chat.kind === "collab") {
+    return { kind: "collab", chat, members, instances: participants, governance };
+  }
   return { kind: "crew", chat, members, instances: participants, governance };
 }
 

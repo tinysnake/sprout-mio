@@ -13,7 +13,7 @@ const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
 const memberKind = z.enum(["human", "agent"]);
 
 /** 对话种类：DM 一对一，Crew 是 Project 内由 lead 代表人类协作的成员集合。 */
-export const chatKindSchema = z.enum(["dm", "crew", "delegation", "thread"]);
+export const chatKindSchema = z.enum(["dm", "crew", "delegation", "thread", "collab"]);
 export type ChatKind = z.infer<typeof chatKindSchema>;
 
 /** 对话所有者：Human 引用 user.id，Agent 引用 agentProfileId；DM 只能是创建者本人。 */
@@ -182,6 +182,8 @@ export const chatSchema = z.object({
   id: chatId,
   projectId,
   kind: chatKindSchema,
+  /** collab 的两个子类：agent（两端 Agent/Crew）与 system（每 Project 单个系统协作）。 */
+  collabKind: z.enum(["agent", "system"]).optional(),
   title: z.string().optional(),
   leadProfileId: agentProfileIdSchema.optional(),
   parentCrewChatId: chatId.optional(),
@@ -278,9 +280,17 @@ export const crewChatSessionSchema = z.object({
   instances: z.array(chatSessionInstanceSchema),
   governance: chatOwnerFactsSchema,
 });
+export const collabChatSessionSchema = z.object({
+  kind: z.literal("collab"),
+  chat: chatSchema,
+  members: z.array(chatMemberSchema),
+  instances: z.array(chatSessionInstanceSchema),
+  governance: chatOwnerFactsSchema,
+});
 export const chatSessionSchema = z.discriminatedUnion("kind", [
   dmChatSessionSchema,
   crewChatSessionSchema,
+  collabChatSessionSchema,
 ]);
 export type ChatSession = z.infer<typeof chatSessionSchema>;
 
@@ -373,6 +383,20 @@ export const messageSchema = z
     messageBaseSchema.extend({
       senderKind: z.literal("assistant_work"),
       nativeSource: z.strictObject({ kind: z.literal("assistant_work"), proposalId: z.string() }),
+      automationSource: z.never().optional(),
+      taskRecord: z.never().optional(),
+      mentions: z.tuple([]),
+      skills: z.tuple([]),
+      attachments: z.tuple([]),
+      attachmentSpans: z.tuple([]),
+    }),
+    messageBaseSchema.extend({
+      senderKind: z.literal("system_event"),
+      nativeSource: z.strictObject({
+        kind: z.literal("system_event"),
+        eventId: z.string(),
+        category: z.enum(["lease_contention", "worker_network", "model_upstream"]),
+      }),
       automationSource: z.never().optional(),
       taskRecord: z.never().optional(),
       mentions: z.tuple([]),

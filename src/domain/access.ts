@@ -81,6 +81,7 @@ export function assertProjectAccess(ctx: ProjectContext, projectId: string): Pro
     name: row.name,
     kind: row.kind,
     agentPrompt: row.agentPrompt,
+    leadProfileId: row.leadProfileId,
     ...(row.description === null ? {} : { description: row.description }),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),

@@ -38,6 +38,8 @@ export type OpenSession = {
   /** 与 `profile` 平级：应由服务端认定的运行处境，旧宿主可能缺省。 */
   situation?: Situation;
   projectContext?: ProjectContext;
+  /** 当前 run 的 Agent 是否为本 Project 的 Project Lead（用于提示词职责注入）。 */
+  projectLead?: boolean;
   remote: RemoteToolGrant;
 };
 export type PiHostCommand =

@@ -60,7 +60,7 @@ import { chatDisplayTitle } from "../../contracts/chat";
 import type { Situation } from "../../contracts/prompt";
 import { getChat } from "../../domain/chat";
 import { db } from "../../db";
-import { agentProfile, chatEffectiveMember, delegation } from "../../db/schema";
+import { agentProfile, chatEffectiveMember, delegation, project } from "../../db/schema";
 import { config } from "../../lib/config";
 import { resolveMemoryRuntime } from "../memory-runtime";
 
@@ -241,6 +241,12 @@ export function executeRun(
               remote,
               situation: resolveRunSituation(run.id, ctx, profile),
               projectContext: { kind: assertProjectAccess(ctx, run.projectId).kind },
+              projectLead:
+                db
+                  .select({ leadProfileId: project.leadProfileId })
+                  .from(project)
+                  .where(eq(project.id, run.projectId))
+                  .get()?.leadProfileId === profile.id,
               profile: {
                 id: profile.id,
                 purpose: profile.purpose,

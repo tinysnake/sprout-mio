@@ -45,6 +45,7 @@ export function createDefaultProjectForHuman(
         name: DEFAULT_PROJECT_NAME,
         kind: "coding",
         description: null,
+        leadProfileId: agentProfileId,
         createdBy: userId,
         createdAt: at,
         updatedAt: at,

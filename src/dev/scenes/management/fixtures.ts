@@ -25,6 +25,7 @@ export const demoProject: Project = {
   name: "Sprout 重构",
   description: "把协作工作台从原型推进到可交付的一期产品。",
   agentPrompt: "改动前端时遵守 docs/frontend-conventions.md；不要动 A/B 冻结臂。",
+  leadProfileId: null,
   createdAt: "2026-10-01T02:30:00.000Z",
   updatedAt: "2026-10-18T07:12:00.000Z",
 };

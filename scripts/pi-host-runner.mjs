@@ -178,7 +178,7 @@ async function open(config) {
   const { situationSchema, projectContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/prompt.ts"),
   );
-  const { composeSystemPrompt } = await jiti.import(
+  const { composeSystemPrompt, projectLeadSection } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/agent-prompt.ts"),
   );
   // worker 侧是 JS，TS 的 import 不提供运行时校验；未知字段会被 zod 剥掉，
@@ -379,8 +379,8 @@ async function open(config) {
             profile: config.profile,
             persona: config.profile.persona,
             htmlGuide: HTML_ARTIFACT_GUIDE,
-          }) + (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE)
-        : `${config.profile.persona}${assistant ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${assistant ? "" : APPROVAL_CARD_GUIDE}`,
+          }) + (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) + (config.projectLead ? `\n\n${projectLeadSection()}` : "")
+        : `${config.profile.persona}${assistant ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${assistant ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const baseFactories = loaderOptions.extensionFactories;
   if (memoryFactory) loaderOptions.extensionFactories = [...baseFactories, memoryFactory];

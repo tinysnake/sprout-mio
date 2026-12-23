@@ -127,14 +127,18 @@ export function MessageList({
     const attentionName =
       message.senderKind === "agent" ? runAttentionSenderLabel(message.senderId) : null;
     const systemNotice =
-      Boolean(attentionName) || isLeaseTimeoutSender(message.senderKind, message.senderId);
+      message.senderKind === "system_event" ||
+      Boolean(attentionName) ||
+      isLeaseTimeoutSender(message.senderKind, message.senderId);
     const agentMessage = message.senderKind === "agent";
     const key =
       message.senderKind === "automation"
         ? `automation:${message.senderId}`
-        : message.senderKind === "assistant_event" || message.senderKind === "assistant_work"
+        : message.senderKind === "system_event"
           ? `${message.senderKind}:${message.senderId}`
-          : senderKey(message.senderKind, message.senderId);
+          : message.senderKind === "assistant_event" || message.senderKind === "assistant_work"
+            ? `${message.senderKind}:${message.senderId}`
+            : senderKey(message.senderKind, message.senderId);
     const name =
       (systemNotice
         ? (attentionName ?? LEASE_TIMEOUT_SENDER_NAME)

@@ -8,6 +8,7 @@ export const projectMemberRemovalBlockerKindSchema = z.enum([
   "active_runs",
   "leases",
   "owner_duties",
+  "project_lead",
   "dm_assigned_tasks",
 ]);
 export const projectMemberRemovalChatRefSchema = z.object({
@@ -37,6 +38,10 @@ export const projectMemberRemovalLeaseRefSchema = z.object({
 export const projectMemberRemovalOwnerRefSchema = z.object({
   chat: projectMemberRemovalChatRefSchema.extend({ chatKind: z.literal("crew") }),
 });
+export const projectMemberRemovalProjectLeadRefSchema = z.object({
+  projectId: id(ID_PREFIXES.project),
+  role: z.literal("project_lead"),
+});
 export const projectMemberRemovalTaskRefSchema = z.object({
   taskId: id(ID_PREFIXES.task),
   title: z.string(),
@@ -55,6 +60,10 @@ export const projectMemberRemovalBlockerSchema = z.discriminatedUnion("kind", [
   z.object({
     kind: z.literal("owner_duties"),
     items: z.array(projectMemberRemovalOwnerRefSchema).nonempty(),
+  }),
+  z.object({
+    kind: z.literal("project_lead"),
+    items: z.array(projectMemberRemovalProjectLeadRefSchema).nonempty(),
   }),
   z.object({
     kind: z.literal("dm_assigned_tasks"),
@@ -118,6 +127,9 @@ export type ProjectMemberRemovalChatRef = z.infer<typeof projectMemberRemovalCha
 export type ProjectMemberRemovalRunRef = z.infer<typeof projectMemberRemovalRunRefSchema>;
 export type ProjectMemberRemovalLeaseRef = z.infer<typeof projectMemberRemovalLeaseRefSchema>;
 export type ProjectMemberRemovalOwnerRef = z.infer<typeof projectMemberRemovalOwnerRefSchema>;
+export type ProjectMemberRemovalProjectLeadRef = z.infer<
+  typeof projectMemberRemovalProjectLeadRefSchema
+>;
 export type ProjectMemberRemovalTaskRef = z.infer<typeof projectMemberRemovalTaskRefSchema>;
 export type ProjectMemberRemovalBlocker = z.infer<typeof projectMemberRemovalBlockerSchema>;
 export type ProjectMemberRemovalLeaseOutcome = z.infer<

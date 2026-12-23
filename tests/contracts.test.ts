@@ -168,6 +168,7 @@ describe("共享契约", () => {
       name: "Sprout",
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
+      leadProfileId: null,
     };
     expect(projectSchema.parse(project)).toEqual({ ...project, kind: "coding" });
     expect(projectSchema.safeParse({ ...project, createdAt: "yesterday" }).success).toBe(false);

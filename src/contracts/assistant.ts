@@ -17,6 +17,11 @@ export const assistantTargetSchema = z.discriminatedUnion("kind", [
     agentProfileId: z.string(),
   }),
   z.strictObject({ kind: z.literal("crew"), projectId: z.string(), chatId: z.string() }),
+  z.strictObject({
+    kind: z.literal("project_lead"),
+    projectId: z.string(),
+    chatId: z.string().optional(),
+  }),
 ]);
 export type AssistantTarget = z.infer<typeof assistantTargetSchema>;
 const observe = z.strictObject({
@@ -49,7 +54,7 @@ export const ASSISTANT_TOOL_SPEC = {
   sprout_assistant_propose: {
     call: "assistant_propose",
     description:
-      "Create an immutable concrete work proposal in this DM. For dm_agent give projectId and agentProfileId; chatId is optional and resolves to the Human's canonical DM. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it. No work starts here.",
+      "Create an immutable concrete work proposal in this DM. For dm_agent give projectId and agentProfileId; chatId is optional and resolves to the Human's canonical DM. Use target kind project_lead with projectId to propose work to the Project's current Lead in its system collaboration; it fails if the Project has no Lead or the Lead changes before Human confirmation. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it. No work starts here.",
     input: propose,
   },
   sprout_assistant_watch: {
