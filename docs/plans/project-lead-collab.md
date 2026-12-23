@@ -42,12 +42,12 @@
 | PL-3 小助手接 Project Lead | PL-2                              | 接通助理提案、确认、Project Lead 收件、结果回执与 Human 决策。验证有权限的跨 Project 协调、无权限目标、无 Lead、确认前换任、重复确认与助理观察仍可读原范围。复跑 `tests/assistant-core.test.ts`、`tests/assistant-gateway.test.ts` 和助理 gate。                                                                                                                |
 | PL-4 系统协作与待处理投递  | PL-2                              | 建立项目唯一系统协作，支持事件更新、待处理通知、任命变更和重启恢复。用 fixture 注入事件，验证多个事件共用一条 Chat、重复扫描合并、无模型时可读、Lead 重新可用后完成待投递、换任保持历史、需要 Human 拍板时能送出问题与事件链接，以及普通 Agent 工具无法伪造系统消息。助理投递先用 fixture 验证授权交界。                                                        |
 | PL-5 租约和故障接入        | PL-4                              | 接租约等待、Worker 状态和结构化 run 失败。通过隔离库及 fixture 验证 Crew 内排队、跨 Crew 超时、同机争用合并、多 run 共同故障、局部故障、恢复依据与转交 Human。保留既有 FIFO、排空、fencing 和 Human 强制收回行为。复跑 `tests/p8b-lease-wait.test.ts`、`tests/crew-resource.test.ts` 和现有租约、远端运行 gate。                                                |
-| PL-UI 页面接入             | PL-1、PL-2；系统状态联调依赖 PL-4 | 确认的协作入口是 Chat 右栏「子会话」的「协作」。复用这一入口展示双方打开的同一会话和 Lead 的「系统事件」。Project 设置中的任命交互、系统事件状态与缺席提示按页面设计约定先确认形状。覆盖任命、双侧会话入口、同一事件历史和故障期间可见性。用浏览器验证桌面和窄屏，再交 Human 操作真实页面。                                                                     |
+| PL-UI 页面接入             | PL-1、PL-2；系统状态联调依赖 PL-4 | 确认的协作入口是 Chat 右栏「子会话」的「协作」。复用这一入口展示双方打开的同一会话和 Lead 的「系统事件」。Human 选定 B「弹窗与详情」。Project 设置用弹窗确认任命操作，协作和系统事件状态在会话内按需展开。覆盖任命、双侧会话入口、同一事件历史和故障期间可见性。用浏览器验证桌面和窄屏，再交 Human 操作真实页面。                                               |
 | PL-6 集成与交付            | PL-3、PL-5、PL-UI                 | 更新 Feature map 和使用入口，验收系统事件由 Project Lead 处置并经小助手递交 Human 决策的完整路径。跑端到端和完整 `pnpm verify`，记录被验 HEAD、fixture 使用范围、真实 run 和 Human 体验结论。                                                                                                                                                                   |
 
-PL-2 合入后，PL-3、PL-4 和已确认形状的 UI 工作可并行。涉及共享 schema、Chat 契约或 Agent 网关工具表的变更由集成 owner 排顺序，保证单写者。迁移编号按集成时的实际基线确定，`pnpm db:generate` 由集成 owner 执行。会话路由生成物随集成重建。
+本轮 UI 设计与 PL-1 到 PL-5 功能开发在独立 worktree 中并行。设计选定且功能线交付后，另派集成 Agent 实施 PL-UI 和 PL-6。涉及共享 schema、Chat 契约或 Agent 网关工具表的变更由集成 owner 排顺序，保证单写者。迁移编号按集成时的实际基线确定，`pnpm db:generate` 由集成 owner 执行。会话路由生成物随集成重建。
 
-PL-5 的上游错误归并窗口与最少失败数由实现单元根据已有结构化信号定为常量，并用可控时钟覆盖阈值前后；检测依据、恢复条件和实际默认数值写进交付记录。PL-UI 的 brief 附已确认的右栏布局和新增页面形状的评审结论。
+PL-5 的上游错误归并窗口与最少失败数由实现单元根据已有结构化信号定为常量，并用可控时钟覆盖阈值前后；检测依据、恢复条件和实际默认数值写进交付记录。PL-UI 以 [B 方案设计稿](project-lead-collab-ui/index.html)和[前端集成 brief](project-lead-collab-ui/brief.md)为准。集成技术验收后由 Human 操作真实页面。
 
 ## 代码与验证入口
 
