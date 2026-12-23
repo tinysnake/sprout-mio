@@ -57,6 +57,9 @@ export class PiSessionProcess {
   turnContext: TurnContextPromptInput | undefined;
   onTurnContextSubmitted: ((receipt: TurnContextSubmissionReceipt) => void) | undefined;
   onDelivered: ((messageId: string, assistantContextHash?: string) => void) | undefined;
+  onQueued: ((messageId: string) => void) | undefined;
+  onConsumed: ((messageId: string) => void) | undefined;
+  onUsageReceipt: ((receiptId: string, usage: AssistantBrainUsage) => void) | undefined;
   onRejected: ((messageId: string, reason: string) => void) | undefined;
   onProgress: ((event: PiHostProgress) => void) | undefined;
 
@@ -135,14 +138,25 @@ export class PiSessionProcess {
     ) {
       const raw = this.buffer.slice(0, newline);
       this.buffer = this.buffer.slice(newline + 1);
+      if (!raw.trim()) continue;
       let value: unknown;
       try {
         value = JSON.parse(raw);
       } catch {
+        if (this.brain) {
+          this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 输出无法解析的协议消息"));
+          return;
+        }
         continue;
       }
       const parsed = piHostEvent.safeParse(value);
-      if (!parsed.success || parsed.data.id !== this.id) continue;
+      if (!parsed.success || parsed.data.id !== this.id) {
+        if (this.brain) {
+          this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议消息不满足 schema"));
+          return;
+        }
+        continue;
+      }
       const event = parsed.data;
       if (event.type === "settled") {
         this.awaitingSettled = false;
@@ -167,6 +181,30 @@ export class PiSessionProcess {
           this.onTurnContextSubmitted?.(receipt);
         } catch (error) {
           this.fail(error instanceof Error ? error : new Error("Turn context receipt failed"));
+        }
+        continue;
+      }
+      if (event.type === "input_queued") {
+        try {
+          this.onQueued?.(event.messageId);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 输入排队状态保存失败"));
+        }
+        continue;
+      }
+      if (event.type === "input_consumed") {
+        try {
+          this.onConsumed?.(event.messageId);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 输入消费状态保存失败"));
+        }
+        continue;
+      }
+      if (event.type === "usage_receipt") {
+        try {
+          this.onUsageReceipt?.(event.receiptId, event.usage);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi usage 回执保存失败"));
         }
         continue;
       }

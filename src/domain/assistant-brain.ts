@@ -265,13 +265,20 @@ function requireConsistentTaskAttemptModels(
   attempts = attemptRowsForTask(taskRow.id),
 ): void {
   if (
-    attempts.some(
-      (attempt: typeof assistantBrainAttempt.$inferSelect) =>
-        taskRow.model === null ||
-        taskRow.effort === null ||
-        attempt.model !== taskRow.model ||
-        attempt.effort !== taskRow.effort,
-    )
+    attempts.some((attempt: typeof assistantBrainAttempt.$inferSelect) => {
+      if (attempt.model !== taskRow.model || attempt.effort !== taskRow.effort) return true;
+      // 只有排队阶段模型解析失败的终态允许缺失/不完整快照；一旦真实尝试过必须完整一致。
+      const incomplete = taskRow.model === null || taskRow.effort === null;
+      if (!incomplete) return false;
+      return !(
+        taskRow.status === "failed" &&
+        taskRow.attemptCount === 1 &&
+        attempt.attemptNumber === 1 &&
+        attempt.status === "failed" &&
+        attempt.startedAt.getTime() === taskRow.startedAt?.getTime() &&
+        attempt.finishedAt?.getTime() === taskRow.finishedAt?.getTime()
+      );
+    })
   ) {
     throw new AssistantBrainError("conflict", "任务模型/effort 快照与尝试记录不一致");
   }
@@ -642,22 +649,27 @@ function cancelTaskRow(
   reason: AssistantBrainCancelReason,
   at: Date,
 ): AssistantBrainTask {
+  let taskUsage = usageFromRow(taskRow);
   if (taskRow.status === "running") {
-    db.update(assistantBrainAttempt)
-      .set({
-        status: "cancelled",
-        finishedAt: at,
-        errorCode: null,
-        errorMessage: null,
-      })
-      .where(
-        and(
-          eq(assistantBrainAttempt.taskId, taskRow.id),
-          eq(assistantBrainAttempt.attemptNumber, taskRow.attemptCount),
-          eq(assistantBrainAttempt.status, "running"),
-        ),
-      )
-      .run();
+    const runningAttempt = rawAttempt(taskRow.id, taskRow.attemptCount);
+    if (runningAttempt?.status === "running") {
+      taskUsage = addAssistantBrainUsage(taskUsage, usageFromRow(runningAttempt));
+      db.update(assistantBrainAttempt)
+        .set({
+          status: "cancelled",
+          finishedAt: at,
+          errorCode: null,
+          errorMessage: null,
+        })
+        .where(
+          and(
+            eq(assistantBrainAttempt.taskId, taskRow.id),
+            eq(assistantBrainAttempt.attemptNumber, taskRow.attemptCount),
+            eq(assistantBrainAttempt.status, "running"),
+          ),
+        )
+        .run();
+    }
   }
   const updated = db
     .update(assistantBrainTask)
@@ -668,6 +680,7 @@ function cancelTaskRow(
       errorCode: null,
       errorMessage: null,
       cancelReason: reason,
+      ...usageColumns(taskUsage),
       updatedAt: at,
     })
     .where(eq(assistantBrainTask.id, taskRow.id))
@@ -962,6 +975,7 @@ export function claimNextAssistantBrainTask(
   assistantChatId: string,
   now = new Date(),
   rawResolved?: AssistantBrainResolvedModel | null,
+  options?: { expectedTaskId?: string },
 ): { task: AssistantBrainTask; attempt: AssistantBrainAttempt } | null {
   const resolved =
     rawResolved == null ? null : assistantBrainResolvedModelSchema.parse(rawResolved);
@@ -989,6 +1003,9 @@ export function claimNextAssistantBrainTask(
       .orderBy(asc(assistantBrainTask.sequence))
       .get();
     if (!next) return null;
+    if (options?.expectedTaskId !== undefined && next.id !== options.expectedTaskId) {
+      throw new AssistantBrainError("conflict", "排队队首已变化，需重新解析模型");
+    }
     if (attemptRowsForTask(next.id).length > 0) {
       throw new AssistantBrainError("conflict", "排队任务存在不一致的历史尝试记录");
     }
@@ -1310,6 +1327,37 @@ export function recoverAssistantBrainAttempt(
   now = new Date(),
 ): AssistantBrainAttemptOutcome {
   return failAssistantBrainAttemptInternal(taskId, input, now, false);
+}
+
+/**
+ * 原子地按观测到的 executor lease 条件恢复 stale attempt；两个调度器并发时只允许一个
+ * 满足 (executorId, heartbeatAt) 前置条件并完成所有权转移，绝不按 PID 杀进程。
+ */
+export function recoverStaleAssistantBrainAttempt(
+  taskId: string,
+  input: FailAssistantBrainAttemptInput & {
+    expectedExecutorId: string | null;
+    expectedHeartbeatAt: Date | null;
+    staleBefore: Date;
+  },
+  now = new Date(),
+): AssistantBrainAttemptOutcome {
+  return immediate(() => {
+    const taskRow = requireTask(taskId);
+    const attemptRow = requireCurrentRunningAttempt(taskRow, parseAttemptNumber(input.attemptNumber));
+    if (attemptRow.executorId !== input.expectedExecutorId)
+      throw new AssistantBrainError("conflict", "大脑尝试执行器所有权已转移");
+    const currentHeartbeat = attemptRow.executorHeartbeatAt?.getTime() ?? null;
+    if (currentHeartbeat !== (input.expectedHeartbeatAt?.getTime() ?? null))
+      throw new AssistantBrainError("conflict", "大脑尝试心跳已更新");
+    if (
+      (currentHeartbeat !== null && currentHeartbeat > input.staleBefore.getTime()) ||
+      (currentHeartbeat === null && attemptRow.startedAt.getTime() > input.staleBefore.getTime())
+    )
+      throw new AssistantBrainError("conflict", "大脑尝试 lease 尚未过期");
+    const { expectedExecutorId: _e, expectedHeartbeatAt: _h, staleBefore: _s, ...failureInput } = input;
+    return failAssistantBrainAttemptInternal(taskId, failureInput, now, false);
+  });
 }
 
 function failAssistantBrainAttemptInternal(

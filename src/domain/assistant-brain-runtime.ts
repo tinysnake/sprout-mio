@@ -11,8 +11,10 @@ import {
   assistantBrainSession,
   assistantBrainSteer,
   assistantBrainTask,
+  assistantBrainUsageReceipt,
   message,
 } from "../db/schema";
+import { assistantBrainUsageSchema, type AssistantBrainUsage } from "../contracts/assistant-brain";
 
 export class AssistantBrainRuntimeError extends Error {
   constructor(
@@ -209,7 +211,9 @@ export function claimAssistantBrainAttemptExecutor(
   return result.changes === 1;
 }
 
-export function listDeliverableAssistantBrainSteers(taskId: string) {
+export function listDeliverableAssistantBrainSteers(
+  taskId: string,
+): Array<typeof assistantBrainSteer.$inferSelect> {
   return db
     .select()
     .from(assistantBrainSteer)
@@ -223,7 +227,9 @@ export function listDeliverableAssistantBrainSteers(taskId: string) {
     .all();
 }
 
-export function listAssistantBrainSteersForTask(taskId: string) {
+export function listAssistantBrainSteersForTask(
+  taskId: string,
+): Array<typeof assistantBrainSteer.$inferSelect> {
   return db
     .select()
     .from(assistantBrainSteer)
@@ -405,9 +411,10 @@ export function recordAssistantBrainSubmission(
         runtime.task.status !== "running"
       )
         throw new AssistantBrainRuntimeError("inactive", "大脑任务已不在运行");
-      // appliedSteerSequence 是服务端完成本轮后写入的可信水位，不能用最新 steer 序号越级提交。
-      if (runtime.attempt.appliedSteerSequence !== steerSequence)
-        throw new AssistantBrainRuntimeError("conflict", "大脑提交水位与已应用输入不匹配");
+      // appliedSteerSequence 是服务端已确认消费的可信上界；旧工具调用可以携带更早的
+      // 上下文水位（<= applied）迟到提交，但不能用最新 steer 序号越级提交。
+      if (steerSequence > runtime.attempt.appliedSteerSequence)
+        throw new AssistantBrainRuntimeError("conflict", "大脑提交水位超过已应用输入");
       const existingKind = runtime.attempt.submittedKind;
       const existingText = runtime.attempt.submittedText;
       const existingSequence = runtime.attempt.submittedSteerSequence;
@@ -446,6 +453,157 @@ export function recordAssistantBrainSubmission(
     .immediate();
 }
 
+/** steer 已被 Pi 持久化进模型上下文后的单一原子提交：deliveredAt 与 applied 水位一起推进。 */
+export function markAssistantBrainSteerConsumed(
+  steerId: string,
+  taskId: string,
+  attemptId: string,
+  sequence: number,
+  now: Date,
+): number {
+  if (!Number.isSafeInteger(sequence) || sequence < 0)
+    throw new AssistantBrainRuntimeError("conflict", "大脑 steer 消费水位非法");
+  return sqlite
+    .transaction(() => {
+      const active = db
+        .select({ attempt: assistantBrainAttempt })
+        .from(assistantBrainAttempt)
+        .innerJoin(assistantBrainTask, eq(assistantBrainTask.id, assistantBrainAttempt.taskId))
+        .where(
+          and(
+            eq(assistantBrainAttempt.id, attemptId),
+            eq(assistantBrainAttempt.taskId, taskId),
+            eq(assistantBrainAttempt.status, "running"),
+            eq(assistantBrainTask.status, "running"),
+          ),
+        )
+        .get();
+      if (!active) throw new AssistantBrainRuntimeError("inactive", "大脑尝试已不在运行");
+      const steer = db
+        .select()
+        .from(assistantBrainSteer)
+        .where(and(eq(assistantBrainSteer.id, steerId), eq(assistantBrainSteer.taskId, taskId)))
+        .get();
+      if (!steer || steer.sequence !== sequence)
+        throw new AssistantBrainRuntimeError("conflict", "大脑 steer 消费记录不匹配");
+      if (steer.deliveredAt === null) {
+        db.update(assistantBrainSteer)
+          .set({ deliveredAt: now, deliveredAttemptId: attemptId })
+          .where(and(eq(assistantBrainSteer.id, steerId), isNull(assistantBrainSteer.deliveredAt)))
+          .run();
+      }
+      const current = active.attempt;
+      const dispatched = Math.max(current.dispatchedSteerSequence, sequence);
+      const applied = Math.max(current.appliedSteerSequence, sequence);
+      db.update(assistantBrainAttempt)
+        .set({
+          dispatchedSteerSequence: dispatched,
+          appliedSteerSequence: applied,
+          executorHeartbeatAt: now,
+        })
+        .where(
+          and(
+            eq(assistantBrainAttempt.id, attemptId),
+            eq(assistantBrainAttempt.taskId, taskId),
+            eq(assistantBrainAttempt.status, "running"),
+          ),
+        )
+        .run();
+      return applied;
+    })
+    .immediate();
+}
+
+/** 将工具调用所在模型上下文实际已消费的 steer IDs 映射为可信连续水位（只接受本任务 steer）。 */
+export function resolveAssistantBrainContextSteerSequence(
+  attemptId: string,
+  messageIds: string[],
+): number {
+  const runtime = getAssistantBrainAttemptRuntime(attemptId);
+  let maxSequence = 0;
+  for (const messageId of new Set(messageIds)) {
+    const steer = db
+      .select()
+      .from(assistantBrainSteer)
+      .where(
+        and(
+          eq(assistantBrainSteer.id, messageId),
+          eq(assistantBrainSteer.taskId, runtime.task.id),
+        ),
+      )
+      .get();
+    // 同一 Pi session 会保留旧任务/旧轮次的 steer 标记，它们不参与本任务水位。
+    if (steer) maxSequence = Math.max(maxSequence, steer.sequence);
+  }
+  return maxSequence;
+}
+
+/** 每次真实轮次 usage 回执幂等累计到 attempt；终端之后到达的晚回执不再改终态。 */
+export function recordAssistantBrainUsageReceipt(
+  attemptId: string,
+  receiptId: string,
+  rawUsage: AssistantBrainUsage,
+  now: Date,
+): AssistantBrainUsage | null {
+  const usage = assistantBrainUsageSchema.parse(rawUsage);
+  const id = receiptId.trim();
+  if (id.length < 1 || id.length > 200)
+    throw new AssistantBrainRuntimeError("conflict", "usage 回执 ID 无效");
+  return sqlite
+    .transaction(() => {
+      const attempt = db
+        .select()
+        .from(assistantBrainAttempt)
+        .where(eq(assistantBrainAttempt.id, attemptId))
+        .get();
+      if (!attempt) return null;
+      const inserted = db
+        .insert(assistantBrainUsageReceipt)
+        .values({ attemptId, receiptId: id, ...usage, createdAt: now })
+        .onConflictDoNothing()
+        .run();
+      if (attempt.status !== "running") return null;
+      if (inserted.changes !== 1) {
+        return {
+          inputTokens: attempt.inputTokens,
+          outputTokens: attempt.outputTokens,
+          cacheReadTokens: attempt.cacheReadTokens,
+          cacheWriteTokens: attempt.cacheWriteTokens,
+          totalTokens: attempt.totalTokens,
+        };
+      }
+      const next = {
+        inputTokens: attempt.inputTokens + usage.inputTokens,
+        outputTokens: attempt.outputTokens + usage.outputTokens,
+        cacheReadTokens: attempt.cacheReadTokens + usage.cacheReadTokens,
+        cacheWriteTokens: attempt.cacheWriteTokens + usage.cacheWriteTokens,
+        totalTokens: attempt.totalTokens + usage.totalTokens,
+      };
+      db.update(assistantBrainAttempt)
+        .set(next)
+        .where(and(eq(assistantBrainAttempt.id, attemptId), eq(assistantBrainAttempt.status, "running")))
+        .run();
+      return next;
+    })
+    .immediate();
+}
+
+export function assistantBrainAttemptUsage(attemptId: string): AssistantBrainUsage | null {
+  const row = db
+    .select()
+    .from(assistantBrainAttempt)
+    .where(eq(assistantBrainAttempt.id, attemptId))
+    .get();
+  if (!row) return null;
+  return {
+    inputTokens: row.inputTokens,
+    outputTokens: row.outputTokens,
+    cacheReadTokens: row.cacheReadTokens,
+    cacheWriteTokens: row.cacheWriteTokens,
+    totalTokens: row.totalTokens,
+  };
+}
+
 export function latestDeliveredAssistantBrainSteerSequence(taskId: string): number {
   return (
     db
@@ -476,5 +634,5 @@ export function validateAssistantBrainSubmission(input: {
 }
 
 export function assistantBrainExecutorNewId(): string {
-  return `sprout-brain:${process.pid}:${randomUUID()}`;
+  return `sprout-brain:${randomUUID()}`;
 }

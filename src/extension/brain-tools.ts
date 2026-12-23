@@ -20,6 +20,7 @@ const inputShape = z.strictObject({
 export function registerBrainTools(
   pi: Pick<SproutExtensionAPI, "registerTool">,
   client: RemoteToolClient,
+  getContextSteerMessageIds?: () => string[],
 ) {
   pi.registerTool({
     name: ASSISTANT_BRAIN_SUBMIT_TOOL,
@@ -34,11 +35,16 @@ export function registerBrainTools(
           details: {},
           isError: true,
         };
+      const contextSteerMessageIds = getContextSteerMessageIds?.();
       const request = remoteAgentRequestSchema.parse({
         version: 2,
         call: {
           type: "assistant_brain_submit",
-          input: { ...parsed.data, projectId: client.projectId },
+          input: {
+            ...parsed.data,
+            projectId: client.projectId,
+            ...(contextSteerMessageIds ? { contextSteerMessageIds } : {}),
+          },
         },
       });
       const response = await client.request(request, signal);
