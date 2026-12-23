@@ -400,3 +400,17 @@ export const assistantBrainOverviewSchema = z.strictObject({
   usage: assistantBrainUsageSchema,
 });
 export type AssistantBrainOverview = z.infer<typeof assistantBrainOverviewSchema>;
+
+/** 大脑私有提交入口的跨进程调用；结果只存 attempt 私有列，绝不写公开 message。 */
+export const assistantBrainSubmitInputSchema = z.strictObject({
+  projectId: z.string().trim().min(1).max(100),
+  kind: z.enum(ASSISTANT_BRAIN_RESULT_KINDS),
+  text: assistantBrainTextSchema,
+});
+export const assistantBrainSubmitResponseSchema = z.strictObject({ accepted: z.literal(true) });
+export const ASSISTANT_BRAIN_SUBMIT_TOOL = "sprout_brain_submit";
+export const ASSISTANT_BRAIN_SUBMIT_TOOL_SPEC = {
+  name: ASSISTANT_BRAIN_SUBMIT_TOOL,
+  description:
+    "Submit the final structured result of this brain task. Call once after your analysis: use kind='message' with the final deliverable for the foreground assistant, or kind='question' when Human input is required. The tool is private; the Human does not see this process or tool output.",
+} as const;

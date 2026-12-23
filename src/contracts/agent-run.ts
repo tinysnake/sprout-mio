@@ -76,6 +76,8 @@ export type RunConfigSnapshot = {
   sessionFile: string;
   cwd: string;
   sdkVersion: string;
+  /** 大脑持久会话打开时是否已有 seed 标记（旧快照没有，可选）。 */
+  brainHistorySeeded?: boolean;
   /**
    * 本轮 Pi resource loader 的实际装载结果与继承开关状态。
    * 旧快照没有这一段字段，读取侧可选。

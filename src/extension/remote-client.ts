@@ -27,6 +27,7 @@ import {
   type AssistantResponse,
 } from "../contracts/assistant-response";
 import type { AppError, AppResult } from "../contracts/result";
+import { assistantBrainSubmitResponseSchema } from "../contracts/assistant-brain";
 import {
   mcpCatalogViewSchema,
   mcpSessionCloseOutputSchema,
@@ -65,6 +66,7 @@ const leaseReadSchema = z.strictObject({
 });
 type RemoteData =
   | AssistantResponse
+  | z.infer<typeof assistantBrainSubmitResponseSchema>
   | z.infer<typeof infoHubViewSchema>
   | z.infer<typeof approvalCreateResponseSchema>
   | z.infer<typeof approvalAwaitResponseSchema>
@@ -153,6 +155,15 @@ function readResponse(
     call.type === "thread_send_back"
   )
     return { outcome: "unknown", reason: "invalid_response" };
+  if (call.type === "assistant_brain_submit") {
+    const parsed = assistantBrainSubmitResponseSchema.safeParse(envelope.data.data);
+    return parsed.success
+      ? {
+          outcome: "response",
+          result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },
+        }
+      : { outcome: "unknown", reason: "invalid_response" };
+  }
   if (
     call.type === "assistant_observe" ||
     call.type === "assistant_propose" ||

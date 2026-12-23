@@ -7,8 +7,10 @@ import type { SproutExtensionAPI } from "./types";
 export function registerAssistantTools(
   pi: Pick<SproutExtensionAPI, "registerTool">,
   client: RemoteToolClient,
+  options: { exclude?: ReadonlySet<string> } = {},
 ) {
   for (const [name, spec] of Object.entries(ASSISTANT_TOOL_SPEC)) {
+    if (options.exclude?.has(name)) continue;
     const { projectId: _projectId, ...shape } = spec.input.shape;
     const input = z.strictObject(shape);
     pi.registerTool({

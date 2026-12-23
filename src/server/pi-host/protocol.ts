@@ -16,6 +16,7 @@ import {
   type ProjectContext,
 } from "../../contracts/prompt";
 import type { RemoteToolGrant } from "../../contracts/remote";
+import { assistantBrainUsageSchema } from "../../contracts/assistant-brain";
 
 export type OpenSession = {
   type: "open";
@@ -41,6 +42,13 @@ export type OpenSession = {
   /** 当前 run 的 Agent 是否为本 Project 的 Project Lead（用于提示词职责注入）。 */
   projectLead?: boolean;
   remote: RemoteToolGrant;
+  /** 大脑持久会话模式：受限工具面与固定背景指令；不使用 turnContext。 */
+  brain?: boolean;
+  /** 已由服务端筛选的公开 DM 历史；runner 按 messageId 标记去重后 append-only 写入。 */
+  brainHistory?: {
+    seed: boolean;
+    entries: { rowId: number; messageId: string; role: "human" | "assistant"; text: string }[];
+  };
 };
 export type PiHostCommand =
   | OpenSession
@@ -49,7 +57,7 @@ export type PiHostCommand =
       id: string;
       messageId: string;
       text: string;
-      turnContext: TurnContextPromptInput;
+      turnContext?: TurnContextPromptInput;
     }
   | { type: "info_hub_hint"; id: string; hint: InfoHubHint }
   | {
@@ -94,6 +102,7 @@ const snapshotSchema = z.object({
   sessionFile: z.string().min(1),
   cwd: z.string().min(1),
   sdkVersion: z.string().min(1),
+  brainHistorySeeded: z.boolean().optional(),
   profile: z.object({
     purpose: z.enum(["worker", "assistant"]).optional(),
     id: z.string(),
@@ -151,6 +160,7 @@ export const piHostEvent = z.discriminatedUnion("type", [
     id: z.string(),
     text: z.string(),
     stopReason: z.string(),
+    usage: assistantBrainUsageSchema.optional(),
   }),
   z.object({
     type: z.literal("failure"),
@@ -159,6 +169,7 @@ export const piHostEvent = z.discriminatedUnion("type", [
     message: z.string().max(500),
     stopReason: z.string().optional(),
     text: z.string().optional(),
+    usage: assistantBrainUsageSchema.optional(),
   }),
 ]);
 export type PiHostEvent = z.infer<typeof piHostEvent>;

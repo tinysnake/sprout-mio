@@ -282,7 +282,7 @@ async function initializeRuntime() {
   } catch (error) {
     stopFeishu();
     state.cron?.stop();
-    state.assistant?.stop();
+    await state.assistant?.stop();
     state.scheduler?.stop();
     failPhase(error);
     state.rejectReady(error);
@@ -315,14 +315,15 @@ function stopFeishu(): void {
   stopFeishuRuntimes();
 }
 
-function stopPiHostOnce(): Promise<void> {
+async function stopPiHostOnce(): Promise<void> {
   stopFeishu();
   state.cron?.stop();
-  state.assistant?.stop();
+  await state.assistant?.stop();
   state.scheduler?.stop();
-  return (state.piHostStop ??= state.managed?.cachedContext
+  state.piHostStop ??= state.managed?.cachedContext
     ? state.managed.runPromise(stopPiHost)
-    : Promise.resolve());
+    : Promise.resolve();
+  await state.piHostStop;
 }
 
 export async function beginRuntimeShutdown(reason: string): Promise<void> {

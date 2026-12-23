@@ -12,6 +12,7 @@ import type {
   TurnContextSubmissionReceipt,
 } from "../../contracts/turn-context";
 import type { InfoHubHint } from "../../contracts/info-hub-hint";
+import type { AssistantBrainUsage } from "../../contracts/assistant-brain";
 import { piHostEvent } from "./protocol";
 
 // 关闭请求发出后到强杀之间的宽限。宿主整体关机必须在 9 秒内给出结论，
@@ -25,6 +26,7 @@ export class PiHostFailure extends Error {
     message: string,
     readonly stopReason?: string,
     readonly text?: string,
+    readonly usage?: AssistantBrainUsage,
   ) {
     super(message);
     this.name = "PiHostFailure";
@@ -50,6 +52,7 @@ export class PiSessionProcess {
   private closing: Promise<void> | undefined;
   private exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   private disposed = false;
+  private brain = false;
   private disposeCallbacks = new Set<() => void>();
   turnContext: TurnContextPromptInput | undefined;
   onTurnContextSubmitted: ((receipt: TurnContextSubmissionReceipt) => void) | undefined;
@@ -155,7 +158,7 @@ export class PiSessionProcess {
         continue;
       }
       if (event.type === "failure") {
-        this.fail(new PiHostFailure(event.code, event.message, event.stopReason, event.text));
+        this.fail(new PiHostFailure(event.code, event.message, event.stopReason, event.text, event.usage));
         continue;
       }
       if (event.type === "turn_context_submitted") {
@@ -217,6 +220,7 @@ export class PiSessionProcess {
   }
 
   async open(config: OpenSession): Promise<RunConfigSnapshot> {
+    this.brain = config.brain === true;
     this.awaitingSettled = true;
     const ready = this.wait("ready", 30000);
     try {
@@ -233,16 +237,26 @@ export class PiSessionProcess {
     return event.snapshot;
   }
 
-  async prompt(prepared: PreparedPiMessage): Promise<{ text: string; stopReason: string }> {
+  async prompt(prepared: PreparedPiMessage): Promise<{
+    text: string;
+    stopReason: string;
+    usage?: AssistantBrainUsage;
+  }> {
     assertPreparedPiMessage(prepared);
     const { messageId, text } = prepared;
     const turnContext = this.turnContext;
-    if (!turnContext || turnContext.runId !== this.id)
+    if (!this.brain && (!turnContext || turnContext.runId !== this.id))
       throw new PiHostFailure("turn_context_unavailable", "轮初上下文尚未准备");
     this.awaitingSettled = true;
     const settled = this.wait("settled");
     try {
-      this.send({ type: "prompt", id: this.id, messageId, text, turnContext });
+      this.send({
+        type: "prompt",
+        id: this.id,
+        messageId,
+        text,
+        ...(this.brain || !turnContext ? {} : { turnContext }),
+      });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error("Pi runner 通信失败"));
     }
