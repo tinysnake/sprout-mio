@@ -1,7 +1,6 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
   assistantBrainForegroundFailureSchema,
-  assistantBrainForegroundResultViewSchema,
   type AssistantBrainControlInput,
   type AssistantBrainControlResponse,
   type AssistantBrainForegroundResultView,
@@ -11,6 +10,7 @@ import { db, sqlite } from "../db";
 import {
   agentRunInput,
   assistantBrain,
+  assistantBrainHumanIntent,
   assistantBrainResult,
   assistantBrainTask,
   chat,
@@ -18,13 +18,16 @@ import {
 } from "../db/schema";
 import {
   AssistantBrainError,
-  acknowledgeAssistantBrainResult,
+  acknowledgeAssistantBrainResultForRun,
   appendAssistantBrainSteer,
+  assistantBrainResultFreshnessView,
+  assistantBrainTaskDedupKey,
   cancelAssistantBrainTask,
-  claimAssistantBrainResultForDelivery,
+  claimAssistantBrainResultForRun,
   enqueueAssistantBrainTask,
   getActiveAssistantBrainTask,
   getAssistantBrainResult,
+  getAssistantBrainTask,
   listAssistantBrainResults,
   listAssistantBrainTasks,
   listPendingAssistantBrainResults,
@@ -43,7 +46,11 @@ function rawBrainByChat(chatId: string) {
   return db.select().from(assistantBrain).where(eq(assistantBrain.assistantChatId, chatId)).get();
 }
 
-function currentRunMessageId(runId: string, chatId: string): string | null {
+function currentRunHumanMessageId(
+  runId: string,
+  chatId: string,
+  userId: string,
+): string | null {
   const row = db
     .select({ messageId: agentRunInput.messageId })
     .from(agentRunInput)
@@ -52,6 +59,8 @@ function currentRunMessageId(runId: string, chatId: string): string | null {
       and(
         eq(agentRunInput.runId, runId),
         eq(message.chatId, chatId),
+        eq(message.senderKind, "human"),
+        eq(message.senderId, userId),
         eq(agentRunInput.disposition, "delivered"),
       ),
     )
@@ -90,89 +99,12 @@ function taskInScope(assistantChatId: string, taskId: string) {
   return row.task;
 }
 
-function latestHumanMessageId(chatId: string): string | null {
-  const row = sqlite
-    .prepare(
-      `select id from message where chat_id = ? and sender_kind = 'human' order by rowid desc limit 1`,
-    )
-    .get(chatId) as { id: string } | undefined;
-  return row?.id ?? null;
-}
-
-/**
- * 结果是否已经落后于这条 DM 的对话：
- * - 任务触发消息（或唤醒消息）之后出现了新的 Human 消息；
- * - 同大脑又新建了序号更大的任务（包括 steer 后继续执行的新任务）。
- * 判断只用持久化消息/任务的 rowid 与序号，不依赖调用方时钟。
- */
+/** 结果是否已落后于本 DM 中尚未被任务来源/已消费 steer 覆盖的新 Human 消息或新任务。 */
 export function inspectAssistantBrainResultFreshness(
   assistantChatId: string,
   result: AssistantBrainResultRecord,
 ): AssistantBrainForegroundResultView {
-  const task = db
-    .select({
-      sequence: assistantBrainTask.sequence,
-      brainId: assistantBrainTask.brainId,
-      sourceMessageId: assistantBrainTask.sourceMessageId,
-    })
-    .from(assistantBrainTask)
-    .where(eq(assistantBrainTask.id, result.taskId))
-    .get();
-  if (!task || task.brainId !== result.brainId) {
-    throw new AssistantBrainError("conflict", "大脑结果数据损坏");
-  }
-  const staleReasons: Array<"newer_human_message" | "newer_task"> = [];
-  let staleSinceMessageId: string | null = null;
-  const latestHuman = sqlite
-    .prepare(
-      `select id, rowid from message where chat_id = ? and sender_kind = 'human' order by rowid desc limit 1`,
-    )
-    .get(assistantChatId) as { id: string; rowid: number } | undefined;
-  if (latestHuman) {
-    const wake = sqlite
-      .prepare(
-        `select rowid from message where chat_id = ? and sender_kind = 'assistant_brain_wake' and sender_id = ?`,
-      )
-      .get(assistantChatId, result.taskId) as { rowid: number } | undefined;
-    const sourceRow = task.sourceMessageId
-      ? (sqlite
-          .prepare(`select rowid from message where id = ? and chat_id = ?`)
-          .get(task.sourceMessageId, assistantChatId) as { rowid: number } | undefined)
-      : undefined;
-    const originRowid = sourceRow?.rowid ?? wake?.rowid;
-    if (originRowid !== undefined) {
-      if (Number(latestHuman.rowid) > Number(originRowid)) {
-        staleReasons.push("newer_human_message");
-        staleSinceMessageId = latestHuman.id;
-      }
-    } else {
-      const created = sqlite
-        .prepare(`select created_at from message where id = ?`)
-        .get(latestHuman.id) as { created_at: number } | undefined;
-      if (created && created.created_at > Math.floor(new Date(result.createdAt).getTime() / 1000)) {
-        staleReasons.push("newer_human_message");
-        staleSinceMessageId = latestHuman.id;
-      }
-    }
-  }
-  const newerTask = db
-    .select({ id: assistantBrainTask.id })
-    .from(assistantBrainTask)
-    .where(
-      and(
-        eq(assistantBrainTask.brainId, result.brainId),
-        sql`${assistantBrainTask.sequence} > ${task.sequence}`,
-      ),
-    )
-    .limit(1)
-    .get();
-  if (newerTask) staleReasons.push("newer_task");
-  return assistantBrainForegroundResultViewSchema.parse({
-    result,
-    stale: staleReasons.length > 0,
-    staleReasons,
-    staleSinceMessageId,
-  });
+  return assistantBrainResultFreshnessView(assistantChatId, result);
 }
 
 function viewFor(chatId: string, result: AssistantBrainResultRecord) {
@@ -255,7 +187,15 @@ export function dispatchAssistantBrainControl(
       return responseStatus(chatId, projectId);
     case "dispatch": {
       const brain = rawBrainByChat(chatId);
-      const sourceMessageId = currentRunMessageId(source.runId, chatId) ?? latestHumanMessageId(chatId);
+      const sourceMessageId = currentRunHumanMessageId(source.runId, chatId, source.userId);
+      const dispatchInput = {
+        brief: input.brief!,
+        ...(input.context !== undefined ? { context: input.context } : {}),
+        ...(input.replyToResultId !== undefined
+          ? { replyToResultId: input.replyToResultId }
+          : {}),
+      };
+      const dedupKey = assistantBrainTaskDedupKey(dispatchInput);
       const existing =
         brain && sourceMessageId
           ? db
@@ -265,19 +205,14 @@ export function dispatchAssistantBrainControl(
                 and(
                   eq(assistantBrainTask.brainId, brain.id),
                   eq(assistantBrainTask.sourceMessageId, sourceMessageId),
+                  eq(assistantBrainTask.dedupKey, dedupKey),
                 ),
               )
               .get()
           : undefined;
       const task = enqueueAssistantBrainTask(
         chatId,
-        {
-          brief: input.brief!,
-          ...(input.context !== undefined ? { context: input.context } : {}),
-          ...(input.replyToResultId !== undefined
-            ? { replyToResultId: input.replyToResultId }
-            : {}),
-        },
+        dispatchInput,
         now,
         sourceMessageId ? { sourceMessageId } : {},
       );
@@ -291,10 +226,39 @@ export function dispatchAssistantBrainControl(
     case "steer": {
       const active = getActiveAssistantBrainTask(chatId);
       if (!active) throw new AssistantBrainError("conflict", "当前没有可插话的大脑任务");
-      const steer = appendAssistantBrainSteer(active.id, input.body!, now);
+      if (input.taskId && input.taskId !== active.id) {
+        throw new AssistantBrainError("conflict", "当前活跃大脑任务与调用方预期不一致");
+      }
+      const sourceMessageId = currentRunHumanMessageId(source.runId, chatId, source.userId);
+      const steer = appendAssistantBrainSteer(active.id, input.body!, now, {
+        ...(sourceMessageId ? { sourceMessageId } : {}),
+      });
       return { projectId, action: "steer", taskId: active.id, steer };
     }
     case "cancel": {
+      const sourceMessageId = currentRunHumanMessageId(source.runId, chatId, source.userId);
+      if (sourceMessageId) {
+        const intent = db
+          .select()
+          .from(assistantBrainHumanIntent)
+          .where(eq(assistantBrainHumanIntent.sourceMessageId, sourceMessageId))
+          .get();
+        if (intent) {
+          if (input.taskId && input.taskId !== intent.targetTaskId) {
+            throw new AssistantBrainError("conflict", "该消息的取消意图已绑定其他大脑任务");
+          }
+          if (intent.targetTaskId) {
+            taskInScope(chatId, intent.targetTaskId);
+            return {
+              projectId,
+              action: "cancel",
+              changed: false,
+              task: getAssistantBrainTask(intent.targetTaskId),
+            };
+          }
+          return { projectId, action: "cancel", changed: false, task: null };
+        }
+      }
       if (input.taskId) {
         const row = taskInScope(chatId, input.taskId);
         if (row.status === "completed" || row.status === "failed") {
@@ -322,7 +286,7 @@ export function dispatchAssistantBrainControl(
           "大脑结果已落后于更新的对话或任务；只能 summarize、保留或 supersede",
         );
       }
-      const claim = claimAssistantBrainResultForDelivery(result.id, now);
+      const claim = claimAssistantBrainResultForRun(result.id, source.runId, now);
       const claimedRecord = claim.result;
       return {
         projectId,
@@ -333,7 +297,7 @@ export function dispatchAssistantBrainControl(
     }
     case "acknowledge": {
       resultInScope(chatId, input.resultId!);
-      const result = acknowledgeAssistantBrainResult(input.resultId!, now);
+      const result = acknowledgeAssistantBrainResultForRun(input.resultId!, source.runId);
       return { projectId, action: "acknowledge", result };
     }
     case "supersede": {
@@ -344,28 +308,44 @@ export function dispatchAssistantBrainControl(
   }
 }
 
+const EXACT_DISMISSAL_PATTERNS = [
+  /^(?:算了|不用了|不要了|别做了)(?:吧|它|这个|一下)?[。.!！\s]*$/i,
+  /^(?:cancel|stop)(?:\s+(?:it|this|that|please))?[。.!！\s]*$/i,
+];
+
 const EXPLICIT_BRAIN_DISPATCH_PATTERNS = [
-  /(让|交给|请|叫|用|问)(一下)?(你的)?大脑/i,
-  /(大脑|后台智囊)[:：]/i,
-  /\b(ask|use|delegate\s+to|send\s+to)\s+(the\s+)?brain\b/i,
-  /^\s*(brain|大脑)[:：]/i,
+  /(?:让|交给|请|叫|用|问)(?:一下)?(?:\s*使?\s*用)?(?:\s*你的)?\s*(?:大脑|后台智囊)/i,
+  /(?:大脑|后台智囊)\s*[:：]/i,
+  /\b(?:ask|use|delegate\s+to|send\s+to|hand\s+(?:it|this|that)\s+to)\s+(?:the\s+)?brain\b/i,
 ];
 
 const EXPLICIT_BRAIN_CANCEL_PATTERNS = [
-  /(取消|停止|中止|算了|不用了|不要了|别做了|cancel|stop).{0,8}(大脑|后台任务|brain)/i,
-  /(大脑|后台任务|brain).{0,8}(取消|停止|中止|cancel|stop)/i,
-  /^\s*(取消|停止|算了|不用了|不要了|别做了|cancel|stop)(吧|它|这个|一下)?[。.!！?？]?\s*$/i,
+  /(?:取消|停止|中止|终止|算了|不用了|不要了|别做了)[^。.!！?？]{0,10}(?:大脑|后台任务|brain)/i,
+  /(?:大脑|后台任务|brain)[^。.!！?？]{0,10}(?:取消|停止|中止|终止|cancel|stop)/i,
+  /\b(?:cancel|stop)\b[^.!?]{0,20}\b(?:brain|background\s+task)\b/i,
+  /\b(?:brain|background\s+task)\b[^.!?]{0,20}\b(?:cancel|stop)\b/i,
 ];
+
+const QUOTED_OR_META = /[「」『』“”"`]|解释一下|什么意思|举例|例如|比如|测试句子|反例|论文|文章|标题|meaning\s+of|what\s+does|example\s+of|for\s+example/i;
+const QUESTION_OR_HYPOTHETICAL =
+  /[?？]|是否|是不是|会不会|怎么|如何|为什么|为何|什么|哪|谁|吗|呢|如果|假如|假设|要是|万一|讨论|聊一下|提到|\b(?:what\s+does|what\s+is|what's|why|how\s+(?:do|does|to|would)|if|suppose|explain|discuss|whether|meaning)\b/i;
+const NEGATED_BRAIN =
+  /(?:不要|别|不用|不需要|不必|无需|勿|不想|没必要|用不着)[^。.!！?？]{0,12}(?:用|让|叫|请|找|问|交给|使用)?[^。.!！?？]{0,8}(?:大脑|后台智囊|后台任务|brain)|\b(?:don't|do\s+not|never|no\s+need\s+to|avoid)\b[^.!?]{0,30}\b(?:use|ask|call|delegate|send|stop|cancel|touch)\b[^.!?]{0,20}\bbrain\b/i;
 
 export type AssistantBrainHumanIntent =
   | { kind: "dispatch"; brief: string }
   | { kind: "cancel_active" }
   | null;
 
-/** 显式句式的确定性兜底；只在 Human DM 消息上调用，不推断模糊意图。 */
+/** 显式句式的确定性兜底；只在 Human DM 消息上调用，不推断模糊、否定、引用或讨论意图。 */
 export function classifyAssistantBrainHumanIntent(body: string): AssistantBrainHumanIntent {
   const text = body.trim();
   if (!text) return null;
+  const questionLike = /[?？]$/.test(text) || QUESTION_OR_HYPOTHETICAL.test(text);
+  if (!questionLike && EXACT_DISMISSAL_PATTERNS.some((pattern) => pattern.test(text))) {
+    return { kind: "cancel_active" };
+  }
+  if (QUOTED_OR_META.test(text) || questionLike || NEGATED_BRAIN.test(text)) return null;
   if (EXPLICIT_BRAIN_CANCEL_PATTERNS.some((pattern) => pattern.test(text))) {
     return { kind: "cancel_active" };
   }
@@ -377,7 +357,7 @@ export function classifyAssistantBrainHumanIntent(body: string): AssistantBrainH
 
 /**
  * 在 Human DM 消息落库后立即应用显式触发/取消词。取消当前活跃任务不会触碰排队任务；
- * 显式派发走队列而不是替换当前任务，失败只影响兜底自身，不阻断正常前台消息。
+ * 取消意图按来源消息持久化，供同一消息唤醒的前台 run 幂等复用，避免误取消后续排队任务。
  */
 export function applyAssistantBrainHumanIntent(
   assistantChatId: string,
@@ -388,15 +368,41 @@ export function applyAssistantBrainHumanIntent(
   const intent = classifyAssistantBrainHumanIntent(body);
   if (!intent) return;
   if (intent.kind === "cancel_active") {
-    const active = getActiveAssistantBrainTask(assistantChatId);
-    if (active) {
-      try {
-        cancelAssistantBrainTask(active.id, "user", now);
-      } catch (error) {
-        if (!(error instanceof AssistantBrainError)) throw error;
+    const applyCancel = () => {
+      const brain = rawBrainByChat(assistantChatId);
+      if (!brain) return;
+      const existing = db
+        .select({ id: assistantBrainHumanIntent.sourceMessageId })
+        .from(assistantBrainHumanIntent)
+        .where(eq(assistantBrainHumanIntent.sourceMessageId, sourceMessageId))
+        .get();
+      if (existing) return;
+      const active = getActiveAssistantBrainTask(assistantChatId);
+      let targetTaskId: string | null = null;
+      if (active) {
+        try {
+          cancelAssistantBrainTask(active.id, "user", now);
+          targetTaskId = active.id;
+        } catch (error) {
+          if (!(error instanceof AssistantBrainError)) throw error;
+        }
       }
+      db.insert(assistantBrainHumanIntent)
+        .values({
+          sourceMessageId,
+          brainId: brain.id,
+          action: "cancel_active",
+          targetTaskId,
+          createdAt: now,
+        })
+        .onConflictDoNothing()
+        .run();
+    };
+    if (sqlite.inTransaction) {
+      applyCancel();
+      return;
     }
-    return;
+    return sqlite.transaction(applyCancel).immediate();
   }
   try {
     enqueueAssistantBrainTask(

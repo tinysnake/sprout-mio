@@ -1,7 +1,7 @@
 import { captureFeishuMessage } from "./feishu-delivery";
 import { assistantTextPreview } from "../lib/assistant-display";
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
 import { db, sqlite } from "../db";
 import {
   agentInstance,
@@ -799,7 +799,12 @@ function dispatchAssistantOperation(
               createdAt: message.createdAt,
             })
             .from(message)
-            .where(eq(message.chatId, chatId))
+            .where(
+              and(
+                eq(message.chatId, chatId),
+                ne(message.senderKind, "assistant_brain_wake"),
+              ),
+            )
             .orderBy(desc(message.createdAt), desc(message.id))
             .limit(limit)
             .offset(offset)

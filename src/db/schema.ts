@@ -573,6 +573,7 @@ export const assistantBrainTask = sqliteTable(
     brief: text("brief").notNull(),
     context: text("context", { mode: "json" }).$type<AssistantBrainContextFact[]>().notNull(),
     sourceMessageId: text("source_message_id").references(() => message.id),
+    dedupKey: text("dedup_key"),
     model: text("model"),
     effort: text("effort"),
     attemptCount: integer("attempt_count").notNull().default(0),
@@ -592,9 +593,9 @@ export const assistantBrainTask = sqliteTable(
   },
   (table) => [
     uniqueIndex("assistant_brain_task_brain_sequence_unique").on(table.brainId, table.sequence),
-    uniqueIndex("assistant_brain_task_source_message_unique")
-      .on(table.brainId, table.sourceMessageId)
-      .where(sql`${table.sourceMessageId} is not null`),
+    uniqueIndex("assistant_brain_task_source_dedup_unique")
+      .on(table.brainId, table.sourceMessageId, table.dedupKey)
+      .where(sql`${table.sourceMessageId} is not null and ${table.dedupKey} is not null`),
     uniqueIndex("assistant_brain_task_id_brain_unique").on(table.id, table.brainId),
     // 同一大脑最多一个活跃任务（running/retrying）；排队数不设上限。
     uniqueIndex("assistant_brain_task_active_unique")
@@ -607,6 +608,10 @@ export const assistantBrainTask = sqliteTable(
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
     check("assistant_brain_task_brief_check", sql`length(trim(${table.brief}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`),
+    check(
+      "assistant_brain_task_dedup_key_check",
+      sql`${table.dedupKey} is null or (length(${table.dedupKey}) between 1 and 128 and length(trim(${table.dedupKey}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) = length(${table.dedupKey}))`,
+    ),
     check(
       "assistant_brain_task_context_check",
       sql`json_valid(${table.context}) and json_type(${table.context}) = 'array'`,
@@ -646,6 +651,30 @@ export const assistantBrainTask = sqliteTable(
   ],
 );
 
+/** 内部唤醒的消费/恢复状态；与已终态任务分开保存，避免修改终态任务。 */
+export const assistantBrainWake = sqliteTable(
+  "assistant_brain_wake",
+  {
+    taskId: text("task_id")
+      .primaryKey()
+      .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
+    state: text("state", { enum: ["active", "consumed", "stopped", "exhausted"] }).notNull(),
+    attempts: integer("attempts").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    check(
+      "assistant_brain_wake_state_check",
+      sql`${table.state} in ('active', 'consumed', 'stopped', 'exhausted')`,
+    ),
+    check(
+      "assistant_brain_wake_attempts_check",
+      sql`typeof(${table.attempts}) = 'integer' and ${table.attempts} between 1 and 3`,
+    ),
+  ],
+);
+
 /** 活跃任务进行中追加的 steer 输入：只追加要求，不新开任务，也不改变任务序列。 */
 export const assistantBrainSteer = sqliteTable(
   "assistant_brain_steer",
@@ -656,6 +685,7 @@ export const assistantBrainSteer = sqliteTable(
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
     body: text("body").notNull(),
+    sourceMessageId: text("source_message_id").references(() => message.id),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     deliveredAt: integer("delivered_at", { mode: "timestamp_ms" }),
     deliveredAttemptId: text("delivered_attempt_id"),
@@ -845,6 +875,9 @@ export const assistantBrainResult = sqliteTable(
     supersededAt: integer("superseded_at", { mode: "timestamp_ms" }),
     supersededReason: text("superseded_reason"),
     answeredByTaskId: text("answered_by_task_id"),
+    deliveryClaimRunId: text("delivery_claim_run_id"),
+    claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
+    deliveredMessageId: text("delivered_message_id"),
   },
   (table) => [
     foreignKey({
@@ -868,6 +901,7 @@ export const assistantBrainResult = sqliteTable(
       table.deliveryStatus,
       table.sequence,
     ),
+    index("assistant_brain_result_claim_run_idx").on(table.deliveryClaimRunId),
     check(
       "assistant_brain_result_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
@@ -897,6 +931,39 @@ export const assistantBrainResult = sqliteTable(
         or (${table.deliveryStatus} = 'acknowledged' and ${table.deliveredAt} is not null and ${table.acknowledgedAt} is not null and ${table.supersededAt} is null and ${table.supersededReason} is null)
         or (${table.deliveryStatus} = 'superseded' and ${table.answeredByTaskId} is null and ${table.deliveredAt} is null and ${table.acknowledgedAt} is null and ${table.supersededAt} is not null and ${table.supersededReason} is not null)
       )`,
+    ),
+    check(
+      "assistant_brain_result_delivery_binding_check",
+      sql`(
+        (${table.deliveryClaimRunId} is null and ${table.claimedAt} is null)
+        or (${table.deliveryClaimRunId} is not null and length(trim(${table.deliveryClaimRunId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100 and ${table.claimedAt} is not null)
+      ) and (
+        (${table.deliveryStatus} in ('pending', 'superseded') and ${table.deliveredMessageId} is null)
+        or (${table.deliveryStatus} in ('delivered', 'acknowledged') and (${table.deliveredMessageId} is null or length(trim(${table.deliveredMessageId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100))
+      )`,
+    ),
+  ],
+);
+
+/** Human DM 消息上的显式确定性取消意图；同一来源消息只绑定一次，避免误触后续排队任务。 */
+export const assistantBrainHumanIntent = sqliteTable(
+  "assistant_brain_human_intent",
+  {
+    sourceMessageId: text("source_message_id")
+      .primaryKey()
+      .references(() => message.id),
+    brainId: text("brain_id")
+      .notNull()
+      .references(() => assistantBrain.id, { onDelete: "cascade" }),
+    action: text("action", { enum: ["cancel_active"] }).notNull(),
+    targetTaskId: text("target_task_id"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    check("assistant_brain_human_intent_action_check", sql`${table.action} = 'cancel_active'`),
+    check(
+      "assistant_brain_human_intent_target_check",
+      sql`${table.targetTaskId} is null or length(trim(${table.targetTaskId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100`,
     ),
   ],
 );
