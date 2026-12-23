@@ -6,6 +6,10 @@
 
 [一期功能计划快照](archive/phase-one/development-plan-functional.md)保留逐章清单、完成记录、提交与验收入口。快照中的阶段概览与“当前下一任务”是历史文字，当前状态以总计划为准。原阶段文档保持原位，见[一期归档索引](archive/phase-one/README.md)。
 
+## 待编排功能单元
+
+[Project Lead 与协作](plans/project-lead-collab.md#编排单元与验收)从 PL-1 任命与共享契约开始，随后接通 Agent 协作、小助手和系统事件。
+
 ## 首版功能单元
 
 推进顺序与验收边界见[总计划](development-plan.md#首版推进顺序)。常规默认值按两份决策草案落实，不逐项等待 Human 确认。

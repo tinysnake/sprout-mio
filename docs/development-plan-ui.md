@@ -6,6 +6,10 @@ P4–P7 的带版本 Human 确认保留在各章 summary。P7 已确认除 PWA �
 
 [一期 UI 计划快照](archive/phase-one/development-plan-ui.md)保留设计、演示前端与交付清单。快照内的等待与暂停安排属于历史执行记录，不触发新一轮设计或页面评审。设计稿、验收与 Human 反馈证据保持原位，见[一期归档索引](archive/phase-one/README.md)。
 
+## 待编排界面单元
+
+[Project Lead 与协作的 PL-UI](plans/project-lead-collab.md#编排单元与验收)在 Chat 右栏「子会话」中增加「协作」，并接通 Project Lead 任命和系统事件状态。
+
 ## 首版界面单元
 
 界面服务于[首版推进顺序](development-plan.md#首版推进顺序)，复用已有 Project、Agent 配置及 DM 页面，不新增独立助理聊天系统。
