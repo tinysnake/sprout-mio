@@ -37,8 +37,10 @@ import {
   message,
   project,
   projectMember,
+  systemCollabEvent,
   user,
 } from "../db/schema";
+import { requeueCrewCollabDeliveries } from "./fault-store";
 import { assertProjectAccess, ProjectAccessError, readRunScope } from "./access";
 import type { ProjectContext } from "./access";
 import {
@@ -102,6 +104,7 @@ export function toChat(row: typeof chat.$inferSelect): Chat {
     id: row.id,
     projectId: row.projectId,
     kind: row.kind,
+    ...(row.collabKind === null ? {} : { collabKind: row.collabKind }),
     ...(row.title === null ? {} : { title: row.title }),
     ...(row.leadProfileId === null ? {} : { leadProfileId: row.leadProfileId }),
     ...(row.parentCrewChatId === null ? {} : { parentCrewChatId: row.parentCrewChatId }),
@@ -154,6 +157,24 @@ function toMessage(
     body: row.body,
     createdAt: row.createdAt.toISOString(),
   };
+  if (row.senderKind === "system_event") {
+    const event = row.systemEventId
+      ? db.select().from(systemCollabEvent).where(eq(systemCollabEvent.id, row.systemEventId)).get()
+      : undefined;
+    return {
+      ...identity,
+      senderKind: "system_event",
+      nativeSource: {
+        kind: "system_event",
+        eventId: row.systemEventId ?? row.senderId,
+        category: event?.category ?? "worker_network",
+      },
+      mentions: [],
+      skills: [],
+      attachments: [],
+      attachmentSpans: [],
+    };
+  }
   if (row.senderKind === "delegation_event") {
     if (!row.delegationId) throw new Error("delegation_message_corrupt");
     const record = db.select().from(delegation).where(eq(delegation.id, row.delegationId)).get();
@@ -1217,7 +1238,7 @@ export function addCrewMember(
   actor: ChatActor,
   hooks: IdentityWriteHooks = {},
 ): Chat {
-  return sqlite
+  const result = sqlite
     .transaction(() => {
       const current = getChat(chatId, actor.ctx);
       assertGovernableCrew(current);
@@ -1259,6 +1280,8 @@ export function addCrewMember(
       );
     })
     .immediate();
+  requeueCrewCollabDeliveries(chatId, new Date());
+  return result;
 }
 
 /**
@@ -1376,6 +1399,7 @@ export function revokeProjectAgentEnrollmentUnchecked(
   // 两个帮手的空集合行为一致（无 instance 就没有 run、也没有 run 输入），
   // 不能在这里提前返回：从未建过 instance 的 Agent 仍然可能有普通群的成员行要删。
   cancelPendingRunInputs(instanceIds);
+  // Project Lead 不可被移除/清除；移除入口必须先换任，所以这里绝不改写 leadProfileId。
   // Crew 有可删的成员行；DM 的行按 d14 保留，供历史读取。
   const crewIds = db
     .select({ id: chat.id })
@@ -1477,7 +1501,7 @@ export function setCrewLead(
   actor: ChatActor,
   hooks: IdentityWriteHooks = {},
 ): Chat {
-  return sqlite
+  const result = sqlite
     .transaction(() => {
       const current = getChat(chatId, actor.ctx);
       if (current.kind !== "crew") throw new ChatError("forbidden", "只有 Crew 有 lead");
@@ -1530,4 +1554,6 @@ export function setCrewLead(
       );
     })
     .immediate();
+  requeueCrewCollabDeliveries(chatId, new Date());
+  return result;
 }

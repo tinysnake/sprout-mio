@@ -43,6 +43,11 @@ function delegationWorkerSections(): string[] {
  * 按处境组装 system prompt。只处理 crew_lead 与 delegation_worker 两个新角色；
  * 其余处境由 runner 回落到旧的组装，所以这里直接拒绝，避免悄悄产出一份半成品。
  */
+export function projectLeadSection(): string {
+  return `## Project Lead 职责
+你是当前 Project 的 Project Lead：承接 Human 与项目内 Agent/Crew、小助手转来的项目级协调与需要模型判断的事项。用 sprout_collab_create / sprout_collab_send 沟通，仅当对方需要行动、回答或关键信息时显式唤醒，确认与结论写记录；系统事件里先读事实再判断，不代替 Human 审批或强制收回租约。`;
+}
+
 export function composeSystemPrompt(facts: PromptFacts): string {
   const { situation, persona, htmlGuide } = facts;
   let sections: string[];

@@ -29,6 +29,7 @@ import { machineRuntimeContext, runtimeSnapshot } from "./runtime";
 import { applyRemoteExchange, drainRemoteResponse, RemoteError } from "./remote";
 import { mergeBrowseResults, takeBrowseCommands } from "./machine-browse";
 import { LeaseError } from "./lease";
+import { recoverWorkerNetwork, reportWorkerNetwork } from "../domain/fault-store";
 import { latestMembership } from "./membership";
 
 type WorkerCode = (typeof WORKER_ERROR_CODES)[number];
@@ -47,6 +48,21 @@ function authenticate(machineId: string, secret: string) {
     .get();
   if (!credential || !matchesCredential(secret, credential.secretHash))
     throw new WorkerError("unauthorized");
+}
+function reportMachineNetworkIssue(machineId: string, now: Date, detail: Record<string, unknown>) {
+  const projects = db
+    .select({ projectId: projectMachine.projectId })
+    .from(projectMachine)
+    .where(eq(projectMachine.machineId, machineId))
+    .all();
+  for (const row of projects)
+    reportWorkerNetwork({
+      projectId: row.projectId,
+      machineId,
+      now,
+      detail: { ...detail, machineId },
+      refs: { machineId },
+    });
 }
 function latest(session: WorkerSession, ctx: WorkerContext, allowClosed = false) {
   const counter = db
@@ -76,8 +92,15 @@ function latest(session: WorkerSession, ctx: WorkerContext, allowClosed = false)
   if (
     row.status !== "open" ||
     ctx.now.getTime() - row.lastSeenAt.getTime() >= WORKER_STALE_AFTER_MS
-  )
+  ) {
+    if (row.status === "open")
+      reportMachineNetworkIssue(session.machineId, ctx.now, {
+        reason: "worker_stale",
+        generation: session.generation,
+        lastSeenAt: row.lastSeenAt.toISOString(),
+      });
     throw new WorkerError("stale");
+  }
   return row;
 }
 export function canonicalPayload(value: unknown): string {
@@ -172,6 +195,7 @@ export function openWorker(input: z.infer<typeof workerOpenInput>, ctx: WorkerCo
           attemptId: input.attemptId,
         };
       }
+      recoverWorkerNetwork(input.machineId, ctx.now);
       return {
         session,
         pollIntervalMs: WORKER_POLL_INTERVAL_MS,
@@ -316,6 +340,7 @@ function normalExchange(input: NormalExchange, ctx: WorkerContext): ExchangeData
       ),
     )
     .run();
+  recoverWorkerNetwork(session.machineId, ctx.now);
   // 首次 exchange 把连接从 connecting 推进到 online，这是页面上可见的状态变化；纯心跳不发布。
   if (row.seq === 0 && seq > 0) publishMachineChange(session.machineId);
   mergeBrowseResults(session.machineId, input.browse ?? [], ctx.now.getTime());
@@ -407,7 +432,7 @@ export function closeWorker(input: z.infer<typeof workerCloseInput>, ctx: Worker
     .transaction(() => {
       authenticate(input.session.machineId, input.secret);
       const row = latest(input.session, ctx, true);
-      if (row.status !== "closed")
+      if (row.status !== "closed") {
         db.update(machineConnection)
           .set({ status: "closed", closedAt: ctx.now })
           .where(
@@ -417,6 +442,11 @@ export function closeWorker(input: z.infer<typeof workerCloseInput>, ctx: Worker
             ),
           )
           .run();
+        reportMachineNetworkIssue(row.machineId, ctx.now, {
+          reason: "worker_closed",
+          generation: row.generation,
+        });
+      }
       publishMachineChange(row.machineId);
       return { closed: true as const };
     })

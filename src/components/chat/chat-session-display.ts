@@ -7,6 +7,7 @@ export const CHAT_KIND_LABELS: Record<ChatKind, string> = {
   crew: "Crew",
   delegation: "Delegation",
   thread: "话题",
+  collab: "协作",
 };
 
 /** 参与分身名：Crew 用实例快照，DM 用成员视图里的 Agent 展示名。 */
@@ -41,7 +42,7 @@ export function chatParentLink(chat: Chat): { chatId: string; label: string } | 
   return null;
 }
 
-export function senderKey(kind: "human" | "agent", id: string): string {
+export function senderKey(kind: "human" | "agent" | "system_event", id: string): string {
   return `${kind}:${id}`;
 }
 

@@ -190,8 +190,9 @@ function readResponse(
           value.target.projectId === target.projectId &&
           value.target.kind === target.kind &&
           (!target.chatId || value.target.chatId === target.chatId) &&
-          (target.kind === "crew" ||
+          (target.kind !== "dm_agent" ||
             ("agentProfileId" in value.target &&
+              "agentProfileId" in target &&
               value.target.agentProfileId === target.agentProfileId &&
               value.agentProfileId === target.agentProfileId))
         )

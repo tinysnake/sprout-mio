@@ -37,6 +37,10 @@ const logReadToolInputSchema = remoteToolInputSchemas.sprout_remote_execution_lo
 type ToolName = keyof typeof remoteToolInputSchemas;
 
 const descriptions: Record<ToolName, string> = {
+  sprout_collab_create:
+    "与目标 Agent（DM 入口）或 Crew（当前 Lead 入口）发起一段两端协作。target 为 {kind:'agent',agentProfileId} 或 {kind:'crew',chatId}。默认只记录消息，显式 wake=true 才唤醒目标；接收方的回复会回到本入口的当前负责人。不能与自己协作。",
+  sprout_collab_send:
+    "在当前 Agent 协作会话里回复另一方；必须给出 collabChatId（即你当前运行的协作会话）与消息正文。默认只记录，显式 wake=true 才唤醒对方。权限与身份由服务端 run 上下文确定。",
   sprout_resource_request:
     "提交绑定原 run 的 Crew Machine 资源需求，等 lead 批准；目录范围校验≠文件系统沙箱。先读 sprout_info_hub 当前 Crew 上下文；crewChatId=所属 Crew 对话 ID，非委派子对话 ID；crewEpoch=当前 Crew epoch。",
   sprout_resource_approve:
@@ -114,6 +118,16 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
     const input = logReadToolInputSchema.parse(parameters) as Record<string, unknown>;
     if (typeof input.environmentId === "string") environmentId = input.environmentId;
     call = { type: "execution_log_read", input: { ...input, projectId } };
+  } else if (name === "sprout_collab_create" || name === "sprout_collab_send") {
+    const parsed = remoteToolInputSchemas[name].parse(parameters) as Record<string, unknown>;
+    call = {
+      type: "collab_mutate",
+      input: {
+        projectId,
+        action: name === "sprout_collab_create" ? "create" : "send",
+        ...parsed,
+      },
+    };
   } else {
     const parsed = remoteToolInputSchemas[name as keyof typeof remoteToolInputSchemas].parse(
       parameters,
@@ -433,6 +447,38 @@ async function runLeaseWait(
       },
     });
     if (outcome.ok) return result(lastRequest, lastResponse);
+    if (outcome.reason === "timed_out" && lastLease && lastLease.state === "held") {
+      // 等待超时只上报事实：不抢占、不释放、不越权处置租约。
+      const waitedMs = clampLeaseWaitMs(requestedMs);
+      const report = remoteAgentRequestSchema.parse({
+        version: 2,
+        call: {
+          type: "collab_system_report",
+          input: {
+            projectId: client.projectId,
+            category: "lease_contention",
+            scopeKey: environmentId,
+            impact: `Machine 租约 ${environmentId} 等待超时，运行被阻塞`,
+            summary: `等待 ${waitedMs}ms 后租约仍由另一执行者持有；本工具只上报事实，不抢占或释放租约。`,
+            detail: {
+              environmentId,
+              requestedMs: waitedMs,
+              holderInstanceId: lastLease.holderInstanceId,
+              holderCrewChatId: lastLease.holderCrewChatId,
+              generation: lastLease.generation,
+            },
+            refs: {
+              ...(lastLease.machineId ? { machineId: lastLease.machineId } : {}),
+              ...(lastLease.holderInstanceId
+                ? { holderInstanceId: lastLease.holderInstanceId }
+                : {}),
+              ...(client.instanceId ? { waiterInstanceId: client.instanceId } : {}),
+            },
+          },
+        },
+      });
+      await client.request(report, signal).catch(() => undefined);
+    }
     return leaseWaitResult(outcome.reason, clampLeaseWaitMs(requestedMs), lastLease);
   } catch (error) {
     if (error instanceof LeaseWaitReadFailed) return result(lastRequest, error.response);

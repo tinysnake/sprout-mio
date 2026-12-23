@@ -33,6 +33,9 @@ import {
 } from "../db/schema";
 import type { ProjectContext } from "../domain/access";
 import { getInfoHub } from "../domain/info-hub";
+import { CollabError, createCollab, sendCollab } from "../domain/collab";
+import type { CollabCreateInput, CollabSendInput } from "../contracts/collab";
+import { reportLeaseWaitTimeout } from "../domain/fault-store";
 import { getTaskDetail, getTasksForChat, mutateTask } from "../domain/task";
 import {
   awaitApprovalCard,
@@ -339,6 +342,21 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                 );
               throw error;
             }
+          case "collab_system_report": {
+            const input = parsed.call.input;
+            if (input.category !== "lease_contention")
+              throw new RemoteError("validation_failed");
+            reportLeaseWaitTimeout({
+              projectId: actorContext.projectId,
+              requesterInstanceId: actorContext.instanceId,
+              environmentId: input.scopeKey,
+              requesterRunId: actorContext.runId,
+              now: current.now,
+              detail: input.detail,
+            });
+            return { recorded: true };
+          }
+          case "collab_mutate":
           case "approval_mutate":
           case "info_hub_get":
           case "task_get":
@@ -365,6 +383,12 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             const projectId = actorContext.projectId;
             const chatId = actorContext.chatId;
             switch (call.type) {
+              case "collab_mutate": {
+                const { action, ...payload } = call.input;
+                if (action === "create")
+                  return createCollab(payload as CollabCreateInput, projectContext, requestId, current.now);
+                return sendCollab(payload as CollabSendInput, projectContext, requestId, current.now);
+              }
               case "approval_mutate": {
                 const input = call.input;
                 if (input.action === "await") {
@@ -654,6 +678,19 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
     if (Buffer.byteLength(encoded) > 512 * 1024) throw new RemoteError("too_many_requests");
     return new Response(encoded, { headers: { ...headers, "content-type": "application/json" } });
   } catch (error) {
+    if (error instanceof CollabError)
+      return Response.json(
+        {
+          ok: false,
+          error: {
+            code: error.code === "invalid" ? "validation_failed" : error.code,
+            message: error.message,
+            requestId,
+          },
+          requestId,
+        },
+        { status: error.code === "forbidden" ? 403 : 200, headers },
+      );
     const appError = toAppError(error, requestId);
     const unauthorized =
       appError.code === "remote_grant_invalid" || appError.code === "remote_run_inactive";

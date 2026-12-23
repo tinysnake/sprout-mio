@@ -15,6 +15,13 @@ import {
   crewResourceTakeoverSchema,
 } from "./crew-resource";
 import { assistantCallSchema } from "./assistant";
+import {
+  collabCreateInputSchema,
+  collabSendInputSchema,
+  collabTargetSchema,
+  collabWriteResultSchema,
+  systemEventReportSchema,
+} from "./collab";
 import { chatSessionSchema, messageCursorSchema, messageSchema } from "./chat";
 import { crewMutateInputSchema, delegationMutateInputSchema } from "./delegation";
 import {
@@ -722,6 +729,26 @@ export const chatGetResponseSchema = z
       value.messages.every((message) => message.chatId === value.chatId),
     "会话与消息必须匹配 Project 与 Chat",
   );
+export const collabToolInputSchemas = {
+  /** 发起一个两端 Agent/Crew 协作；默认只记录，显式 wake=true 才唤醒目标。 */
+  sprout_collab_create: z.strictObject({
+    target: collabTargetSchema,
+    body: z.string().trim().min(1, "消息不能为空").max(8000, "消息最多 8000 字"),
+    wake: z.boolean().optional(),
+  }),
+  /** 在已有 Agent 协作里回复另一方；身份与参与端由服务端 run 上下文确定。 */
+  sprout_collab_send: z.strictObject({
+    collabChatId: id(ID_PREFIXES.collab),
+    body: z.string().trim().min(1, "消息不能为空").max(8000, "消息最多 8000 字"),
+    wake: z.boolean().optional(),
+  }),
+} as const;
+export const collabMutateInputSchema = z.discriminatedUnion("action", [
+  collabCreateInputSchema.extend({ action: z.literal("create") }),
+  collabSendInputSchema.extend({ action: z.literal("send") }),
+]);
+export const collabMutateResponseSchema = collabWriteResultSchema;
+export const collabSystemReportInputSchema = systemEventReportSchema;
 export const chatSendResponseSchema = z
   .strictObject({
     ...taskProjectFields,
@@ -779,6 +806,8 @@ export const remoteAgentRequestSchema = z.strictObject({
     z.strictObject({ type: z.literal("read_chat"), input: readChatInputSchema }),
     z.strictObject({ type: z.literal("thread_create"), input: threadCreateInputSchema }),
     z.strictObject({ type: z.literal("thread_send_back"), input: threadSendBackInputSchema }),
+    z.strictObject({ type: z.literal("collab_mutate"), input: collabMutateInputSchema }),
+    z.strictObject({ type: z.literal("collab_system_report"), input: collabSystemReportInputSchema }),
   ]),
 });
 export const remoteToolGrantSchema = z.strictObject({
@@ -905,6 +934,7 @@ export const remoteToolInputSchemas = {
    * 等待是**阻塞当前 run 的只读轮询**（N5），不新增 remote call type；身份（instanceId）
    * 与 Project 由宿主注入，不能作为参数声明。
    */
+  ...collabToolInputSchemas,
   sprout_lease_wait: z.strictObject({
     environmentId: leaseKeySchema.shape.environmentId,
     waitMs: positiveSafeIntegerSchema.optional(),

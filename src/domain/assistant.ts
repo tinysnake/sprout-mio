@@ -28,6 +28,7 @@ import { assertProjectAccess, ProjectAccessError, type ProjectContext } from "./
 import { getChat, ensureInstance, ChatError } from "./chat";
 import { allocateRunFor } from "./agent-run";
 import { resolveAutomationTarget } from "./automation-target";
+import { ensureSystemCollab } from "./fault-store";
 import {
   enrollAssistantInterest,
   rescheduleWatch,
@@ -102,6 +103,30 @@ function visibleTarget(projectId: string, chatId: string, ctx: ProjectContext) {
   return target;
 }
 function resolvedTarget(target: AssistantTarget, ctx: ProjectContext) {
+  if (target.kind === "project_lead") {
+    assertProjectAccess(ctx, target.projectId);
+    const current = db.select().from(project).where(eq(project.id, target.projectId)).get();
+    if (!current) throw new AssistantError("not_found");
+    if (!current.leadProfileId)
+      throw new AssistantError("conflict", "这个 Project 还没有合格的普通 Agent 担任 Lead（等待首位成员加入）");
+    const member = db
+      .select()
+      .from(projectMember)
+      .where(
+        and(
+          eq(projectMember.projectId, target.projectId),
+          eq(projectMember.agentProfileId, current.leadProfileId),
+        ),
+      )
+      .get();
+    if (!member) throw new AssistantError("conflict", "Project Lead 不再是有效普通成员，请改任");
+    const chatId = ensureSystemCollab(target.projectId, new Date());
+    return {
+      chatId,
+      agentProfileId: current.leadProfileId,
+      instance: ensureInstance(chatId, current.leadProfileId, ctx),
+    };
+  }
   const resolved = resolveAutomationTarget(target.projectId, target, ctx);
   if ("reason" in resolved)
     throw new AssistantError("conflict", `工作目标不可用：${resolved.reason}`);

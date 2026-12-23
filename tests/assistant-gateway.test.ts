@@ -222,6 +222,19 @@ describe("assistant/worker gateway purpose and Human authority matrix", () => {
     const forbidden: Record<string, unknown> = {
       chat_get: projectScope,
       chat_send: { ...projectScope, body: "Forged" },
+      collab_mutate: {
+        ...projectScope,
+        action: "create",
+        target: { kind: "agent", agentProfileId: "agp_11111111" },
+        body: "Forged",
+      },
+      collab_system_report: {
+        ...projectScope,
+        category: "lease_contention",
+        scopeKey: "env_1111111111111111",
+        impact: "Forged",
+        summary: "Forged",
+      },
       read_chat: { ...projectScope, chatId: active[1].chatId },
       thread_create: projectScope,
       thread_send_back: { ...projectScope, body: "Forged" },

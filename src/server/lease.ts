@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { resolveLeaseContention } from "../domain/fault-store";
 import { assertCrewExecutionScope } from "../domain/crew-resource";
 import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
@@ -947,6 +948,7 @@ export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = tru
     .run();
   const completed = db.select().from(leaseMutation).where(eq(leaseMutation.id, pending.id)).get()!;
   onLeaseMutationCompleted(db, completed);
+  resolveLeaseContention({ projectId: key.projectId, environmentId: key.environmentId, now });
   if (emitNotice) revokeNotice(completed, previousHolder, executions, "confirmed", now);
 }
 function mutate(
