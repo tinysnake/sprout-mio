@@ -44,9 +44,12 @@ export type OpenSession = {
   remote: RemoteToolGrant;
   /** 大脑持久会话模式：受限工具面与固定背景指令；不使用 turnContext。 */
   brain?: boolean;
+  brainTaskId?: string;
+  brainLeaseMs?: number;
   /** 已由服务端筛选的公开 DM 历史；runner 按 messageId 标记去重后 append-only 写入。 */
   brainHistory?: {
     seed: boolean;
+    confirmed?: { rowId: number; messageId: string; role: "human" | "assistant"; text: string }[];
     entries: { rowId: number; messageId: string; role: "human" | "assistant"; text: string }[];
   };
 };
@@ -58,7 +61,9 @@ export type PiHostCommand =
       messageId: string;
       text: string;
       turnContext?: TurnContextPromptInput;
+      brainSteer?: boolean;
     }
+  | { type: "brain_heartbeat"; id: string }
   | { type: "info_hub_hint"; id: string; hint: InfoHubHint }
   | {
       type: "steer";

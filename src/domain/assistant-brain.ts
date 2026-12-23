@@ -54,8 +54,10 @@ import {
   assistantBrainResult,
   assistantBrainSteer,
   assistantBrainTask,
+  assistantBrainUsageReceipt,
   chat,
   chatEffectiveMember,
+  message,
   projectMember,
 } from "../db/schema";
 
@@ -185,6 +187,7 @@ function toAttempt(row: typeof assistantBrainAttempt.$inferSelect): AssistantBra
     taskId: row.taskId,
     attemptNumber: row.attemptNumber,
     status: row.status,
+    phase: row.phase,
     model: row.model,
     effort: row.effort,
     consumedSteerSequence: row.consumedSteerSequence,
@@ -465,6 +468,12 @@ function storedResultFromRow(row: StoredResultRow): AssistantBrainResultRecord {
 }
 
 function storedResultAssociationValid(row: StoredResultRow): boolean {
+  if (row.delivery_status === "delivered" || row.delivery_status === "acknowledged") {
+    const presented = sqlite.prepare(`select 1 from message m join assistant_brain b
+      on b.assistant_chat_id=m.chat_id and b.agent_profile_id=m.sender_id
+      where b.id=? and m.id=? and m.sender_kind='agent'`).get(row.brain_id, row.delivered_message_id);
+    if (!presented) return false;
+  }
   return resultAssociationValid({
     brainId: row.brain_id,
     taskId: row.task_id,
@@ -497,6 +506,7 @@ export function assistantBrainResultFreshnessView(
       sequence: assistantBrainTask.sequence,
       brainId: assistantBrainTask.brainId,
       sourceMessageId: assistantBrainTask.sourceMessageId,
+      sourceMessageRowid: assistantBrainTask.sourceMessageRowid,
     })
     .from(assistantBrainTask)
     .where(eq(assistantBrainTask.id, result.taskId))
@@ -519,14 +529,7 @@ export function assistantBrainResultFreshnessView(
       accountedIds.add(task.sourceMessageId);
     }
   }
-  if (originRowid === undefined) {
-    const wake = sqlite
-      .prepare(
-        `select rowid as rowId from message where chat_id = ? and sender_kind = 'assistant_brain_wake' and sender_id = ?`,
-      )
-      .get(assistantChatId, result.taskId) as { rowId: number } | undefined;
-    if (wake) originRowid = Number(wake.rowId);
-  }
+  if (originRowid === undefined) originRowid = task.sourceMessageRowid;
   const consumedSources = sqlite
     .prepare(
       `select source_message_id as sourceMessageId from assistant_brain_steer
@@ -863,13 +866,13 @@ function requireHumanSourceMessage(
   assistantChatId: string,
   sourceMessageId: string,
   ownerId: string,
-): { id: string; rowId: number } {
+): { id: string; rowId: number; body: string } {
   const source = sqlite
     .prepare(
-      "select id, rowid as rowId, chat_id as chatId, sender_kind as senderKind, sender_id as senderId from message where id = ?",
+      "select id, body, rowid as rowId, chat_id as chatId, sender_kind as senderKind, sender_id as senderId from message where id = ?",
     )
     .get(sourceMessageId) as
-    | { id: string; rowId: number; chatId: string; senderKind: string; senderId: string }
+    | { id: string; rowId: number; body: string; chatId: string; senderKind: string; senderId: string }
     | undefined;
   if (!source || source.chatId !== assistantChatId) {
     throw new AssistantBrainError("not_found", "触发消息不属于该助理 DM");
@@ -877,7 +880,7 @@ function requireHumanSourceMessage(
   if (source.senderKind !== "human" || source.senderId !== ownerId) {
     throw new AssistantBrainError("conflict", "触发消息必须是当前 Human 的公开消息");
   }
-  return { id: source.id, rowId: Number(source.rowId) };
+  return { id: source.id, rowId: Number(source.rowId), body: source.body };
 }
 
 export function enqueueAssistantBrainTask(
@@ -887,7 +890,7 @@ export function enqueueAssistantBrainTask(
   options: { sourceMessageId?: string } = {},
 ): AssistantBrainTask {
   const input = enqueueAssistantBrainTaskInputSchema.parse(rawInput);
-  const brief = assistantBrainBriefSchema.parse(input.brief);
+  let brief = assistantBrainBriefSchema.parse(input.brief);
   const dedupKey = assistantBrainTaskDedupKey(input);
   return immediate(() => {
     const { current, profile } = requireActiveAssistantDm(assistantChatId);
@@ -898,13 +901,16 @@ export function enqueueAssistantBrainTask(
     ) {
       throw new AssistantBrainError("conflict", "大脑记录与助理身份不一致");
     }
-    let sourceMessage: { id: string; rowId: number } | null = null;
+    let sourceMessage: ReturnType<typeof requireHumanSourceMessage> | null = null;
     if (options.sourceMessageId) {
       sourceMessage = requireHumanSourceMessage(
         assistantChatId,
         options.sourceMessageId,
         current.createdBy,
       );
+      if (input.replyToResultId) {
+        brief = assistantBrainBriefSchema.parse(sourceMessage.body);
+      }
       if (existingBrain) {
         const duplicate = db
           .select()
@@ -1013,6 +1019,9 @@ export function enqueueAssistantBrainTask(
         queuedAt: now,
         updatedAt: now,
         sourceMessageId: options.sourceMessageId ?? null,
+        sourceMessageRowid: sourceMessage?.rowId ?? (sqlite.prepare(
+          "select coalesce(max(rowid), 0) as rowId from message where chat_id = ? and sender_kind = 'human'",
+        ).get(assistantChatId) as { rowId: number }).rowId,
         dedupKey,
       })
       .returning()
@@ -1410,11 +1419,12 @@ export function completeAssistantBrainAttempt(
 } {
   const result = assistantBrainResultSchema.parse(input.result);
   const consumedSteerSequence = parseConsumedSteerSequence(input.consumedSteerSequence);
-  const usage = assistantBrainUsageSchema.parse(input.usage ?? EMPTY_ASSISTANT_BRAIN_USAGE);
+  const fallbackUsage = assistantBrainUsageSchema.parse(input.usage ?? EMPTY_ASSISTANT_BRAIN_USAGE);
   return immediate(() => {
     const taskRow = requireTask(taskId);
     const attemptNumber = parseAttemptNumber(input.attemptNumber);
     const attemptRow = requireCurrentRunningAttempt(taskRow, attemptNumber);
+    const usage = finalAttemptUsage(attemptRow, fallbackUsage);
     requireConsumedLatestSteer(taskRow.id, consumedSteerSequence);
     const attemptUpdated = db
       .update(assistantBrainAttempt)
@@ -1547,6 +1557,12 @@ export function recoverStaleAssistantBrainAttempt(
   });
 }
 
+function finalAttemptUsage(attempt: typeof assistantBrainAttempt.$inferSelect, fallback: AssistantBrainUsage): AssistantBrainUsage {
+  const receipt = db.select({ receiptId: assistantBrainUsageReceipt.receiptId }).from(assistantBrainUsageReceipt)
+    .where(eq(assistantBrainUsageReceipt.attemptId, attempt.id)).get();
+  return receipt ? usageFromRow(attempt) : fallback;
+}
+
 function failAssistantBrainAttemptInternal(
   taskId: string,
   input: FailAssistantBrainAttemptInput,
@@ -1566,11 +1582,12 @@ function failAssistantBrainAttemptInternal(
     throw new AssistantBrainError("conflict", "失败原因无效");
   }
   const consumedSteerSequence = parseConsumedSteerSequence(input.consumedSteerSequence);
-  const usage = assistantBrainUsageSchema.parse(input.usage ?? EMPTY_ASSISTANT_BRAIN_USAGE);
+  const fallbackUsage = assistantBrainUsageSchema.parse(input.usage ?? EMPTY_ASSISTANT_BRAIN_USAGE);
   return immediate(() => {
     const taskRow = requireTask(taskId);
     const attemptNumber = parseAttemptNumber(input.attemptNumber);
     const attemptRow = requireCurrentRunningAttempt(taskRow, attemptNumber);
+    const usage = finalAttemptUsage(attemptRow, fallbackUsage);
     if (requireLatestConsumedSteer)
       requireConsumedLatestSteer(taskRow.id, consumedSteerSequence);
     const errorMessage = failure.message ?? null;
@@ -1715,6 +1732,7 @@ export function failAssistantBrainQueuedTask(
         taskId: taskRow.id,
         attemptNumber: 1,
         status: "failed",
+        phase: "preflight",
         model: taskRow.model,
         effort: taskRow.effort,
         startedAt: now,
@@ -1932,6 +1950,8 @@ export function claimAssistantBrainResultForRun(
     if (row.delivery_status !== "pending") {
       throw new AssistantBrainError("conflict", "只有待投递结果可以领取");
     }
+    if (assistantBrainResultFreshnessView(brainRow.assistantChatId, current).stale)
+      throw new AssistantBrainError("conflict", "大脑结果已经过期，不能领取投递");
     if (row.delivery_claim_run_id === runId) {
       return { claimed: true, result: current };
     }
@@ -1997,11 +2017,12 @@ export function acknowledgeAssistantBrainResultForRun(
 export function completeAssistantBrainResultDeliveryForRun(
   runId: string,
   assistantMessageId: string,
+  resultIds: readonly string[],
   now = new Date(),
 ): void {
   immediate(() => {
     const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
-    if (!run) return;
+    if (!run) throw new AssistantBrainError("conflict", "前台 run 不存在");
     const claimedRows = db
       .select()
       .from(assistantBrainResult)
@@ -2012,10 +2033,14 @@ export function completeAssistantBrainResultDeliveryForRun(
         ),
       )
       .all();
-    if (claimedRows.length === 0) return;
+    const selected = new Set(resultIds);
+    if (selected.size !== resultIds.length || resultIds.some((id) => !claimedRows.some((row: { id: string }) => row.id === id))) {
+      throw new AssistantBrainError("conflict", "公开回复包含未由当前 run 领取的大脑结果");
+    }
+    if (selected.size === 0) return;
     const publicMessage = sqlite
-      .prepare("select id, chat_id as chatId, sender_kind as senderKind from message where id = ?")
-      .get(assistantMessageId) as { id: string; chatId: string; senderKind: string } | undefined;
+      .prepare("select id, chat_id as chatId, sender_kind as senderKind, sender_id as senderId from message where id = ?")
+      .get(assistantMessageId) as { id: string; chatId: string; senderKind: string; senderId: string } | undefined;
     if (
       !publicMessage ||
       publicMessage.chatId !== run.chatId ||
@@ -2024,20 +2049,17 @@ export function completeAssistantBrainResultDeliveryForRun(
       throw new AssistantBrainError("conflict", "公开 assistant 回复无效，不能确认大脑结果");
     }
     for (const candidate of claimedRows) {
+      if (!selected.has(candidate.id)) continue;
       const row = rawStoredResultById(candidate.id);
       if (!row || row.delivery_status !== "pending" || row.delivery_claim_run_id !== runId) {
-        continue;
+        throw new AssistantBrainError("conflict", "大脑结果领取状态已变更");
       }
       const brainRow = rawBrainById(row.brain_id);
-      if (!brainRow || brainRow.assistantChatId !== run.chatId) continue;
-      let current: AssistantBrainResultRecord;
-      try {
-        current = requireValidStoredResult(row);
-      } catch {
-        continue;
+      if (!brainRow || brainRow.assistantChatId !== run.chatId || publicMessage.senderId !== brainRow.agentProfileId) {
+        throw new AssistantBrainError("conflict", "大脑结果不属于当前会话");
       }
-      const freshness = assistantBrainResultFreshnessView(run.chatId, current);
-      if (freshness.stale) continue;
+      const freshness = assistantBrainResultFreshnessView(run.chatId, requireValidStoredResult(row));
+      if (freshness.stale) throw new AssistantBrainError("conflict", "大脑结果已经过期，不能公开投递");
       const updated = db
         .update(assistantBrainResult)
         .set({
@@ -2045,6 +2067,8 @@ export function completeAssistantBrainResultDeliveryForRun(
           deliveredAt: now,
           acknowledgedAt: now,
           deliveredMessageId: assistantMessageId,
+          deliveryClaimRunId: null,
+          claimedAt: null,
         })
         .where(
           and(
@@ -2055,7 +2079,7 @@ export function completeAssistantBrainResultDeliveryForRun(
         )
         .returning({ id: assistantBrainResult.id })
         .get();
-      if (!updated) continue;
+      if (!updated) throw new AssistantBrainError("conflict", "大脑结果投递状态已变更");
       appendBrainEvent(
         row.brain_id,
         row.task_id,
@@ -2083,12 +2107,12 @@ export function completeAssistantBrainResultDeliveryForRun(
 }
 
 /**
- * M1 兼容的原子领取接口：低层测试/旧调用方仍可直接领取并标记 delivered。
- * M3 前台必须走 run 绑定的 `claimAssistantBrainResultForRun`，不得调用本函数。
+ * 将已经公开呈现的结果标记为 delivered。前台 run 使用其专属的原子投递接口。
  */
 export function claimAssistantBrainResultForDelivery(
   resultId: string,
   now = new Date(),
+  publicMessageId?: string,
 ): AssistantBrainResultDeliveryClaim {
   return immediate(() => {
     const row = rawStoredResultById(resultId);
@@ -2109,9 +2133,12 @@ export function claimAssistantBrainResultForDelivery(
     if (row.delivery_claim_run_id !== null) {
       return { claimed: false, result: current };
     }
+    const presented = publicMessageId && db.select().from(message).where(eq(message.id, publicMessageId)).get();
+    if (!presented || presented.chatId !== brainRow.assistantChatId || presented.senderKind !== "agent" || presented.senderId !== brainRow.agentProfileId)
+      throw new AssistantBrainError("conflict", "大脑结果必须绑定已公开的助理回复");
     const updated = db
       .update(assistantBrainResult)
-      .set({ deliveryStatus: "delivered", deliveredAt: now })
+      .set({ deliveryStatus: "delivered", deliveredAt: now, deliveredMessageId: publicMessageId })
       .where(
         and(
           eq(assistantBrainResult.id, row.id),
@@ -2150,8 +2177,9 @@ export function claimAssistantBrainResultForDelivery(
 export function markAssistantBrainResultDelivered(
   resultId: string,
   now = new Date(),
+  publicMessageId?: string,
 ): AssistantBrainResultRecord {
-  const claim = claimAssistantBrainResultForDelivery(resultId, now);
+  const claim = claimAssistantBrainResultForDelivery(resultId, now, publicMessageId);
   if (!claim.claimed) {
     throw new AssistantBrainError("conflict", "大脑结果已被其他投递方领取");
   }

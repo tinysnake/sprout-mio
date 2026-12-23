@@ -39,7 +39,7 @@ function wakeBody(
 
 function resultNeedsWake(
   task: typeof assistantBrainTask.$inferSelect,
-): { needed: boolean; resultId?: string } {
+): { needed: boolean; held?: boolean; resultId?: string } {
   if (task.status === "failed") return { needed: true };
   if (task.status !== "completed") return { needed: false };
   const result = db
@@ -58,7 +58,7 @@ function resultNeedsWake(
       .where(eq(agentRun.id, result.deliveryClaimRunId))
       .get();
     if (owner && (owner.status === "queued" || owner.status === "running")) {
-      return { needed: false };
+      return { needed: true, held: true, resultId: result.id };
     }
   }
   return { needed: true, resultId: result.id };
@@ -102,6 +102,9 @@ export function wakeAssistantBrainForegroundForChat(
   assistantChatId: string,
   now = new Date(),
 ): string[] {
+  if (!sqlite.inTransaction) {
+    return sqlite.transaction(() => wakeAssistantBrainForegroundForChat(assistantChatId, now)).immediate();
+  }
   let current: ReturnType<typeof requireActiveAssistantDm>["current"];
   let profileId: string;
   try {
@@ -155,11 +158,13 @@ export function wakeAssistantBrainForegroundForChat(
       tracking &&
       (tracking.state === "consumed" ||
         tracking.state === "stopped" ||
+        tracking.state === "retained" ||
         tracking.state === "exhausted")
     ) {
       continue;
     }
-    const { needed, resultId } = resultNeedsWake(task);
+    const { needed, held, resultId } = resultNeedsWake(task);
+    if (held) continue;
     const existing = sqlite
       .prepare(
         `select id from message where chat_id = ? and sender_kind = 'assistant_brain_wake' and sender_id = ?`,
@@ -233,13 +238,13 @@ export function wakeAssistantBrainForegroundForChat(
       }
       continue;
     }
-    if (linked.runStatus === "aborted" || linked.stopReason === "aborted") {
+    if (linked.runStatus === "aborted" && linked.stopReason === "aborted") {
       setWakeTracking(task.id, "stopped", Math.max(1, tracking?.attempts ?? 1), now);
       continue;
     }
-    // 已完成且输入确实投递给 runner：视为这次唤醒已消费（即使结果仍 pending，
-    // 前台可能选择了 summarize/保留）；未投递/cancelled 的输入不能吞掉唤醒。
-    if (linked.runStatus === "completed" && linked.disposition === "delivered") {
+    // A failure notification has no result to claim. A successful result remains
+    // eligible for wake until its public delivery or explicit retirement.
+    if (task.status === "failed" && linked.runStatus === "completed" && linked.disposition === "delivered") {
       setWakeTracking(task.id, "consumed", Math.max(1, tracking?.attempts ?? 1), now);
       continue;
     }

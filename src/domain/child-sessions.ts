@@ -36,6 +36,7 @@ export function listChildSessions(
             message,
             and(
               eq(message.id, chatThread.anchorMessageId),
+              eq(message.chatId, chatThread.parentChatId),
               ne(message.senderKind, "assistant_brain_wake"),
             ),
           )

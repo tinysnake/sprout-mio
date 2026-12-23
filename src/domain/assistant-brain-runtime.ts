@@ -494,7 +494,11 @@ export function markAssistantBrainSteerConsumed(
       }
       const current = active.attempt;
       const dispatched = Math.max(current.dispatchedSteerSequence, sequence);
-      const applied = Math.max(current.appliedSteerSequence, sequence);
+      let applied = 0;
+      for (const item of listAssistantBrainSteersForTask(taskId)) {
+        if (item.deliveredAt === null) break;
+        applied = item.sequence;
+      }
       db.update(assistantBrainAttempt)
         .set({
           dispatchedSteerSequence: dispatched,
@@ -514,28 +518,47 @@ export function markAssistantBrainSteerConsumed(
     .immediate();
 }
 
+/** Reconcile the current attempt against durable, host-authored SDK context records. */
+export function reconcileAssistantBrainSteerDelivery(attemptId: string, ids: ReadonlySet<string>, now: Date): number {
+  return sqlite.transaction(() => {
+    const { task, attempt } = getAssistantBrainAttemptRuntime(attemptId);
+    if (task.status !== "running" || attempt.status !== "running") throw new AssistantBrainRuntimeError("inactive", "大脑尝试已结束");
+    let applied = 0;
+    let continuous = true;
+    for (const steer of listAssistantBrainSteersForTask(task.id)) {
+      if (!ids.has(steer.id)) {
+        continuous = false;
+        if (steer.deliveredAt !== null) db.update(assistantBrainSteer).set({ deliveredAt: null, deliveredAttemptId: null }).where(eq(assistantBrainSteer.id, steer.id)).run();
+      } else {
+        if (steer.deliveredAt === null) db.update(assistantBrainSteer).set({ deliveredAt: now, deliveredAttemptId: attemptId }).where(eq(assistantBrainSteer.id, steer.id)).run();
+        if (continuous) applied = steer.sequence;
+      }
+    }
+    db.update(assistantBrainAttempt).set({ dispatchedSteerSequence: applied, appliedSteerSequence: applied,
+      submittedKind: null, submittedText: null, submittedAt: null, submittedSteerSequence: 0,
+    }).where(eq(assistantBrainAttempt.id, attemptId)).run();
+    return applied;
+  }).immediate();
+}
+
 /** 将工具调用所在模型上下文实际已消费的 steer IDs 映射为可信连续水位（只接受本任务 steer）。 */
 export function resolveAssistantBrainContextSteerSequence(
   attemptId: string,
   messageIds: string[],
 ): number {
   const runtime = getAssistantBrainAttemptRuntime(attemptId);
-  let maxSequence = 0;
-  for (const messageId of new Set(messageIds)) {
-    const steer = db
-      .select()
-      .from(assistantBrainSteer)
-      .where(
-        and(
-          eq(assistantBrainSteer.id, messageId),
-          eq(assistantBrainSteer.taskId, runtime.task.id),
-        ),
-      )
-      .get();
-    // 同一 Pi session 会保留旧任务/旧轮次的 steer 标记，它们不参与本任务水位。
-    if (steer) maxSequence = Math.max(maxSequence, steer.sequence);
+  const ids = new Set(messageIds);
+  const steers = listAssistantBrainSteersForTask(runtime.task.id);
+  const deliveredIds = new Set(steers.filter(steer => steer.deliveredAt !== null).map(steer => steer.id));
+  if (ids.size !== messageIds.length || messageIds.some(id => !deliveredIds.has(id))) {
+    throw new AssistantBrainRuntimeError("conflict", "提交包含未确认消费或不属于当前任务的 steer");
   }
-  return maxSequence;
+  let sequence = 0;
+  for (const steer of steers) {
+    if (!ids.has(steer.id) || steer.deliveredAt === null) break;
+    sequence = steer.sequence;
+  }
+  return sequence;
 }
 
 /** 每次真实轮次 usage 回执幂等累计到 attempt；终端之后到达的晚回执不再改终态。 */
@@ -557,13 +580,17 @@ export function recordAssistantBrainUsageReceipt(
         .where(eq(assistantBrainAttempt.id, attemptId))
         .get();
       if (!attempt) return null;
+      if (attempt.phase !== "execution") throw new AssistantBrainRuntimeError("conflict", "预检尝试不能记录模型 usage");
       const inserted = db
         .insert(assistantBrainUsageReceipt)
         .values({ attemptId, receiptId: id, ...usage, createdAt: now })
         .onConflictDoNothing()
         .run();
-      if (attempt.status !== "running") return null;
       if (inserted.changes !== 1) {
+        const prior = db.select().from(assistantBrainUsageReceipt)
+          .where(and(eq(assistantBrainUsageReceipt.attemptId, attemptId), eq(assistantBrainUsageReceipt.receiptId, id))).get();
+        if (!prior || Object.entries(usage).some(([key, count]) => prior[key as keyof AssistantBrainUsage] !== count))
+          throw new AssistantBrainRuntimeError("conflict", "同一 usage 回执 ID 的数据不一致");
         return {
           inputTokens: attempt.inputTokens,
           outputTokens: attempt.outputTokens,
@@ -579,10 +606,20 @@ export function recordAssistantBrainUsageReceipt(
         cacheWriteTokens: attempt.cacheWriteTokens + usage.cacheWriteTokens,
         totalTokens: attempt.totalTokens + usage.totalTokens,
       };
+      if (Object.values(usage).every(count => count === 0)) return next;
       db.update(assistantBrainAttempt)
         .set(next)
-        .where(and(eq(assistantBrainAttempt.id, attemptId), eq(assistantBrainAttempt.status, "running")))
+        .where(eq(assistantBrainAttempt.id, attemptId))
         .run();
+      if (attempt.status !== "running") {
+        db.update(assistantBrainTask).set({
+          inputTokens: sql`${assistantBrainTask.inputTokens} + ${usage.inputTokens}`,
+          outputTokens: sql`${assistantBrainTask.outputTokens} + ${usage.outputTokens}`,
+          cacheReadTokens: sql`${assistantBrainTask.cacheReadTokens} + ${usage.cacheReadTokens}`,
+          cacheWriteTokens: sql`${assistantBrainTask.cacheWriteTokens} + ${usage.cacheWriteTokens}`,
+          totalTokens: sql`${assistantBrainTask.totalTokens} + ${usage.totalTokens}`,
+        }).where(eq(assistantBrainTask.id, attempt.taskId)).run();
+      }
       return next;
     })
     .immediate();

@@ -175,6 +175,7 @@ export const assistantBrainAttemptSchema = z
     taskId: assistantBrainTaskIdSchema,
     attemptNumber: z.number().int().min(1).max(ASSISTANT_BRAIN_MAX_ATTEMPTS),
     status: z.enum(ASSISTANT_BRAIN_ATTEMPT_STATUSES),
+    phase: z.enum(["preflight", "execution"]).default("execution"),
     model: z.string().trim().min(1).max(200).nullable(),
     effort: z.string().trim().min(1).max(200).nullable(),
     consumedSteerSequence: z.number().int().nonnegative(),
@@ -187,11 +188,15 @@ export const assistantBrainAttemptSchema = z
   .superRefine((attempt, ctx) => {
     // 仅预检阶段（模型尚未解析）的 failed 终态允许缺失 model/effort；
     // 真正启动过的尝试以及所有非失败状态仍必须有完整快照。
-    if (attempt.status === "failed") return;
+    if (attempt.phase === "preflight") {
+      if (attempt.status !== "failed" || attempt.attemptNumber !== 1 || attempt.consumedSteerSequence !== 0 || Object.values(attempt.usage).some(count => count !== 0) || !attempt.errorCode || !attempt.finishedAt)
+        ctx.addIssue({ code: "custom", path: ["phase"], message: "预检尝试必须是首次失败且未执行模型" });
+      return;
+    }
     if (attempt.model === null)
-      ctx.addIssue({ code: "custom", path: ["model"], message: "非失败尝试必须有 model" });
+      ctx.addIssue({ code: "custom", path: ["model"], message: "已执行尝试必须有 model" });
     if (attempt.effort === null)
-      ctx.addIssue({ code: "custom", path: ["effort"], message: "非失败尝试必须有 effort" });
+      ctx.addIssue({ code: "custom", path: ["effort"], message: "已执行尝试必须有 effort" });
   });
 export type AssistantBrainAttempt = z.infer<typeof assistantBrainAttemptSchema>;
 
@@ -445,6 +450,8 @@ export const assistantBrainControlInputSchema = z
     context: assistantBrainContextSchema.optional(),
     replyToResultId: assistantBrainResultIdSchema.optional(),
     taskId: assistantBrainTaskIdSchema.optional(),
+    sourceMessageId: z.string().trim().min(1).max(100).optional(),
+    independentRequest: z.boolean().optional(),
     body: assistantBrainTextSchema.optional(),
     resultId: assistantBrainResultIdSchema.optional(),
     mode: z.enum(["deliver", "summarize"]).optional(),
@@ -453,6 +460,10 @@ export const assistantBrainControlInputSchema = z
   .superRefine((value, ctx) => {
     const issue = (path: string, message: string) =>
       ctx.addIssue({ code: "custom", path: [path], message });
+    if (value.sourceMessageId !== undefined && !["dispatch", "cancel", "steer"].includes(value.action))
+      issue("sourceMessageId", "只有 dispatch/cancel/steer 可以携带来源消息");
+    if (value.independentRequest !== undefined && value.action !== "dispatch")
+      issue("independentRequest", "只有 dispatch 可以声明独立请求");
     if (value.action === "dispatch") {
       if (!value.brief) issue("brief", "dispatch 需要 brief");
       if (value.replyToResultId !== undefined && value.context?.length)
@@ -483,7 +494,7 @@ export const ASSISTANT_BRAIN_CONTROL_TOOL_SPEC = {
   [ASSISTANT_BRAIN_CONTROL_TOOL]: {
     call: "assistant_brain_control",
     description:
-      "Internal foreground-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing a publicly presented unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body; optional taskId must match active). cancel: stop only the current active task, or an explicitly named task by taskId; does not cancel other queued tasks; silent and idempotent per source Human message. claim: reserve a pending result for this run before presenting it (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). Delivery is committed automatically only when your normal public assistant reply is saved; a failed/crashed run leaves it recoverable. acknowledge: idempotent no-op/status check for the result reserved by this run (it never shortens delivery before public reply). supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
+      "Internal foreground-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing a publicly presented unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body; optional taskId must match active). cancel: provide sourceMessageId from status.humanSources and the intended taskId (omit taskId only when no task exists or reusing an already recorded cancellation); silent and idempotent per source Human message. dispatch: use sourceMessageId from humanSources to reuse an explicit dispatch intent; set independentRequest=true only for a separate request in the same message. claim: reserve a pending result for this run before presenting it (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). Delivery is committed automatically only when your normal public assistant reply is saved; a failed/crashed run leaves it recoverable. acknowledge: idempotent no-op/status check for the result reserved by this run (it never shortens delivery before public reply). supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
     input: assistantBrainControlInputSchema,
   },
 } as const;
@@ -515,6 +526,10 @@ export const assistantBrainControlResponseSchema = z.discriminatedUnion("action"
     pendingResults: z.array(assistantBrainForegroundResultViewSchema),
     waitingQuestions: z.array(assistantBrainResultRecordSchema),
     recentFailures: z.array(assistantBrainForegroundFailureSchema),
+    humanSources: z.array(z.strictObject({
+      messageId: z.string(), body: z.string(), action: z.enum(["dispatch", "cancel_active"]).nullable(),
+      targetTaskId: assistantBrainTaskIdSchema.nullable(),
+    })),
   }),
   z.strictObject({
     projectId: z.string(),

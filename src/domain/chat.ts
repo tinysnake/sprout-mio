@@ -50,6 +50,7 @@ import {
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
 import { applyAssistantBrainHumanIntent } from "./assistant-brain-foreground";
+import { publicThreadAnchor } from "./message-visibility";
 import { approvalMessageRef } from "./approval-message";
 import { readChatEffectiveMembers } from "./chat-members";
 import { assertChatCapability } from "./chat-capabilities";
@@ -116,11 +117,12 @@ export function toChat(row: typeof chat.$inferSelect): Chat {
     ...(row.kind === "thread"
       ? (() => {
           const t = db.select().from(chatThread).where(eq(chatThread.chatId, row.id)).get();
+          const anchorMessageId = t && publicThreadAnchor(t.parentChatId, t.anchorMessageId);
           return t
             ? {
                 thread: {
                   parentChatId: t.parentChatId,
-                  ...(t.anchorMessageId ? { anchorMessageId: t.anchorMessageId } : {}),
+                  ...(anchorMessageId ? { anchorMessageId } : {}),
                   agentProfileId: t.agentProfileId,
                   lastActivityAt: t.lastActivityAt.toISOString(),
                 },

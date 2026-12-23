@@ -555,13 +555,8 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             return dispatchAssistantBrainCall(brainContext, assistant.data, readRunActivity);
           if (parsed.call.type === "assistant_brain_submit") {
             const input = assistantBrainSubmitInputSchema.parse(parsed.call.input);
-            const steerSequence =
-              input.contextSteerMessageIds === undefined
-                ? getAssistantBrainAttemptRuntime(actorContext.attemptId).attempt.appliedSteerSequence
-                : resolveAssistantBrainContextSteerSequence(
-                    actorContext.attemptId,
-                    input.contextSteerMessageIds,
-                  );
+            if (input.contextSteerMessageIds === undefined) throw new RemoteError("conflict");
+            const steerSequence = resolveAssistantBrainContextSteerSequence(actorContext.attemptId, input.contextSteerMessageIds);
             recordAssistantBrainSubmission(
               actorContext.attemptId,
               { kind: input.kind, text: input.text },

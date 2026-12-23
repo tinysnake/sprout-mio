@@ -572,8 +572,9 @@ export const assistantBrainTask = sqliteTable(
     status: text("status", { enum: ASSISTANT_BRAIN_TASK_STATUSES }).notNull(),
     brief: text("brief").notNull(),
     context: text("context", { mode: "json" }).$type<AssistantBrainContextFact[]>().notNull(),
-    sourceMessageId: text("source_message_id").references(() => message.id),
+    sourceMessageId: text("source_message_id").references(() => message.id, { onDelete: "restrict" }),
     dedupKey: text("dedup_key"),
+    sourceMessageRowid: integer("source_message_rowid").notNull().default(0),
     model: text("model"),
     effort: text("effort"),
     attemptCount: integer("attempt_count").notNull().default(0),
@@ -595,7 +596,7 @@ export const assistantBrainTask = sqliteTable(
     uniqueIndex("assistant_brain_task_brain_sequence_unique").on(table.brainId, table.sequence),
     uniqueIndex("assistant_brain_task_source_dedup_unique")
       .on(table.brainId, table.sourceMessageId, table.dedupKey)
-      .where(sql`${table.sourceMessageId} is not null and ${table.dedupKey} is not null`),
+      .where(sql`${table.sourceMessageId} is not null`),
     uniqueIndex("assistant_brain_task_id_brain_unique").on(table.id, table.brainId),
     // 同一大脑最多一个活跃任务（running/retrying）；排队数不设上限。
     uniqueIndex("assistant_brain_task_active_unique")
@@ -610,7 +611,11 @@ export const assistantBrainTask = sqliteTable(
     check("assistant_brain_task_brief_check", sql`length(trim(${table.brief}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`),
     check(
       "assistant_brain_task_dedup_key_check",
-      sql`${table.dedupKey} is null or (length(${table.dedupKey}) between 1 and 128 and length(trim(${table.dedupKey}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) = length(${table.dedupKey}))`,
+      sql`(${table.sourceMessageId} is null or ${table.dedupKey} is not null) and (${table.dedupKey} is null or (length(${table.dedupKey}) = 64 and ${table.dedupKey} not glob '*[^0-9a-f]*'))`,
+    ),
+    check(
+      "assistant_brain_task_source_watermark_check",
+      sql`typeof(${table.sourceMessageRowid}) = 'integer' and ${table.sourceMessageRowid} >= 0 and (${table.sourceMessageId} is null or ${table.sourceMessageRowid} > 0)`,
     ),
     check(
       "assistant_brain_task_context_check",
@@ -658,7 +663,7 @@ export const assistantBrainWake = sqliteTable(
     taskId: text("task_id")
       .primaryKey()
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
-    state: text("state", { enum: ["active", "consumed", "stopped", "exhausted"] }).notNull(),
+    state: text("state", { enum: ["active", "consumed", "retained", "stopped", "exhausted"] }).notNull(),
     attempts: integer("attempts").notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
@@ -666,7 +671,7 @@ export const assistantBrainWake = sqliteTable(
   (table) => [
     check(
       "assistant_brain_wake_state_check",
-      sql`${table.state} in ('active', 'consumed', 'stopped', 'exhausted')`,
+      sql`${table.state} in ('active', 'consumed', 'retained', 'stopped', 'exhausted') and (${table.state} <> 'exhausted' or ${table.attempts} = 3)`,
     ),
     check(
       "assistant_brain_wake_attempts_check",
@@ -685,13 +690,14 @@ export const assistantBrainSteer = sqliteTable(
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
     body: text("body").notNull(),
-    sourceMessageId: text("source_message_id").references(() => message.id),
+    sourceMessageId: text("source_message_id").references(() => message.id, { onDelete: "restrict" }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     deliveredAt: integer("delivered_at", { mode: "timestamp_ms" }),
     deliveredAttemptId: text("delivered_attempt_id"),
   },
   (table) => [
     uniqueIndex("assistant_brain_steer_task_sequence_unique").on(table.taskId, table.sequence),
+    foreignKey({ columns: [table.deliveredAttemptId, table.taskId], foreignColumns: [assistantBrainAttempt.id, assistantBrainAttempt.taskId] }),
     check(
       "assistant_brain_steer_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
@@ -714,6 +720,7 @@ export const assistantBrainAttempt = sqliteTable(
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
     attemptNumber: integer("attempt_number").notNull(),
     status: text("status", { enum: ASSISTANT_BRAIN_ATTEMPT_STATUSES }).notNull(),
+    phase: text("phase", { enum: ["preflight", "execution"] }).notNull().default("execution"),
     model: text("model"),
     effort: text("effort"),
     consumedSteerSequence: integer("consumed_steer_sequence").notNull().default(0),
@@ -759,8 +766,12 @@ export const assistantBrainAttempt = sqliteTable(
       sql`(${table.executorId} is null and ${table.executorHeartbeatAt} is null) or (${table.executorId} is not null and length(trim(${table.executorId})) between 1 and 200 and (${table.executorHeartbeatAt} is null or typeof(${table.executorHeartbeatAt}) = 'integer'))`,
     ),
     check(
+      "assistant_brain_attempt_phase_check",
+      sql`${table.phase} = 'execution' or (${table.phase} = 'preflight' and ${table.status} = 'failed' and ${table.attemptNumber} = 1 and ${table.executorId} is null and ${table.submittedAt} is null and ${table.consumedSteerSequence} = 0 and ${table.dispatchedSteerSequence} = 0 and ${table.appliedSteerSequence} = 0 and ${table.inputTokens} = 0 and ${table.outputTokens} = 0 and ${table.cacheReadTokens} = 0 and ${table.cacheWriteTokens} = 0 and ${table.totalTokens} = 0)`,
+    ),
+    check(
       "assistant_brain_attempt_model_check",
-      sql`((${table.status} = 'failed' and (${table.model} is null or (${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)) and (${table.effort} is null or (${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200))) or (${table.status} <> 'failed' and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200))`,
+      sql`((${table.phase} = 'preflight' and (${table.model} is null or (${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200)) and (${table.effort} is null or (${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200))) or (${table.phase} = 'execution' and ${table.model} is not null and length(trim(${table.model}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 200))`,
     ),
     check(
       "assistant_brain_attempt_usage_check",
@@ -875,9 +886,9 @@ export const assistantBrainResult = sqliteTable(
     supersededAt: integer("superseded_at", { mode: "timestamp_ms" }),
     supersededReason: text("superseded_reason"),
     answeredByTaskId: text("answered_by_task_id"),
-    deliveryClaimRunId: text("delivery_claim_run_id"),
+    deliveryClaimRunId: text("delivery_claim_run_id").references(() => agentRun.id, { onDelete: "restrict" }),
     claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
-    deliveredMessageId: text("delivered_message_id"),
+    deliveredMessageId: text("delivered_message_id").references(() => message.id, { onDelete: "restrict" }),
   },
   (table) => [
     foreignKey({
@@ -936,10 +947,10 @@ export const assistantBrainResult = sqliteTable(
       "assistant_brain_result_delivery_binding_check",
       sql`(
         (${table.deliveryClaimRunId} is null and ${table.claimedAt} is null)
-        or (${table.deliveryClaimRunId} is not null and length(trim(${table.deliveryClaimRunId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100 and ${table.claimedAt} is not null)
+        or (${table.deliveryStatus} = 'pending' and ${table.deliveryClaimRunId} is not null and typeof(${table.claimedAt}) = 'integer' and ${table.claimedAt} >= 0)
       ) and (
         (${table.deliveryStatus} in ('pending', 'superseded') and ${table.deliveredMessageId} is null)
-        or (${table.deliveryStatus} in ('delivered', 'acknowledged') and (${table.deliveredMessageId} is null or length(trim(${table.deliveredMessageId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100))
+        or (${table.deliveryStatus} in ('delivered', 'acknowledged') and ${table.deliveredMessageId} is not null)
       )`,
     ),
   ],
@@ -951,16 +962,16 @@ export const assistantBrainHumanIntent = sqliteTable(
   {
     sourceMessageId: text("source_message_id")
       .primaryKey()
-      .references(() => message.id),
-    brainId: text("brain_id")
-      .notNull()
-      .references(() => assistantBrain.id, { onDelete: "cascade" }),
-    action: text("action", { enum: ["cancel_active"] }).notNull(),
-    targetTaskId: text("target_task_id"),
+      .references(() => message.id, { onDelete: "restrict" }),
+    brainId: text("brain_id").references(() => assistantBrain.id, { onDelete: "cascade" }),
+    action: text("action", { enum: ["cancel_active", "dispatch"] }).notNull(),
+    targetTaskId: text("target_task_id").references(() => assistantBrainTask.id),
+    changed: integer("changed", { mode: "boolean" }).notNull().default(false),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
-    check("assistant_brain_human_intent_action_check", sql`${table.action} = 'cancel_active'`),
+    foreignKey({ columns: [table.targetTaskId, table.brainId], foreignColumns: [assistantBrainTask.id, assistantBrainTask.brainId] }),
+    check("assistant_brain_human_intent_action_check", sql`${table.action} in ('cancel_active', 'dispatch') and (${table.action} <> 'dispatch' or ${table.targetTaskId} is not null) and (${table.targetTaskId} is null or ${table.brainId} is not null) and (${table.changed} = 0 or (${table.changed} = 1 and ${table.action} = 'cancel_active' and ${table.targetTaskId} is not null))`),
     check(
       "assistant_brain_human_intent_target_check",
       sql`${table.targetTaskId} is null or length(trim(${table.targetTaskId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100`,

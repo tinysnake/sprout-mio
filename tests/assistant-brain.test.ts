@@ -114,11 +114,16 @@ function humanSourceMessage(chatId: string, at = t0): string {
   return insertFixtureMessage(chatId, "human", ctx.userId, "Human source", at);
 }
 
+function publicResultMessage(chatId: string): string {
+  const { agent_profile_id } = sqlite.prepare("SELECT agent_profile_id FROM assistant_brain WHERE assistant_chat_id=?").get(chatId) as {agent_profile_id: string};
+  return insertFixtureMessage(chatId, "agent", agent_profile_id, "Presented result", t0);
+}
+
 function presentQuestionForAnswer(chatId: string, resultId: string, at = t0): string {
   const presentedId = insertFixtureMessage(
     chatId,
     "agent",
-    "agp_public_presenter",
+    (sqlite.prepare("SELECT agent_profile_id FROM assistant_brain WHERE assistant_chat_id=?").get(chatId) as {agent_profile_id: string}).agent_profile_id,
     "Presented question",
     at,
   );
@@ -503,6 +508,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     const delivered = brain.claimAssistantBrainResultForDelivery(
       completed.result.id,
       new Date(t0.getTime() + 2_000),
+      publicResultMessage(dm.id),
     );
     expect(delivered.claimed).toBe(true);
     expect(delivered.result.deliveryStatus).toBe("delivered");
@@ -1116,7 +1122,7 @@ describe("assistant brain review regressions", () => {
       result.id,
     );
 
-    const first = brain.claimAssistantBrainResultForDelivery(result.id, t0);
+    const first = brain.claimAssistantBrainResultForDelivery(result.id, t0, publicResultMessage(dm.id));
     expect(first.claimed).toBe(true);
     expect(first.result.deliveryStatus).toBe("delivered");
     const deliveredEvents = () =>
@@ -3349,7 +3355,7 @@ describe("assistant brain third review regressions", () => {
            WHERE id = ?`,
         )
         .run(continuation.id, t0.getTime(), question.id),
-    ).toThrow(/CHECK constraint failed/);
+    ).toThrow(/assistant_brain_result_binding_update|CHECK constraint failed/);
     expect(() =>
       sqlite
         .prepare(
@@ -3358,7 +3364,7 @@ describe("assistant brain third review regressions", () => {
            WHERE id = ?`,
         )
         .run(t0.getTime(), question.id),
-    ).toThrow(/CHECK constraint failed/);
+    ).toThrow(/assistant_brain_result_binding_update|CHECK constraint failed/);
     expect(brain.getAssistantBrainResult(question.id)).toMatchObject({
       deliveryStatus: "delivered",
       answeredByTaskId: continuation.id,
@@ -3411,7 +3417,7 @@ describe("assistant brain third review regressions", () => {
            WHERE id = ?`,
         )
         .run(t0.getTime(), completedQuestion.id),
-    ).toThrow(/CHECK constraint failed/);
+    ).toThrow(/assistant_brain_result_binding_update|CHECK constraint failed/);
   });
 });
 

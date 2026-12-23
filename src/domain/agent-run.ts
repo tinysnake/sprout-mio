@@ -24,6 +24,7 @@ import {
   agentRun,
   agentRunInput,
   approvalDelivery,
+  assistantBrainResult,
   chat,
   chatThread,
   diagnosticEvent,
@@ -971,13 +972,24 @@ export function completeAgentRun(
   ctx: ProjectContext,
 ): AgentRun {
   if (stopReason !== "stop") throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
-  return settleAgentRun(id, { status: "completed", stopReason, reply: body }, ctx);
+  // The final reply carries the exact result IDs being presented, outside its public body.
+  const declaration = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/.exec(body);
+  let resultIds: string[] = [];
+  if (declaration) {
+    const parsed: unknown = JSON.parse(declaration[1]!);
+    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
+      throw new AgentRunError("conflict", "大脑结果投递声明无效");
+    }
+    resultIds = parsed;
+    body = body.slice(0, declaration.index);
+  }
+  return settleAgentRun(id, { status: "completed", stopReason, reply: body, resultIds }, ctx);
 }
 
 export function settleAgentRun(
   id: string,
   outcome:
-    | { status: "completed"; stopReason: "stop"; reply: string }
+    | { status: "completed"; stopReason: "stop"; reply: string; resultIds?: string[] }
     | {
         status: "failed";
         errorCode: string;
@@ -992,10 +1004,15 @@ export function settleAgentRun(
   const settled = sqlite
     .transaction(() => {
       const row = runRow(id, ctx);
-      if (row.status !== "running" && !(row.status === "queued" && outcome.status === "aborted"))
+      if (row.status !== "running" && !(row.status === "queued" && (outcome.status === "aborted" || outcome.status === "interrupted")))
         throw new AgentRunError("conflict", `Run 不能从 ${row.status} 变为 ${outcome.status}`);
-      const { reply, status, ...data } = outcome;
-      const body = reply?.trim();
+      const { reply, status, ...outcomeData } = outcome;
+      const { resultIds = [], ...data } = { resultIds: undefined as string[] | undefined, ...outcomeData };
+      // An interrupted foreground run may have streamed a result without completing
+      // the declaration and freshness transaction. Never publish that partial reply.
+      const hasBrainClaim = status !== "completed" && db.select({ id: assistantBrainResult.id })
+        .from(assistantBrainResult).where(eq(assistantBrainResult.deliveryClaimRunId, id)).get();
+      const body = hasBrainClaim ? undefined : reply?.trim();
       if (status === "completed" && (outcome.stopReason !== "stop" || !body))
         throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
       let assistantMessageId = row.assistantMessageId ?? undefined;
@@ -1055,7 +1072,7 @@ export function settleAgentRun(
             "warn",
           );
         if (assistantMessageId) {
-          completeAssistantBrainResultDeliveryForRun(id, assistantMessageId, new Date());
+          completeAssistantBrainResultDeliveryForRun(id, assistantMessageId, resultIds, new Date());
         }
       }
       const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
@@ -1197,14 +1214,12 @@ export function interruptActiveAgentRuns(replyOf?: (runId: string) => string | u
         const ctx = { userId: ownerId, requestId: row.requestId };
         settleAgentRun(
           row.id,
-          row.status === "queued"
-            ? { status: "aborted", stopReason: "aborted" }
-            : {
-                status: "interrupted",
-                errorCode: "host_stopping",
-                errorMessage: "宿主正在关闭",
-                reply: replyOf?.(row.id),
-              },
+          {
+            status: "interrupted",
+            errorCode: "host_stopping",
+            errorMessage: "宿主正在关闭",
+            reply: row.status === "running" ? replyOf?.(row.id) : undefined,
+          },
           ctx,
         );
         ids.push(row.id);

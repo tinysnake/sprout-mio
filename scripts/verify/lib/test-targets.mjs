@@ -6,6 +6,7 @@ export const UNIT_TARGETS = Object.freeze({
   ci: [
     "tests/attachment.test.ts",
     "tests/assistant-core.test.ts",
+    "tests/assistant-brain.test.ts",
     "tests/assistant-watch-windows.test.ts",
     "tests/feishu.test.ts",
     "tests/feishu-risk.test.ts",
@@ -108,6 +109,9 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/agent-prompt-runner.test.ts",
     "tests/memory-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
+    "tests/assistant-brain-m2.test.ts",
+    "tests/assistant-brain-m3.test.ts",
+    "tests/assistant-brain-real-runner.test.ts",
     "tests/chat-skills-foundation.test.ts",
     "tests/chat-skills-delivery.test.ts",
     "tests/chat-skills-spans.test.ts",

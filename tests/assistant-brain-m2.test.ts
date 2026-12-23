@@ -24,7 +24,16 @@ import { dirname, join } from "node:path";
 const logPath = process.env.SPROUT_TEST_BRAIN_LOG;
 const statePath = process.env.SPROUT_TEST_BRAIN_STATE;
 function log(entry) { appendFileSync(logPath, JSON.stringify(entry) + "\n"); }
-function out(value) { process.stdout.write(JSON.stringify(value) + "\n"); }
+let fixtureReceiptCount = 0;
+let explicitReceipts = false;
+function out(value) {
+  if (value.type === "usage_receipt") explicitReceipts = true;
+  if (value.type === "settled" && value.usage && config.brain) {
+    if (!explicitReceipts) process.stdout.write(JSON.stringify({ type: "usage_receipt", id: value.id, receiptId: config.id + ":fixture:" + (++fixtureReceiptCount), usage: value.usage }) + "\n");
+    explicitReceipts = false;
+  }
+  process.stdout.write(JSON.stringify(value) + "\n");
+}
 function readState() { try { return JSON.parse(readFileSync(statePath, "utf8")); } catch { return {}; } }
 function writeState(value) { writeFileSync(statePath, JSON.stringify(value)); }
 function appendLine(file, entry) {
@@ -36,8 +45,10 @@ let config;
 let sessionFile = "";
 let waitingSteer = false;
 let steerText = null;
+let readyEvent;
 
-async function submit(kind, text, contextSteerMessageIds) {
+let consumedIds = [];
+async function submit(kind, text, contextSteerMessageIds = consumedIds) {
   const input = { projectId: config.remote.projectId, kind, text };
   if (contextSteerMessageIds !== undefined) input.contextSteerMessageIds = contextSteerMessageIds;
   const body = { version: 2, call: { type: "assistant_brain_submit", input } };
@@ -61,9 +72,11 @@ async function submit(kind, text, contextSteerMessageIds) {
 }
 
 function appendSteerMarker(messageId) {
+  consumedIds = [...new Set([...consumedIds, messageId])];
   mkdirSync(dirname(sessionFile), { recursive: true });
   if (!existsSync(sessionFile)) writeFileSync(sessionFile, JSON.stringify({ type: "session", id: config.sessionId }) + "\n");
-  appendLine(sessionFile, { type: "custom_message", customType: "sprout_brain_steer", details: { messageId }, content: "[brain_steer:" + messageId + "]" });
+  appendLine(sessionFile, { type: "custom_message", customType: "sprout_brain_steer", details: { messageId, taskId: config.brainTaskId }, content: "steer" });
+  appendLine(sessionFile, { type: "custom", customType: "sprout_brain_context", data: { taskId: config.brainTaskId, messageIds: consumedIds } });
 }
 
 async function settleOk() {
@@ -73,7 +86,7 @@ async function settleOk() {
 async function handlePrompt(cmd) {
   log({ type: "prompt", id: cmd.id, attemptId: cmd.id, pid: process.pid, messageId: cmd.messageId, text: cmd.text });
   const text = cmd.text;
-  const markers = [...text.matchAll(/\[brain_steer:([^\]]+)\]/g)].map((match) => match[1]);
+  const markers = cmd.brainSteer ? [cmd.messageId] : [];
   const crashState = readState();
   if (crashState.crashOnPromptOnce) {
     crashState.crashOnPromptOnce = false;
@@ -152,10 +165,18 @@ async function handlePrompt(cmd) {
     out({ type: "settled", id: config.id, text: "bad schema", stopReason: 42 });
     return;
   }
+  if (text.includes("DUPLICATE_READY")) {
+    out(readyEvent);
+    return;
+  }
+  if (text.includes("PARTIAL_FRAME")) {
+    process.stdout.write('{"type":"settled"');
+    return;
+  }
   if (text.includes("DELAY_CLOSE")) return;
   if (text.includes("CANCEL_TEST")) return;
   if (text.includes("STEER_TEST")) {
-    if (text.includes("brain_steer:")) {
+    if (cmd.brainSteer) {
       return;
     }
     if (!waitingSteer) {
@@ -230,10 +251,10 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         seen.add(item.messageId);
       }
       if (cmd.brainHistory?.seed && !existing.includes("sprout_brain_seed")) {
-        appendLine(sessionFile, { type: "custom_entry", customType: "sprout_brain_seed" });
+        appendLine(sessionFile, { type: "custom", customType: "sprout_brain_seed" });
       }
     }
-    out({
+    readyEvent = {
       type: "ready",
       id: cmd.id,
       snapshot: {
@@ -249,7 +270,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
         brainHistorySeeded: true,
         profile: cmd.profile,
       },
-    });
+    };
+    out(readyEvent);
   } else if (cmd.type === "prompt") {
     void handlePrompt(cmd);
   } else if (cmd.type === "steer") {
@@ -295,7 +317,8 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       })();
       return;
     }
-    out({ type: "input_delivered", id: config.id, messageId: cmd.messageId });
+    appendSteerMarker(cmd.messageId);
+    out({ type: "input_consumed", id: config.id, messageId: cmd.messageId });
     if (waitingSteer) {
       waitingSteer = false;
       steerText = cmd.text;
@@ -555,7 +578,7 @@ describe("assistant brain M2 host execution", () => {
     );
     expect(retryOpens).toHaveLength(2);
     expect(retryOpens[1]!.config.sessionId).toBe(retryOpens[0]!.config.sessionId);
-    expect(retryOpens[1]!.config.brainHistory).toEqual({ seed: false, entries: [] });
+    expect(retryOpens[1]!.config.brainHistory).toEqual({ seed: false, entries: [], confirmed: [] });
     expect(retryOpens[1]!.config.remote.secret).not.toBe(retryOpens[0]!.config.remote.secret);
     const oldGrant = await invokeBrain(retryOpens[0]!.config.remote.secret, "assistant_observe", {
       projectId: dm.projectId,
@@ -726,6 +749,10 @@ describe("assistant brain M2 host execution", () => {
     );
     expect(registered.has("sprout_assistant_brain")).toBe(false);
     expect(Object.keys(ASSISTANT_TOOL_SPEC)).not.toContain("sprout_assistant_brain");
+    const legacySubmit = await invokeBrain(secret, "assistant_brain_submit", { projectId: project.id, kind: "message", text: "legacy submission" });
+    expect(legacySubmit.body.ok).toBe(false);
+    const forgedSubmit = await invokeBrain(secret, "assistant_brain_submit", { projectId: project.id, kind: "message", text: "forged submission", contextSteerMessageIds: ["abs_ffffffff"] });
+    expect(forgedSubmit.body.ok).toBe(false);
     // allowed observe
     const observed = await invokeBrain(secret, "assistant_observe", {
       projectId: project.id,
@@ -944,6 +971,28 @@ describe("assistant brain M2 review regressions", () => {
     });
   });
 
+  it("reconciles an upgraded delivered watermark against the missing durable steer instead of skipping it", async () => {
+    updateRunnerState({ queuedCrashWaiting: false, queuedCrashConsume: false, queuedCrashRuns: 0 });
+    const { dm } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "QUEUED_STEER_CRASH" });
+    const attempt = await until(() => brain.listAssistantBrainAttempts(task.id)[0], "old attempt");
+    const promptLog = await until(() => logEntries().find(e => e.type === "prompt" && e.attemptId === attempt.id), "old attempt prompting");
+    const steer = brain.appendAssistantBrainSteer(task.id, "upgrade replay");
+    await until(() => logEntries().find(e => e.type === "queued_crash_ready" && e.messageId === steer.id), "legacy delivery queued");
+    const { markAssistantBrainSteerConsumed } = await import("../src/domain/assistant-brain-runtime");
+    // Simulate the prior implementation acknowledging delivery before the SDK persisted it.
+    markAssistantBrainSteerConsumed(steer.id, task.id, attempt.id, steer.sequence, new Date());
+    expect((sqlite.prepare("SELECT delivered_at FROM assistant_brain_steer WHERE id=?").get(steer.id) as {delivered_at: number | null}).delivered_at).not.toBeNull();
+    process.kill(Number(promptLog.pid), "SIGKILL");
+    await until(() => taskById(task.id).status === "retrying", "legacy attempt recovered");
+    sqlite.prepare("UPDATE assistant_brain_task SET next_attempt_at=? WHERE id=?").run(Date.now() - 1000, task.id);
+    await until(() => taskById(task.id).status === "completed", "missing durable steer replayed");
+    const result = brain.listAssistantBrainResults(dm.id);
+    expect(result).toHaveLength(1);
+    expect(result[0]!.result.text).toBe(`replayed:${steer.id}`);
+    expect(brain.listAssistantBrainAttempts(task.id)[1]!.consumedSteerSequence).toBe(1);
+  });
+
   it("replays a steer after the runner is killed immediately on its queued receipt", async () => {
     updateRunnerState({ queuedCrashWaiting: false, queuedCrashConsume: false, queuedCrashRuns: 0 });
     const { dm } = setupAssistant();
@@ -951,7 +1000,7 @@ describe("assistant brain M2 review regressions", () => {
     const promptLog = await until(
       () =>
         logEntries().find(
-          (e) => e.type === "prompt" && String(e.text).includes("QUEUED_STEER_CRASH"),
+          (e) => e.type === "prompt" && e.attemptId === brain.listAssistantBrainAttempts(queued.id)[0]?.id && String(e.text).includes("QUEUED_STEER_CRASH"),
         ),
       "queued crash prompt started",
     );
@@ -1266,7 +1315,7 @@ describe("assistant brain M2 review regressions", () => {
 
   it("fails attempts on invalid runner protocol messages without leaving the queue blocked", async () => {
     const { dm } = setupAssistant();
-    for (const brief of ["BAD_JSON", "BAD_SCHEMA"]) {
+    for (const brief of ["BAD_JSON", "BAD_SCHEMA", "DUPLICATE_READY", "PARTIAL_FRAME"]) {
       const bad = brain.enqueueAssistantBrainTask(dm.id, { brief, context: [] });
       const failed = await until(() => {
         const t = taskById(bad.id);
@@ -1284,6 +1333,38 @@ describe("assistant brain M2 review regressions", () => {
       return t.status === "completed" || t.status === "failed" ? t : undefined;
     }, "healthy task completed");
     expect(done.status).toBe("completed");
+  });
+
+  it("replays persisted assistant usage after a failed receipt write and terminal cancellation exactly once", async () => {
+    const { dm } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "CANCEL_TEST" });
+    const opened = await until(() => logEntries().find(e => e.type === "open" && e.config.brainTaskId === task.id), "persistent usage session opened");
+    const attempt = await until(() => brain.listAssistantBrainAttempts(task.id)[0], "usage attempt started");
+    const session = await until(() => sqlite.prepare("SELECT session_file, session_id FROM assistant_brain_session WHERE brain_id=? AND session_file IS NOT NULL").get(task.brainId) as {session_file: string; session_id: string} | undefined, "usage session persisted");
+    await until(() => logEntries().some(e => e.type === "prompt" && e.attemptId === attempt.id), "runner prompting");
+    const receiptId = `${session.session_id}:durable-assistant`;
+    sqlite.exec(`CREATE TRIGGER test_usage_insert_failure BEFORE INSERT ON assistant_brain_usage_receipt WHEN NEW.receipt_id='${receiptId}' BEGIN SELECT RAISE(ABORT, 'fixture receipt write failure'); END;`);
+    try {
+      const raw = readFileSync(session.session_file, "utf8");
+      // This is the SDK entry shape verified by the real runner regression. Simulate
+      // the crash window after durable persistence but before any stdout receipt.
+      writeFileSync(session.session_file, raw + JSON.stringify({ id: "durable-assistant", type: "message", sproutBrainAttemptId: attempt.id, message: { role: "assistant", usage: { input: 8, output: 2, cacheRead: 0, cacheWrite: 0, totalTokens: 10 } } }) + "\n");
+      brain.cancelAssistantBrainTask(task.id, "user");
+      await until(() => taskById(task.id).status === "cancelled", "attempt terminal while receipt blocked");
+      expect(taskById(task.id).usage.totalTokens).toBe(0);
+      expect((sqlite.prepare("SELECT count(*) n FROM assistant_brain_usage_receipt WHERE attempt_id=?").get(attempt.id) as {n: number}).n).toBe(0);
+      expect(opened.config.sessionId).toBe(session.session_id);
+    } finally {
+      sqlite.exec("DROP TRIGGER test_usage_insert_failure");
+    }
+    await until(() => taskById(task.id).usage.totalTokens === 10, "durable usage recovered after terminal transition");
+    const { recordAssistantBrainUsageReceipt } = await import("../src/domain/assistant-brain-runtime");
+    const usage = { inputTokens: 8, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 10 };
+    expect(recordAssistantBrainUsageReceipt(attempt.id, receiptId, usage, new Date())?.totalTokens).toBe(10);
+    expect(() => recordAssistantBrainUsageReceipt(attempt.id, receiptId, { ...usage, totalTokens: 11 }, new Date())).toThrow(/不一致/);
+    expect(taskById(task.id).usage.totalTokens).toBe(10);
+    expect(brain.listAssistantBrainAttempts(task.id)[0]!.usage.totalTokens).toBe(10);
+    expect((sqlite.prepare("SELECT count(*) n FROM assistant_brain_usage_receipt WHERE attempt_id=?").get(attempt.id) as {n: number}).n).toBe(1);
   });
 
   it("persists usage receipts durably across cancel, retry and runner crash without double counting", async () => {

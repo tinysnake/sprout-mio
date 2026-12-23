@@ -31,15 +31,16 @@ import {
   toChat,
 } from "./chat";
 import { writeIdentity, type IdentityWriteHooks } from "./identity-write";
-import { isPublicMessageSenderKind } from "./message-visibility";
+import { isPublicMessageSenderKind, publicThreadAnchor } from "./message-visibility";
 
 export const THREAD_ARCHIVE_IDLE_DAYS = 7;
 const THREAD_ARCHIVE_IDLE_MS = THREAD_ARCHIVE_IDLE_DAYS * 24 * 60 * 60 * 1000;
 
 function toThread(row: typeof chatThread.$inferSelect): ChatThread {
+  const anchorMessageId = publicThreadAnchor(row.parentChatId, row.anchorMessageId);
   return {
     parentChatId: row.parentChatId,
-    ...(row.anchorMessageId ? { anchorMessageId: row.anchorMessageId } : {}),
+    ...(anchorMessageId ? { anchorMessageId } : {}),
     agentProfileId: row.agentProfileId,
     lastActivityAt: row.lastActivityAt.toISOString(),
   };
