@@ -6,8 +6,9 @@
 
 - 设置页看到当前 Project Lead；无合格成员时显示「等待首位 Agent」；换任弹窗说明入口和未接手投递将迁移，保存后记录连续。
 - 成员页移除现任 Lead 被阻塞，说明原因并提供前往项目设置的入口；其他成员保留既有移除/强制移除流程。
-- 普通协作（`collabKind: agent`）在 Project Lead 的 Chat 与对方的 Chat 右栏都出现；两端进入同一 `chatId`；共享消息连续，运行与投递状态可按需展开。
+- 普通协作（`collabKind: agent`）在双方 Chat 右栏都出现；两端进入同一 `chatId`；共享消息连续，运行与投递状态可按需展开。每次新建协作可生成独立的 Chat。
 - 系统事件协作（`collabKind: system`）每 Project 一条，入口跟随当前 Lead；事件按 ID 持续更新，详情按需展开，故障重试与恢复不丢历史。
+- Chat 左栏仅列 DM 与 Crew。普通协作与系统事件协作从右栏进入，详情用箭头返回来源 Chat 或 Inbox。
 - 系统事件需要 Human 决策时可生成真实审批卡并从 Inbox 打开；授权事件链接保留来源，回答后仍可回到系统事件。
 - 小助手在 Project DM 提案 `project_lead`，目标解析为当前 Lead 的新普通协作（不是系统事件协作）；Human 确认后才发送并唤醒 Lead；换任、无 Lead、权限变化与重复确认被校验。
 - 投递状态清楚区分记录（仅写入）、未投递/唤醒失败、目标失效与运行失败；界面只投影已持久化事实，不伪造运行、审批或恢复。
@@ -35,7 +36,7 @@ bash scripts/verify/project-lead-collab-ui.sh
 - 系统事件故障等待重试 → 恢复，详情展开可见最近错误、投递状态与恢复依据；
 - 系统事件生成 blocking 审批卡，Inbox 可回复并保留来源事件链接；
 - 普通协作的 Lead 入口与对方 DM 入口打开同一 Chat ID，投递状态夹具覆盖预览；
-- 390px 窄屏右栏「协作」紧凑显示并能打开同一协作详情；
+- 桌面与 390px 窄屏 Chat 列表隐藏协作，右栏可打开同一协作详情，纯箭头可返回来源；
 - 移除现任 Lead 的阻塞说明、设置链接及无强制移除按钮。
 
 证据（截图、`results.json`、`project-lead.sqlite`、`server.log`）写入脚本输出的 `.verify/project-lead-collab-ui/run.*/evidence`。没有 Chromium 时脚本以 77 退出并说明缺口；CI/无头环境需提前安装浏览器。

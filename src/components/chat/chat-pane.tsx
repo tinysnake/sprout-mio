@@ -334,21 +334,21 @@ export function ChatPane({
               <Link
                 to="/projects/$projectId/inbox/$cardId"
                 params={{ projectId, cardId: inboxCardId }}
+                aria-label="返回 Inbox 条目"
                 data-testid="collab-back-link"
-                className="inline-flex min-h-8 shrink-0 items-center gap-1 text-xs text-foreground underline decoration-input underline-offset-3 hover:decoration-foreground"
+                className="grid size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:size-11"
               >
-                <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
-                返回 Inbox 条目
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
               </Link>
             ) : chat.kind === "collab" && returnFrom ? (
               <Link
                 to="/projects/$projectId/chats/$chatId"
                 params={{ projectId, chatId: returnFrom }}
+                aria-label="返回来源"
                 data-testid="collab-back-link"
-                className="inline-flex min-h-8 shrink-0 items-center gap-1 text-xs text-foreground underline decoration-input underline-offset-3 hover:decoration-foreground"
+                className="grid size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:size-11"
               >
-                <ArrowLeft size={14} strokeWidth={1.5} aria-hidden="true" />
-                返回来源
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
               </Link>
             ) : (
               <Link

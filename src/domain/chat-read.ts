@@ -90,7 +90,7 @@ export function senderLabelFor(senderKind: SenderKind, senderId: string): string
 }
 
 /**
- * Project 下所有「人类可进入」对话的未读（口径与 `chatListChats` 一致：委派子对话不列）。
+ * Project 下所有「人类可进入」对话的未读，包含从右栏进入的话题和协作，委派子对话不列。
  * 只返回有未读的项，每项带上最新一条他人消息供 toast / 浏览器通知取文案。
  */
 export function listChatUnread(projectId: string, ctx: ProjectContext): ChatUnreadItem[] {

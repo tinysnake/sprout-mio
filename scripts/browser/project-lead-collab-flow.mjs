@@ -549,9 +549,12 @@ try {
     await focusedCard.locator("[data-event-details]").evaluate((node) => node.open),
     true,
   );
-  await page.getByTestId("collab-back-link").waitFor();
+  const inboxBack = page.getByTestId("collab-back-link");
+  await inboxBack.waitFor();
+  assert.equal(await inboxBack.innerText(), "");
+  assert.equal(await inboxBack.getAttribute("aria-label"), "返回 Inbox 条目");
   assert.match(
-    await page.getByTestId("collab-back-link").getAttribute("href"),
+    await inboxBack.getAttribute("href"),
     new RegExp(`/projects/${projectId}/inbox/${approval.cardId}$`),
   );
   await shot("10-system-event-focused-wide");
@@ -593,6 +596,8 @@ try {
     waitUntil: "domcontentloaded",
   });
   await page.getByTestId("crew-rail").waitFor();
+  await page.getByTestId("chat-list").waitFor();
+  assert.equal(await page.locator('[data-testid="chat-item"][data-chat-kind="collab"]').count(), 0);
   await ensureRail();
   const liveRow = page.locator(
     `[data-testid="collab-rail-row"][data-chat-id="${fixtures.liveCollabId}"]`,
@@ -647,9 +652,14 @@ try {
   assert.equal(await page.getByTestId("message-input").count(), 0);
   await shot("14-collab-delivery-wide");
 
-  const backHref = await page.getByTestId("collab-back-link").getAttribute("href");
-  assert.match(backHref, new RegExp(`/projects/${projectId}/chats/${dmLead1.id}$`));
-  await page.getByTestId("collab-back-link").click();
+  const sourceBack = page.getByTestId("collab-back-link");
+  assert.equal(await sourceBack.innerText(), "");
+  assert.equal(await sourceBack.getAttribute("aria-label"), "返回来源");
+  assert.match(
+    await sourceBack.getAttribute("href"),
+    new RegExp(`/projects/${projectId}/chats/${dmLead1.id}$`),
+  );
+  await sourceBack.click();
   await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmLead1.id}`);
   record("ordinary_collab_lead_entry_and_statuses", fixtures.liveCollabId);
 
@@ -680,8 +690,11 @@ try {
   await shot("15-collab-worker-same-chat");
   record("both_entries_same_collab_chat", fixtures.liveCollabId);
 
-  // 12. 窄屏从入口 DM 的 ?info=1 子会话打开同一协作
+  // 12. 窄屏列表只显示顶层会话，从入口 DM 的 ?info=1 子会话打开同一协作
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${BASE}/projects/${projectId}/chats`, { waitUntil: "domcontentloaded" });
+  await page.getByTestId("chat-list").waitFor();
+  assert.equal(await page.locator('[data-testid="chat-item"][data-chat-kind="collab"]').count(), 0);
   await page.goto(`${BASE}/projects/${projectId}/chats/${dmWorker.id}?info=1`, {
     waitUntil: "domcontentloaded",
   });
@@ -700,7 +713,12 @@ try {
   await page.getByTestId("collab-readonly-notice").waitFor();
   await page.getByTestId("message-item").first().waitFor();
   await page.getByTestId("collab-delivery-details").waitFor();
+  const narrowBack = page.getByTestId("collab-back-link");
+  assert.equal(await narrowBack.innerText(), "");
+  assert.equal(await narrowBack.getAttribute("aria-label"), "返回来源");
   await shot("17-collab-delivery-narrow");
+  await narrowBack.click();
+  await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmWorker.id}`);
   await page.setViewportSize({ width: 1440, height: 1000 });
   record("narrow_rail_and_collab_detail", fixtures.liveCollabId);
 

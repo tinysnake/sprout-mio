@@ -81,9 +81,9 @@ export function filterChats(
   });
 }
 
-/** 左栏只列顶层 DM 与 Crew；话题和委派都从所属会话的右栏进入。 */
+/** 左栏只列顶层 DM 与 Crew；话题、委派和协作从所属会话的右栏进入。 */
 export function chatListChats(chats: Chat[]): Chat[] {
-  return chats.filter((chat) => chat.kind !== "delegation" && chat.kind !== "thread");
+  return chats.filter((chat) => chat.kind === "dm" || chat.kind === "crew");
 }
 
 /** 列表项相对可见框的纵向位置；调用方按列表显示顺序（按最近活动排序）传入。 */
