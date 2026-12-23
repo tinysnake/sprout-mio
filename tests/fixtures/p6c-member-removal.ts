@@ -291,7 +291,10 @@ const crossProjectRows = () =>
           .all(),
       },
       { table: "chat", rows: db.select().from(chat).where(eq(chat.projectId, projectB.id)).all() },
-      { table: "project", rows: db.select().from(project).where(eq(project.id, projectB.id)).all() },
+      {
+        table: "project",
+        rows: db.select().from(project).where(eq(project.id, projectB.id)).all(),
+      },
       { table: "task", rows: db.select().from(task).where(eq(task.projectId, projectB.id)).all() },
     ].map(({ table, rows }) => ({
       table,
