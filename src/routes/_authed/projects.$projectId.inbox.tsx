@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { ApprovalWorkspace } from "../../components/approvals/approval-workspace";
 import { approvalSearchSchema } from "../../components/approvals/approval-route-search";
 
-export const Route = createFileRoute("/_authed/projects/$projectId/approvals")({
+export const Route = createFileRoute("/_authed/projects/$projectId/inbox")({
   validateSearch: (search) => approvalSearchSchema.parse(search),
   component: ApprovalsLayout,
 });

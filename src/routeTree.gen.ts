@@ -41,17 +41,17 @@ import { Route as ApiWorkspaceTreeRouteImport } from './routes/api/workspace/tre
 import { Route as AuthedMachinesMachineIdIndexRouteImport } from './routes/_authed/machines.$machineId.index'
 import { Route as AuthedMachinesMachineIdLeaseRouteImport } from './routes/_authed/machines.$machineId.lease'
 import { Route as AuthedProjectsProjectIdIndexRouteImport } from './routes/_authed/projects.$projectId.index'
-import { Route as AuthedProjectsProjectIdApprovalsRouteImport } from './routes/_authed/projects.$projectId.approvals'
 import { Route as AuthedProjectsProjectIdChatsRouteImport } from './routes/_authed/projects.$projectId.chats'
 import { Route as AuthedProjectsProjectIdFilesRouteImport } from './routes/_authed/projects.$projectId.files'
+import { Route as AuthedProjectsProjectIdInboxRouteImport } from './routes/_authed/projects.$projectId.inbox'
 import { Route as AuthedProjectsProjectIdMembersRouteImport } from './routes/_authed/projects.$projectId.members'
 import { Route as AuthedProjectsProjectIdSettingsRouteImport } from './routes/_authed/projects.$projectId.settings'
 import { Route as AuthedProjectsProjectIdTasksRouteImport } from './routes/_authed/projects.$projectId.tasks'
-import { Route as AuthedProjectsProjectIdApprovalsIndexRouteImport } from './routes/_authed/projects.$projectId.approvals.index'
-import { Route as AuthedProjectsProjectIdApprovalsCardIdRouteImport } from './routes/_authed/projects.$projectId.approvals.$cardId'
 import { Route as AuthedProjectsProjectIdChatsIndexRouteImport } from './routes/_authed/projects.$projectId.chats.index'
 import { Route as AuthedProjectsProjectIdChatsChatIdRouteImport } from './routes/_authed/projects.$projectId.chats.$chatId'
 import { Route as AuthedProjectsProjectIdEnvironmentsEnvironmentIdRouteImport } from './routes/_authed/projects.$projectId.environments.$environmentId'
+import { Route as AuthedProjectsProjectIdInboxIndexRouteImport } from './routes/_authed/projects.$projectId.inbox.index'
+import { Route as AuthedProjectsProjectIdInboxCardIdRouteImport } from './routes/_authed/projects.$projectId.inbox.$cardId'
 import { Route as AuthedProjectsProjectIdSettingsIndexRouteImport } from './routes/_authed/projects.$projectId.settings.index'
 import { Route as AuthedProjectsProjectIdTasksTaskIdRouteImport } from './routes/_authed/projects.$projectId.tasks.$taskId'
 import { Route as AuthedProjectsProjectIdChatsChatIdIndexRouteImport } from './routes/_authed/projects.$projectId.chats.$chatId.index'
@@ -225,12 +225,6 @@ const AuthedProjectsProjectIdIndexRoute =
     path: '/',
     getParentRoute: () => AuthedProjectsProjectIdRoute,
   } as any)
-const AuthedProjectsProjectIdApprovalsRoute =
-  AuthedProjectsProjectIdApprovalsRouteImport.update({
-    id: '/approvals',
-    path: '/approvals',
-    getParentRoute: () => AuthedProjectsProjectIdRoute,
-  } as any)
 const AuthedProjectsProjectIdChatsRoute =
   AuthedProjectsProjectIdChatsRouteImport.update({
     id: '/chats',
@@ -241,6 +235,12 @@ const AuthedProjectsProjectIdFilesRoute =
   AuthedProjectsProjectIdFilesRouteImport.update({
     id: '/files',
     path: '/files',
+    getParentRoute: () => AuthedProjectsProjectIdRoute,
+  } as any)
+const AuthedProjectsProjectIdInboxRoute =
+  AuthedProjectsProjectIdInboxRouteImport.update({
+    id: '/inbox',
+    path: '/inbox',
     getParentRoute: () => AuthedProjectsProjectIdRoute,
   } as any)
 const AuthedProjectsProjectIdMembersRoute =
@@ -261,18 +261,6 @@ const AuthedProjectsProjectIdTasksRoute =
     path: '/tasks',
     getParentRoute: () => AuthedProjectsProjectIdRoute,
   } as any)
-const AuthedProjectsProjectIdApprovalsIndexRoute =
-  AuthedProjectsProjectIdApprovalsIndexRouteImport.update({
-    id: '/',
-    path: '/',
-    getParentRoute: () => AuthedProjectsProjectIdApprovalsRoute,
-  } as any)
-const AuthedProjectsProjectIdApprovalsCardIdRoute =
-  AuthedProjectsProjectIdApprovalsCardIdRouteImport.update({
-    id: '/$cardId',
-    path: '/$cardId',
-    getParentRoute: () => AuthedProjectsProjectIdApprovalsRoute,
-  } as any)
 const AuthedProjectsProjectIdChatsIndexRoute =
   AuthedProjectsProjectIdChatsIndexRouteImport.update({
     id: '/',
@@ -290,6 +278,18 @@ const AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute =
     id: '/environments/$environmentId',
     path: '/environments/$environmentId',
     getParentRoute: () => AuthedProjectsProjectIdRoute,
+  } as any)
+const AuthedProjectsProjectIdInboxIndexRoute =
+  AuthedProjectsProjectIdInboxIndexRouteImport.update({
+    id: '/',
+    path: '/',
+    getParentRoute: () => AuthedProjectsProjectIdInboxRoute,
+  } as any)
+const AuthedProjectsProjectIdInboxCardIdRoute =
+  AuthedProjectsProjectIdInboxCardIdRouteImport.update({
+    id: '/$cardId',
+    path: '/$cardId',
+    getParentRoute: () => AuthedProjectsProjectIdInboxRoute,
   } as any)
 const AuthedProjectsProjectIdSettingsIndexRoute =
   AuthedProjectsProjectIdSettingsIndexRouteImport.update({
@@ -370,20 +370,20 @@ export interface FileRoutesByFullPath {
   '/machines/': typeof AuthedMachinesIndexRoute
   '/projects/': typeof AuthedProjectsIndexRoute
   '/machines/$machineId/lease': typeof AuthedMachinesMachineIdLeaseRoute
-  '/projects/$projectId/approvals': typeof AuthedProjectsProjectIdApprovalsRouteWithChildren
   '/projects/$projectId/chats': typeof AuthedProjectsProjectIdChatsRouteWithChildren
   '/projects/$projectId/files': typeof AuthedProjectsProjectIdFilesRoute
+  '/projects/$projectId/inbox': typeof AuthedProjectsProjectIdInboxRouteWithChildren
   '/projects/$projectId/members': typeof AuthedProjectsProjectIdMembersRoute
   '/projects/$projectId/settings': typeof AuthedProjectsProjectIdSettingsRouteWithChildren
   '/projects/$projectId/tasks': typeof AuthedProjectsProjectIdTasksRouteWithChildren
   '/machines/$machineId/': typeof AuthedMachinesMachineIdIndexRoute
   '/projects/$projectId/': typeof AuthedProjectsProjectIdIndexRoute
-  '/projects/$projectId/approvals/$cardId': typeof AuthedProjectsProjectIdApprovalsCardIdRoute
   '/projects/$projectId/chats/$chatId': typeof AuthedProjectsProjectIdChatsChatIdRouteWithChildren
   '/projects/$projectId/environments/$environmentId': typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
+  '/projects/$projectId/inbox/$cardId': typeof AuthedProjectsProjectIdInboxCardIdRoute
   '/projects/$projectId/tasks/$taskId': typeof AuthedProjectsProjectIdTasksTaskIdRoute
-  '/projects/$projectId/approvals/': typeof AuthedProjectsProjectIdApprovalsIndexRoute
   '/projects/$projectId/chats/': typeof AuthedProjectsProjectIdChatsIndexRoute
+  '/projects/$projectId/inbox/': typeof AuthedProjectsProjectIdInboxIndexRoute
   '/projects/$projectId/settings/': typeof AuthedProjectsProjectIdSettingsIndexRoute
   '/projects/$projectId/machines/$machineId/files': typeof AuthedProjectsProjectIdMachinesMachineIdFilesRoute
   '/projects/$projectId/settings/cron/$ruleId': typeof AuthedProjectsProjectIdSettingsCronRuleIdRoute
@@ -423,11 +423,11 @@ export interface FileRoutesByTo {
   '/projects/$projectId/tasks': typeof AuthedProjectsProjectIdTasksRouteWithChildren
   '/machines/$machineId': typeof AuthedMachinesMachineIdIndexRoute
   '/projects/$projectId': typeof AuthedProjectsProjectIdIndexRoute
-  '/projects/$projectId/approvals/$cardId': typeof AuthedProjectsProjectIdApprovalsCardIdRoute
   '/projects/$projectId/environments/$environmentId': typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
+  '/projects/$projectId/inbox/$cardId': typeof AuthedProjectsProjectIdInboxCardIdRoute
   '/projects/$projectId/tasks/$taskId': typeof AuthedProjectsProjectIdTasksTaskIdRoute
-  '/projects/$projectId/approvals': typeof AuthedProjectsProjectIdApprovalsIndexRoute
   '/projects/$projectId/chats': typeof AuthedProjectsProjectIdChatsIndexRoute
+  '/projects/$projectId/inbox': typeof AuthedProjectsProjectIdInboxIndexRoute
   '/projects/$projectId/settings': typeof AuthedProjectsProjectIdSettingsIndexRoute
   '/projects/$projectId/machines/$machineId/files': typeof AuthedProjectsProjectIdMachinesMachineIdFilesRoute
   '/projects/$projectId/settings/cron/$ruleId': typeof AuthedProjectsProjectIdSettingsCronRuleIdRoute
@@ -468,20 +468,20 @@ export interface FileRoutesById {
   '/_authed/machines/': typeof AuthedMachinesIndexRoute
   '/_authed/projects/': typeof AuthedProjectsIndexRoute
   '/_authed/machines/$machineId/lease': typeof AuthedMachinesMachineIdLeaseRoute
-  '/_authed/projects/$projectId/approvals': typeof AuthedProjectsProjectIdApprovalsRouteWithChildren
   '/_authed/projects/$projectId/chats': typeof AuthedProjectsProjectIdChatsRouteWithChildren
   '/_authed/projects/$projectId/files': typeof AuthedProjectsProjectIdFilesRoute
+  '/_authed/projects/$projectId/inbox': typeof AuthedProjectsProjectIdInboxRouteWithChildren
   '/_authed/projects/$projectId/members': typeof AuthedProjectsProjectIdMembersRoute
   '/_authed/projects/$projectId/settings': typeof AuthedProjectsProjectIdSettingsRouteWithChildren
   '/_authed/projects/$projectId/tasks': typeof AuthedProjectsProjectIdTasksRouteWithChildren
   '/_authed/machines/$machineId/': typeof AuthedMachinesMachineIdIndexRoute
   '/_authed/projects/$projectId/': typeof AuthedProjectsProjectIdIndexRoute
-  '/_authed/projects/$projectId/approvals/$cardId': typeof AuthedProjectsProjectIdApprovalsCardIdRoute
   '/_authed/projects/$projectId/chats/$chatId': typeof AuthedProjectsProjectIdChatsChatIdRouteWithChildren
   '/_authed/projects/$projectId/environments/$environmentId': typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRoute
+  '/_authed/projects/$projectId/inbox/$cardId': typeof AuthedProjectsProjectIdInboxCardIdRoute
   '/_authed/projects/$projectId/tasks/$taskId': typeof AuthedProjectsProjectIdTasksTaskIdRoute
-  '/_authed/projects/$projectId/approvals/': typeof AuthedProjectsProjectIdApprovalsIndexRoute
   '/_authed/projects/$projectId/chats/': typeof AuthedProjectsProjectIdChatsIndexRoute
+  '/_authed/projects/$projectId/inbox/': typeof AuthedProjectsProjectIdInboxIndexRoute
   '/_authed/projects/$projectId/settings/': typeof AuthedProjectsProjectIdSettingsIndexRoute
   '/_authed/projects/$projectId/machines/$machineId/files': typeof AuthedProjectsProjectIdMachinesMachineIdFilesRoute
   '/_authed/projects/$projectId/settings/cron/$ruleId': typeof AuthedProjectsProjectIdSettingsCronRuleIdRoute
@@ -522,20 +522,20 @@ export interface FileRouteTypes {
     | '/machines/'
     | '/projects/'
     | '/machines/$machineId/lease'
-    | '/projects/$projectId/approvals'
     | '/projects/$projectId/chats'
     | '/projects/$projectId/files'
+    | '/projects/$projectId/inbox'
     | '/projects/$projectId/members'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/tasks'
     | '/machines/$machineId/'
     | '/projects/$projectId/'
-    | '/projects/$projectId/approvals/$cardId'
     | '/projects/$projectId/chats/$chatId'
     | '/projects/$projectId/environments/$environmentId'
+    | '/projects/$projectId/inbox/$cardId'
     | '/projects/$projectId/tasks/$taskId'
-    | '/projects/$projectId/approvals/'
     | '/projects/$projectId/chats/'
+    | '/projects/$projectId/inbox/'
     | '/projects/$projectId/settings/'
     | '/projects/$projectId/machines/$machineId/files'
     | '/projects/$projectId/settings/cron/$ruleId'
@@ -575,11 +575,11 @@ export interface FileRouteTypes {
     | '/projects/$projectId/tasks'
     | '/machines/$machineId'
     | '/projects/$projectId'
-    | '/projects/$projectId/approvals/$cardId'
     | '/projects/$projectId/environments/$environmentId'
+    | '/projects/$projectId/inbox/$cardId'
     | '/projects/$projectId/tasks/$taskId'
-    | '/projects/$projectId/approvals'
     | '/projects/$projectId/chats'
+    | '/projects/$projectId/inbox'
     | '/projects/$projectId/settings'
     | '/projects/$projectId/machines/$machineId/files'
     | '/projects/$projectId/settings/cron/$ruleId'
@@ -619,20 +619,20 @@ export interface FileRouteTypes {
     | '/_authed/machines/'
     | '/_authed/projects/'
     | '/_authed/machines/$machineId/lease'
-    | '/_authed/projects/$projectId/approvals'
     | '/_authed/projects/$projectId/chats'
     | '/_authed/projects/$projectId/files'
+    | '/_authed/projects/$projectId/inbox'
     | '/_authed/projects/$projectId/members'
     | '/_authed/projects/$projectId/settings'
     | '/_authed/projects/$projectId/tasks'
     | '/_authed/machines/$machineId/'
     | '/_authed/projects/$projectId/'
-    | '/_authed/projects/$projectId/approvals/$cardId'
     | '/_authed/projects/$projectId/chats/$chatId'
     | '/_authed/projects/$projectId/environments/$environmentId'
+    | '/_authed/projects/$projectId/inbox/$cardId'
     | '/_authed/projects/$projectId/tasks/$taskId'
-    | '/_authed/projects/$projectId/approvals/'
     | '/_authed/projects/$projectId/chats/'
+    | '/_authed/projects/$projectId/inbox/'
     | '/_authed/projects/$projectId/settings/'
     | '/_authed/projects/$projectId/machines/$machineId/files'
     | '/_authed/projects/$projectId/settings/cron/$ruleId'
@@ -890,13 +890,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedProjectsProjectIdIndexRouteImport
       parentRoute: typeof AuthedProjectsProjectIdRoute
     }
-    '/_authed/projects/$projectId/approvals': {
-      id: '/_authed/projects/$projectId/approvals'
-      path: '/approvals'
-      fullPath: '/projects/$projectId/approvals'
-      preLoaderRoute: typeof AuthedProjectsProjectIdApprovalsRouteImport
-      parentRoute: typeof AuthedProjectsProjectIdRoute
-    }
     '/_authed/projects/$projectId/chats': {
       id: '/_authed/projects/$projectId/chats'
       path: '/chats'
@@ -909,6 +902,13 @@ declare module '@tanstack/react-router' {
       path: '/files'
       fullPath: '/projects/$projectId/files'
       preLoaderRoute: typeof AuthedProjectsProjectIdFilesRouteImport
+      parentRoute: typeof AuthedProjectsProjectIdRoute
+    }
+    '/_authed/projects/$projectId/inbox': {
+      id: '/_authed/projects/$projectId/inbox'
+      path: '/inbox'
+      fullPath: '/projects/$projectId/inbox'
+      preLoaderRoute: typeof AuthedProjectsProjectIdInboxRouteImport
       parentRoute: typeof AuthedProjectsProjectIdRoute
     }
     '/_authed/projects/$projectId/members': {
@@ -932,20 +932,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthedProjectsProjectIdTasksRouteImport
       parentRoute: typeof AuthedProjectsProjectIdRoute
     }
-    '/_authed/projects/$projectId/approvals/': {
-      id: '/_authed/projects/$projectId/approvals/'
-      path: '/'
-      fullPath: '/projects/$projectId/approvals/'
-      preLoaderRoute: typeof AuthedProjectsProjectIdApprovalsIndexRouteImport
-      parentRoute: typeof AuthedProjectsProjectIdApprovalsRoute
-    }
-    '/_authed/projects/$projectId/approvals/$cardId': {
-      id: '/_authed/projects/$projectId/approvals/$cardId'
-      path: '/$cardId'
-      fullPath: '/projects/$projectId/approvals/$cardId'
-      preLoaderRoute: typeof AuthedProjectsProjectIdApprovalsCardIdRouteImport
-      parentRoute: typeof AuthedProjectsProjectIdApprovalsRoute
-    }
     '/_authed/projects/$projectId/chats/': {
       id: '/_authed/projects/$projectId/chats/'
       path: '/'
@@ -966,6 +952,20 @@ declare module '@tanstack/react-router' {
       fullPath: '/projects/$projectId/environments/$environmentId'
       preLoaderRoute: typeof AuthedProjectsProjectIdEnvironmentsEnvironmentIdRouteImport
       parentRoute: typeof AuthedProjectsProjectIdRoute
+    }
+    '/_authed/projects/$projectId/inbox/': {
+      id: '/_authed/projects/$projectId/inbox/'
+      path: '/'
+      fullPath: '/projects/$projectId/inbox/'
+      preLoaderRoute: typeof AuthedProjectsProjectIdInboxIndexRouteImport
+      parentRoute: typeof AuthedProjectsProjectIdInboxRoute
+    }
+    '/_authed/projects/$projectId/inbox/$cardId': {
+      id: '/_authed/projects/$projectId/inbox/$cardId'
+      path: '/$cardId'
+      fullPath: '/projects/$projectId/inbox/$cardId'
+      preLoaderRoute: typeof AuthedProjectsProjectIdInboxCardIdRouteImport
+      parentRoute: typeof AuthedProjectsProjectIdInboxRoute
     }
     '/_authed/projects/$projectId/settings/': {
       id: '/_authed/projects/$projectId/settings/'
@@ -1056,24 +1056,6 @@ const AuthedMachinesRouteWithChildren = AuthedMachinesRoute._addFileChildren(
   AuthedMachinesRouteChildren,
 )
 
-interface AuthedProjectsProjectIdApprovalsRouteChildren {
-  AuthedProjectsProjectIdApprovalsCardIdRoute: typeof AuthedProjectsProjectIdApprovalsCardIdRoute
-  AuthedProjectsProjectIdApprovalsIndexRoute: typeof AuthedProjectsProjectIdApprovalsIndexRoute
-}
-
-const AuthedProjectsProjectIdApprovalsRouteChildren: AuthedProjectsProjectIdApprovalsRouteChildren =
-  {
-    AuthedProjectsProjectIdApprovalsCardIdRoute:
-      AuthedProjectsProjectIdApprovalsCardIdRoute,
-    AuthedProjectsProjectIdApprovalsIndexRoute:
-      AuthedProjectsProjectIdApprovalsIndexRoute,
-  }
-
-const AuthedProjectsProjectIdApprovalsRouteWithChildren =
-  AuthedProjectsProjectIdApprovalsRoute._addFileChildren(
-    AuthedProjectsProjectIdApprovalsRouteChildren,
-  )
-
 interface AuthedProjectsProjectIdChatsChatIdRouteChildren {
   AuthedProjectsProjectIdChatsChatIdIndexRoute: typeof AuthedProjectsProjectIdChatsChatIdIndexRoute
 }
@@ -1105,6 +1087,24 @@ const AuthedProjectsProjectIdChatsRouteChildren: AuthedProjectsProjectIdChatsRou
 const AuthedProjectsProjectIdChatsRouteWithChildren =
   AuthedProjectsProjectIdChatsRoute._addFileChildren(
     AuthedProjectsProjectIdChatsRouteChildren,
+  )
+
+interface AuthedProjectsProjectIdInboxRouteChildren {
+  AuthedProjectsProjectIdInboxCardIdRoute: typeof AuthedProjectsProjectIdInboxCardIdRoute
+  AuthedProjectsProjectIdInboxIndexRoute: typeof AuthedProjectsProjectIdInboxIndexRoute
+}
+
+const AuthedProjectsProjectIdInboxRouteChildren: AuthedProjectsProjectIdInboxRouteChildren =
+  {
+    AuthedProjectsProjectIdInboxCardIdRoute:
+      AuthedProjectsProjectIdInboxCardIdRoute,
+    AuthedProjectsProjectIdInboxIndexRoute:
+      AuthedProjectsProjectIdInboxIndexRoute,
+  }
+
+const AuthedProjectsProjectIdInboxRouteWithChildren =
+  AuthedProjectsProjectIdInboxRoute._addFileChildren(
+    AuthedProjectsProjectIdInboxRouteChildren,
   )
 
 interface AuthedProjectsProjectIdSettingsRouteChildren {
@@ -1150,9 +1150,9 @@ const AuthedProjectsProjectIdTasksRouteWithChildren =
   )
 
 interface AuthedProjectsProjectIdRouteChildren {
-  AuthedProjectsProjectIdApprovalsRoute: typeof AuthedProjectsProjectIdApprovalsRouteWithChildren
   AuthedProjectsProjectIdChatsRoute: typeof AuthedProjectsProjectIdChatsRouteWithChildren
   AuthedProjectsProjectIdFilesRoute: typeof AuthedProjectsProjectIdFilesRoute
+  AuthedProjectsProjectIdInboxRoute: typeof AuthedProjectsProjectIdInboxRouteWithChildren
   AuthedProjectsProjectIdMembersRoute: typeof AuthedProjectsProjectIdMembersRoute
   AuthedProjectsProjectIdSettingsRoute: typeof AuthedProjectsProjectIdSettingsRouteWithChildren
   AuthedProjectsProjectIdTasksRoute: typeof AuthedProjectsProjectIdTasksRouteWithChildren
@@ -1163,11 +1163,11 @@ interface AuthedProjectsProjectIdRouteChildren {
 
 const AuthedProjectsProjectIdRouteChildren: AuthedProjectsProjectIdRouteChildren =
   {
-    AuthedProjectsProjectIdApprovalsRoute:
-      AuthedProjectsProjectIdApprovalsRouteWithChildren,
     AuthedProjectsProjectIdChatsRoute:
       AuthedProjectsProjectIdChatsRouteWithChildren,
     AuthedProjectsProjectIdFilesRoute: AuthedProjectsProjectIdFilesRoute,
+    AuthedProjectsProjectIdInboxRoute:
+      AuthedProjectsProjectIdInboxRouteWithChildren,
     AuthedProjectsProjectIdMembersRoute: AuthedProjectsProjectIdMembersRoute,
     AuthedProjectsProjectIdSettingsRoute:
       AuthedProjectsProjectIdSettingsRouteWithChildren,

@@ -60,7 +60,7 @@ function ApprovalListRow({
   return (
     <li>
       <Link
-        to="/projects/$projectId/approvals/$cardId"
+        to="/projects/$projectId/inbox/$cardId"
         params={{ projectId, cardId: card.id }}
         search={mode === "history" ? { view: "history" } : {}}
         data-testid="approval-list-item"
@@ -87,8 +87,8 @@ function ApprovalListRow({
             <span
               data-testid="approval-list-unread-badge"
               data-unread-count="1"
-              title="未读卡片"
-              aria-label="未读卡片"
+              title="未读条目"
+              aria-label="未读条目"
               className="inline-flex min-w-[17px] shrink-0 items-center justify-center rounded-full bg-status-warning px-1.5 py-0.5 text-[9px] leading-3 font-medium text-[oklch(0.28_0.06_70)]"
             >
               1
@@ -124,7 +124,7 @@ export function ApprovalWorkspace({
   const navigate = useNavigate();
   const live = useApprovalLive();
   const pathname = useRouterState({ select: (state) => state.location.pathname });
-  const detailMatch = pathname.match(/\/projects\/[^/]+\/approvals\/([^/]+)$/);
+  const detailMatch = pathname.match(/\/projects\/[^/]+\/inbox\/([^/]+)$/);
   const selectedId = detailMatch?.[1] ?? null;
   const detailOpen = selectedId !== null;
   const mode = view;
@@ -179,7 +179,7 @@ export function ApprovalWorkspace({
   function toggleMode() {
     const next: ApprovalListMode = mode === "current" ? "history" : "current";
     void navigate({
-      to: "/projects/$projectId/approvals",
+      to: "/projects/$projectId/inbox",
       params: { projectId },
       search: next === "history" ? { view: "history" } : {},
       replace: !detailOpen,
@@ -197,11 +197,11 @@ export function ApprovalWorkspace({
           <div className="flex min-w-0 items-center gap-1">
             {detailOpen ? (
               <Link
-                to="/projects/$projectId/approvals"
+                to="/projects/$projectId/inbox"
                 params={{ projectId }}
                 search={mode === "history" ? { view: "history" } : {}}
                 activeOptions={{ exact: true }}
-                aria-label={mode === "history" ? "返回历史列表" : "返回 Cards 列表"}
+                aria-label={mode === "history" ? "返回历史列表" : "返回 Inbox 列表"}
                 data-testid="approval-back"
                 className="hidden size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:grid max-desktop:size-11"
               >
@@ -209,11 +209,11 @@ export function ApprovalWorkspace({
               </Link>
             ) : null}
             <div className="min-w-0">
-              <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.02em]">Cards</h1>
+              <h1 className="text-[18px] leading-tight font-semibold tracking-[-0.02em]">Inbox</h1>
               <p className="mt-0.5 text-[11px] text-muted-foreground">
                 {mode === "current"
                   ? "等待答复优先 · 人类决定后 Agent 继续"
-                  : "已归档卡片 · 按归档时间倒序"}
+                  : "已归档条目 · 按归档时间倒序"}
               </p>
             </div>
           </div>
@@ -224,7 +224,7 @@ export function ApprovalWorkspace({
             data-testid="approval-mode-toggle"
             onClick={toggleMode}
           >
-            {mode === "current" ? "历史" : "当前审批"}
+            {mode === "current" ? "历史" : "当前列表"}
           </Button>
         </header>
         <div
@@ -248,7 +248,7 @@ export function ApprovalWorkspace({
                     aria-busy="true"
                     className="px-1.5 text-xs text-muted-foreground"
                   >
-                    正在读取审批卡片…
+                    正在读取条目…
                   </p>
                 ) : null}
                 {live?.error && !dashboard ? (
@@ -281,7 +281,7 @@ export function ApprovalWorkspace({
                         data-testid="approval-list-empty"
                         className="px-1.5 py-2 text-[12px] text-muted-foreground"
                       >
-                        当前 Project 没有待处理的审批卡片。
+                        当前 Project 没有待处理的条目。
                       </p>
                     ) : null}
                   </>
@@ -297,7 +297,7 @@ export function ApprovalWorkspace({
                     data-testid="approval-history-empty"
                     className="px-1.5 py-2 text-[12px] text-muted-foreground"
                   >
-                    还没有归档卡片。
+                    还没有归档条目。
                   </p>
                 ) : (
                   <ListGroup

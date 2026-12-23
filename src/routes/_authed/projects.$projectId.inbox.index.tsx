@@ -4,7 +4,7 @@ import { useApprovalLive } from "../../components/approvals/approval-live";
 import { ApprovalListModeContext } from "../../components/approvals/approval-mode";
 import { useContext } from "react";
 
-export const Route = createFileRoute("/_authed/projects/$projectId/approvals/")({
+export const Route = createFileRoute("/_authed/projects/$projectId/inbox/")({
   component: ApprovalsIndex,
 });
 
@@ -19,7 +19,7 @@ function ApprovalsIndex() {
         data-testid="approval-preview-empty"
         className="mx-auto w-full max-w-[720px] px-5 pt-5 text-xs text-muted-foreground desktop:px-6"
       >
-        从左侧选择一张归档卡片查看详情。
+        从左侧选择一个归档条目查看详情。
       </div>
     );
   }

@@ -300,7 +300,7 @@ export const sendMessageInput = z.object({
 export type SendMessageInput = z.infer<typeof sendMessageInput>;
 /** 消息输出：`mentions` 是写时按本条对话成员解析出来的结果。 */
 export const approvalCardMessageRefSchema = z.strictObject({
-  id: z.string().regex(appIdPattern("apc"), "无效的审批卡片 ID"),
+  id: z.string().regex(appIdPattern("apc"), "无效的审批条目 ID"),
   kind: z.enum(["blocking", "answer_needed", "report"]),
   status: z.enum([
     "waiting",

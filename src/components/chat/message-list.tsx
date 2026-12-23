@@ -230,7 +230,7 @@ export function MessageList({
           />
           {message.approvalCard && (
             <Link
-              to="/projects/$projectId/approvals/$cardId"
+              to="/projects/$projectId/inbox/$cardId"
               params={{ projectId, cardId: message.approvalCard.id }}
               data-testid="approval-message-link"
               data-card-id={message.approvalCard.id}
@@ -255,7 +255,7 @@ export function MessageList({
                           : approvalStatusLabel(message.approvalCard)}
                 </span>
               </span>
-              <span className="shrink-0 text-[10px] font-medium text-primary">打开卡片 ↗</span>
+              <span className="shrink-0 text-[10px] font-medium text-primary">打开条目 ↗</span>
             </Link>
           )}
           {message.senderKind === "assistant_event" && message.nativeSource.summary && (

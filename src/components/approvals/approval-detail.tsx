@@ -412,7 +412,7 @@ export function ApprovalCardDetailLive({
         aria-busy="true"
         className="p-5 text-xs text-muted-foreground"
       >
-        正在读取审批卡片…
+        正在读取条目…
       </div>
     );
   }
@@ -424,7 +424,7 @@ export function ApprovalCardDetailLive({
         role="alert"
         className="p-5 text-xs text-destructive"
       >
-        {loadError ?? "审批卡片不存在"}
+        {loadError ?? "审批条目不存在"}
       </div>
     );
   }
@@ -629,7 +629,7 @@ export function ApprovalCardDetailLive({
           <DialogHeader>
             <DialogTitle className="text-base">取消等待？</DialogTitle>
             <DialogDescription>
-              Agent 会收到取消结果并继续处理。卡片将保留 5 分钟供查看。
+              Agent 会收到取消结果并继续处理。条目将保留 5 分钟供查看。
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
@@ -703,7 +703,7 @@ export function ApprovalPreviewCard({
         data-testid="approval-preview-empty"
         className="mx-auto w-full max-w-[720px] px-5 pt-5 text-xs text-muted-foreground desktop:px-6"
       >
-        选择一张卡片查看详情。
+        选择一个条目查看详情。
       </div>
     );
   }
@@ -768,12 +768,12 @@ export function ApprovalPreviewCard({
       ) : null}
       <div className="mt-4">
         <Link
-          to="/projects/$projectId/approvals/$cardId"
+          to="/projects/$projectId/inbox/$cardId"
           params={{ projectId, cardId: card.id }}
           data-testid="approval-preview-open"
           className="inline-flex min-h-8.5 items-center rounded-control bg-primary px-3 text-[12px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-desktop:min-h-11"
         >
-          打开卡片
+          打开条目
         </Link>
       </div>
     </article>
