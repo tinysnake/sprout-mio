@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray, max } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import {
   ASSISTANT_BRAIN_CANCEL_REASONS,
   ASSISTANT_BRAIN_MAX_ATTEMPTS,
@@ -10,6 +10,7 @@ import {
   assistantBrainOverviewSchema,
   assistantBrainResultRecordSchema,
   assistantBrainResultSchema,
+  assistantBrainResolvedModelSchema,
   assistantBrainResultSupersedeInputSchema,
   assistantBrainRetryDelayMs,
   assistantBrainSchema,
@@ -28,7 +29,9 @@ import {
   type AssistantBrainEventPayload,
   type AssistantBrainFailure,
   type AssistantBrainOverview,
+  type AssistantBrainResolvedModel,
   type AssistantBrainResult,
+  type AssistantBrainResultDeliveryClaim,
   type AssistantBrainResultRecord,
   type AssistantBrainSteer,
   type AssistantBrainStopReason,
@@ -64,12 +67,16 @@ export class AssistantBrainError extends Error {
 export type CompleteAssistantBrainAttemptInput = {
   attemptNumber: number;
   result: AssistantBrainResult;
+  /** 本次尝试实际消费到的最新 steer 序号；没有 steer 时为 0。 */
+  consumedSteerSequence: number;
   usage?: AssistantBrainUsage;
 };
 
 export type FailAssistantBrainAttemptInput = {
   attemptNumber: number;
   failure: AssistantBrainFailure;
+  /** 本次尝试实际消费到的最新 steer 序号；没有 steer 时为 0。 */
+  consumedSteerSequence: number;
   usage?: AssistantBrainUsage;
 };
 
@@ -80,8 +87,22 @@ export type AssistantBrainAttemptOutcome = {
   nextAttemptAt: string | null;
 };
 
+let savepointCounter = 0;
+
 function immediate<T>(operation: () => T): T {
-  return sqlite.inTransaction ? operation() : sqlite.transaction(operation).immediate();
+  if (!sqlite.inTransaction) return sqlite.transaction(operation).immediate();
+  // 已在外层事务内时使用 savepoint：核心写函数失败只回滚自己的部分，不能把半成品留给外层提交。
+  const savepoint = `assistant_brain_savepoint_${++savepointCounter}`;
+  sqlite.exec(`SAVEPOINT ${savepoint}`);
+  try {
+    const result = operation();
+    sqlite.exec(`RELEASE SAVEPOINT ${savepoint}`);
+    return result;
+  } catch (error) {
+    sqlite.exec(`ROLLBACK TO SAVEPOINT ${savepoint}`);
+    sqlite.exec(`RELEASE SAVEPOINT ${savepoint}`);
+    throw error;
+  }
 }
 
 function usageFromRow(row: {
@@ -161,6 +182,7 @@ function toAttempt(row: typeof assistantBrainAttempt.$inferSelect): AssistantBra
     status: row.status,
     model: row.model,
     effort: row.effort,
+    consumedSteerSequence: row.consumedSteerSequence,
     usage: usageFromRow(row),
     errorCode: row.errorCode,
     errorMessage: row.errorMessage,
@@ -177,6 +199,7 @@ function toResult(row: typeof assistantBrainResult.$inferSelect): AssistantBrain
     attemptId: row.attemptId,
     sequence: row.sequence,
     result: row.content,
+    consumedSteerSequence: row.consumedSteerSequence,
     deliveryStatus: row.deliveryStatus,
     createdAt: row.createdAt.toISOString(),
     deliveredAt: row.deliveredAt?.toISOString() ?? null,
@@ -220,6 +243,14 @@ function requireTask(taskId: string) {
   return row;
 }
 
+function rawAttemptById(attemptId: string) {
+  return db
+    .select()
+    .from(assistantBrainAttempt)
+    .where(eq(assistantBrainAttempt.id, attemptId))
+    .get();
+}
+
 function rawAttempt(taskId: string, attemptNumber: number) {
   return db
     .select()
@@ -234,7 +265,82 @@ function rawAttempt(taskId: string, attemptNumber: number) {
 }
 
 function rawResult(resultId: string) {
-  return db.select().from(assistantBrainResult).where(eq(assistantBrainResult.id, resultId)).get();
+  try {
+    return db
+      .select()
+      .from(assistantBrainResult)
+      .where(eq(assistantBrainResult.id, resultId))
+      .get();
+  } catch {
+    throw new AssistantBrainError("conflict", "大脑结果数据损坏");
+  }
+}
+
+function resultAssociationValid(row: typeof assistantBrainResult.$inferSelect): boolean {
+  const task = rawTask(row.taskId);
+  if (!task || task.brainId !== row.brainId || task.status !== "completed") return false;
+  const attempt = rawAttemptById(row.attemptId);
+  if (
+    !attempt ||
+    attempt.taskId !== row.taskId ||
+    attempt.status !== "succeeded" ||
+    attempt.attemptNumber !== task.attemptCount
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function parseResultRow(row: typeof assistantBrainResult.$inferSelect): AssistantBrainResultRecord {
+  try {
+    return toResult(row);
+  } catch {
+    throw new AssistantBrainError("conflict", "大脑结果数据损坏");
+  }
+}
+
+function tryToResult(
+  row: typeof assistantBrainResult.$inferSelect,
+): AssistantBrainResultRecord | null {
+  try {
+    return toResult(row);
+  } catch {
+    return null;
+  }
+}
+
+function tryToEvent(row: typeof assistantBrainEvent.$inferSelect): AssistantBrainEvent | null {
+  try {
+    return toEvent(row);
+  } catch {
+    return null;
+  }
+}
+
+function releaseAnsweredQuestionForTask(taskId: string): void {
+  db.update(assistantBrainResult)
+    .set({ answeredByTaskId: null })
+    .where(eq(assistantBrainResult.answeredByTaskId, taskId))
+    .run();
+}
+
+function parseConsumedSteerSequence(value: number): number {
+  if (!Number.isInteger(value) || value < 0) {
+    throw new AssistantBrainError("conflict", "steer 消费水位无效");
+  }
+  return value;
+}
+
+function requireConsumedLatestSteer(taskId: string, consumedSteerSequence: number): void {
+  const last = db
+    .select({ value: max(assistantBrainSteer.sequence) })
+    .from(assistantBrainSteer)
+    .where(eq(assistantBrainSteer.taskId, taskId))
+    .get();
+  const latest = last?.value ?? 0;
+  if (consumedSteerSequence !== latest) {
+    throw new AssistantBrainError("conflict", "尚未消费最新 steer 输入，不能提交本次尝试结果");
+  }
 }
 
 /**
@@ -343,6 +449,7 @@ function cancelTaskRow(
       )
       .run();
   }
+  releaseAnsweredQuestionForTask(taskRow.id);
   appendBrainEvent(
     taskRow.brainId,
     taskRow.id,
@@ -399,13 +506,39 @@ export function enqueueAssistantBrainTask(
   const brief = assistantBrainBriefSchema.parse(input.brief);
   return immediate(() => {
     const { current, profile } = requireActiveAssistantDm(assistantChatId);
-    let brainRow = rawBrainByChat(assistantChatId);
-    if (brainRow) {
-      if (brainRow.projectId !== current.projectId || brainRow.agentProfileId !== profile.id) {
-        throw new AssistantBrainError("conflict", "大脑记录与助理身份不一致");
+    const existingBrain = rawBrainByChat(assistantChatId);
+    if (
+      existingBrain &&
+      (existingBrain.projectId !== current.projectId || existingBrain.agentProfileId !== profile.id)
+    ) {
+      throw new AssistantBrainError("conflict", "大脑记录与助理身份不一致");
+    }
+    const resolution = resolveAssistantBrainProfile(profile);
+    if (!resolution.enabled) {
+      throw new AssistantBrainError("conflict", "当前 profile 不是 assistant，不能启用大脑");
+    }
+    // 所有可失败前置校验都在首次写入（含懒创建大脑）之前完成。
+    let question: typeof assistantBrainResult.$inferSelect | null = null;
+    if (input.replyToResultId) {
+      if (!existingBrain) {
+        throw new AssistantBrainError("conflict", "只能回答本大脑中尚未回答的澄清问题");
       }
-    } else {
-      brainRow = db
+      const candidate = rawResult(input.replyToResultId);
+      if (
+        !candidate ||
+        candidate.brainId !== existingBrain.id ||
+        candidate.kind !== "question" ||
+        candidate.answeredByTaskId !== null ||
+        candidate.deliveryStatus === "superseded" ||
+        !resultAssociationValid(candidate)
+      ) {
+        throw new AssistantBrainError("conflict", "只能回答本大脑中尚未回答的澄清问题");
+      }
+      question = candidate;
+    }
+    const brainRow =
+      existingBrain ??
+      db
         .insert(assistantBrain)
         .values({
           id: newId(ID_PREFIXES.assistantBrain),
@@ -416,11 +549,6 @@ export function enqueueAssistantBrainTask(
         })
         .returning()
         .get();
-    }
-    const resolution = resolveAssistantBrainProfile(profile);
-    if (!resolution.enabled) {
-      throw new AssistantBrainError("conflict", "当前 profile 不是 assistant，不能启用大脑");
-    }
     const model = resolution.brain.model;
     const effort = assistantThinkingSnapshotEffort(resolution.brain.thinking);
     const last = db
@@ -447,20 +575,22 @@ export function enqueueAssistantBrainTask(
       })
       .returning()
       .get();
-    if (input.replyToResultId) {
-      const question = rawResult(input.replyToResultId);
-      if (
-        !question ||
-        question.brainId !== brainRow.id ||
-        question.kind !== "question" ||
-        question.answeredByTaskId !== null
-      ) {
+    if (question) {
+      const claimedQuestion = db
+        .update(assistantBrainResult)
+        .set({ answeredByTaskId: taskId })
+        .where(
+          and(
+            eq(assistantBrainResult.id, question.id),
+            isNull(assistantBrainResult.answeredByTaskId),
+            sql`${assistantBrainResult.deliveryStatus} <> 'superseded'`,
+          ),
+        )
+        .returning({ id: assistantBrainResult.id })
+        .get();
+      if (!claimedQuestion) {
         throw new AssistantBrainError("conflict", "只能回答本大脑中尚未回答的澄清问题");
       }
-      db.update(assistantBrainResult)
-        .set({ answeredByTaskId: taskId })
-        .where(eq(assistantBrainResult.id, question.id))
-        .run();
     }
     appendBrainEvent(
       brainRow.id,
@@ -553,7 +683,10 @@ function requireActiveTaskBrain(taskRow: typeof assistantBrainTask.$inferSelect)
 export function claimNextAssistantBrainTask(
   assistantChatId: string,
   now = new Date(),
+  rawResolved?: AssistantBrainResolvedModel | null,
 ): { task: AssistantBrainTask; attempt: AssistantBrainAttempt } | null {
+  const resolved =
+    rawResolved == null ? null : assistantBrainResolvedModelSchema.parse(rawResolved);
   return immediate(() => {
     requireActiveAssistantDm(assistantChatId);
     const brainRow = rawBrainByChat(assistantChatId);
@@ -578,6 +711,9 @@ export function claimNextAssistantBrainTask(
       .orderBy(asc(assistantBrainTask.sequence))
       .get();
     if (!next) return null;
+    // 显式 profile 快照优先；只有 null 字段才接受宿主解析出的真实默认值。
+    const model = next.model ?? resolved?.model ?? null;
+    const effort = next.effort ?? resolved?.effort ?? null;
     const taskRow = db
       .update(assistantBrainTask)
       .set({
@@ -589,6 +725,8 @@ export function claimNextAssistantBrainTask(
         errorCode: null,
         errorMessage: null,
         cancelReason: null,
+        model,
+        effort,
         updatedAt: now,
       })
       .where(eq(assistantBrainTask.id, next.id))
@@ -601,8 +739,8 @@ export function claimNextAssistantBrainTask(
         taskId: next.id,
         attemptNumber: 1,
         status: "running",
-        model: next.model,
-        effort: next.effort,
+        model,
+        effort,
         startedAt: now,
       })
       .returning()
@@ -748,11 +886,13 @@ export function completeAssistantBrainAttempt(
   result: AssistantBrainResultRecord;
 } {
   const result = assistantBrainResultSchema.parse(input.result);
+  const consumedSteerSequence = parseConsumedSteerSequence(input.consumedSteerSequence);
   const usage = assistantBrainUsageSchema.parse(input.usage ?? EMPTY_ASSISTANT_BRAIN_USAGE);
   return immediate(() => {
     const taskRow = requireTask(taskId);
     const attemptNumber = parseAttemptNumber(input.attemptNumber);
     const attemptRow = requireCurrentRunningAttempt(taskRow, attemptNumber);
+    requireConsumedLatestSteer(taskRow.id, consumedSteerSequence);
     const attemptUpdated = db
       .update(assistantBrainAttempt)
       .set({
@@ -760,6 +900,7 @@ export function completeAssistantBrainAttempt(
         finishedAt: now,
         errorCode: null,
         errorMessage: null,
+        consumedSteerSequence,
         ...usageColumns(usage),
       })
       .where(eq(assistantBrainAttempt.id, attemptRow.id))
@@ -797,6 +938,7 @@ export function completeAssistantBrainAttempt(
         sequence,
         kind: result.kind,
         content: result,
+        consumedSteerSequence,
         deliveryStatus: "pending",
         createdAt: now,
       })
@@ -818,7 +960,7 @@ export function completeAssistantBrainAttempt(
     return {
       task: toTask(taskUpdated),
       attempt: toAttempt(attemptUpdated),
-      result: toResult(resultRow),
+      result: parseResultRow(resultRow),
     };
   });
 }
@@ -844,11 +986,13 @@ export function failAssistantBrainAttempt(
   ) {
     throw new AssistantBrainError("conflict", "失败原因无效");
   }
+  const consumedSteerSequence = parseConsumedSteerSequence(input.consumedSteerSequence);
   const usage = assistantBrainUsageSchema.parse(input.usage ?? EMPTY_ASSISTANT_BRAIN_USAGE);
   return immediate(() => {
     const taskRow = requireTask(taskId);
     const attemptNumber = parseAttemptNumber(input.attemptNumber);
     const attemptRow = requireCurrentRunningAttempt(taskRow, attemptNumber);
+    requireConsumedLatestSteer(taskRow.id, consumedSteerSequence);
     const errorMessage = failure.message ?? null;
     const attemptUpdated = db
       .update(assistantBrainAttempt)
@@ -857,6 +1001,7 @@ export function failAssistantBrainAttempt(
         finishedAt: now,
         errorCode: failure.code,
         errorMessage,
+        consumedSteerSequence,
         ...usageColumns(usage),
       })
       .where(eq(assistantBrainAttempt.id, attemptRow.id))
@@ -920,6 +1065,7 @@ export function failAssistantBrainAttempt(
       .where(eq(assistantBrainTask.id, taskRow.id))
       .returning()
       .get();
+    releaseAnsweredQuestionForTask(taskRow.id);
     appendBrainEvent(
       taskRow.brainId,
       taskRow.id,
@@ -1013,16 +1159,28 @@ export function stopAssistantBrainTasksForChats(
 export function getAssistantBrainResult(resultId: string): AssistantBrainResultRecord {
   const row = rawResult(resultId);
   if (!row) throw new AssistantBrainError("not_found", "大脑结果不存在");
-  return toResult(row);
+  if (!resultAssociationValid(row)) {
+    throw new AssistantBrainError("conflict", "大脑结果关联的任务或尝试无效");
+  }
+  return parseResultRow(row);
 }
 
 export function getAssistantBrainResultForTask(taskId: string): AssistantBrainResultRecord | null {
-  const row = db
-    .select()
-    .from(assistantBrainResult)
-    .where(eq(assistantBrainResult.taskId, taskId))
-    .get();
-  return row ? toResult(row) : null;
+  let row: typeof assistantBrainResult.$inferSelect | undefined;
+  try {
+    row = db
+      .select()
+      .from(assistantBrainResult)
+      .where(eq(assistantBrainResult.taskId, taskId))
+      .get();
+  } catch {
+    throw new AssistantBrainError("conflict", "大脑结果数据损坏");
+  }
+  if (!row) return null;
+  if (!resultAssociationValid(row)) {
+    throw new AssistantBrainError("conflict", "大脑结果关联的任务或尝试无效");
+  }
+  return parseResultRow(row);
 }
 
 export function listAssistantBrainResults(assistantChatId: string): AssistantBrainResultRecord[] {
@@ -1030,10 +1188,36 @@ export function listAssistantBrainResults(assistantChatId: string): AssistantBra
     .select({ result: assistantBrainResult })
     .from(assistantBrainResult)
     .innerJoin(assistantBrain, eq(assistantBrain.id, assistantBrainResult.brainId))
-    .where(eq(assistantBrain.assistantChatId, assistantChatId))
+    .innerJoin(
+      assistantBrainTask,
+      and(
+        eq(assistantBrainTask.id, assistantBrainResult.taskId),
+        eq(assistantBrainTask.brainId, assistantBrainResult.brainId),
+        eq(assistantBrainTask.status, "completed"),
+      ),
+    )
+    .innerJoin(
+      assistantBrainAttempt,
+      and(
+        eq(assistantBrainAttempt.id, assistantBrainResult.attemptId),
+        eq(assistantBrainAttempt.taskId, assistantBrainResult.taskId),
+        eq(assistantBrainAttempt.status, "succeeded"),
+        sql`${assistantBrainAttempt.attemptNumber} = ${assistantBrainTask.attemptCount}`,
+      ),
+    )
+    .where(
+      and(
+        eq(assistantBrain.assistantChatId, assistantChatId),
+        sql`json_valid(${assistantBrainResult.content})`,
+      ),
+    )
     .orderBy(asc(assistantBrainResult.sequence))
     .all()
-    .map((row: { result: typeof assistantBrainResult.$inferSelect }) => toResult(row.result));
+    .map((row: { result: typeof assistantBrainResult.$inferSelect }) => tryToResult(row.result))
+    .filter(
+      (result: AssistantBrainResultRecord | null): result is AssistantBrainResultRecord =>
+        result !== null,
+    );
 }
 
 export function listPendingAssistantBrainResults(
@@ -1043,34 +1227,88 @@ export function listPendingAssistantBrainResults(
     .select({ result: assistantBrainResult })
     .from(assistantBrainResult)
     .innerJoin(assistantBrain, eq(assistantBrain.id, assistantBrainResult.brainId))
+    .innerJoin(
+      assistantBrainTask,
+      and(
+        eq(assistantBrainTask.id, assistantBrainResult.taskId),
+        eq(assistantBrainTask.brainId, assistantBrainResult.brainId),
+        eq(assistantBrainTask.status, "completed"),
+      ),
+    )
+    .innerJoin(
+      assistantBrainAttempt,
+      and(
+        eq(assistantBrainAttempt.id, assistantBrainResult.attemptId),
+        eq(assistantBrainAttempt.taskId, assistantBrainResult.taskId),
+        eq(assistantBrainAttempt.status, "succeeded"),
+        sql`${assistantBrainAttempt.attemptNumber} = ${assistantBrainTask.attemptCount}`,
+      ),
+    )
     .where(
       and(
         eq(assistantBrain.assistantChatId, assistantChatId),
         eq(assistantBrainResult.deliveryStatus, "pending"),
+        sql`(${assistantBrainResult.kind} <> 'question' or ${assistantBrainResult.answeredByTaskId} is null)`,
+        sql`json_valid(${assistantBrainResult.content})`,
       ),
     )
     .orderBy(asc(assistantBrainResult.sequence))
     .all()
-    .map((row: { result: typeof assistantBrainResult.$inferSelect }) => toResult(row.result));
+    .map((row: { result: typeof assistantBrainResult.$inferSelect }) => tryToResult(row.result))
+    .filter(
+      (result: AssistantBrainResultRecord | null): result is AssistantBrainResultRecord =>
+        result !== null,
+    );
 }
 
-export function markAssistantBrainResultDelivered(
+/**
+ * 原子领取一条待投递结果：只有返回 `claimed: true` 的调用方可以执行本次投递并写事件。
+ * 已由其他调用方领取的结果返回 `claimed: false`；DM 在读取后归档/移除或结果已失效则直接失败。
+ */
+export function claimAssistantBrainResultForDelivery(
   resultId: string,
   now = new Date(),
-): AssistantBrainResultRecord {
+): AssistantBrainResultDeliveryClaim {
   return immediate(() => {
     const row = rawResult(resultId);
     if (!row) throw new AssistantBrainError("not_found", "大脑结果不存在");
-    if (row.deliveryStatus === "delivered") return toResult(row);
+    const brainRow = rawBrainById(row.brainId);
+    if (!brainRow) throw new AssistantBrainError("not_found", "大脑记录不存在");
+    requireActiveAssistantDm(brainRow.assistantChatId);
+    if (!resultAssociationValid(row)) {
+      throw new AssistantBrainError("conflict", "大脑结果关联的任务或尝试无效");
+    }
+    const current = parseResultRow(row);
+    if (row.kind === "question" && row.answeredByTaskId !== null) {
+      throw new AssistantBrainError("conflict", "已回答的问题不能作为待投递结果领取");
+    }
+    if (row.deliveryStatus === "delivered" || row.deliveryStatus === "acknowledged") {
+      return { claimed: false, result: current };
+    }
     if (row.deliveryStatus !== "pending") {
       throw new AssistantBrainError("conflict", "只有待投递结果可以标记已投递");
     }
     const updated = db
       .update(assistantBrainResult)
       .set({ deliveryStatus: "delivered", deliveredAt: now })
-      .where(eq(assistantBrainResult.id, row.id))
+      .where(
+        and(
+          eq(assistantBrainResult.id, row.id),
+          eq(assistantBrainResult.deliveryStatus, "pending"),
+        ),
+      )
       .returning()
       .get();
+    if (!updated) {
+      const latest = rawResult(resultId);
+      if (
+        latest &&
+        (latest.deliveryStatus === "delivered" || latest.deliveryStatus === "acknowledged")
+      ) {
+        return { claimed: false, result: parseResultRow(latest) };
+      }
+      throw new AssistantBrainError("conflict", "只有待投递结果可以标记已投递");
+    }
     appendBrainEvent(
       row.brainId,
       row.taskId,
@@ -1082,8 +1320,20 @@ export function markAssistantBrainResultDelivered(
       },
       now,
     );
-    return toResult(updated);
+    return { claimed: true, result: parseResultRow(updated) };
   });
+}
+
+/** 严格投递包装：只有本次成功领取才返回结果，已被领取过则冲突，不重复写事件。 */
+export function markAssistantBrainResultDelivered(
+  resultId: string,
+  now = new Date(),
+): AssistantBrainResultRecord {
+  const claim = claimAssistantBrainResultForDelivery(resultId, now);
+  if (!claim.claimed) {
+    throw new AssistantBrainError("conflict", "大脑结果已被其他投递方领取");
+  }
+  return claim.result;
 }
 
 export function acknowledgeAssistantBrainResult(
@@ -1093,16 +1343,25 @@ export function acknowledgeAssistantBrainResult(
   return immediate(() => {
     const row = rawResult(resultId);
     if (!row) throw new AssistantBrainError("not_found", "大脑结果不存在");
-    if (row.deliveryStatus === "acknowledged") return toResult(row);
+    if (!resultAssociationValid(row)) {
+      throw new AssistantBrainError("conflict", "大脑结果关联的任务或尝试无效");
+    }
+    if (row.deliveryStatus === "acknowledged") return parseResultRow(row);
     if (row.deliveryStatus !== "delivered") {
       throw new AssistantBrainError("conflict", "只有已投递结果可以确认");
     }
     const updated = db
       .update(assistantBrainResult)
       .set({ deliveryStatus: "acknowledged", acknowledgedAt: now })
-      .where(eq(assistantBrainResult.id, row.id))
+      .where(
+        and(
+          eq(assistantBrainResult.id, row.id),
+          eq(assistantBrainResult.deliveryStatus, "delivered"),
+        ),
+      )
       .returning()
       .get();
+    if (!updated) throw new AssistantBrainError("conflict", "只有已投递结果可以确认");
     appendBrainEvent(
       row.brainId,
       row.taskId,
@@ -1114,7 +1373,7 @@ export function acknowledgeAssistantBrainResult(
       },
       now,
     );
-    return toResult(updated);
+    return parseResultRow(updated);
   });
 }
 
@@ -1128,7 +1387,10 @@ export function supersedeAssistantBrainResult(
   return immediate(() => {
     const row = rawResult(resultId);
     if (!row) throw new AssistantBrainError("not_found", "大脑结果不存在");
-    if (row.deliveryStatus === "superseded") return toResult(row);
+    if (!resultAssociationValid(row)) {
+      throw new AssistantBrainError("conflict", "大脑结果关联的任务或尝试无效");
+    }
+    if (row.deliveryStatus === "superseded") return parseResultRow(row);
     if (row.deliveryStatus !== "pending") {
       throw new AssistantBrainError("conflict", "只有待投递结果可以标记过期作废");
     }
@@ -1139,9 +1401,15 @@ export function supersedeAssistantBrainResult(
         supersededAt: now,
         supersededReason: reason,
       })
-      .where(eq(assistantBrainResult.id, row.id))
+      .where(
+        and(
+          eq(assistantBrainResult.id, row.id),
+          eq(assistantBrainResult.deliveryStatus, "pending"),
+        ),
+      )
       .returning()
       .get();
+    if (!updated) throw new AssistantBrainError("conflict", "只有待投递结果可以标记过期作废");
     appendBrainEvent(
       row.brainId,
       row.taskId,
@@ -1154,7 +1422,7 @@ export function supersedeAssistantBrainResult(
       },
       now,
     );
-    return toResult(updated);
+    return parseResultRow(updated);
   });
 }
 
@@ -1163,10 +1431,16 @@ export function listAssistantBrainEvents(assistantChatId: string): AssistantBrai
     .select({ event: assistantBrainEvent })
     .from(assistantBrainEvent)
     .innerJoin(assistantBrain, eq(assistantBrain.id, assistantBrainEvent.brainId))
-    .where(eq(assistantBrain.assistantChatId, assistantChatId))
+    .where(
+      and(
+        eq(assistantBrain.assistantChatId, assistantChatId),
+        sql`json_valid(${assistantBrainEvent.payload})`,
+      ),
+    )
     .orderBy(asc(assistantBrainEvent.sequence))
     .all()
-    .map((row: { event: typeof assistantBrainEvent.$inferSelect }) => toEvent(row.event));
+    .map((row: { event: typeof assistantBrainEvent.$inferSelect }) => tryToEvent(row.event))
+    .filter((event: AssistantBrainEvent | null): event is AssistantBrainEvent => event !== null);
 }
 
 export function assistantBrainOverview(assistantChatId: string): AssistantBrainOverview {
