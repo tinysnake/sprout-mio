@@ -137,7 +137,8 @@ export function validateApprovalAnswers(
 ): { ok: true; answers: ApprovalAnswerItem[] } | { ok: false; message: string } {
   const byId = new Map(questions.map((question) => [question.id, question]));
   const seen = new Set<string>();
-  if (answers.length !== questions.length) return { ok: false, message: "一次提交必须回答整张卡" };
+  if (answers.length !== questions.length)
+    return { ok: false, message: "一次提交必须回答整个条目" };
   const normalized: ApprovalAnswerItem[] = [];
   for (const item of answers) {
     const question = byId.get(item.questionId);
@@ -202,9 +203,9 @@ export const approvalCreateInputSchema = z
       return;
     }
     if (!value.questions || value.questions.length === 0)
-      ctx.addIssue({ code: "custom", path: ["questions"], message: "该卡片至少需要一道题目" });
+      ctx.addIssue({ code: "custom", path: ["questions"], message: "该条目至少需要一道题目" });
     if (value.kind === "answer_needed" && (value.deadlineAt || value.timeoutMessage))
-      ctx.addIssue({ code: "custom", path: ["deadlineAt"], message: "只有阻塞卡支持超时" });
+      ctx.addIssue({ code: "custom", path: ["deadlineAt"], message: "只有阻塞条目支持超时" });
     if (value.timeoutMessage && !value.deadlineAt)
       ctx.addIssue({ code: "custom", path: ["timeoutMessage"], message: "超时提示需要截止时间" });
   });

@@ -55,7 +55,7 @@
 - 一级入口只有 Projects、Agents、Machines、Management。Chat 与项目内 Info Hub 属于 Project 上下文，不新增 Feed、独立 Info Hub 或 Task 一级入口。
 - 不设置全局 header。普通管理页使用共享页面标题区，由返回入口、一个页面 h1、必要说明和页面操作组成；仅在有实际返回目标或说明时显示对应内容。Chat 保留自己的上下文工具栏。
 - Projects 是侧栏二级菜单的折叠开关，不是点击即跳转的页面入口。折叠不改变当前 URL。
-- Project 二级菜单依次为 Cards、Chats、Tasks、Members、Project settings；桌面和手机保持一致。Project 选择器提供切换和创建，不提供“查看全部 Projects”。
+- Project 二级菜单依次为 Inbox、Chats、Tasks、Members、Project settings；桌面和手机保持一致。Project 选择器提供切换和创建，不提供“查看全部 Projects”。
 - `/projects` 是入口分发点：零个 Project 显示创建入口，一个进入该 Project 的 Chats，多个才显示列表。多 Project 列表可由 URL 直接进入，不额外添加导航入口。
 - 没有独立 Project 详情页。Project ID、创建时间等基本事实并入 Project settings；Project 根地址进入 Chats 上下文。具体正式 path 由路由实现和交付矩阵记录，不照搬原型 hash。
 - 注册时尽力创建“我的项目”和 Amenda（职位“全能秘书”）；新建普通 Project 不自动添加 Agent。默认创建失败后的零 Project 入口必须可用。

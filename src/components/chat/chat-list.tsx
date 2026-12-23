@@ -387,8 +387,8 @@ export function ChatListPanel({
                         <span
                           data-testid="chat-approval-unread-badge"
                           data-unread-count={approvalUnreadCount}
-                          title={`${approvalUnreadCount} 张未读卡片`}
-                          aria-label={`${approvalUnreadCount} 张未读卡片`}
+                          title={`${approvalUnreadCount} 条未读条目`}
+                          aria-label={`${approvalUnreadCount} 条未读条目`}
                           className="shrink-0 rounded-full bg-status-warning px-1.5 text-[9px] leading-4 font-semibold text-[oklch(0.28_0.06_70)]"
                         >
                           {approvalUnreadCount > 99 ? "99+" : approvalUnreadCount}

@@ -41,12 +41,12 @@ export function approvalKindTone(kind: ApprovalKind): string {
 export function approvalEndMessage(detail: ApprovalCardView): string {
   if (detail.status === "canceled") {
     if (detail.canceledByKind === "human") return "你已取消等待，Agent 已收到通知。";
-    if (detail.canceledByKind === "agent") return "本卡片已取消";
-    return "本卡片已取消";
+    if (detail.canceledByKind === "agent") return "本条目已取消";
+    return "本条目已取消";
   }
   if (detail.status === "timed_out") return "等待已超时，Agent 已收到通知。";
   if (detail.status === "interrupted") {
-    return "这张卡已退出等待。Agent 正在处理同一 run 的新消息。";
+    return "这个条目已退出等待。Agent 正在处理同一 run 的新消息。";
   }
   return "";
 }

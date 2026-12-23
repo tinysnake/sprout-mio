@@ -124,7 +124,7 @@ function ApprovalLive({
             label: "查看",
             onClick: () => {
               void navigate({
-                to: "/projects/$projectId/approvals/$cardId",
+                to: "/projects/$projectId/inbox/$cardId",
                 params: { projectId, cardId: card.id },
               });
             },

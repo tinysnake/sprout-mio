@@ -96,7 +96,7 @@ try {
     description: "Approval UI verification",
   });
   projectId = project.id;
-  await page.goto(`${BASE}${project.path}/approvals`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}${project.path}/inbox`, { waitUntil: "domcontentloaded" });
   await page.getByTestId("approval-list-empty").waitFor();
   await page.getByTestId("approval-preview-empty").waitFor();
   record("empty_approvals_state", true, project.path);
@@ -123,7 +123,7 @@ try {
   const chatDomain = await load("src/domain/chat.ts");
   const idsMod = await load("src/contracts/ids.ts");
   profile = agentDomain.createAgentProfile(
-    { name: `审批助手 ${stamp}`, persona: "在验收中发出审批卡", harness: "pi" },
+    { name: `审批助手 ${stamp}`, persona: "在验收中发出审批条目", harness: "pi" },
     ctx,
   );
   agentDomain.addProjectMember(projectId, profile.id, ctx);
@@ -301,7 +301,7 @@ try {
         .locator('[data-testid="tab-approvals"]')
         .first()
         .getAttribute("aria-label");
-      return label === `Cards, ${n} unread` ? label : false;
+      return label === `Inbox, ${n} unread` ? label : false;
     }, `nav unread ${n}`);
   await waitNavUnread(5);
   record(
@@ -311,11 +311,11 @@ try {
   );
   const projectMenuItems = (p) =>
     p.getByTestId("project-submenu").getByRole("link").allTextContents();
-  const expectedMenuItems = ["Cards", "Chats", "Tasks", "Members", "Project settings"];
+  const expectedMenuItems = ["Inbox", "Chats", "Tasks", "Members", "Project settings"];
   record(
     "desktop_cards_first_in_project_menu",
     JSON.stringify(await projectMenuItems(page)) === JSON.stringify(expectedMenuItems) &&
-      (await page.getByRole("heading", { name: "Cards", exact: true }).isVisible()),
+      (await page.getByRole("heading", { name: "Inbox", exact: true }).isVisible()),
   );
   await shot(page, "01-approvals-empty-then-seeded");
 
@@ -345,7 +345,7 @@ try {
   await shot(page, "02-chat-approval-unread-badge");
 
   await page.locator('[data-testid="tab-approvals"]').first().click();
-  await page.waitForURL((u) => u.pathname.endsWith("/approvals"));
+  await page.waitForURL((u) => u.pathname.endsWith("/inbox"));
   await page.locator('[data-testid="approval-list-item"]').first().waitFor();
   const groups = await page.locator('[data-testid="approval-group"]').evaluateAll((els) =>
     els.map((el) => ({
@@ -366,7 +366,7 @@ try {
     "list_exposure_does_not_mark_read",
     (await page.locator('[data-testid="approval-list-unread-badge"]').count()) === 5 &&
       (await page.locator('[data-testid="tab-approvals"]').first().getAttribute("aria-label")) ===
-        "Cards, 5 unread",
+        "Inbox, 5 unread",
   );
   await page.getByTestId("approval-preview").waitFor();
   record(
@@ -382,7 +382,7 @@ try {
   await capsule.waitFor();
   record(
     "capsule_blocking_only",
-    (await page.getByTestId("approval-capsule-pending").textContent())?.includes("3 张待答") &&
+    (await page.getByTestId("approval-capsule-pending").textContent())?.includes("3 条待答") &&
       (await page.getByTestId("approval-capsule-unread").textContent())?.trim() === "3",
   );
   await capsule.click();
@@ -441,7 +441,7 @@ try {
   );
   record("chat_badge_cross_entry_update", true);
   await page.locator('[data-testid="tab-approvals"]').first().click();
-  await page.waitForURL((u) => u.pathname.endsWith("/approvals"));
+  await page.waitForURL((u) => u.pathname.endsWith("/inbox"));
   await capsule.click();
   await sheet.waitFor();
   await waitUntil(
@@ -491,14 +491,14 @@ try {
   await sheet.waitFor({ state: "hidden", timeout: 10000 });
   await waitUntil(
     async () =>
-      (await page.getByTestId("approval-capsule-pending").textContent())?.includes("2 张待答"),
+      (await page.getByTestId("approval-capsule-pending").textContent())?.includes("2 条待答"),
     "capsule exits after submit",
   );
   record("capsule_immediate_exit_after_submit", true);
   await waitNavUnread(3);
 
   // 已提交版本与修正。
-  await page.goto(`${BASE}/projects/${projectId}/approvals/${cards.C.cardId}`, {
+  await page.goto(`${BASE}/projects/${projectId}/inbox/${cards.C.cardId}`, {
     waitUntil: "domcontentloaded",
   });
   const detail = page.getByTestId("approval-detail");
@@ -600,7 +600,7 @@ try {
   );
 
   // 人类取消等待：继续等待保留输入；确认取消即时停止输入。
-  await page.goto(`${BASE}/projects/${projectId}/approvals/${cards.B.cardId}`, {
+  await page.goto(`${BASE}/projects/${projectId}/inbox/${cards.B.cardId}`, {
     waitUntil: "domcontentloaded",
   });
   await page.getByTestId("approval-detail").waitFor();
@@ -630,7 +630,7 @@ try {
   );
 
   // 只读报告：打开标已读并立即归档，报告内容可见。
-  await page.goto(`${BASE}/projects/${projectId}/approvals/${cards.report.cardId}`, {
+  await page.goto(`${BASE}/projects/${projectId}/inbox/${cards.report.cardId}`, {
     waitUntil: "domcontentloaded",
   });
   await page.getByTestId("approval-detail").waitFor();
@@ -647,7 +647,7 @@ try {
   );
 
   // 历史分页与直接归档详情。
-  await page.goto(`${BASE}/projects/${projectId}/approvals`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="approval-list-item"]').first().waitFor();
   await page.getByTestId("approval-mode-toggle").click();
   await waitUntil(
@@ -677,7 +677,7 @@ try {
   );
   await shot(page, "08-desktop-history");
   await page.getByTestId("approval-list-item").filter({ hasText: "已归档：值班安排" }).click();
-  await page.waitForURL((u) => u.pathname.endsWith(`/approvals/${cards.oldBlocking.cardId}`));
+  await page.waitForURL((u) => u.pathname.endsWith(`/inbox/${cards.oldBlocking.cardId}`));
   await page.getByTestId("approval-detail").waitFor();
   await waitUntil(
     async () => (await page.getByTestId("approval-status-pill").textContent())?.trim() === "已提交",
@@ -705,14 +705,14 @@ try {
     "browser back to history",
   );
 
-  // Agent 取消打开的卡片：输入立刻停止，已提交版本保留。
+  // Agent 取消打开的条目：输入立刻停止，已提交版本保留。
   const cancelCard = create({
     kind: "blocking",
-    title: "Agent 取消中的卡片",
+    title: "Agent 取消中的条目",
     description: "用于验证 Agent 取消。",
     questions: [{ id: "e_q", type: "short_text", html: "<p>先回答再修正</p>", required: true }],
   });
-  await page.goto(`${BASE}/projects/${projectId}/approvals/${cancelCard.cardId}`, {
+  await page.goto(`${BASE}/projects/${projectId}/inbox/${cancelCard.cardId}`, {
     waitUntil: "domcontentloaded",
   });
   await page.getByTestId("approval-detail").waitFor();
@@ -740,7 +740,7 @@ try {
   );
   record(
     "agent_cancel_stops_input_keeps_revision",
-    (await page.getByTestId("approval-status-line").textContent())?.includes("本卡片已取消") &&
+    (await page.getByTestId("approval-status-line").textContent())?.includes("本条目已取消") &&
       (await page.getByTestId("approval-exit-edit").count()) === 0 &&
       !(await page.getByTestId("approval-text-input").first().isEditable()) &&
       (await page.getByTestId("approval-submitted-revision").textContent())?.includes(
@@ -756,7 +756,7 @@ try {
     timeoutMessage: "超时默认继续。",
     questions: [{ id: "t_q", type: "short_text", html: "<p>补充说明</p>", required: false }],
   });
-  await page.goto(`${BASE}/projects/${projectId}/approvals/${timeoutCard.cardId}`, {
+  await page.goto(`${BASE}/projects/${projectId}/inbox/${timeoutCard.cardId}`, {
     waitUntil: "domcontentloaded",
   });
   await page.getByTestId("approval-detail").waitFor();
@@ -773,7 +773,7 @@ try {
   );
 
   // 非阻塞两种 toast：复用 Chat 小提醒；查看跳转详情。
-  await page.goto(`${BASE}/projects/${projectId}/approvals`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="approval-list-item"]').first().waitFor();
   await new Promise((r) => setTimeout(r, 500));
   const toastAnswer = create({
@@ -814,14 +814,14 @@ try {
   );
   await shot(page, "09-desktop-nonblocking-toasts");
   await answerToast.getByTestId("chat-toast-action").click();
-  await page.waitForURL((u) => u.pathname.endsWith(`/approvals/${toastAnswer.cardId}`));
+  await page.waitForURL((u) => u.pathname.endsWith(`/inbox/${toastAnswer.cardId}`));
   await waitUntil(
     async () =>
       (await page.getByTestId("approval-detail-title").textContent())?.includes("临时上线窗口确认"),
     "toast action detail title",
   );
   record("nonblocking_toast_action_opens_detail", true);
-  await page.goto(`${BASE}/projects/${projectId}/approvals/${toastReport.cardId}`, {
+  await page.goto(`${BASE}/projects/${projectId}/inbox/${toastReport.cardId}`, {
     waitUntil: "domcontentloaded",
   });
   await waitUntil(
@@ -836,7 +836,7 @@ try {
     title: "胶囊事件退出验证",
     questions: [{ id: "ev", type: "short_text", html: "<p>随便填</p>", required: false }],
   });
-  await page.goto(`${BASE}/projects/${projectId}/approvals`, { waitUntil: "domcontentloaded" });
+  await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="approval-list-item"]').first().waitFor();
   await waitUntil(
     async () => await page.getByTestId("approval-capsule").isVisible(),
@@ -879,13 +879,13 @@ try {
   const deepUrl = `${BASE}/projects/${projectId}/chats/${dm.id}?anchor=${deepCard.anchorMessageId}`;
   const page2 = await context.newPage();
   watchPage(page2);
-  await page2.goto(`${BASE}/projects/${projectId}/approvals`, { waitUntil: "domcontentloaded" });
+  await page2.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await page2.locator('[data-testid="approval-list-item"]').first().waitFor();
   const countBeforeLabel = await page2
     .locator('[data-testid="tab-approvals"]')
     .first()
     .getAttribute("aria-label");
-  const beforeCount = Number(countBeforeLabel?.match(/Cards, (\d+) unread/)?.[1] ?? NaN);
+  const beforeCount = Number(countBeforeLabel?.match(/Inbox, (\d+) unread/)?.[1] ?? NaN);
   await page.goto(deepUrl, { waitUntil: "domcontentloaded" });
   const anchorLi = page.locator(
     `[data-testid="message-history"] [data-approval-card-id="${deepCard.cardId}"]`,
@@ -929,7 +929,7 @@ try {
       .locator('[data-testid="tab-approvals"]')
       .first()
       .getAttribute("aria-label");
-    const n = Number(label?.match(/Cards, (\d+) unread/)?.[1] ?? NaN);
+    const n = Number(label?.match(/Inbox, (\d+) unread/)?.[1] ?? NaN);
     return Number.isFinite(n) && n === beforeCount - 1 ? n : false;
   }, "anchor visible marks read");
   record(
@@ -942,13 +942,13 @@ try {
       .locator('[data-testid="tab-approvals"]')
       .first()
       .getAttribute("aria-label");
-    const n = Number(label?.match(/Cards, (\d+) unread/)?.[1] ?? NaN);
+    const n = Number(label?.match(/Inbox, (\d+) unread/)?.[1] ?? NaN);
     return Number.isFinite(n) && n === beforeCount - 1;
   }, "second window updates via feed/poll");
   record("cross_window_approval_read_update", true);
   await shot(page, "10-chat-anchor-old-history");
   await anchorLiReload.getByTestId("approval-message-link").click();
-  await page.waitForURL((u) => u.pathname.endsWith(`/approvals/${deepCard.cardId}`));
+  await page.waitForURL((u) => u.pathname.endsWith(`/inbox/${deepCard.cardId}`));
   await waitUntil(
     async () =>
       (await page.getByTestId("approval-detail-title").textContent())?.includes("历史锚点确认"),
@@ -964,7 +964,7 @@ try {
   });
   const mobile = await mobileContext.newPage();
   watchPage(mobile);
-  await mobile.goto(`${BASE}/projects/${projectId}/approvals`, { waitUntil: "domcontentloaded" });
+  await mobile.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await mobile.locator('[data-testid="approval-list-pane"]').waitFor();
   await mobile.getByTestId("mobile-projects").click();
   await mobile.getByTestId("project-submenu").waitFor();
@@ -1024,8 +1024,7 @@ try {
     .evaluate((el) => el.scrollTop);
   await mTarget.click();
   await mobile.waitForURL(
-    (u) =>
-      u.pathname.endsWith(`/approvals/${oldReport.cardId}`) || u.pathname.includes("/approvals/"),
+    (u) => u.pathname.endsWith(`/inbox/${oldReport.cardId}`) || u.pathname.includes("/inbox/"),
   );
   await mobile.getByTestId("approval-detail").waitFor();
   const mListDetailOpen = await mobile
@@ -1039,7 +1038,7 @@ try {
   );
   const back = mobile.getByTestId("approval-back");
   const backBox = await back.boundingBox();
-  const titleBox = await mobile.getByRole("heading", { name: "Cards", exact: true }).boundingBox();
+  const titleBox = await mobile.getByRole("heading", { name: "Inbox", exact: true }).boundingBox();
   const backLabel = await back.getAttribute("aria-label");
   await shot(mobile, "12-mobile-detail");
   record(

@@ -121,7 +121,7 @@ function formatAnswersBody(
   revision: number,
   answers: readonly ApprovalAnswerItem[],
 ): string {
-  const lines = [`【审批卡片答复】${card.title}（第 ${revision} 版）`];
+  const lines = [`【审批条目答复】${card.title}（第 ${revision} 版）`];
   const byId = new Map(answers.map((item) => [item.questionId, item.value]));
   for (const question of card.questions) {
     const value = byId.get(question.id);
@@ -148,7 +148,7 @@ function formatAnswersBody(
   // 单条 Chat 消息保持可读，完整答案始终保存在 AnswerRevision。
   const body = lines.join("\n");
   if (body.length <= 8000) return body;
-  return `${body.slice(0, 7950)}\n…（完整答案见卡片）`;
+  return `${body.slice(0, 7950)}\n…（完整答案见条目）`;
 }
 
 function insertMessageTx(
@@ -174,7 +174,7 @@ function insertMessageTx(
 }
 
 function requireProjectOwner(projectId: string, ctx: ProjectContext): string {
-  if (ctx.agent) throw new ApprovalError("forbidden", "审批卡片只能由项目创建者处理");
+  if (ctx.agent) throw new ApprovalError("forbidden", "审批条目只能由项目创建者处理");
   const row = db
     .select({ createdBy: project.createdBy })
     .from(project)
@@ -182,7 +182,7 @@ function requireProjectOwner(projectId: string, ctx: ProjectContext): string {
     .get();
   if (!row) throw new ApprovalError("not_found", "Project 不存在");
   if (row.createdBy !== ctx.userId)
-    throw new ApprovalError("forbidden", "审批卡片只能由项目创建者处理");
+    throw new ApprovalError("forbidden", "审批条目只能由项目创建者处理");
   return row.createdBy;
 }
 
@@ -190,9 +190,9 @@ function requireCardForHuman(
   cardId: string,
   ctx: ProjectContext,
 ): { card: CardRow; ownerId: string } {
-  if (ctx.agent) throw new ApprovalError("forbidden", "审批卡片只能由项目创建者处理");
+  if (ctx.agent) throw new ApprovalError("forbidden", "审批条目只能由项目创建者处理");
   const card = cardRow(cardId);
-  if (!card) throw new ApprovalError("not_found", "审批卡片不存在");
+  if (!card) throw new ApprovalError("not_found", "审批条目不存在");
   const ownerId = requireProjectOwner(card.projectId, ctx);
   return { card, ownerId };
 }
@@ -220,7 +220,7 @@ function requireAgentRun(projectId: string, ctx: ProjectContext): AgentActor {
   if (!current || current.projectId !== projectId)
     throw new ApprovalError("not_found", "来源 Chat 不存在");
   if (current.kind === "delegation")
-    throw new ApprovalError("forbidden", "委派子对话不能创建或处理审批卡片");
+    throw new ApprovalError("forbidden", "委派子对话不能创建或处理审批条目");
   if (current.archivedAt) throw new ApprovalError("forbidden", "来源 Chat 已归档");
   const member = db
     .select({ memberId: chatEffectiveMember.memberId })
@@ -258,7 +258,7 @@ function requireAgentCard(
     card.authorProfileId !== agent.profileId ||
     card.authorInstanceId !== agent.instanceId
   )
-    throw new ApprovalError("not_found", "审批卡片不存在或不属于当前 Agent");
+    throw new ApprovalError("not_found", "审批条目不存在或不属于当前 Agent");
   return { card, agent };
 }
 
@@ -446,7 +446,7 @@ export function createApprovalCard(
   let anchorMessageId = "";
   sqlite
     .transaction(() => {
-      const body = `【审批卡片·${kindLabel(parsed.kind)}】${parsed.title}${
+      const body = `【审批条目·${kindLabel(parsed.kind)}】${parsed.title}${
         parsed.description ? `\n${parsed.description}` : ""
       }`;
       anchorMessageId = insertMessageTx(agent.chatId, "agent", agent.profileId, body, now);
@@ -596,7 +596,7 @@ export function cancelApprovalCardByAgent(
         )
         .returning()
         .get();
-      if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+      if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
       if (current.kind === "blocking" && current.status === "waiting") {
         const delivery = db
           .select()
@@ -695,7 +695,7 @@ export async function awaitApprovalCard(
     const snapshot = sqlite
       .transaction(() => {
         const card = cardRow(parsed.cardId);
-        if (!card) throw new ApprovalError("not_found", "审批卡片不存在");
+        if (!card) throw new ApprovalError("not_found", "审批条目不存在");
         const delivery = db
           .select()
           .from(approvalDelivery)
@@ -706,7 +706,7 @@ export async function awaitApprovalCard(
             ),
           )
           .get();
-        if (!delivery) throw new ApprovalError("conflict", "阻塞卡缺少投递记录");
+        if (!delivery) throw new ApprovalError("conflict", "阻塞条目缺少投递记录");
         const waitingOutcome = outcomeFromStored(delivery.outcome);
         if (card.status === "waiting" && !waitingOutcome) {
           if (
@@ -864,7 +864,7 @@ export async function awaitApprovalCard(
       })
       .immediate();
   }
-  if (!last) throw new ApprovalError("conflict", "审批卡片等待未产生结果");
+  if (!last) throw new ApprovalError("conflict", "审批条目等待未产生结果");
   return last;
 }
 
@@ -882,7 +882,7 @@ function resolveTimeoutTx(card: CardRow, now: Date): void {
     .where(and(eq(approvalCard.id, card.id), eq(approvalCard.stateRevision, card.stateRevision)))
     .returning()
     .get();
-  if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+  if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
   const delivery = db
     .select()
     .from(approvalDelivery)
@@ -928,7 +928,7 @@ function archiveCardTx(card: CardRow, now: Date): void {
     .where(and(eq(approvalCard.id, card.id), eq(approvalCard.stateRevision, card.stateRevision)))
     .returning()
     .get();
-  if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+  if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
 }
 
 export function submitApprovalAnswer(
@@ -943,7 +943,7 @@ export function submitApprovalAnswer(
     .transaction(() => {
       const current = cardRow(card.id)!;
       if (current.projectId !== card.projectId)
-        throw new ApprovalError("not_found", "审批卡片不存在");
+        throw new ApprovalError("not_found", "审批条目不存在");
       if (
         current.kind === "blocking" &&
         current.status === "waiting" &&
@@ -970,7 +970,7 @@ export function submitApprovalAnswer(
         if (current.status !== "waiting" && current.status !== "pending")
           throw new ApprovalError("conflict", "当前状态不可提交答案");
       } else {
-        if (current.status !== "answered") throw new ApprovalError("conflict", "卡片已不可修正");
+        if (current.status !== "answered") throw new ApprovalError("conflict", "条目已不可修正");
         if (!parsed.editSessionId)
           throw new ApprovalError("validation_failed", "修正答案需要编辑会话");
         session = db
@@ -1041,7 +1041,7 @@ export function submitApprovalAnswer(
         )
         .returning()
         .get();
-      if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+      if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
       if (current.kind === "blocking" && revision === 1) {
         const outcome = blockingOutcome("answered", "answered", {
           answerRevision: 1,
@@ -1058,7 +1058,7 @@ export function submitApprovalAnswer(
             ),
           )
           .get();
-        if (!delivery) throw new ApprovalError("conflict", "阻塞卡缺少投递记录");
+        if (!delivery) throw new ApprovalError("conflict", "阻塞条目缺少投递记录");
         db.update(approvalDelivery)
           .set({
             outcome,
@@ -1098,7 +1098,7 @@ export function submitApprovalAnswer(
   publishApprovalChange(card.projectId, card.chatId);
   if (timedOut) {
     processApprovalDeliveries(now);
-    throw new ApprovalError("conflict", "审批卡片已超时");
+    throw new ApprovalError("conflict", "审批条目已超时");
   }
   processApprovalDeliveries(now);
   return buildCardDetail(cardRow(card.id)!, ownerId);
@@ -1171,7 +1171,7 @@ export function startApprovalEdit(
     })
     .immediate();
   publishApprovalChange(card.projectId, card.chatId);
-  if (archived) throw new ApprovalError("conflict", "审批卡片已归档");
+  if (archived) throw new ApprovalError("conflict", "审批条目已归档");
   return buildCardDetail(cardRow(card.id)!, ownerId);
 }
 
@@ -1260,7 +1260,7 @@ export function exitApprovalEdit(
         )
         .returning()
         .get();
-      if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+      if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
     })
     .immediate();
   publishApprovalChange(card.projectId, card.chatId);
@@ -1280,12 +1280,12 @@ export function cancelApprovalCardByHuman(
     .transaction(() => {
       const current = cardRow(card.id)!;
       if (current.kind !== "blocking" || current.status !== "waiting")
-        throw new ApprovalError("conflict", "只有等待首答的阻塞卡可由 Human 取消");
+        throw new ApprovalError("conflict", "只有等待首答的阻塞条目可由 Human 取消");
       if (
         parsed.expectedStateRevision !== undefined &&
         parsed.expectedStateRevision !== current.stateRevision
       )
-        throw new ApprovalError("conflict", "审批卡片已被并发修改");
+        throw new ApprovalError("conflict", "审批条目已被并发修改");
       if (current.deadlineAt && current.deadlineAt.getTime() <= now.getTime()) {
         resolveTimeoutTx(current, now);
         timedOut = true;
@@ -1307,7 +1307,7 @@ export function cancelApprovalCardByHuman(
         current.chatId,
         "human",
         ctx.userId,
-        `【审批卡片已取消】${current.title}\n原因：${reason}`,
+        `【审批条目已取消】${current.title}\n原因：${reason}`,
         now,
       );
       const outcome = blockingOutcome("canceled", "canceled", {
@@ -1324,7 +1324,7 @@ export function cancelApprovalCardByHuman(
           ),
         )
         .get();
-      if (!delivery) throw new ApprovalError("conflict", "阻塞卡缺少投递记录");
+      if (!delivery) throw new ApprovalError("conflict", "阻塞条目缺少投递记录");
       db.update(approvalDelivery)
         .set({
           outcome,
@@ -1359,13 +1359,13 @@ export function cancelApprovalCardByHuman(
         )
         .returning()
         .get();
-      if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+      if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
     })
     .immediate();
   publishApprovalChange(card.projectId, card.chatId);
   if (timedOut) {
     processApprovalDeliveries(now);
-    throw new ApprovalError("conflict", "审批卡片已超时");
+    throw new ApprovalError("conflict", "审批条目已超时");
   }
   processApprovalDeliveries(now);
   return buildCardDetail(cardRow(card.id)!, ownerId);
@@ -1414,7 +1414,7 @@ export function markApprovalCardRead(
           )
           .returning()
           .get();
-        if (!updated) throw new ApprovalError("conflict", "审批卡片已被并发修改");
+        if (!updated) throw new ApprovalError("conflict", "审批条目已被并发修改");
         changed = true;
       }
     })

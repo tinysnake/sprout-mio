@@ -29,9 +29,9 @@ P3 之后又合入了宿主 skills 默认继承（`7416b1b`）及正文内联技
 
 一期交付归档不表示全部历史未验证项已消除。P4–P7 已有的带版本确认保留原记录；当前明确延后的 Human 体验项是 PWA 装机。
 
-## 审批卡片
+## 审批收件箱（Inbox）
 
-2026-12-22 实现 Project 审批卡片及 Human 选定的方案 A（桌面列表/详情和手机独立详情），覆盖三类卡片、期限、原 run 等待及重启接续、修正历史、未读、胶囊和 Chat 双向定位。2026-12-23 Human 完成实际页面评审，确认手机顶部返回箭头、Cards 命名及导航置于 Chats 之前，要求收尾合并。生产 build、类型检查、专项 131 个测试、真实 Pi SDK（本地协议模型）和 51 项真实生产页面浏览器检查通过。真实外部模型长时间等待与真实手机设备尚未单独验证。入口和证据见 [Approval Cards](p3/approval-cards.md)、[Feature map](feature-map/approval-cards.md)。
+2026-12-22 实现 Project 审批卡片及 Human 选定的方案 A（桌面列表/详情和手机独立详情），覆盖三类卡片、期限、原 run 等待及重启接续、修正历史、未读、胶囊和 Chat 双向定位。2026-12-23 Human 完成实际页面评审，确认手机顶部返回箭头、Cards 命名及导航置于 Chats 之前，要求收尾合并；随后 Human 将对外名称 Cards 改为 Inbox（路由 `/projects/$projectId/inbox`），内部 approval 命名保留。生产 build、类型检查、专项 131 个测试、真实 Pi SDK（本地协议模型）和 51 项真实生产页面浏览器检查通过。真实外部模型长时间等待与真实手机设备尚未单独验证。入口和证据见 [Approval Cards](p3/approval-cards.md)、[Feature map](feature-map/approval-cards.md)。
 
 ## 后续阶段尚待设计
 

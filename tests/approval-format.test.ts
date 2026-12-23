@@ -121,7 +121,7 @@ describe("approval formatting", () => {
       "你已取消等待",
     );
     expect(approvalEndMessage(answered({ status: "canceled", canceledByKind: "agent" }))).toBe(
-      "本卡片已取消",
+      "本条目已取消",
     );
     expect(approvalEndMessage(answered({ status: "timed_out" }))).toContain("等待已超时");
     expect(approvalEndMessage(answered({ status: "interrupted" }))).toContain(

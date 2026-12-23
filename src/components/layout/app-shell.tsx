@@ -84,14 +84,14 @@ function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigat
   return (
     <nav aria-label="Project 导航" data-testid="project-submenu" className="space-y-1">
       <Link
-        to="/projects/$projectId/approvals"
+        to="/projects/$projectId/inbox"
         params={{ projectId: project.id }}
         onClick={close}
-        aria-label={approvalsUnread > 0 ? `Cards, ${approvalsUnread} unread` : "Cards"}
-        aria-current={active("approvals") ? "page" : undefined}
-        title={compact ? "Cards" : undefined}
+        aria-label={approvalsUnread > 0 ? `Inbox, ${approvalsUnread} unread` : "Inbox"}
+        aria-current={active("inbox") ? "page" : undefined}
+        title={compact ? "Inbox" : undefined}
         data-testid="tab-approvals"
-        className={`relative ${navClass} ${active("approvals") ? selectedClass : ""} ${compact ? "justify-center px-0" : ""}`}
+        className={`relative ${navClass} ${active("inbox") ? selectedClass : ""} ${compact ? "justify-center px-0" : ""}`}
       >
         <span className="relative inline-flex">
           <Icon as={ClipboardCheck} />
@@ -103,7 +103,7 @@ function ProjectNavigation({ project, pathname, close, compact }: ProjectNavigat
             />
           ) : null}
         </span>
-        {!compact && <span>Cards</span>}
+        {!compact && <span>Inbox</span>}
         {!compact && approvalsUnread > 0 ? (
           <span className="ml-auto size-[7px] rounded-full bg-destructive" aria-hidden="true" />
         ) : null}
