@@ -115,7 +115,8 @@ export default defineConfig({
   // 绑字面 IPv4 后监听和 resolvedUrls 都是 127.0.0.1，解析顺序不再影响结果。
   preview: { host: "127.0.0.1" },
   // 验收沙箱建在仓库内，写入 tsconfig 会触发 Vite 整页刷新，打断其他并行验收页面。
-  server: { watch: { ignored: ["**/.verify/**"] } },
+  // 只忽略当前项目根目录下的 .verify；沙箱里的 dev server 仍须响应它自己文件的热更新。
+  server: { watch: { ignored: [join(projectRoot, ".verify") + "/**"] } },
   plugins: process.env.VITEST
     ? []
     : lazyPlugins(() => [
