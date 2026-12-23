@@ -45,18 +45,25 @@ sqlite
   )
   .run(ctx.userId, "Brain Human", "brain@test.example");
 
-function setupAssistant(profileInput: Record<string, unknown> = {}) {
+function setupAssistant(profileInput: Record<string, string | null> = {}) {
   fixtureCounter += 1;
   const project = createProject({ name: `Brain project ${fixtureCounter}` }, ctx);
+  const {
+    model = "foreground-model",
+    effort = "medium",
+    brainModel = "brain-model",
+    brainEffort = "high",
+    ...rest
+  } = profileInput;
   const profile = createAgentProfile(
     {
       name: `Brain assistant ${fixtureCounter}`,
       purpose: "assistant",
-      model: "foreground-model",
-      effort: "medium",
-      brainModel: "brain-model",
-      brainEffort: "high",
-      ...profileInput,
+      ...(model === null ? {} : { model }),
+      ...(effort === null ? {} : { effort }),
+      ...(brainModel === null ? {} : { brainModel }),
+      ...(brainEffort === null ? {} : { brainEffort }),
+      ...rest,
     },
     ctx,
   );
@@ -399,6 +406,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
       task2.id,
       {
         attemptNumber: 1,
+        consumedSteerSequence: 0,
         result: { kind: "message", text: "Release plan ready" },
         usage: {
           inputTokens: 100,
@@ -437,12 +445,18 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     expect(brain.assistantBrainOverview(dm.id).activeTask).toBeNull();
     expect(brain.assistantBrainOverview(dm.id).usage.inputTokens).toBe(100);
 
-    const delivered = brain.markAssistantBrainResultDelivered(
+    const delivered = brain.claimAssistantBrainResultForDelivery(
       completed.result.id,
       new Date(t0.getTime() + 2_000),
     );
-    expect(delivered.deliveryStatus).toBe("delivered");
-    expect(brain.markAssistantBrainResultDelivered(completed.result.id)).toEqual(delivered);
+    expect(delivered.claimed).toBe(true);
+    expect(delivered.result.deliveryStatus).toBe("delivered");
+    const duplicateDelivery = brain.claimAssistantBrainResultForDelivery(completed.result.id);
+    expect(duplicateDelivery.claimed).toBe(false);
+    expect(duplicateDelivery.result.deliveryStatus).toBe("delivered");
+    expect(() => brain.markAssistantBrainResultDelivered(completed.result.id)).toThrow(
+      "大脑结果已被其他投递方领取",
+    );
     expect(() => brain.supersedeAssistantBrainResult(completed.result.id, "stale")).toThrow(
       "只有待投递结果可以标记过期作废",
     );
@@ -477,6 +491,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
       questionTask.id,
       {
         attemptNumber: 1,
+        consumedSteerSequence: 0,
         result: { kind: "question", text: "Which environment?" },
       },
       t0,
@@ -516,6 +531,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
       continuation.id,
       {
         attemptNumber: 1,
+        consumedSteerSequence: 0,
         result: { kind: "message", text: "Staging selected" },
       },
       new Date(t0.getTime() + 4_000),
@@ -537,7 +553,11 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     brain.claimNextAssistantBrainTask(dm.id, t0);
     const stale = brain.completeAssistantBrainAttempt(
       pending.id,
-      { attemptNumber: 1, result: { kind: "message", text: "Old answer" } },
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Old answer" },
+      },
       t0,
     );
     expect(() => brain.acknowledgeAssistantBrainResult(stale.result.id)).toThrow(
@@ -577,6 +597,7 @@ describe("assistant brain bounded retries and terminal failures", () => {
       task1.id,
       {
         attemptNumber: 1,
+        consumedSteerSequence: 0,
         failure: { code: "network_timeout", message: " temporary ", transient: true },
         usage: usage1,
       },
@@ -631,6 +652,7 @@ describe("assistant brain bounded retries and terminal failures", () => {
       task1.id,
       {
         attemptNumber: 2,
+        consumedSteerSequence: 1,
         failure: { code: "network_timeout", transient: true },
         usage: usage2,
       },
@@ -657,6 +679,7 @@ describe("assistant brain bounded retries and terminal failures", () => {
       task1.id,
       {
         attemptNumber: 3,
+        consumedSteerSequence: 1,
         failure: { code: "network_timeout", message: "still failing", transient: true },
         usage: usage3,
       },
@@ -722,6 +745,7 @@ describe("assistant brain bounded retries and terminal failures", () => {
       task1.id,
       {
         attemptNumber: 1,
+        consumedSteerSequence: 0,
         failure: { code: "invalid_request", message: "bad payload", transient: false },
       },
       t0,
@@ -738,6 +762,7 @@ describe("assistant brain bounded retries and terminal failures", () => {
       task2.id,
       {
         attemptNumber: 1,
+        consumedSteerSequence: 0,
         failure: { code: "overloaded", transient: true },
       },
       t0,
@@ -780,7 +805,11 @@ describe("assistant brain lifecycle and schema constraints", () => {
     brain.claimNextAssistantBrainTask(dm.id, t0);
     const historyResult = brain.completeAssistantBrainAttempt(
       historyTask.id,
-      { attemptNumber: 1, result: { kind: "message", text: "Kept result" } },
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Kept result" },
+      },
       t0,
     ).result;
 
@@ -835,13 +864,13 @@ describe("assistant brain lifecycle and schema constraints", () => {
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.failAssistantBrainAttempt(
       task1.id,
-      { attemptNumber: 1, failure: { code: "stop", transient: false } },
+      { attemptNumber: 1, consumedSteerSequence: 0, failure: { code: "stop", transient: false } },
       t0,
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     const result = brain.completeAssistantBrainAttempt(
       task2.id,
-      { attemptNumber: 1, result: { kind: "message", text: "Valid" } },
+      { attemptNumber: 1, consumedSteerSequence: 0, result: { kind: "message", text: "Valid" } },
       t0,
     ).result;
 
@@ -951,5 +980,744 @@ describe("assistant brain lifecycle and schema constraints", () => {
       ).count,
     ).toBe(0);
     expect(brainId).toBeTruthy();
+  });
+});
+
+describe("assistant brain review regressions", () => {
+  it("rolls back its own writes when a core write fails inside an outer committed transaction", () => {
+    const { dm } = setupAssistant();
+    const brainsBefore = countRows("assistant_brain");
+    const tasksBefore = countRows("assistant_brain_task");
+    const resultsBefore = countRows("assistant_brain_result");
+    const eventsBefore = countRows("assistant_brain_event");
+    expect(() =>
+      sqlite
+        .transaction(() => {
+          expect(() =>
+            brain.enqueueAssistantBrainTask(
+              dm.id,
+              {
+                brief: "Invalid reply",
+                replyToResultId: newId(ID_PREFIXES.assistantBrainResult),
+              },
+              t0,
+            ),
+          ).toThrow("只能回答本大脑中尚未回答的澄清问题");
+        })
+        .immediate(),
+    ).not.toThrow();
+    expect(brain.getAssistantBrain(dm.id)).toBeNull();
+    expect(countRows("assistant_brain")).toBe(brainsBefore);
+    expect(countRows("assistant_brain_task")).toBe(tasksBefore);
+    expect(countRows("assistant_brain_result")).toBe(resultsBefore);
+    expect(countRows("assistant_brain_event")).toBe(eventsBefore);
+
+    const valid = brain.enqueueAssistantBrainTask(dm.id, { brief: "Valid task" }, t0);
+    const eventsAfterValid = countRows("assistant_brain_event");
+    sqlite
+      .transaction(() => {
+        expect(() =>
+          brain.enqueueAssistantBrainTask(
+            dm.id,
+            {
+              brief: "Invalid reply with existing brain",
+              replyToResultId: newId(ID_PREFIXES.assistantBrainResult),
+            },
+            t0,
+          ),
+        ).toThrow("只能回答本大脑中尚未回答的澄清问题");
+      })
+      .immediate();
+    expect(brain.listAssistantBrainTasks(dm.id).map((task) => task.id)).toEqual([valid.id]);
+    expect(countRows("assistant_brain_event")).toBe(eventsAfterValid);
+  });
+
+  it("atomically claims a pending result once and validates the current DM at claim time", () => {
+    const { dm } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "Deliver once" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    const result = brain.completeAssistantBrainAttempt(
+      task.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Only one delivery" },
+      },
+      t0,
+    ).result;
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(
+      result.id,
+    );
+
+    const first = brain.claimAssistantBrainResultForDelivery(result.id, t0);
+    expect(first.claimed).toBe(true);
+    expect(first.result.deliveryStatus).toBe("delivered");
+    const deliveredEvents = () =>
+      brain
+        .listAssistantBrainEvents(dm.id)
+        .filter((event) => event.payload.kind === "result_delivered").length;
+    expect(deliveredEvents()).toBe(1);
+
+    const second = brain.claimAssistantBrainResultForDelivery(result.id, t0);
+    expect(second.claimed).toBe(false);
+    expect(second.result.deliveryStatus).toBe("delivered");
+    expect(deliveredEvents()).toBe(1);
+    expect(() => brain.markAssistantBrainResultDelivered(result.id, t0)).toThrow(
+      "大脑结果已被其他投递方领取",
+    );
+    expect(deliveredEvents()).toBe(1);
+
+    const acknowledged = brain.acknowledgeAssistantBrainResult(result.id, t0);
+    expect(acknowledged.deliveryStatus).toBe("acknowledged");
+    const afterAck = brain.claimAssistantBrainResultForDelivery(result.id, t0);
+    expect(afterAck.claimed).toBe(false);
+    expect(afterAck.result.deliveryStatus).toBe("acknowledged");
+
+    const staleTask = brain.enqueueAssistantBrainTask(dm.id, { brief: "DM archived later" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    const staleResult = brain.completeAssistantBrainAttempt(
+      staleTask.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Must not deliver after archive" },
+      },
+      t0,
+    ).result;
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(
+      staleResult.id,
+    );
+    sqlite.prepare("UPDATE chat SET archived_at = ? WHERE id = ?").run(t0.getTime(), dm.id);
+    expect(() => brain.claimAssistantBrainResultForDelivery(staleResult.id, t0)).toThrow(
+      "助理 DM 当前不可用或已归档",
+    );
+    expect(deliveredEvents()).toBe(1);
+    expect(
+      (
+        sqlite
+          .prepare("SELECT delivery_status FROM assistant_brain_result WHERE id = ?")
+          .get(staleResult.id) as { delivery_status: string }
+      ).delivery_status,
+    ).toBe("pending");
+  });
+
+  it("reserves question answers until consumption and releases placeholders on cancel or final failure", () => {
+    const { dm } = setupAssistant();
+    const askQuestion = (brief: string, at: Date) => {
+      const task = brain.enqueueAssistantBrainTask(dm.id, { brief }, at);
+      brain.claimNextAssistantBrainTask(dm.id, at);
+      return brain.completeAssistantBrainAttempt(
+        task.id,
+        {
+          attemptNumber: 1,
+          consumedSteerSequence: 0,
+          result: { kind: "question", text: `${brief}?` },
+        },
+        at,
+      ).result;
+    };
+
+    const q1 = askQuestion("First question", t0);
+    const cancelledContinuation = brain.enqueueAssistantBrainTask(
+      dm.id,
+      { brief: "Answer cancelled before start", replyToResultId: q1.id },
+      t0,
+    );
+    expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBe(cancelledContinuation.id);
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).not.toContain(
+      q1.id,
+    );
+    expect(() =>
+      brain.enqueueAssistantBrainTask(dm.id, {
+        brief: "Duplicate while queued",
+        replyToResultId: q1.id,
+      }),
+    ).toThrow("只能回答本大脑中尚未回答的澄清问题");
+    brain.cancelAssistantBrainTask(cancelledContinuation.id, "user", t0);
+    expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBeNull();
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(q1.id);
+
+    const consumedContinuation = brain.enqueueAssistantBrainTask(
+      dm.id,
+      { brief: "Answer and complete", replyToResultId: q1.id },
+      t0,
+    );
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    brain.completeAssistantBrainAttempt(
+      consumedContinuation.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Answered" },
+      },
+      t0,
+    );
+    expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBe(consumedContinuation.id);
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).not.toContain(
+      q1.id,
+    );
+    expect(() =>
+      brain.enqueueAssistantBrainTask(dm.id, {
+        brief: "Duplicate after completion",
+        replyToResultId: q1.id,
+      }),
+    ).toThrow("只能回答本大脑中尚未回答的澄清问题");
+
+    const q2 = askQuestion("Superseded question", t0);
+    brain.supersedeAssistantBrainResult(q2.id, "context changed", t0);
+    expect(() =>
+      brain.enqueueAssistantBrainTask(dm.id, {
+        brief: "Answer superseded",
+        replyToResultId: q2.id,
+      }),
+    ).toThrow("只能回答本大脑中尚未回答的澄清问题");
+
+    const q3 = askQuestion("Retrying question", t0);
+    const retryingContinuation = brain.enqueueAssistantBrainTask(
+      dm.id,
+      { brief: "Retry then fail", replyToResultId: q3.id },
+      t0,
+    );
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    brain.failAssistantBrainAttempt(
+      retryingContinuation.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        failure: { code: "overloaded", transient: true },
+      },
+      t0,
+    );
+    expect(brain.getAssistantBrainResult(q3.id).answeredByTaskId).toBe(retryingContinuation.id);
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).not.toContain(
+      q3.id,
+    );
+    expect(() =>
+      brain.enqueueAssistantBrainTask(dm.id, {
+        brief: "Duplicate while retrying",
+        replyToResultId: q3.id,
+      }),
+    ).toThrow("只能回答本大脑中尚未回答的澄清问题");
+    const retryAt = new Date(t0.getTime() + ASSISTANT_BRAIN_RETRY_DELAYS_MS[0]);
+    brain.startAssistantBrainAttempt(retryingContinuation.id, retryAt);
+    brain.failAssistantBrainAttempt(
+      retryingContinuation.id,
+      {
+        attemptNumber: 2,
+        consumedSteerSequence: 0,
+        failure: { code: "invalid_request", transient: false },
+      },
+      retryAt,
+    );
+    expect(brain.getAssistantBrainResult(q3.id).answeredByTaskId).toBeNull();
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(q3.id);
+    const reanswer = brain.enqueueAssistantBrainTask(
+      dm.id,
+      { brief: "Answer after final failure", replyToResultId: q3.id },
+      retryAt,
+    );
+    expect(brain.getAssistantBrainResult(q3.id).answeredByTaskId).toBe(reanswer.id);
+    brain.cancelAssistantBrainTask(reanswer.id, "user", retryAt);
+
+    const q4 = askQuestion("Cancel running question", t0);
+    const runningContinuation = brain.enqueueAssistantBrainTask(
+      dm.id,
+      { brief: "Cancel while running", replyToResultId: q4.id },
+      t0,
+    );
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    brain.cancelAssistantBrainTask(runningContinuation.id, "user", t0);
+    expect(brain.getAssistantBrainResult(q4.id).answeredByTaskId).toBeNull();
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(q4.id);
+  });
+
+  it("rejects stale completion and failure after newer steer and audits consumed watermarks", () => {
+    const { dm } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "Steer ordering" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    brain.appendAssistantBrainSteer(task.id, "Newer instruction", t0);
+    expect(() =>
+      brain.completeAssistantBrainAttempt(
+        task.id,
+        {
+          attemptNumber: 1,
+          consumedSteerSequence: 0,
+          result: { kind: "message", text: "Old result" },
+        },
+        t0,
+      ),
+    ).toThrow("尚未消费最新 steer 输入");
+    expect(brain.getAssistantBrainTask(task.id).status).toBe("running");
+    expect(brain.listAssistantBrainAttempts(task.id)[0]?.status).toBe("running");
+    expect(brain.getAssistantBrainResultForTask(task.id)).toBeNull();
+    const completed = brain.completeAssistantBrainAttempt(
+      task.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 1,
+        result: { kind: "message", text: "Fresh result" },
+      },
+      t0,
+    );
+    expect(completed.attempt.consumedSteerSequence).toBe(1);
+    expect(completed.result.consumedSteerSequence).toBe(1);
+
+    const task2 = brain.enqueueAssistantBrainTask(dm.id, { brief: "Steer failure ordering" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    brain.appendAssistantBrainSteer(task2.id, "Consume before failure", t0);
+    expect(() =>
+      brain.failAssistantBrainAttempt(
+        task2.id,
+        {
+          attemptNumber: 1,
+          consumedSteerSequence: 0,
+          failure: { code: "overloaded", transient: true },
+        },
+        t0,
+      ),
+    ).toThrow("尚未消费最新 steer 输入");
+    expect(brain.getAssistantBrainTask(task2.id).status).toBe("running");
+    const failed = brain.failAssistantBrainAttempt(
+      task2.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 1,
+        failure: { code: "overloaded", transient: true },
+      },
+      t0,
+    );
+    expect(failed.attempt.consumedSteerSequence).toBe(1);
+    brain.cancelAssistantBrainTask(task2.id, "user", t0);
+
+    const task3 = brain.enqueueAssistantBrainTask(dm.id, { brief: "Future watermark" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    expect(() =>
+      brain.completeAssistantBrainAttempt(
+        task3.id,
+        {
+          attemptNumber: 1,
+          consumedSteerSequence: 1,
+          result: { kind: "message", text: "Impossible watermark" },
+        },
+        t0,
+      ),
+    ).toThrow("尚未消费最新 steer 输入");
+  });
+
+  it("persists host-resolved model/effort on first claim and reuses the snapshot on retry", () => {
+    const zero = setupAssistant({ model: null, effort: null, brainModel: null, brainEffort: null });
+    const zeroTask = brain.enqueueAssistantBrainTask(zero.dm.id, { brief: "Zero config" }, t0);
+    expect(zeroTask).toMatchObject({ model: null, effort: null });
+    const zeroClaim = brain.claimNextAssistantBrainTask(zero.dm.id, t0, {
+      model: "host-default-model",
+      effort: "host-default-effort",
+    });
+    expect(zeroClaim?.task).toMatchObject({
+      model: "host-default-model",
+      effort: "host-default-effort",
+    });
+    expect(zeroClaim?.attempt).toMatchObject({
+      model: "host-default-model",
+      effort: "host-default-effort",
+    });
+    const retryScheduled = brain.failAssistantBrainAttempt(
+      zeroTask.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        failure: { code: "overloaded", transient: true },
+      },
+      t0,
+    );
+    expect(retryScheduled.attempt).toMatchObject({
+      model: "host-default-model",
+      effort: "host-default-effort",
+    });
+    const retried = brain.startAssistantBrainAttempt(
+      zeroTask.id,
+      new Date(t0.getTime() + ASSISTANT_BRAIN_RETRY_DELAYS_MS[0]),
+    );
+    expect(retried.task).toMatchObject({
+      model: "host-default-model",
+      effort: "host-default-effort",
+    });
+    expect(retried.attempt).toMatchObject({
+      model: "host-default-model",
+      effort: "host-default-effort",
+    });
+    const zeroCompleted = brain.completeAssistantBrainAttempt(
+      zeroTask.id,
+      {
+        attemptNumber: 2,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Snapshot reused" },
+      },
+      new Date(t0.getTime() + ASSISTANT_BRAIN_RETRY_DELAYS_MS[0]),
+    );
+    expect(zeroCompleted.result).toMatchObject({
+      consumedSteerSequence: 0,
+      result: { kind: "message", text: "Snapshot reused" },
+    });
+
+    const unprovided = setupAssistant({
+      model: null,
+      effort: null,
+      brainModel: null,
+      brainEffort: null,
+    });
+    brain.enqueueAssistantBrainTask(unprovided.dm.id, { brief: "No host resolution" }, t0);
+    const unprovidedClaim = brain.claimNextAssistantBrainTask(unprovided.dm.id, t0);
+    expect(unprovidedClaim?.task).toMatchObject({ model: null, effort: null });
+    expect(unprovidedClaim?.attempt).toMatchObject({ model: null, effort: null });
+
+    const solo = setupAssistant({
+      model: "solo",
+      effort: null,
+      brainModel: null,
+      brainEffort: null,
+    });
+    const soloTask = brain.enqueueAssistantBrainTask(solo.dm.id, { brief: "Solo model" }, t0);
+    expect(soloTask).toMatchObject({ model: "solo", effort: null });
+    const soloClaim = brain.claimNextAssistantBrainTask(solo.dm.id, t0, {
+      model: "solo",
+      effort: "high",
+    });
+    expect(soloClaim?.task).toMatchObject({ model: "solo", effort: "high" });
+    expect(soloClaim?.attempt).toMatchObject({ model: "solo", effort: "high" });
+
+    const explicit = setupAssistant();
+    brain.enqueueAssistantBrainTask(explicit.dm.id, { brief: "Explicit pair" }, t0);
+    const explicitClaim = brain.claimNextAssistantBrainTask(explicit.dm.id, t0, {
+      model: "other-model",
+      effort: "low",
+    });
+    expect(explicitClaim?.task).toMatchObject({ model: "brain-model", effort: "high" });
+    expect(explicitClaim?.attempt).toMatchObject({ model: "brain-model", effort: "high" });
+  });
+
+  it("enforces result/task/attempt guards, single running attempt, JSON checks and cross-brain event FK", () => {
+    const { dm } = setupAssistant();
+    const brainRow = brain.getAssistantBrain(dm.id);
+    const runningTask = brain.enqueueAssistantBrainTask(dm.id, { brief: "Running guard" }, t0);
+    const runningClaim = brain.claimNextAssistantBrainTask(dm.id, t0)!;
+    const brainId = runningClaim.task.brainId;
+    expect(brainRow).toBeNull();
+    const insertResult = (taskId: string, attemptId: string, targetBrainId: string) =>
+      sqlite
+        .prepare(
+          `INSERT INTO assistant_brain_result
+             (id, brain_id, task_id, attempt_id, sequence, kind, content, consumed_steer_sequence, delivery_status, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          newId(ID_PREFIXES.assistantBrainResult),
+          targetBrainId,
+          taskId,
+          attemptId,
+          1,
+          "message",
+          '{"kind":"message","text":"bad row"}',
+          0,
+          "pending",
+          t0.getTime(),
+        );
+    expect(() => insertResult(runningTask.id, runningClaim.attempt.id, brainId)).toThrow(
+      /assistant_brain_result_requires_completed_task_succeeded_attempt/,
+    );
+
+    expect(() =>
+      sqlite
+        .prepare(
+          `INSERT INTO assistant_brain_attempt
+             (id, task_id, attempt_number, status, model, effort, consumed_steer_sequence, started_at)
+           VALUES (?,?,?,?,?,?,?,?)`,
+        )
+        .run(
+          newId(ID_PREFIXES.assistantBrainAttempt),
+          runningTask.id,
+          2,
+          "running",
+          "brain-model",
+          "high",
+          0,
+          t0.getTime(),
+        ),
+    ).toThrow(/UNIQUE constraint failed|assistant_brain_attempt/);
+
+    brain.cancelAssistantBrainTask(runningTask.id, "user", t0);
+
+    const completedTask = brain.enqueueAssistantBrainTask(dm.id, { brief: "Completed guard" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    const valid = brain.completeAssistantBrainAttempt(
+      completedTask.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Valid result" },
+      },
+      t0,
+    );
+    const updateContent = (content: string) =>
+      sqlite
+        .prepare("UPDATE assistant_brain_result SET content = ? WHERE id = ?")
+        .run(content, valid.result.id);
+    for (const content of [
+      "{}",
+      '{"kind":"message"}',
+      '{"taskId":"x"}',
+      '{"kind":"bogus","text":"x"}',
+      '{"kind":"message","text":""}',
+      '{"kind":"message","text":"   "}',
+      '{"kind":"message","text":5}',
+      '{"kind":"question","text":"mismatch"}',
+    ]) {
+      expect(() => updateContent(content)).toThrow(/CHECK constraint failed/);
+    }
+
+    const completedTask2 = brain.enqueueAssistantBrainTask(dm.id, { brief: "Attempt guard" }, t0);
+    const claim2 = brain.claimNextAssistantBrainTask(dm.id, t0)!;
+    sqlite
+      .prepare(
+        `UPDATE assistant_brain_task
+         SET status = 'completed', finished_at = ?, next_attempt_at = null,
+             error_code = null, error_message = null, cancel_reason = null
+         WHERE id = ?`,
+      )
+      .run(t0.getTime(), completedTask2.id);
+    expect(() => insertResult(completedTask2.id, claim2.attempt.id, brainId)).toThrow(
+      /assistant_brain_result_requires_completed_task_succeeded_attempt/,
+    );
+
+    const insertEvent = (
+      sequence: number,
+      payload: string,
+      targetBrainId = brainId,
+      targetTaskId = completedTask.id,
+    ) =>
+      sqlite
+        .prepare(
+          `INSERT INTO assistant_brain_event (id, brain_id, task_id, sequence, at, payload)
+           VALUES (?,?,?,?,?,?)`,
+        )
+        .run(
+          newId(ID_PREFIXES.assistantBrainEvent),
+          targetBrainId,
+          targetTaskId,
+          sequence,
+          t0.getTime(),
+          payload,
+        );
+    for (const payload of [
+      "{}",
+      JSON.stringify({ taskId: completedTask.id }),
+      JSON.stringify({ kind: "bogus", taskId: completedTask.id }),
+      JSON.stringify({ kind: "task_started", taskId: completedTask.id }),
+      JSON.stringify({ kind: "task_cancelled", taskId: completedTask.id }),
+      JSON.stringify({
+        kind: "result_delivered",
+        taskId: completedTask.id,
+        resultId: "",
+        resultSequence: 1,
+      }),
+      JSON.stringify({
+        kind: "task_failed",
+        taskId: completedTask.id,
+        attemptCount: 1,
+        errorCode: "x",
+        errorMessage: 5,
+      }),
+    ]) {
+      expect(() => insertEvent(90_000, payload)).toThrow(/CHECK constraint failed/);
+    }
+    expect(() =>
+      insertEvent(
+        90_001,
+        JSON.stringify({
+          kind: "task_cancelled",
+          taskId: completedTask.id,
+          cancelReason: "user",
+        }),
+      ),
+    ).not.toThrow();
+
+    const other = setupAssistant();
+    const otherTask = brain.enqueueAssistantBrainTask(other.dm.id, { brief: "Other brain" }, t0);
+    expect(() =>
+      insertEvent(
+        90_002,
+        JSON.stringify({
+          kind: "task_cancelled",
+          taskId: otherTask.id,
+          cancelReason: "user",
+        }),
+        brainId,
+        otherTask.id,
+      ),
+    ).toThrow(/FOREIGN KEY constraint failed/);
+  });
+
+  it("skips corrupt rows in list/pending reads and turns corrupt single reads into domain errors", () => {
+    const { dm } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "Corrupt row" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    const result = brain.completeAssistantBrainAttempt(
+      task.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "message", text: "Healthy" },
+      },
+      t0,
+    ).result;
+
+    sqlite.pragma("ignore_check_constraints = ON");
+    try {
+      sqlite
+        .prepare("UPDATE assistant_brain_result SET content = ? WHERE id = ?")
+        .run("{bad json", result.id);
+    } finally {
+      sqlite.pragma("ignore_check_constraints = OFF");
+    }
+    expect(brain.listPendingAssistantBrainResults(dm.id)).toEqual([]);
+    expect(brain.listAssistantBrainResults(dm.id)).toEqual([]);
+    expect(() => brain.getAssistantBrainResult(result.id)).toThrow("大脑结果数据损坏");
+
+    sqlite.pragma("ignore_check_constraints = ON");
+    try {
+      sqlite
+        .prepare("UPDATE assistant_brain_result SET content = ? WHERE id = ?")
+        .run(JSON.stringify({ kind: "bogus", text: "x" }), result.id);
+    } finally {
+      sqlite.pragma("ignore_check_constraints = OFF");
+    }
+    expect(brain.listPendingAssistantBrainResults(dm.id)).toEqual([]);
+    expect(brain.listAssistantBrainResults(dm.id)).toEqual([]);
+    expect(() => brain.getAssistantBrainResult(result.id)).toThrow("大脑结果数据损坏");
+
+    sqlite.pragma("ignore_check_constraints = ON");
+    try {
+      sqlite
+        .prepare("UPDATE assistant_brain_result SET content = ? WHERE id = ?")
+        .run(JSON.stringify({ kind: "message", text: "Healthy again" }), result.id);
+    } finally {
+      sqlite.pragma("ignore_check_constraints = OFF");
+    }
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toEqual([
+      result.id,
+    ]);
+
+    sqlite
+      .prepare(
+        "UPDATE assistant_brain_attempt SET status = 'failed', finished_at = ?, error_code = 'bad' WHERE id = ?",
+      )
+      .run(t0.getTime(), result.attemptId);
+    expect(brain.listPendingAssistantBrainResults(dm.id)).toEqual([]);
+    expect(brain.listAssistantBrainResults(dm.id)).toEqual([]);
+    expect(() => brain.getAssistantBrainResult(result.id)).toThrow("大脑结果关联的任务或尝试无效");
+    sqlite
+      .prepare(
+        "UPDATE assistant_brain_attempt SET status = 'succeeded', error_code = NULL, error_message = NULL WHERE id = ?",
+      )
+      .run(result.attemptId);
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toEqual([
+      result.id,
+    ]);
+
+    const firstEvent = brain.listAssistantBrainEvents(dm.id)[0]!;
+    sqlite.pragma("ignore_check_constraints = ON");
+    try {
+      sqlite
+        .prepare("UPDATE assistant_brain_event SET payload = ? WHERE id = ?")
+        .run("{bad json", firstEvent.id);
+    } finally {
+      sqlite.pragma("ignore_check_constraints = OFF");
+    }
+    expect(brain.listAssistantBrainEvents(dm.id).some((event) => event.id === firstEvent.id)).toBe(
+      false,
+    );
+  });
+
+  it("cascades brain/task/attempt/steer/result/event when the assistant Chat row is deleted", () => {
+    const { dm } = setupAssistant();
+    const questionTask = brain.enqueueAssistantBrainTask(dm.id, { brief: "Cascade question" }, t0);
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    const question = brain.completeAssistantBrainAttempt(
+      questionTask.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 0,
+        result: { kind: "question", text: "Cascade?" },
+      },
+      t0,
+    ).result;
+    const continuation = brain.enqueueAssistantBrainTask(
+      dm.id,
+      { brief: "Cascade answer", replyToResultId: question.id },
+      t0,
+    );
+    brain.claimNextAssistantBrainTask(dm.id, t0);
+    brain.appendAssistantBrainSteer(continuation.id, "Cascade steer", t0);
+    brain.completeAssistantBrainAttempt(
+      continuation.id,
+      {
+        attemptNumber: 1,
+        consumedSteerSequence: 1,
+        result: { kind: "message", text: "Cascade answer complete" },
+      },
+      t0,
+    );
+    brain.enqueueAssistantBrainTask(dm.id, { brief: "Cascade queued" }, t0);
+
+    const brainId = brain.getAssistantBrain(dm.id)!.id;
+    const taskIds = (
+      sqlite.prepare("SELECT id FROM assistant_brain_task WHERE brain_id = ?").all(brainId) as {
+        id: string;
+      }[]
+    ).map((row) => row.id);
+    expect(taskIds.length).toBeGreaterThanOrEqual(3);
+
+    sqlite.prepare("DELETE FROM agent_instance WHERE chat_id = ?").run(dm.id);
+    sqlite.prepare("DELETE FROM chat_member WHERE chat_id = ?").run(dm.id);
+    sqlite.prepare("DELETE FROM chat WHERE id = ?").run(dm.id);
+
+    expect(
+      (
+        sqlite
+          .prepare("SELECT count(*) AS count FROM assistant_brain WHERE id = ?")
+          .get(brainId) as { count: number }
+      ).count,
+    ).toBe(0);
+    for (const table of [
+      "assistant_brain_task",
+      "assistant_brain_result",
+      "assistant_brain_event",
+    ]) {
+      expect(
+        (
+          sqlite
+            .prepare(`SELECT count(*) AS count FROM ${table} WHERE brain_id = ?`)
+            .get(brainId) as { count: number }
+        ).count,
+      ).toBe(0);
+    }
+    const placeholders = taskIds.map(() => "?").join(",");
+    expect(
+      (
+        sqlite
+          .prepare(
+            `SELECT count(*) AS count FROM assistant_brain_attempt WHERE task_id IN (${placeholders})`,
+          )
+          .get(...taskIds) as { count: number }
+      ).count,
+    ).toBe(0);
+    expect(
+      (
+        sqlite
+          .prepare(
+            `SELECT count(*) AS count FROM assistant_brain_steer WHERE task_id IN (${placeholders})`,
+          )
+          .get(...taskIds) as { count: number }
+      ).count,
+    ).toBe(0);
   });
 });

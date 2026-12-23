@@ -609,6 +609,7 @@ export const assistantBrainAttempt = sqliteTable(
     status: text("status", { enum: ASSISTANT_BRAIN_ATTEMPT_STATUSES }).notNull(),
     model: text("model"),
     effort: text("effort"),
+    consumedSteerSequence: integer("consumed_steer_sequence").notNull().default(0),
     inputTokens: integer("input_tokens").notNull().default(0),
     outputTokens: integer("output_tokens").notNull().default(0),
     cacheReadTokens: integer("cache_read_tokens").notNull().default(0),
@@ -622,9 +623,17 @@ export const assistantBrainAttempt = sqliteTable(
   (table) => [
     uniqueIndex("assistant_brain_attempt_task_number_unique").on(table.taskId, table.attemptNumber),
     uniqueIndex("assistant_brain_attempt_id_task_unique").on(table.id, table.taskId),
+    // 同一任务同时最多一个运行中的尝试。
+    uniqueIndex("assistant_brain_attempt_running_task_unique")
+      .on(table.taskId)
+      .where(sql`${table.status} = 'running'`),
     check(
       "assistant_brain_attempt_number_check",
       sql`typeof(${table.attemptNumber}) = 'integer' and ${table.attemptNumber} between 1 and 3`,
+    ),
+    check(
+      "assistant_brain_attempt_consumed_steer_sequence_check",
+      sql`typeof(${table.consumedSteerSequence}) = 'integer' and ${table.consumedSteerSequence} >= 0`,
     ),
     check(
       "assistant_brain_attempt_model_check",
@@ -666,6 +675,7 @@ export const assistantBrainResult = sqliteTable(
     sequence: integer("sequence").notNull(),
     kind: text("kind", { enum: ASSISTANT_BRAIN_RESULT_KINDS }).notNull(),
     content: text("content", { mode: "json" }).$type<AssistantBrainResult>().notNull(),
+    consumedSteerSequence: integer("consumed_steer_sequence").notNull().default(0),
     deliveryStatus: text("delivery_status", { enum: ASSISTANT_BRAIN_DELIVERY_STATUSES })
       .notNull()
       .default("pending"),
@@ -689,7 +699,7 @@ export const assistantBrainResult = sqliteTable(
     foreignKey({
       columns: [table.answeredByTaskId, table.brainId],
       foreignColumns: [assistantBrainTask.id, assistantBrainTask.brainId],
-    }),
+    }).onDelete("cascade"),
     uniqueIndex("assistant_brain_result_task_unique").on(table.taskId),
     uniqueIndex("assistant_brain_result_brain_sequence_unique").on(table.brainId, table.sequence),
     uniqueIndex("assistant_brain_result_answer_task_unique").on(table.answeredByTaskId),
@@ -702,9 +712,14 @@ export const assistantBrainResult = sqliteTable(
       "assistant_brain_result_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
+    check("assistant_brain_result_kind_check", sql`${table.kind} in ('message', 'question')`),
+    check(
+      "assistant_brain_result_consumed_steer_sequence_check",
+      sql`typeof(${table.consumedSteerSequence}) = 'integer' and ${table.consumedSteerSequence} >= 0`,
+    ),
     check(
       "assistant_brain_result_content_check",
-      sql`json_valid(${table.content}) and json_type(${table.content}) = 'object' and json_extract(${table.content}, '$.kind') = ${table.kind} and json_type(${table.content}, '$.text') = 'text' and length(trim(json_extract(${table.content}, '$.text'))) between 1 and 8000`,
+      sql`json_valid(${table.content}) and json_type(${table.content}) IS 'object' and json_type(${table.content}, '$.kind') IS 'text' and json_extract(${table.content}, '$.kind') in ('message', 'question') and json_extract(${table.content}, '$.kind') = ${table.kind} and json_type(${table.content}, '$.text') IS 'text' and length(trim(json_extract(${table.content}, '$.text'))) between 1 and 8000`,
     ),
     check(
       "assistant_brain_result_answer_check",
@@ -734,14 +749,17 @@ export const assistantBrainEvent = sqliteTable(
     brainId: text("brain_id")
       .notNull()
       .references(() => assistantBrain.id, { onDelete: "cascade" }),
-    taskId: text("task_id")
-      .notNull()
-      .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
+    taskId: text("task_id").notNull(),
     sequence: integer("sequence").notNull(),
     at: integer("at", { mode: "timestamp_ms" }).notNull(),
     payload: text("payload", { mode: "json" }).$type<AssistantBrainEventPayload>().notNull(),
   },
   (table) => [
+    // 事件必须挂在本任务所属的大脑上，禁止跨 brain 引用。
+    foreignKey({
+      columns: [table.taskId, table.brainId],
+      foreignColumns: [assistantBrainTask.id, assistantBrainTask.brainId],
+    }).onDelete("cascade"),
     uniqueIndex("assistant_brain_event_brain_sequence_unique").on(table.brainId, table.sequence),
     index("assistant_brain_event_task_idx").on(table.taskId, table.sequence),
     check(
@@ -750,7 +768,106 @@ export const assistantBrainEvent = sqliteTable(
     ),
     check(
       "assistant_brain_event_payload_check",
-      sql`json_valid(${table.payload}) and json_type(${table.payload}) = 'object' and json_type(${table.payload}, '$.kind') = 'text' and json_type(${table.payload}, '$.taskId') = 'text' and json_extract(${table.payload}, '$.taskId') = ${table.taskId}`,
+      sql`json_valid(${table.payload})
+        and json_type(${table.payload}) IS 'object'
+        and json_type(${table.payload}, '$.kind') IS 'text'
+        and json_extract(${table.payload}, '$.kind') in ('task_queued', 'task_started', 'task_steered', 'attempt_failed', 'task_completed', 'task_failed', 'task_cancelled', 'result_delivered', 'result_acknowledged', 'result_superseded')
+        and json_type(${table.payload}, '$.taskId') IS 'text'
+        and json_extract(${table.payload}, '$.taskId') = ${table.taskId}
+        and (
+          (
+            json_extract(${table.payload}, '$.kind') = 'task_queued'
+            and json_type(${table.payload}, '$.taskSequence') IS 'integer'
+            and json_extract(${table.payload}, '$.taskSequence') >= 1
+            and (
+              json_type(${table.payload}, '$.model') IS 'null'
+              or (
+                json_type(${table.payload}, '$.model') IS 'text'
+                and length(trim(json_extract(${table.payload}, '$.model'))) between 1 and 200
+              )
+            )
+            and (
+              json_type(${table.payload}, '$.effort') IS 'null'
+              or (
+                json_type(${table.payload}, '$.effort') IS 'text'
+                and length(trim(json_extract(${table.payload}, '$.effort'))) between 1 and 200
+              )
+            )
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'task_started'
+            and json_type(${table.payload}, '$.attemptNumber') IS 'integer'
+            and json_extract(${table.payload}, '$.attemptNumber') between 1 and 3
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'task_steered'
+            and json_type(${table.payload}, '$.steerId') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.steerId'))) between 1 and 100
+            and json_type(${table.payload}, '$.steerSequence') IS 'integer'
+            and json_extract(${table.payload}, '$.steerSequence') >= 1
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'attempt_failed'
+            and json_type(${table.payload}, '$.attemptNumber') IS 'integer'
+            and json_extract(${table.payload}, '$.attemptNumber') between 1 and 3
+            and json_type(${table.payload}, '$.errorCode') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.errorCode'))) between 1 and 100
+            and (json_type(${table.payload}, '$.transient') IS 'true' or json_type(${table.payload}, '$.transient') IS 'false')
+            and (
+              json_type(${table.payload}, '$.nextAttemptAt') IS 'null'
+              or (
+                json_type(${table.payload}, '$.nextAttemptAt') IS 'text'
+                and length(trim(json_extract(${table.payload}, '$.nextAttemptAt'))) between 1 and 40
+              )
+            )
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'task_completed'
+            and json_type(${table.payload}, '$.attemptNumber') IS 'integer'
+            and json_extract(${table.payload}, '$.attemptNumber') between 1 and 3
+            and json_type(${table.payload}, '$.resultId') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.resultId'))) between 1 and 100
+            and json_type(${table.payload}, '$.resultKind') IS 'text'
+            and json_extract(${table.payload}, '$.resultKind') in ('message', 'question')
+            and json_type(${table.payload}, '$.resultSequence') IS 'integer'
+            and json_extract(${table.payload}, '$.resultSequence') >= 1
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'task_failed'
+            and json_type(${table.payload}, '$.attemptCount') IS 'integer'
+            and json_extract(${table.payload}, '$.attemptCount') between 1 and 3
+            and json_type(${table.payload}, '$.errorCode') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.errorCode'))) between 1 and 100
+            and (
+              json_type(${table.payload}, '$.errorMessage') IS 'null'
+              or (
+                json_type(${table.payload}, '$.errorMessage') IS 'text'
+                and length(trim(json_extract(${table.payload}, '$.errorMessage'))) between 1 and 4000
+              )
+            )
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'task_cancelled'
+            and json_type(${table.payload}, '$.cancelReason') IS 'text'
+            and json_extract(${table.payload}, '$.cancelReason') in ('user', 'assistant_removed', 'chat_archived')
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') in ('result_delivered', 'result_acknowledged')
+            and json_type(${table.payload}, '$.resultId') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.resultId'))) between 1 and 100
+            and json_type(${table.payload}, '$.resultSequence') IS 'integer'
+            and json_extract(${table.payload}, '$.resultSequence') >= 1
+          )
+          or (
+            json_extract(${table.payload}, '$.kind') = 'result_superseded'
+            and json_type(${table.payload}, '$.resultId') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.resultId'))) between 1 and 100
+            and json_type(${table.payload}, '$.resultSequence') IS 'integer'
+            and json_extract(${table.payload}, '$.resultSequence') >= 1
+            and json_type(${table.payload}, '$.reason') IS 'text'
+            and length(trim(json_extract(${table.payload}, '$.reason'))) between 1 and 500
+          )
+        )`,
     ),
   ],
 );
