@@ -256,7 +256,11 @@ try {
     .prepare("UPDATE agent_run SET status='running',started_at=? WHERE id=?")
     .run(Math.floor(Date.now() / 1000), actor.runId);
   await rejected("lease_get", key, "remote_grant_invalid", null, 401);
-  await rejected("lease_get", { projectId: projectB, machineId }, "not_found");
+  await rejected(
+    "lease_get",
+    { projectId: projectB, environmentId: remoteEnvironmentId(projectB, machineId) },
+    "not_found",
+  );
   pass("Agent HTTP requires live running grant and rejects cookie-less missing credentials");
   const ticket = join(directory, "private-ticket");
   writeFileSync(ticket, machine.ticket, { mode: 0o600 });
@@ -296,7 +300,13 @@ try {
   });
   await good(
     "lease_mutate",
-    { projectId: projectB, machineId, action: "acquire", requestId: req(), expectedGeneration: 0 },
+    {
+      projectId: projectB,
+      environmentId: remoteEnvironmentId(projectB, machineId),
+      action: "acquire",
+      requestId: req(),
+      expectedGeneration: 0,
+    },
     grantB,
   );
 
@@ -390,7 +400,15 @@ try {
     [force, { authorization: `Bearer ${grant.secret}` }, "unauthorized"],
     [force, { cookie: otherCookie }, "not_found"],
     [{ ...force, projectId: otherProject }, { cookie }, "not_found"],
-    [{ ...force, projectId: projectB }, { cookie }, "conflict"],
+    [
+      {
+        ...force,
+        projectId: projectB,
+        environmentId: remoteEnvironmentId(projectB, machineId),
+      },
+      { cookie },
+      "conflict",
+    ],
     [{ ...force, confirm: false }, { cookie }, "validation_failed"],
   ] as const) {
     const result = await forceBoundary(input, headers);
@@ -433,7 +451,7 @@ try {
   await details.screenshot({ path: resolve(".verify/p4b-fence-force/before-force-light.png") });
   await page.keyboard.press("Escape");
   await page
-    .getByTestId(`lease-row-${machineId}`)
+    .getByTestId(`lease-row-${key.environmentId}`)
     .first()
     .screenshot({
       path: resolve(".verify/p4b-fence-force/before-force-row-light.png"),
@@ -520,8 +538,13 @@ try {
   );
   assert(!existsSync(sentinel));
   assert.equal(
-    (await good<{ lease: LeaseView }>("lease_get", { projectId: projectB, machineId }, grantB))
-      .lease.generation,
+    (
+      await good<{ lease: LeaseView }>(
+        "lease_get",
+        { projectId: projectB, environmentId: remoteEnvironmentId(projectB, machineId) },
+        grantB,
+      )
+    ).lease.generation,
     1,
   );
   process.kill(survivorPid, 0);
@@ -550,17 +573,17 @@ try {
     { state: "unknown", failure_reason: "worker_lost", drained_at: null },
   );
   await page.reload();
-  await page.getByTestId(`lease-row-${machineId}`).first().waitFor();
+  await page.getByTestId(`lease-row-${key.environmentId}`).first().waitFor();
   assert.equal(await page.getByTestId("lease-force-reclaim").count(), 0);
   await page
-    .getByTestId(`lease-row-${machineId}`)
+    .getByTestId(`lease-row-${key.environmentId}`)
     .first()
     .screenshot({ path: resolve(".verify/p4b-fence-force/after-force-light.png") });
   await page.emulateMedia({ colorScheme: "dark" });
   await page.evaluate(() => localStorage.setItem("sprout:theme", "dark"));
   await page.reload();
   await page
-    .getByTestId(`lease-row-${machineId}`)
+    .getByTestId(`lease-row-${key.environmentId}`)
     .first()
     .screenshot({ path: resolve(".verify/p4b-fence-force/after-force-dark.png") });
   {
