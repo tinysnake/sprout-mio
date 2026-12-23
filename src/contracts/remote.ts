@@ -127,6 +127,13 @@ export const remoteOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema,
   ...otherOperations,
 ]);
+export const remoteMachineOperationSchema = z.discriminatedUnion("kind", [
+  shellOperationSchema.extend({ cwd: absolutePathSchema.optional() }),
+  z.strictObject({ kind: z.literal("file_read"), ...fileReadToolFields }),
+  z.strictObject({ kind: z.literal("file_write"), ...fileWriteToolFields }),
+  z.strictObject({ kind: z.literal("process_list"), ...processListFields }),
+  z.strictObject({ kind: z.literal("process_signal"), ...processSignalFields }),
+]);
 export const dispatchedOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema.extend({ cwd: absolutePathSchema }),
   ...otherOperations,

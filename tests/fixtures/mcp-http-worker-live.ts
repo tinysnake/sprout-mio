@@ -288,7 +288,11 @@ const live = (pid: number) => {
     return false;
   }
 };
-const leaseInput = { projectId, machineId, authorizationGeneration: 1 };
+const leaseInput = {
+  projectId,
+  environmentId: remoteEnvironmentId(projectId, machineId),
+  authorizationGeneration: 1,
+};
 const catalog = () => {
   ctx.now = new Date();
   return mcpCatalogGet(leaseInput, ctx);

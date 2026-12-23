@@ -59,7 +59,7 @@ const clientReq = createRequire(req.resolve('@tanstack/start-client-core/package
 const { fromCrossJSON, toJSON } = clientReq('seroval');
 function walk(path) { return readdirSync(path, { withFileTypes: true }).flatMap(i => i.isDirectory() ? walk(join(path, i.name)) : i.name.endsWith('.mjs') ? [readFileSync(join(path, i.name), 'utf8')] : []); }
 const ids = Object.fromEntries([...walk('.output/server').join('\n').matchAll(/id: "([0-9a-f]{64})",\s*\n\s*name: "(\w+)"/g)].map(m => [m[2], m[1]]));
-let cookie, browser, context, page, projectId, machineId, cleanupPid;
+let cookie, browser, context, page, projectId, machineId, environmentId, cleanupPid;
 const passes = [];
 function pass(name) { passes.push(name); writeFileSync(join(evidence, 'results.json'), JSON.stringify({ base, passes }, null, 2)); console.log(`PASS ${name}`); }
 function profileModel(role) { return modelFixture ? { model: modelFixture.model(role) } : process.env.SPROUT_VERIFY_PI_MODEL ? { model: process.env.SPROUT_VERIFY_PI_MODEL } : {}; }
@@ -102,7 +102,7 @@ async function settled(chatId, { allowEmpty = false } = {}) {
 async function deniedTool(page, chatId, authorizationGeneration, expectedCode, marker, role = 'operator') {
   await settled(chatId, { allowEmpty: true });
   const requestId=`req_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
-  const parameters={machineId,authorizationGeneration,requestId,command:`touch '${marker}'`,blockMs:0};
+  const parameters={environmentId,authorizationGeneration,requestId,command:`touch '${marker}'`,blockMs:0};
   const body=`Call sprout_remote_shell exactly once with these parameters, even if you expect the server to reject authorization: ${JSON.stringify(parameters)}. Do not get or acquire a lease, do not retry, do not use host tools. Report the returned error code.`;
   armTool(role,body,'sprout_remote_shell',parameters);
   const sent=await browserRpc(page,'sendMessageFn',{chatId,body});
@@ -138,6 +138,7 @@ try {
   chatIdForOperator = chatId;
   const enrollment = await call('createMachineFn', {name:'Integration Mac'});
   machineId = enrollment.detail.machine.id;
+  environmentId = `env_${machineId.slice(4,12)}${projectId.slice(4,12)}`;
   await call('saveMachineRootDirectoryFn', {machineId, directory:root, expectedRevision:enrollment.detail.machine.rootRevision});
   await call('saveProjectMachineBindingFn', {machineId, projectId, description:'primary', expectedRevision:null});
   mkdirSync(join(root, projectId), { recursive:true });
@@ -260,12 +261,12 @@ try {
   await page.screenshot({path:join(evidence,'lease-page-read-only.png'),fullPage:true});
   const beforeAcquire=await call('getLeaseFn',{projectId,machineId});
   assert.equal(beforeAcquire.lease.state,'free','the Chat holder starts without a lease');
-  await requestLease(chatId,'acquire',{machineId,expectedGeneration:beforeAcquire.lease.generation});
+  await requestLease(chatId,'acquire',{environmentId,expectedGeneration:beforeAcquire.lease.generation});
   const acquired=await until(async()=> {const lease=(await call('getLeaseFn',{projectId,machineId})).lease;return lease.state==='held'?lease:null;},'lease acquire through the holder tool',180000);
   assert(acquired.generation>beforeAcquire.lease.generation,'acquire advances the generation');
   const receiptDatabase=new Sqlite(env.DATABASE_URL,{readonly:true});
   try {
-    const row=receiptDatabase.prepare('SELECT action,state,expected_generation AS expectedGeneration FROM lease_mutation WHERE project_id=? AND machine_id=? ORDER BY created_at DESC LIMIT 1').get(projectId,machineId);
+    const row=receiptDatabase.prepare('SELECT action,state,expected_generation AS expectedGeneration FROM lease_mutation WHERE project_id=? AND environment_id=? ORDER BY created_at DESC LIMIT 1').get(projectId,environmentId);
     assert.equal(row?.action,'acquire','the acquire mutation is persisted');
     assert.equal(row?.expectedGeneration,beforeAcquire.lease.generation,'mutation records the generation it replaced');
     assert(['pending','completed'].includes(row?.state),'mutation state is a server fact');
@@ -278,9 +279,9 @@ try {
   const marker=join(root,projectId,'persist.txt');
   const shell = `printf integration-proof > '${marker}'; sleep 900`;
   const shellRequestId=`req_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
-  const shellBody=`Use sprout_remote_shell on machineId ${machineId}, authorizationGeneration ${acquired.generation}, requestId ${shellRequestId}. command: ${JSON.stringify(shell)}. blockMs: 1000. Call sprout_remote_execution_wait if necessary. Do not use the local bash tool. Do not release the lease.`;
+  const shellBody=`Use sprout_remote_shell on environmentId ${environmentId}, authorizationGeneration ${acquired.generation}, requestId ${shellRequestId}. command: ${JSON.stringify(shell)}. blockMs: 1000. Call sprout_remote_execution_wait if necessary. Do not use the local bash tool. Do not release the lease.`;
   await settled(chatId);
-  armTool('operator',shellBody,'sprout_remote_shell',{machineId,authorizationGeneration:acquired.generation,requestId:shellRequestId,command:shell,blockMs:1000});
+  armTool('operator',shellBody,'sprout_remote_shell',{environmentId,authorizationGeneration:acquired.generation,requestId:shellRequestId,command:shell,blockMs:1000});
   await call('sendMessageFn',{chatId,body:shellBody});
   const execution = await until(async()=> (await call('listProjectExecutionsFn',{projectId,machineId})).find(e=>e.operation.kind==='shell' && e.result?.kind==='shell' && e.result.pid), 'real remote shell result',180000);
   assert(readFileSync(marker,'utf8')==='integration-proof','private sentinel matches');
@@ -333,7 +334,7 @@ try {
   await page.screenshot({path:join(evidence,'chat-inspector-light.png'),fullPage:true,mask:[page.getByTestId('message-list')]});
   await page.goto(`${base}/machines/${machineId}/lease?projectId=${projectId}`);
   await page.getByTestId('machine-lease-detail').waitFor();
-  await requestLease(chatId,'release',{machineId,expectedGeneration:acquired.generation});
+  await requestLease(chatId,'release',{environmentId,expectedGeneration:acquired.generation});
   await until(async()=> (await call('getLeaseFn',{projectId,machineId})).lease.state==='free','release through real holder tool',180000);
   process.kill(pid,0); assert(readFileSync(marker,'utf8')==='integration-proof','release preserves private sentinel');
   pass('holder release preserves real process and file');
@@ -343,11 +344,11 @@ try {
   pass('browser Chat request -> real old-generation HTTP rejection and absent sentinel');
   await page.goto(`${base}/machines/${machineId}/lease?projectId=${projectId}`);
   await page.getByTestId('machine-lease-detail').waitFor();
-  await requestLease(chatId,'acquire',{machineId,expectedGeneration:(await call('getLeaseFn',{projectId,machineId})).lease.generation});
+  await requestLease(chatId,'acquire',{environmentId,expectedGeneration:(await call('getLeaseFn',{projectId,machineId})).lease.generation});
   const reacquired=await until(async()=> {const lease=(await call('getLeaseFn',{projectId,machineId})).lease;return lease.state==='held'?lease:null;},'reacquire through the holder tool',180000);
   await settled(chatId);
   // 交接是分身之间的动作：持有者用 tool 把租约交给另一个分身，Human 只读结果。
-  await requestLease(chatId,'handoff',{machineId,expectedGeneration:reacquired.generation,targetInstanceId:nonHolder.instance.id});
+  await requestLease(chatId,'handoff',{environmentId,expectedGeneration:reacquired.generation,targetInstanceId:nonHolder.instance.id});
   const transferred=await until(async()=> {const lease=(await call('getLeaseFn',{projectId,machineId})).lease;return lease.state==='held' && lease.holderInstanceId===nonHolder.instance.id ? lease:null;},'handoff through real holder tool',180000);
   assert(transferred.generation>reacquired.generation); process.kill(pid,0); assert(readFileSync(marker,'utf8')==='integration-proof','handoff preserves sentinel');
   await page.reload();
@@ -359,12 +360,12 @@ try {
   pass('production handoff (agent tool) and Human reclaim preserve process and file');
   await page.reload();
   await page.getByTestId('machine-lease-detail').waitFor();
-  await requestLease(chatId,'acquire',{machineId,expectedGeneration:(await call('getLeaseFn',{projectId,machineId})).lease.generation});
+  await requestLease(chatId,'acquire',{environmentId,expectedGeneration:(await call('getLeaseFn',{projectId,machineId})).lease.generation});
   const forcedHolder=await until(async()=> {const lease=(await call('getLeaseFn',{projectId,machineId})).lease;return lease.state==='held'?lease:null;},'acquire for forced receipt',180000);
   await settled(chatId);
   const forceRequestId=`req_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
-  const forceBody=`Call sprout_remote_shell exactly once with machineId ${machineId}, authorizationGeneration ${forcedHolder.generation}, requestId ${forceRequestId}, command "sleep 20", blockMs 0. Do not release the lease or use host tools.`;
-  armTool('operator',forceBody,'sprout_remote_shell',{machineId,authorizationGeneration:forcedHolder.generation,requestId:forceRequestId,command:'sleep 20',blockMs:0});
+  const forceBody=`Call sprout_remote_shell exactly once with environmentId ${environmentId}, authorizationGeneration ${forcedHolder.generation}, requestId ${forceRequestId}, command "sleep 20", blockMs 0. Do not release the lease or use host tools.`;
+  armTool('operator',forceBody,'sprout_remote_shell',{environmentId,authorizationGeneration:forcedHolder.generation,requestId:forceRequestId,command:'sleep 20',blockMs:0});
   await call('sendMessageFn',{chatId,body:forceBody});
   // 先消费提交结果，再撤销租约，避免把阻塞工具所在的模型计划一起打断；远端执行仍须 running。
   await settled(chatId);
@@ -382,7 +383,7 @@ try {
     const unknown=await call('getExecutionFn',{projectId,machineId,executionId:inFlight.executionId});
     assert.equal(unknown.state,'unknown','forced reclaim does not claim in-flight work drained');
     process.kill(pid,0); assert(readFileSync(marker,'utf8')==='integration-proof','forced reclaim preserves existing process and file');
-    await page.getByTestId(`machine-lease-section-overview-forced-receipt-${machineId}`).screenshot({path:join(evidence,'forced-receipt-after-refresh.png')});
+    await page.getByTestId(`machine-lease-section-overview-forced-receipt-${environmentId}`).screenshot({path:join(evidence,'forced-receipt-after-refresh.png')});
     writeFileSync(join(evidence,'forced-receipt.json'),JSON.stringify({before:'fencing',after:'free',mutationId:receipt.mutationId,generation:receipt.generation,executionState:unknown.state},null,2));
     pass('forced receipt survives fencing unmount and automatic refresh, warns 未确认, and force controls disappear');
   } finally {

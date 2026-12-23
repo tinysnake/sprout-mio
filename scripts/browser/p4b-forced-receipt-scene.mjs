@@ -9,9 +9,10 @@ export async function assertForcedReceiptPersists({
   refreshFunctionId,
 }) {
   const before = (await call("getLeaseFn", { projectId, machineId })).lease;
+  const environmentId = before.environmentId;
   assert.equal(before.state, "fencing", "forced receipt scenario starts in fencing");
   assert.ok(before.pendingMutationId, "fencing has a pending mutation");
-  const row = page.getByTestId(`lease-row-${machineId}`);
+  const row = page.getByTestId(`lease-row-${environmentId}`);
   assert.equal(await row.getAttribute("data-lease-state"), "fencing");
   await row.getByTestId("lease-fencing-details-trigger").click();
   await page.getByTestId("lease-force-reclaim-confirm").check();
@@ -26,7 +27,7 @@ export async function assertForcedReceiptPersists({
       document
         .querySelector(`[data-testid="lease-row-${id}"]`)
         ?.getAttribute("data-lease-state") === "free",
-    machineId,
+    environmentId,
   );
   const original = await call("getLeaseFn", {
     projectId,
@@ -55,7 +56,9 @@ export async function assertForcedReceiptPersists({
   console.log(
     `FORCED_RECEIPT fencing -> free; fencing subtree and force controls absent; mutationId=${mutationId}`,
   );
-  const receipt = page.getByTestId(`machine-lease-section-overview-forced-receipt-${machineId}`);
+  const receipt = page.getByTestId(
+    `machine-lease-section-overview-forced-receipt-${environmentId}`,
+  );
   await receipt.waitFor({ state: "visible", timeout: 15000 });
   assert.ok(
     (await receipt.innerText()).includes(mutationId),
