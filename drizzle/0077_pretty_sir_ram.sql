@@ -1,3 +1,5 @@
+-- Provisional assistant brain migration: CHECK constraints mirror schema.ts and SQLite triggers
+-- enforce cross-row guards. Final integration owner regenerates this migration and keeps guards.
 CREATE TABLE `assistant_brain` (
 	`id` text PRIMARY KEY NOT NULL,
 	`assistant_chat_id` text NOT NULL,
@@ -31,7 +33,7 @@ CREATE TABLE `assistant_brain_attempt` (
 	FOREIGN KEY (`task_id`) REFERENCES `assistant_brain_task`(`id`) ON UPDATE no action ON DELETE cascade,
 	CONSTRAINT "assistant_brain_attempt_number_check" CHECK(typeof("assistant_brain_attempt"."attempt_number") = 'integer' and "assistant_brain_attempt"."attempt_number" between 1 and 3),
 	CONSTRAINT "assistant_brain_attempt_consumed_steer_sequence_check" CHECK(typeof("assistant_brain_attempt"."consumed_steer_sequence") = 'integer' and "assistant_brain_attempt"."consumed_steer_sequence" >= 0),
-	CONSTRAINT "assistant_brain_attempt_model_check" CHECK(("assistant_brain_attempt"."model" is null or length(trim("assistant_brain_attempt"."model")) between 1 and 200) and ("assistant_brain_attempt"."effort" is null or length(trim("assistant_brain_attempt"."effort")) between 1 and 200)),
+	CONSTRAINT "assistant_brain_attempt_model_check" CHECK("assistant_brain_attempt"."model" is not null and length(trim("assistant_brain_attempt"."model")) between 1 and 200 and "assistant_brain_attempt"."effort" is not null and length(trim("assistant_brain_attempt"."effort")) between 1 and 200),
 	CONSTRAINT "assistant_brain_attempt_usage_check" CHECK(typeof("assistant_brain_attempt"."input_tokens") = 'integer' and "assistant_brain_attempt"."input_tokens" >= 0 and typeof("assistant_brain_attempt"."output_tokens") = 'integer' and "assistant_brain_attempt"."output_tokens" >= 0 and typeof("assistant_brain_attempt"."cache_read_tokens") = 'integer' and "assistant_brain_attempt"."cache_read_tokens" >= 0 and typeof("assistant_brain_attempt"."cache_write_tokens") = 'integer' and "assistant_brain_attempt"."cache_write_tokens" >= 0 and typeof("assistant_brain_attempt"."total_tokens") = 'integer' and "assistant_brain_attempt"."total_tokens" >= 0),
 	CONSTRAINT "assistant_brain_attempt_error_check" CHECK(("assistant_brain_attempt"."error_code" is null or length(trim("assistant_brain_attempt"."error_code")) between 1 and 100) and ("assistant_brain_attempt"."error_message" is null or length(trim("assistant_brain_attempt"."error_message")) between 1 and 4000)),
 	CONSTRAINT "assistant_brain_attempt_status_check" CHECK((
@@ -104,7 +106,12 @@ CREATE TABLE `assistant_brain_event` (
               json_type("assistant_brain_event"."payload", '$.nextAttemptAt') IS 'null'
               or (
                 json_type("assistant_brain_event"."payload", '$.nextAttemptAt') IS 'text'
-                and length(trim(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'))) between 1 and 40
+                and length(trim(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'))) between 20 and 40
+                and (
+                  json_extract("assistant_brain_event"."payload", '$.nextAttemptAt') GLOB '????-??-??T??:??:??Z'
+                  or json_extract("assistant_brain_event"."payload", '$.nextAttemptAt') GLOB '????-??-??T??:??:??.*Z'
+                )
+                and strftime('%Y-%m-%dT%H:%M:%S', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 1, 19)
               )
             )
           )
@@ -243,11 +250,11 @@ CREATE TABLE `assistant_brain_task` (
 	CONSTRAINT "assistant_brain_task_cancel_reason_check" CHECK("assistant_brain_task"."cancel_reason" is null or "assistant_brain_task"."cancel_reason" in ('user', 'assistant_removed', 'chat_archived')),
 	CONSTRAINT "assistant_brain_task_status_check" CHECK((
         ("assistant_brain_task"."status" = 'queued' and "assistant_brain_task"."started_at" is null and "assistant_brain_task"."finished_at" is null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null and "assistant_brain_task"."attempt_count" = 0)
-        or ("assistant_brain_task"."status" = 'running' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null and "assistant_brain_task"."attempt_count" between 1 and 3)
-        or ("assistant_brain_task"."status" = 'retrying' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is null and "assistant_brain_task"."next_attempt_at" is not null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is not null and "assistant_brain_task"."attempt_count" between 1 and 2)
-        or ("assistant_brain_task"."status" = 'completed' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is not null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null and "assistant_brain_task"."attempt_count" between 1 and 3)
-        or ("assistant_brain_task"."status" = 'failed' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is not null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is not null and "assistant_brain_task"."attempt_count" between 1 and 3)
-        or ("assistant_brain_task"."status" = 'cancelled' and (("assistant_brain_task"."started_at" is null and "assistant_brain_task"."attempt_count" = 0) or ("assistant_brain_task"."started_at" is not null and "assistant_brain_task"."attempt_count" between 1 and 3)) and "assistant_brain_task"."finished_at" is not null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is not null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null)
+        or ("assistant_brain_task"."status" = 'running' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null and "assistant_brain_task"."attempt_count" between 1 and 3 and "assistant_brain_task"."model" is not null and length(trim("assistant_brain_task"."model")) between 1 and 200 and "assistant_brain_task"."effort" is not null and length(trim("assistant_brain_task"."effort")) between 1 and 200)
+        or ("assistant_brain_task"."status" = 'retrying' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is null and "assistant_brain_task"."next_attempt_at" is not null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is not null and "assistant_brain_task"."attempt_count" between 1 and 2 and "assistant_brain_task"."model" is not null and length(trim("assistant_brain_task"."model")) between 1 and 200 and "assistant_brain_task"."effort" is not null and length(trim("assistant_brain_task"."effort")) between 1 and 200)
+        or ("assistant_brain_task"."status" = 'completed' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is not null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null and "assistant_brain_task"."attempt_count" between 1 and 3 and "assistant_brain_task"."model" is not null and length(trim("assistant_brain_task"."model")) between 1 and 200 and "assistant_brain_task"."effort" is not null and length(trim("assistant_brain_task"."effort")) between 1 and 200)
+        or ("assistant_brain_task"."status" = 'failed' and "assistant_brain_task"."started_at" is not null and "assistant_brain_task"."finished_at" is not null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is null and "assistant_brain_task"."error_code" is not null and "assistant_brain_task"."attempt_count" between 1 and 3 and "assistant_brain_task"."model" is not null and length(trim("assistant_brain_task"."model")) between 1 and 200 and "assistant_brain_task"."effort" is not null and length(trim("assistant_brain_task"."effort")) between 1 and 200)
+        or ("assistant_brain_task"."status" = 'cancelled' and (("assistant_brain_task"."started_at" is null and "assistant_brain_task"."attempt_count" = 0) or ("assistant_brain_task"."started_at" is not null and "assistant_brain_task"."attempt_count" between 1 and 3 and "assistant_brain_task"."model" is not null and length(trim("assistant_brain_task"."model")) between 1 and 200 and "assistant_brain_task"."effort" is not null and length(trim("assistant_brain_task"."effort")) between 1 and 200)) and "assistant_brain_task"."finished_at" is not null and "assistant_brain_task"."next_attempt_at" is null and "assistant_brain_task"."cancel_reason" is not null and "assistant_brain_task"."error_code" is null and "assistant_brain_task"."error_message" is null)
       ))
 );
 --> statement-breakpoint
@@ -258,6 +265,27 @@ CREATE INDEX `assistant_brain_task_queue_idx` ON `assistant_brain_task` (`brain_
 CREATE INDEX `assistant_brain_task_retry_idx` ON `assistant_brain_task` (`status`,`next_attempt_at`);--> statement-breakpoint
 ALTER TABLE `agent_profile` ADD `brain_model` text;--> statement-breakpoint
 ALTER TABLE `agent_profile` ADD `brain_effort` text;--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_terminal_task_status_immutable` BEFORE UPDATE OF status ON assistant_brain_task
+WHEN OLD.status IN ('completed', 'failed', 'cancelled') AND NEW.status <> OLD.status
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_terminal_task_status_immutable');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_terminal_attempt_immutable` BEFORE UPDATE ON assistant_brain_attempt
+WHEN OLD.status IN ('succeeded', 'failed', 'cancelled')
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_terminal_attempt_immutable');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_attempt_insert_guard` BEFORE INSERT ON assistant_brain_attempt
+WHEN NEW.status <> 'running' OR NOT EXISTS (
+  SELECT 1 FROM assistant_brain_task t
+  WHERE t.id = NEW.task_id AND t.status = 'running' AND t.attempt_count = NEW.attempt_number
+)
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_attempt_requires_running_current_task');
+END;
+--> statement-breakpoint
 CREATE TRIGGER `assistant_brain_result_guard_insert` BEFORE INSERT ON assistant_brain_result
 WHEN NOT EXISTS (
   SELECT 1 FROM assistant_brain_task t
@@ -265,19 +293,167 @@ WHEN NOT EXISTS (
   WHERE t.id = NEW.task_id AND t.brain_id = NEW.brain_id AND a.id = NEW.attempt_id
     AND t.status = 'completed' AND a.status = 'succeeded'
     AND a.attempt_number = t.attempt_count
+    AND a.attempt_number = (
+      SELECT max(attempt_number) FROM assistant_brain_attempt WHERE task_id = t.id
+    )
+    AND a.consumed_steer_sequence = NEW.consumed_steer_sequence
 )
 BEGIN
   SELECT RAISE(ABORT, 'assistant_brain_result_requires_completed_task_succeeded_attempt');
 END;
 --> statement-breakpoint
-CREATE TRIGGER `assistant_brain_result_guard_update` BEFORE UPDATE OF task_id, attempt_id, brain_id ON assistant_brain_result
+CREATE TRIGGER `assistant_brain_result_guard_update` BEFORE UPDATE ON assistant_brain_result
 WHEN NOT EXISTS (
   SELECT 1 FROM assistant_brain_task t
   JOIN assistant_brain_attempt a ON a.task_id = t.id
   WHERE t.id = NEW.task_id AND t.brain_id = NEW.brain_id AND a.id = NEW.attempt_id
     AND t.status = 'completed' AND a.status = 'succeeded'
     AND a.attempt_number = t.attempt_count
+    AND a.attempt_number = (
+      SELECT max(attempt_number) FROM assistant_brain_attempt WHERE task_id = t.id
+    )
+    AND a.consumed_steer_sequence = NEW.consumed_steer_sequence
 )
 BEGIN
   SELECT RAISE(ABORT, 'assistant_brain_result_requires_completed_task_succeeded_attempt');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_result_identity_immutable` BEFORE UPDATE OF brain_id, task_id, attempt_id, sequence ON assistant_brain_result
+WHEN NEW.brain_id <> OLD.brain_id OR NEW.task_id <> OLD.task_id OR NEW.attempt_id <> OLD.attempt_id OR NEW.sequence <> OLD.sequence
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_result_identity_immutable');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_result_content_json_guard_insert` BEFORE INSERT ON assistant_brain_result
+WHEN CASE
+  WHEN json_valid(NEW.content)
+    AND json_type(NEW.content) = 'object'
+    AND json_extract(NEW.content, '$.kind') IN ('message', 'question')
+  THEN (
+    (SELECT count(*) FROM json_each(NEW.content))
+      <> (SELECT count(DISTINCT key) FROM json_each(NEW.content))
+    OR EXISTS (
+      SELECT 1 FROM json_each(NEW.content)
+      WHERE key NOT IN ('kind', 'text')
+    )
+  )
+  ELSE 0
+END
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_result_content_keys_invalid');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_result_content_json_guard_update` BEFORE UPDATE OF content ON assistant_brain_result
+WHEN CASE
+  WHEN json_valid(NEW.content)
+    AND json_type(NEW.content) = 'object'
+    AND json_extract(NEW.content, '$.kind') IN ('message', 'question')
+  THEN (
+    (SELECT count(*) FROM json_each(NEW.content))
+      <> (SELECT count(DISTINCT key) FROM json_each(NEW.content))
+    OR EXISTS (
+      SELECT 1 FROM json_each(NEW.content)
+      WHERE key NOT IN ('kind', 'text')
+    )
+  )
+  ELSE 0
+END
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_result_content_keys_invalid');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_event_payload_json_guard_insert` BEFORE INSERT ON assistant_brain_event
+WHEN CASE
+  WHEN json_valid(NEW.payload) AND json_type(NEW.payload) = 'object' THEN (
+    (SELECT count(*) FROM json_each(NEW.payload))
+      <> (SELECT count(DISTINCT key) FROM json_each(NEW.payload))
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_queued'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'taskSequence', 'model', 'effort'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_started'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptNumber'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_steered'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'steerId', 'steerSequence'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'attempt_failed'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptNumber', 'errorCode', 'transient', 'nextAttemptAt'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_completed'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptNumber', 'resultId', 'resultKind', 'resultSequence'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_failed'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptCount', 'errorCode', 'errorMessage'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_cancelled'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'cancelReason'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') IN ('result_delivered', 'result_acknowledged')
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'resultId', 'resultSequence'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'result_superseded'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'resultId', 'resultSequence', 'reason'))
+    )
+  )
+  ELSE 0
+END
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_event_payload_keys_invalid');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_event_payload_json_guard_update` BEFORE UPDATE OF payload ON assistant_brain_event
+WHEN CASE
+  WHEN json_valid(NEW.payload) AND json_type(NEW.payload) = 'object' THEN (
+    (SELECT count(*) FROM json_each(NEW.payload))
+      <> (SELECT count(DISTINCT key) FROM json_each(NEW.payload))
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_queued'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'taskSequence', 'model', 'effort'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_started'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptNumber'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_steered'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'steerId', 'steerSequence'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'attempt_failed'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptNumber', 'errorCode', 'transient', 'nextAttemptAt'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_completed'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptNumber', 'resultId', 'resultKind', 'resultSequence'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_failed'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'attemptCount', 'errorCode', 'errorMessage'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'task_cancelled'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'cancelReason'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') IN ('result_delivered', 'result_acknowledged')
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'resultId', 'resultSequence'))
+    )
+    OR (
+      json_extract(NEW.payload, '$.kind') = 'result_superseded'
+      AND EXISTS (SELECT 1 FROM json_each(NEW.payload) WHERE key NOT IN ('kind', 'taskId', 'resultId', 'resultSequence', 'reason'))
+    )
+  )
+  ELSE 0
+END
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_event_payload_keys_invalid');
 END;

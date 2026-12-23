@@ -565,11 +565,11 @@ export const assistantBrainTask = sqliteTable(
       "assistant_brain_task_status_check",
       sql`(
         (${table.status} = 'queued' and ${table.startedAt} is null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} = 0)
-        or (${table.status} = 'running' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3)
-        or (${table.status} = 'retrying' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is not null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 2)
-        or (${table.status} = 'completed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3)
-        or (${table.status} = 'failed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 3)
-        or (${table.status} = 'cancelled' and ((${table.startedAt} is null and ${table.attemptCount} = 0) or (${table.startedAt} is not null and ${table.attemptCount} between 1 and 3)) and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
+        or (${table.status} = 'running' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
+        or (${table.status} = 'retrying' and ${table.startedAt} is not null and ${table.finishedAt} is null and ${table.nextAttemptAt} is not null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 2 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
+        or (${table.status} = 'completed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is null and ${table.errorMessage} is null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
+        or (${table.status} = 'failed' and ${table.startedAt} is not null and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is null and ${table.errorCode} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)
+        or (${table.status} = 'cancelled' and ((${table.startedAt} is null and ${table.attemptCount} = 0) or (${table.startedAt} is not null and ${table.attemptCount} between 1 and 3 and ${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200)) and ${table.finishedAt} is not null and ${table.nextAttemptAt} is null and ${table.cancelReason} is not null and ${table.errorCode} is null and ${table.errorMessage} is null)
       )`,
     ),
   ],
@@ -637,7 +637,7 @@ export const assistantBrainAttempt = sqliteTable(
     ),
     check(
       "assistant_brain_attempt_model_check",
-      sql`(${table.model} is null or length(trim(${table.model})) between 1 and 200) and (${table.effort} is null or length(trim(${table.effort})) between 1 and 200)`,
+      sql`${table.model} is not null and length(trim(${table.model})) between 1 and 200 and ${table.effort} is not null and length(trim(${table.effort})) between 1 and 200`,
     ),
     check(
       "assistant_brain_attempt_usage_check",
@@ -817,7 +817,12 @@ export const assistantBrainEvent = sqliteTable(
               json_type(${table.payload}, '$.nextAttemptAt') IS 'null'
               or (
                 json_type(${table.payload}, '$.nextAttemptAt') IS 'text'
-                and length(trim(json_extract(${table.payload}, '$.nextAttemptAt'))) between 1 and 40
+                and length(trim(json_extract(${table.payload}, '$.nextAttemptAt'))) between 20 and 40
+                and (
+                  json_extract(${table.payload}, '$.nextAttemptAt') GLOB '????-??-??T??:??:??Z'
+                  or json_extract(${table.payload}, '$.nextAttemptAt') GLOB '????-??-??T??:??:??.*Z'
+                )
+                and strftime('%Y-%m-%dT%H:%M:%S', json_extract(${table.payload}, '$.nextAttemptAt')) = substr(json_extract(${table.payload}, '$.nextAttemptAt'), 1, 19)
               )
             )
           )

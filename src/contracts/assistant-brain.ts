@@ -162,8 +162,8 @@ export const assistantBrainAttemptSchema = z.strictObject({
   taskId: assistantBrainTaskIdSchema,
   attemptNumber: z.number().int().min(1).max(ASSISTANT_BRAIN_MAX_ATTEMPTS),
   status: z.enum(ASSISTANT_BRAIN_ATTEMPT_STATUSES),
-  model: z.string().trim().min(1).max(200).nullable(),
-  effort: z.string().trim().min(1).max(200).nullable(),
+  model: z.string().trim().min(1).max(200),
+  effort: z.string().trim().min(1).max(200),
   consumedSteerSequence: z.number().int().nonnegative(),
   usage: assistantBrainUsageSchema,
   errorCode: z.string().trim().min(1).max(100).nullable(),
@@ -196,13 +196,13 @@ export const assistantBrainResultSupersedeInputSchema = z.strictObject({
 });
 
 /**
- * 宿主第一次领取任务时，可提交自身已经解析出的实际 model/effort（例如 0 配置时的 Pi 默认模型，
- * 或单模型未填 effort 时的模型默认思考等级）。核心只持久化宿主给出的值，不猜测任何默认值；
- * 任务已有显式快照的字段优先保留，后续重试复用同一快照。
+ * 宿主第一次领取任务时必须提交自身已经解析出的实际 model/effort（例如 0 配置时的 Pi 默认模型
+ * 与实际 effort，或单模型未填 effort 时的模型默认思考等级）。核心只持久化宿主给出的值，
+ * 不猜测任何默认值；任务已有显式快照的字段优先保留且必须与宿主解析值一致，后续重试复用同一快照。
  */
 export const assistantBrainResolvedModelSchema = z.strictObject({
   model: z.string().trim().min(1).max(200),
-  effort: z.string().trim().min(1).max(200).nullable(),
+  effort: z.string().trim().min(1).max(200),
 });
 export type AssistantBrainResolvedModel = z.infer<typeof assistantBrainResolvedModelSchema>;
 
