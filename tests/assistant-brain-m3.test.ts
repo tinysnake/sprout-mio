@@ -81,6 +81,16 @@ async function handleBrainPrompt(text) {
     out({ type: "failure", id: config.id, code: "provider_unavailable", message: "fixture permanent brain failure" });
     return;
   }
+  if (text.includes("M3_PENDING_QUESTION_FORGE")) {
+    await submit("question", "M3_PENDING_QUESTION_FORGE");
+    settled("ok");
+    return;
+  }
+  if (text.includes("M3_CLAIM_FAIL_RESULT")) {
+    await submit("message", "M3_CLAIM_FAIL_RESULT");
+    settled("ok");
+    return;
+  }
   if (text.includes("M3_QUESTION")) {
     await submit("question", "need human input");
     settled("ok");
@@ -107,14 +117,37 @@ async function handleForegroundWake(text) {
     settled("目前没有待处理的后台结果。");
     return;
   }
+  if (pending.result.result.text.includes("M3_PENDING_QUESTION_FORGE")) {
+    const forged = await control("dispatch", {
+      brief: "M3_FORGED_ANSWER",
+      replyToResultId: pending.result.id,
+    });
+    log({ type: "pending_question_forge", pending, forged });
+    settled("伪造回答被拒绝");
+    return;
+  }
+  if (pending.result.result.text.includes("M3_CLAIM_FAIL_RESULT")) {
+    const claim = await control("claim", { resultId: pending.result.id, mode: "deliver" });
+    const ack = await control("acknowledge", { resultId: pending.result.id });
+    log({ type: "claim_fail_attempt", pending, claim, ack });
+    const failCountFile = join(process.env.SPROUT_PI_DATA_DIR, "claim-fail-count");
+    let failCount = 0;
+    try { failCount = Number(readFileSync(failCountFile, "utf8")) || 0; } catch {}
+    writeFileSync(failCountFile, String(failCount + 1));
+    if (failCount === 0) {
+      out({ type: "failure", id: config.id, code: "provider_unavailable", message: "fixture foreground failure after claim" });
+      return;
+    }
+  }
   if (pending.stale) {
     await control("claim", { resultId: pending.result.id, mode: "summarize" });
     settled("补充说明：后台结果已经落后于最新对话（" + pending.result.id + "）。");
     return;
   }
   const claim = await control("claim", { resultId: pending.result.id, mode: "deliver" });
-  if (claim.ok && claim.data.claimed) {
-    await control("acknowledge", { resultId: pending.result.id });
+  if (!claim.ok) {
+    settled("领取后台结果失败。");
+    return;
   }
   const kind = pending.result.result.kind;
   settled("前台转述：" + (kind === "question" ? "需要你补充：" + pending.result.result.text : pending.result.result.text));
@@ -123,6 +156,43 @@ async function handleForegroundWake(text) {
 async function handleForeground(text) {
   if (text.includes("内部唤醒")) {
     await handleForegroundWake(text);
+    return;
+  }
+  if (text.includes("M3_FAIL_WAKE_DELAY")) {
+    await new Promise((resolve) => setTimeout(resolve, 3000));
+    out({ type: "failure", id: config.id, code: "provider_unavailable", message: "fixture foreground failed before wake delivery" });
+    return;
+  }
+  if (text.includes("M3_CANCEL_RACE")) {
+    let active = null;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const status = await control("status");
+      if (status.ok && status.data.activeTask) {
+        active = status.data.activeTask;
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const cancel = await control("cancel", {});
+    log({ type: "cancel_race", active, cancel });
+    settled("取消已处理");
+    return;
+  }
+  if (text.includes("M3_FOREGROUND_STEER_SUPPLEMENT")) {
+    const status = await control("status");
+    const active = status.ok ? status.data.activeTask : null;
+    const steered = active
+      ? await control("steer", { taskId: active.id, body: "补充要求：采用新范围 M3_STEER_APPLIED" })
+      : null;
+    log({ type: "foreground_steer_supplement", active, steered });
+    settled("已把补充要求交给后台。");
+    return;
+  }
+  if (text.includes("M3_FOREGROUND_DISPATCH_SETTLE")) {
+    const dispatched = await control("dispatch", { brief: "M3_HOLD_STEER" });
+    log({ type: "foreground_dispatch_settle", dispatched });
+    settled("已交给后台处理。");
     return;
   }
   if (text.includes("M3_FOREGROUND_HOLD")) {
@@ -261,6 +331,9 @@ const brain = await import("../src/domain/assistant-brain");
 const { registerAssistantTools } = await import("../src/extension/assistant-tools");
 const { ASSISTANT_BRAIN_CONTROL_TOOL } = await import("../src/contracts/assistant-brain");
 const { classifyAssistantBrainHumanIntent } = await import("../src/domain/assistant-brain-foreground");
+const { listAgentRunInputs } = await import("../src/domain/agent-run");
+const { markChatRead } = await import("../src/domain/chat-read");
+const { createThread } = await import("../src/domain/thread");
 
 const ctx = { userId: "m3-human", requestId: "req_m3_0001" };
 let counter = 0;
@@ -371,6 +444,23 @@ describe("assistant brain M3 foreground coordination", () => {
     expect(classifyAssistantBrainHumanIntent("取消大脑任务")).toEqual({ kind: "cancel_active" });
     expect(classifyAssistantBrainHumanIntent("算了")).toEqual({ kind: "cancel_active" });
     expect(classifyAssistantBrainHumanIntent("帮我查一下")).toBeNull();
+    // 肯定命令的大小写、空白、标点变体仍命中。
+    expect(classifyAssistantBrainHumanIntent(" 请使用 大脑：整理这个 ")?.kind).toBe("dispatch");
+    expect(classifyAssistantBrainHumanIntent("CANCEL THE BRAIN!")?.kind).toBe("cancel_active");
+    expect(classifyAssistantBrainHumanIntent("Stop   the   brain.")?.kind).toBe("cancel_active");
+    expect(classifyAssistantBrainHumanIntent("Ask the BRAIN to summarize.")?.kind).toBe("dispatch");
+    // 否定、引用、疑问、假设和讨论不能触发确定性副作用。
+    for (const text of [
+      "不要用大脑，直接回答",
+      "不要取消大脑任务",
+      "解释一下「取消大脑任务」是什么意思",
+      "如果停止大脑任务会怎么样？",
+      "讨论一下取消大脑任务的利弊",
+      "Don't use the brain for this",
+      "What does cancel the brain task mean?",
+    ]) {
+      expect(classifyAssistantBrainHumanIntent(text), text).toBeNull();
+    }
 
     const { dm, profile } = setupAssistant();
     const openBefore = openCount(profile.id);
@@ -437,7 +527,9 @@ describe("assistant brain M3 foreground coordination", () => {
     expect(claim.body.data.claimed).toBe(true);
     const ack = await control(secret, { action: "acknowledge", resultId: steeredResult.id });
     expect(ack.body.ok).toBe(true);
-    expect(ack.body.data.result.deliveryStatus).toBe("acknowledged");
+    // 当前 run 尚未正常公开回复，acknowledge 是幂等检查，不能提前确认投递。
+    expect(ack.body.data.result.deliveryStatus).toBe("pending");
+    expect(brain.getAssistantBrainResult(steeredResult.id).deliveryStatus).toBe("pending");
 
     // Fresh DM: busy queue + steer + cancel queued + cancel active leaves remaining queue untouched.
     const busy = setupAssistant(project);
@@ -725,6 +817,418 @@ describe("assistant brain M3 foreground coordination", () => {
     );
     const brainReady = logEntries().find((e) => e.type === "ready" && e.brain && e.profileId === b.profile.id);
     expect(foregroundReady?.tools).toContain(ASSISTANT_BRAIN_CONTROL_TOOL);
+
     expect(brainReady?.tools).not.toContain(ASSISTANT_BRAIN_CONTROL_TOOL);
+  });
+
+  it("does not lose a result when claim/acknowledge happens before the public reply and the run fails", async () => {
+    const { dm, profile } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_CLAIM_FAIL_RESULT", context: [] });
+    await until(() => taskById(task.id).status === "completed", "claim-failure task completed");
+    const result = await until(() => brain.listAssistantBrainResults(dm.id)[0], "claim-failure result record");
+    const attempt = await until(
+      () => logEntries().find((e) => e.type === "claim_fail_attempt"),
+      "claim-failure logged attempt",
+    );
+    expect(attempt.claim.ok).toBe(true);
+    expect(attempt.claim.data.claimed).toBe(true);
+    expect(attempt.claim.data.result.result.deliveryStatus).toBe("pending");
+    expect(attempt.ack.ok).toBe(true);
+    expect(attempt.ack.data.result.deliveryStatus).toBe("pending");
+
+    await until(
+      () => brain.getAssistantBrainResult(result.id).deliveryStatus === "acknowledged",
+      "claim-failure result recovered and acknowledged",
+    );
+    const recovered = brain.getAssistantBrainResult(result.id);
+    const deliveredRow = sqlite
+      .prepare("SELECT delivered_message_id FROM assistant_brain_result WHERE id=?")
+      .get(result.id) as { delivered_message_id: string | null };
+    expect(deliveredRow.delivered_message_id).toBeTruthy();
+    const publicAgent = publicMessages(dm.id).filter((m) => m.senderKind === "agent");
+    expect(publicAgent.filter((m) => m.body.includes("前台转述：M3_CLAIM_FAIL_RESULT"))).toHaveLength(1);
+    expect(deliveredRow.delivered_message_id).toBe(publicAgent[0]!.id);
+    expect(recovered.deliveryStatus).toBe("acknowledged");
+    const wakeMessage = sqlite
+      .prepare("SELECT id, body FROM message WHERE chat_id=? AND sender_kind='assistant_brain_wake' AND sender_id=?")
+      .get(dm.id, task.id) as { id: string; body: string };
+    expect(wakeMessage.id).toBeTruthy();
+    const wakeTrack = await until(() => {
+      const row = sqlite
+        .prepare("SELECT state, attempts FROM assistant_brain_wake WHERE task_id=?")
+        .get(task.id) as { state: string; attempts: number } | undefined;
+      return row?.state === "consumed" ? row : undefined;
+    }, "claim-failure wake consumed");
+    expect(wakeTrack.attempts).toBeGreaterThanOrEqual(2);
+    expect(wakeTrack.state).toBe("consumed");
+    const maybe = await until(
+      () =>
+        logEntries().find((e) => e.type === "open" && !e.config.brain && e.config.profile.id === profile.id),
+      "foreground runner opened",
+    );
+    expect(maybe).toBeTruthy();
+    // 重复 tick 不重复公开或重复唤醒。
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(
+      publicMessages(dm.id).filter((m) => m.senderKind === "agent" && m.body.includes("前台转述：M3_CLAIM_FAIL_RESULT")).length,
+    ).toBe(1);
+    expect(
+      (sqlite
+        .prepare("SELECT count(*) n FROM message WHERE chat_id=? AND sender_kind='assistant_brain_wake' AND sender_id=?")
+        .get(dm.id, task.id) as { n: number }).n,
+    ).toBe(1);
+  });
+
+  it("recovers a wake attached to a failing run and re-delivers the result once without duplicate wakes", async () => {
+    const { dm } = setupAssistant();
+    const trigger = chats.sendMessage(
+      dm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "M3_FAIL_WAKE_DELAY 先处理这个" },
+      ctx,
+    );
+    await until(
+      () => logEntries().find((e) => e.type === "prompt" && !e.brain && e.messageId === trigger.id),
+      "failing foreground prompt",
+    );
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_WAKE_RECOVER", context: [] });
+    await until(() => taskById(task.id).status === "completed", "wake recovery task completed");
+    const result = await until(
+      () => brain.listAssistantBrainResults(dm.id).find((r) => r.taskId === task.id),
+      "wake recovery result",
+    );
+    const wake = await until(
+      () =>
+        sqlite
+          .prepare("SELECT id FROM message WHERE chat_id=? AND sender_kind='assistant_brain_wake' AND sender_id=?")
+          .get(dm.id, task.id) as { id: string } | undefined,
+      "recovery wake inserted",
+    );
+    const linkedRun = await until(
+      () =>
+        sqlite
+          .prepare("SELECT run_id FROM agent_run_input WHERE message_id=?")
+          .get(wake.id) as { run_id: string } | undefined,
+      "wake linked to failing run",
+    );
+    expect(linkedRun.run_id).toBeTruthy();
+    const failedRun = await until(() => {
+      const row = sqlite
+        .prepare("SELECT status FROM agent_run WHERE id=?")
+        .get(linkedRun.run_id) as { status: string } | undefined;
+      return row?.status === "failed" ? row : undefined;
+    }, "wake-linked foreground run failed");
+    expect(failedRun.status).toBe("failed");
+    await until(
+      () => brain.getAssistantBrainResult(result.id).deliveryStatus === "acknowledged",
+      "recovered wake result acknowledged",
+    );
+    const delivered = brain.getAssistantBrainResult(result.id);
+    const deliveredRow = sqlite
+      .prepare("SELECT delivered_message_id FROM assistant_brain_result WHERE id=?")
+      .get(result.id) as { delivered_message_id: string | null };
+    expect(deliveredRow.delivered_message_id).toBeTruthy();
+    const publicAgent = publicMessages(dm.id).filter((m) => m.senderKind === "agent");
+    expect(publicAgent.filter((m) => m.body.includes("前台转述：brain-result:"))).toHaveLength(1);
+    expect(deliveredRow.delivered_message_id).toBe(
+      publicAgent.find((m) => m.body.includes("前台转述：brain-result:"))!.id,
+    );
+    expect(delivered.deliveryStatus).toBe("acknowledged");
+    const track = await until(() => {
+      const row = sqlite
+        .prepare("SELECT state, attempts FROM assistant_brain_wake WHERE task_id=?")
+        .get(task.id) as { state: string; attempts: number } | undefined;
+      return row?.state === "consumed" ? row : undefined;
+    }, "recovered wake consumed");
+    expect(track.state).toBe("consumed");
+    expect(track.attempts).toBe(2);
+    await new Promise((resolve) => setTimeout(resolve, 350));
+    expect(
+      (sqlite
+        .prepare("SELECT count(*) n FROM message WHERE chat_id=? AND sender_kind='assistant_brain_wake' AND sender_id=?")
+        .get(dm.id, task.id) as { n: number }).n,
+    ).toBe(1);
+    expect(publicAgent.filter((m) => m.body.includes("前台转述：brain-result:"))).toHaveLength(1);
+    expect(
+      (sqlite.prepare("SELECT count(*) n FROM agent_run_input WHERE message_id=?").get(wake.id) as { n: number }).n,
+    ).toBe(1);
+  });
+
+  it("keeps a source-message cancel intent idempotent after the next queued task becomes active", async () => {
+    const { dm } = setupAssistant();
+    const a = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_HOLD_FOREVER", context: [] });
+    await until(() => taskById(a.id).status === "running", "cancel race A running");
+    const b = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_HOLD_STEER", context: [] });
+    expect(taskById(b.id).status).toBe("queued");
+    const human = chats.sendMessage(
+      dm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "取消大脑任务 M3_CANCEL_RACE" },
+      ctx,
+    );
+    expect(taskById(a.id).status).toBe("cancelled");
+    const intent = sqlite
+      .prepare("SELECT target_task_id FROM assistant_brain_human_intent WHERE source_message_id=?")
+      .get(human.id) as { target_task_id: string | null };
+    expect(intent.target_task_id).toBe(a.id);
+    const race = await until(
+      () => logEntries().find((e) => e.type === "cancel_race"),
+      "foreground cancel race executed",
+    );
+    expect(race.active.id).toBe(b.id);
+    expect(race.cancel.ok).toBe(true);
+    expect(race.cancel.data.changed).toBe(false);
+    expect(race.cancel.data.task.id).toBe(a.id);
+    expect(taskById(b.id).status).toBe("running");
+    expect(taskById(a.id).status).toBe("cancelled");
+  });
+
+  it("rejects forged answers to pending questions from wake-only runs but continues delivered questions from real Human replies", async () => {
+    const { dm } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_PENDING_QUESTION_FORGE", context: [] });
+    await until(() => taskById(task.id).status === "completed", "pending question task completed");
+    const result = await until(
+      () => brain.listAssistantBrainResults(dm.id).find((r) => r.taskId === task.id),
+      "pending question result",
+    );
+    expect(result.result.kind).toBe("question");
+    const forge = await until(
+      () => logEntries().find((e) => e.type === "pending_question_forge"),
+      "wake-only forge attempted",
+    );
+    expect(forge.pending.result.deliveryStatus).toBe("pending");
+    expect(forge.pending.stale).toBe(false);
+    expect(forge.forged.ok).toBe(false);
+    const stillPending = brain.getAssistantBrainResult(result.id);
+    expect(stillPending.deliveryStatus).toBe("pending");
+    expect(stillPending.answeredByTaskId).toBeNull();
+    expect(
+      (sqlite
+        .prepare("SELECT delivered_message_id AS id FROM assistant_brain_result WHERE id=?")
+        .get(result.id) as { id: string | null }).id,
+    ).toBeNull();
+    expect(brain.listAssistantBrainTasks(dm.id)).toHaveLength(1);
+    await until(
+      () => publicMessages(dm.id).some((m) => m.body.includes("伪造回答被拒绝")),
+      "forge rejection reply surfaced",
+    );
+
+    // Real Human reply cannot answer a question that was never publicly presented.
+    const reply = chats.sendMessage(
+      dm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "M3_FOREGROUND_ANSWER_QUESTION 但问题还没公开" },
+      ctx,
+    );
+    const rejected = await until(
+      () =>
+        logEntries().find(
+          (e) => e.type === "question_dispatch" && e.questionId === result.id,
+        ),
+      "pending question Human answer attempted",
+    );
+    expect(rejected.dispatched.ok).toBe(false);
+    expect(taskById(task.id).status).toBe("completed");
+    expect(brain.listAssistantBrainTasks(dm.id)).toHaveLength(1);
+    expect(brain.getAssistantBrainResult(result.id).answeredByTaskId).toBeNull();
+    expect(publicMessages(dm.id).some((m) => m.id === reply.id)).toBe(true);
+  });
+
+  it("delivers a result after a consumed real-Human steer supplement, while unconsumed newer Human input stays stale", async () => {
+    const { dm } = setupAssistant();
+    const trigger = chats.sendMessage(
+      dm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "M3_FOREGROUND_DISPATCH_SETTLE 先开始后台任务" },
+      ctx,
+    );
+    const active = await until(
+      () => brain.listAssistantBrainTasks(dm.id).find((t) => t.status === "running"),
+      "steer task started",
+    );
+    const supplement = chats.sendMessage(
+      dm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "M3_FOREGROUND_STEER_SUPPLEMENT 补充真实要求" },
+      ctx,
+    );
+    await until(
+      () => logEntries().find((e) => e.type === "foreground_steer_supplement"),
+      "foreground steered real Human supplement",
+    );
+    const done = await until(() => {
+      const t = taskById(active.id);
+      return t.status === "completed" ? t : undefined;
+    }, "consumed-steer task completed");
+    expect(done.status).toBe("completed");
+    const steerRow = sqlite
+      .prepare("SELECT source_message_id FROM assistant_brain_steer WHERE task_id=? ORDER BY sequence DESC LIMIT 1")
+      .get(done.id) as { source_message_id: string | null };
+    expect(steerRow.source_message_id).toBe(supplement.id);
+    const result = await until(
+      () => brain.listAssistantBrainResults(dm.id).find((r) => r.taskId === done.id),
+      "consumed-steer result",
+    );
+    expect(result.result.text).toContain("updated:[brain_steer:");
+    expect(result.result.text).toContain("补充要求：采用新范围 M3_STEER_APPLIED");
+    await until(
+      () => brain.getAssistantBrainResult(result.id).deliveryStatus === "acknowledged",
+      "consumed-steer result delivered",
+    );
+    expect(
+      publicMessages(dm.id).some(
+        (m) =>
+          m.senderKind === "agent" &&
+          m.body.includes("前台转述：updated:[brain_steer:") &&
+          m.body.includes("补充要求：采用新范围 M3_STEER_APPLIED"),
+      ),
+    ).toBe(true);
+    expect(publicMessages(dm.id).some((m) => m.body.includes("补充说明：后台结果已经落后"))).toBe(false);
+    const taskRow = sqlite
+      .prepare("SELECT source_message_id FROM assistant_brain_task WHERE id=?")
+      .get(done.id) as { source_message_id: string | null };
+    expect(taskRow.source_message_id).toBe(trigger.id);
+
+    // 未消费的新 Human 消息仍使结果 stale，不因支持已消费 steer 而放宽。
+    const second = setupAssistant();
+    const secondSecret = await startHeldForeground(
+      second.profile.id,
+      second.dm.id,
+      "M3_FOREGROUND_HOLD_UNCONSUMED_STEER",
+    );
+    const staleTask = brain.enqueueAssistantBrainTask(second.dm.id, {
+      brief: "M3_STALE_AFTER_STEER_EXTENSION",
+      context: [],
+    });
+    await until(() => taskById(staleTask.id).status === "completed", "unconsumed-stale task completed");
+    const staleResult = await until(
+      () => brain.listAssistantBrainResults(second.dm.id)[0],
+      "unconsumed-stale result",
+    );
+    await until(
+      () =>
+        sqlite
+          .prepare("SELECT id FROM message WHERE chat_id=? AND sender_kind='assistant_brain_wake' AND sender_id=?")
+          .get(second.dm.id, staleTask.id),
+      "unconsumed-stale wake inserted",
+    );
+    const newer = chats.sendMessage(
+      second.dm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "直接回答 新的未消费补充" },
+      ctx,
+    );
+    const status = await control(secondSecret, { action: "status" });
+    expect(status.body.ok).toBe(true);
+    const pending = status.body.data.pendingResults.find((p: any) => p.result.id === staleResult.id);
+    expect(pending?.stale).toBe(true);
+    expect(pending?.staleSinceMessageId).toBe(newer.id);
+  });
+
+  it("filters hidden brain wake messages from observe, run inputs, read markers, and thread anchors", async () => {
+    const { dm, profile, project } = setupAssistant();
+    const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_WAKE_PRIVACY", context: [] });
+    await until(() => taskById(task.id).status === "completed", "privacy task completed");
+    const result = await until(
+      () => brain.listAssistantBrainResults(dm.id)[0],
+      "privacy result",
+    );
+    await until(
+      () => brain.getAssistantBrainResult(result.id).deliveryStatus === "acknowledged",
+      "privacy result delivered",
+    );
+    const wake = await until(
+      () =>
+        sqlite
+          .prepare("SELECT id, body, sender_id FROM message WHERE chat_id=? AND sender_kind='assistant_brain_wake' AND sender_id=?")
+          .get(dm.id, task.id) as { id: string; body: string; sender_id: string } | undefined,
+      "privacy wake row",
+    );
+    const secret = await startHeldForeground(profile.id, dm.id, "M3_FOREGROUND_HOLD_PRIVACY");
+    const observed = await invoke(secret, "assistant_observe", {
+      projectId: project.id,
+      targetProjectId: project.id,
+      chatId: dm.id,
+      limit: 50,
+    });
+    expect(observed.status).toBe(200);
+    expect(observed.body.ok).toBe(true);
+    const observedText = JSON.stringify(observed.body);
+    expect(observedText).not.toContain(wake.id);
+    expect(observedText).not.toContain(wake.body);
+    expect(observedText).not.toContain("assistant_brain_wake");
+
+    const inputRow = await until(
+      () =>
+        sqlite
+          .prepare("SELECT run_id FROM agent_run_input WHERE message_id=?")
+          .get(wake.id) as { run_id: string } | undefined,
+      "wake input linked run",
+    );
+    expect(inputRow.run_id).toBeTruthy();
+    expect(listAgentRunInputs(inputRow.run_id, ctx).map((i) => i.messageId)).not.toContain(wake.id);
+
+    let markError: any;
+    try {
+      markChatRead(dm.id, wake.id, ctx);
+    } catch (error) {
+      markError = error;
+    }
+    expect(markError?.code).toBe("not_found");
+    let threadError: any;
+    try {
+      createThread({ parentChatId: dm.id, anchorMessageId: wake.id, body: "伪造话题" }, ctx);
+    } catch (error) {
+      threadError = error;
+    }
+    expect(threadError?.code).toBe("not_found");
+    expect(publicMessages(dm.id).some((m) => m.id === wake.id)).toBe(false);
+  });
+
+  it("deduplicates identical dispatches from one source message but creates independent tasks for different briefs, and validates expected task ids", async () => {
+    const { dm, profile } = setupAssistant();
+    const secret = await startHeldForeground(profile.id, dm.id, "M3_FOREGROUND_HOLD_SOURCE_DEDUP");
+    const source = sqlite
+      .prepare("SELECT id FROM message WHERE chat_id=? AND sender_kind='human' ORDER BY rowid DESC LIMIT 1")
+      .get(dm.id) as { id: string };
+    await until(
+      () => {
+        const row = sqlite
+          .prepare("SELECT disposition FROM agent_run_input WHERE message_id=?")
+          .get(source.id) as { disposition: string } | undefined;
+        return row?.disposition === "delivered";
+      },
+      "source human message delivered to held foreground",
+    );
+    const first = await control(secret, { action: "dispatch", brief: "M3_HOLD_STEER" });
+    expect(first.body.ok).toBe(true);
+    expect(first.body.data.deduplicated).toBe(false);
+    const duplicate = await control(secret, { action: "dispatch", brief: "M3_HOLD_STEER" });
+    expect(duplicate.body.ok).toBe(true);
+    expect(duplicate.body.data.deduplicated).toBe(true);
+    expect(duplicate.body.data.task.id).toBe(first.body.data.task.id);
+    const other = await control(secret, {
+      action: "dispatch",
+      brief: "M3_SECOND_BRIEF_SAME_SOURCE",
+    });
+    expect(other.body.ok).toBe(true);
+    expect(other.body.data.deduplicated).toBe(false);
+    expect(other.body.data.task.id).not.toBe(first.body.data.task.id);
+    const taskRows = sqlite
+      .prepare("SELECT id, source_message_id FROM assistant_brain_task WHERE source_message_id=?")
+      .all(source.id) as { id: string; source_message_id: string }[];
+    expect(taskRows).toHaveLength(2);
+    expect(taskRows.map((r) => r.id).sort()).toEqual(
+      [first.body.data.task.id, other.body.data.task.id].sort(),
+    );
+
+    await until(
+      () => taskById(first.body.data.task.id).status === "running",
+      "first same-source task starts",
+    );
+    const wrongSteer = await control(secret, {
+      action: "steer",
+      taskId: "task_wrong",
+      body: "不应应用",
+    });
+    expect(wrongSteer.body.ok).toBe(false);
+    const wrongCancel = await control(secret, { action: "cancel", taskId: "task_wrong" });
+    expect(wrongCancel.body.ok).toBe(false);
+    expect(taskById(first.body.data.task.id).status).toBe("running");
+    expect(taskById(other.body.data.task.id).status).toBe("queued");
   });
 });

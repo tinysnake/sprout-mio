@@ -452,7 +452,8 @@ export const assistantBrainControlInputSchema = z
     } else if (value.body !== undefined) issue("body", "只有 steer 可以携带 body");
     if (value.action === "cancel") {
       // taskId 可省略（当前活跃任务）；保留显式取消排队项。
-    } else if (value.taskId !== undefined) issue("taskId", "只有 cancel 可以携带 taskId");
+    } else if (value.action !== "steer" && value.taskId !== undefined)
+      issue("taskId", "只有 steer/cancel 可以携带 taskId");
     if (value.action === "claim" || value.action === "acknowledge" || value.action === "supersede") {
       if (!value.resultId) issue("resultId", `${value.action} 需要 resultId`);
     } else if (value.resultId !== undefined || value.mode !== undefined)
@@ -470,7 +471,7 @@ export const ASSISTANT_BRAIN_CONTROL_TOOL_SPEC = {
   [ASSISTANT_BRAIN_CONTROL_TOOL]: {
     call: "assistant_brain_control",
     description:
-      "Internal foreground-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing an unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body). cancel: stop only the current active task, or an explicitly named queued task by taskId; does not cancel other queued tasks; silent and idempotent. claim: take a pending result for delivery (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). acknowledge: confirm a delivered result is now surfaced. supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
+      "Internal foreground-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing a publicly presented unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body; optional taskId must match active). cancel: stop only the current active task, or an explicitly named task by taskId; does not cancel other queued tasks; silent and idempotent per source Human message. claim: reserve a pending result for this run before presenting it (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). Delivery is committed automatically only when your normal public assistant reply is saved; a failed/crashed run leaves it recoverable. acknowledge: idempotent no-op/status check for the result reserved by this run (it never shortens delivery before public reply). supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
     input: assistantBrainControlInputSchema,
   },
 } as const;

@@ -134,7 +134,9 @@ export function markChatRead(
 ): MarkChatReadResult {
   getChat(chatId, ctx);
   const target = sqlite
-    .prepare("SELECT rowid AS cursor FROM message WHERE id = ? AND chat_id = ?")
+    .prepare(
+      "SELECT rowid AS cursor FROM message WHERE id = ? AND chat_id = ? AND sender_kind <> 'assistant_brain_wake'",
+    )
     .get(messageId, chatId) as CursorRow | undefined;
   if (!target) throw new ChatError("not_found", "消息不存在");
   sqlite

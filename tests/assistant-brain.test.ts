@@ -83,6 +83,61 @@ function messageCount(): number {
   return countRows("message");
 }
 
+let fixtureMessageCounter = 0;
+
+function insertFixtureMessage(
+  chatId: string,
+  senderKind: "human" | "agent",
+  senderId: string,
+  body: string,
+  at = t0,
+): string {
+  fixtureMessageCounter += 1;
+  const id = newId(ID_PREFIXES.message);
+  sqlite
+    .prepare(
+      `INSERT INTO message(id, chat_id, sender_kind, sender_id, body, created_at)
+       VALUES (?,?,?,?,?,?)`,
+    )
+    .run(
+      id,
+      chatId,
+      senderKind,
+      senderId,
+      `${body} ${fixtureMessageCounter}`,
+      Math.floor(at.getTime() / 1000),
+    );
+  return id;
+}
+
+function humanSourceMessage(chatId: string, at = t0): string {
+  return insertFixtureMessage(chatId, "human", ctx.userId, "Human source", at);
+}
+
+function presentQuestionForAnswer(chatId: string, resultId: string, at = t0): string {
+  const presentedId = insertFixtureMessage(
+    chatId,
+    "agent",
+    "agp_public_presenter",
+    "Presented question",
+    at,
+  );
+  sqlite
+    .prepare(
+      `UPDATE assistant_brain_result
+       SET delivery_status = 'delivered', delivered_at = ?, delivered_message_id = ?
+       WHERE id = ?`,
+    )
+    .run(at.getTime(), presentedId, resultId);
+  return insertFixtureMessage(
+    chatId,
+    "human",
+    ctx.userId,
+    "Human question answer",
+    new Date(at.getTime() + 1_000),
+  );
+}
+
 afterAll(() => {
   sqlite.close();
   rmSync(directory, { recursive: true, force: true });
@@ -503,6 +558,8 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     expect(messageCount()).toBe(messagesBefore);
 
     // A question can only be answered by a newly enqueued task in the same brain.
+    const answerSourceId = presentQuestionForAnswer(dm.id, question.result.id, t0);
+    const presentedCount = messageCount();
     const continuation = brain.enqueueAssistantBrainTask(
       dm.id,
       {
@@ -510,6 +567,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
         replyToResultId: question.result.id,
       },
       new Date(t0.getTime() + 1_000),
+      { sourceMessageId: answerSourceId },
     );
     expect(continuation.sequence).toBe(2);
     expect(brain.getAssistantBrainResult(question.result.id).answeredByTaskId).toBe(
@@ -520,6 +578,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
         dm.id,
         { brief: "Duplicate answer", replyToResultId: question.result.id },
         new Date(t0.getTime() + 2_000),
+        { sourceMessageId: answerSourceId },
       ),
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
     expect(brain.listAssistantBrainTasks(dm.id)).toHaveLength(2);
@@ -537,14 +596,19 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
       new Date(t0.getTime() + 4_000),
     );
     expect(answer.result.sequence).toBe(2);
-    expect(messageCount()).toBe(messagesBefore);
+    expect(messageCount()).toBe(presentedCount);
 
     // Message results are not clarification questions and cannot be answered by task linking.
     expect(() =>
-      brain.enqueueAssistantBrainTask(dm.id, {
-        brief: "Impossible reply",
-        replyToResultId: answer.result.id,
-      }),
+      brain.enqueueAssistantBrainTask(
+        dm.id,
+        {
+          brief: "Impossible reply",
+          replyToResultId: answer.result.id,
+        },
+        t0,
+        { sourceMessageId: answerSourceId },
+      ),
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
     expect(brain.listAssistantBrainTasks(dm.id)).toHaveLength(2);
 
@@ -575,7 +639,7 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     expect(() => brain.markAssistantBrainResultDelivered(stale.result.id)).toThrow(
       "只有待投递结果可以标记已投递",
     );
-    expect(messageCount()).toBe(messagesBefore);
+    expect(messageCount()).toBe(presentedCount);
   });
 });
 
@@ -990,6 +1054,7 @@ describe("assistant brain review regressions", () => {
     const tasksBefore = countRows("assistant_brain_task");
     const resultsBefore = countRows("assistant_brain_result");
     const eventsBefore = countRows("assistant_brain_event");
+    const rollbackSource = humanSourceMessage(dm.id);
     expect(() =>
       sqlite
         .transaction(() => {
@@ -1001,6 +1066,7 @@ describe("assistant brain review regressions", () => {
                 replyToResultId: newId(ID_PREFIXES.assistantBrainResult),
               },
               t0,
+              { sourceMessageId: rollbackSource },
             ),
           ).toThrow("只能回答本大脑中尚未回答的澄清问题");
         })
@@ -1024,6 +1090,7 @@ describe("assistant brain review regressions", () => {
               replyToResultId: newId(ID_PREFIXES.assistantBrainResult),
             },
             t0,
+            { sourceMessageId: rollbackSource },
           ),
         ).toThrow("只能回答本大脑中尚未回答的澄清问题");
       })
@@ -1118,29 +1185,37 @@ describe("assistant brain review regressions", () => {
     };
 
     const q1 = askQuestion("First question", t0);
+    const q1Source = presentQuestionForAnswer(dm.id, q1.id, t0);
     const cancelledContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer cancelled before start", replyToResultId: q1.id },
       t0,
+      { sourceMessageId: q1Source },
     );
     expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBe(cancelledContinuation.id);
     expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).not.toContain(
       q1.id,
     );
     expect(() =>
-      brain.enqueueAssistantBrainTask(dm.id, {
-        brief: "Duplicate while queued",
-        replyToResultId: q1.id,
-      }),
+      brain.enqueueAssistantBrainTask(
+        dm.id,
+        {
+          brief: "Duplicate while queued",
+          replyToResultId: q1.id,
+        },
+        t0,
+        { sourceMessageId: q1Source },
+      ),
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
     brain.cancelAssistantBrainTask(cancelledContinuation.id, "user", t0);
     expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBeNull();
-    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(q1.id);
+    expect(brain.getAssistantBrainResult(q1.id).deliveryStatus).toBe("delivered");
 
     const consumedContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer and complete", replyToResultId: q1.id },
       t0,
+      { sourceMessageId: q1Source },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.completeAssistantBrainAttempt(
@@ -1157,26 +1232,39 @@ describe("assistant brain review regressions", () => {
       q1.id,
     );
     expect(() =>
-      brain.enqueueAssistantBrainTask(dm.id, {
-        brief: "Duplicate after completion",
-        replyToResultId: q1.id,
-      }),
+      brain.enqueueAssistantBrainTask(
+        dm.id,
+        {
+          brief: "Duplicate after completion",
+          replyToResultId: q1.id,
+        },
+        t0,
+        { sourceMessageId: q1Source },
+      ),
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
 
     const q2 = askQuestion("Superseded question", t0);
+    const q2Source = humanSourceMessage(dm.id, t0);
     brain.supersedeAssistantBrainResult(q2.id, "context changed", t0);
     expect(() =>
-      brain.enqueueAssistantBrainTask(dm.id, {
-        brief: "Answer superseded",
-        replyToResultId: q2.id,
-      }),
+      brain.enqueueAssistantBrainTask(
+        dm.id,
+        {
+          brief: "Answer superseded",
+          replyToResultId: q2.id,
+        },
+        t0,
+        { sourceMessageId: q2Source },
+      ),
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
 
     const q3 = askQuestion("Retrying question", t0);
+    const q3Source = presentQuestionForAnswer(dm.id, q3.id, t0);
     const retryingContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Retry then fail", replyToResultId: q3.id },
       t0,
+      { sourceMessageId: q3Source },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.failAssistantBrainAttempt(
@@ -1193,10 +1281,15 @@ describe("assistant brain review regressions", () => {
       q3.id,
     );
     expect(() =>
-      brain.enqueueAssistantBrainTask(dm.id, {
-        brief: "Duplicate while retrying",
-        replyToResultId: q3.id,
-      }),
+      brain.enqueueAssistantBrainTask(
+        dm.id,
+        {
+          brief: "Duplicate while retrying",
+          replyToResultId: q3.id,
+        },
+        t0,
+        { sourceMessageId: q3Source },
+      ),
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
     const retryAt = new Date(t0.getTime() + ASSISTANT_BRAIN_RETRY_DELAYS_MS[0]);
     brain.startAssistantBrainAttempt(retryingContinuation.id, retryAt);
@@ -1210,25 +1303,35 @@ describe("assistant brain review regressions", () => {
       retryAt,
     );
     expect(brain.getAssistantBrainResult(q3.id).answeredByTaskId).toBeNull();
-    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(q3.id);
+    expect(brain.getAssistantBrainResult(q3.id).deliveryStatus).toBe("delivered");
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).not.toContain(
+      q3.id,
+    );
+    const q3RetrySource = humanSourceMessage(dm.id, retryAt);
     const reanswer = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer after final failure", replyToResultId: q3.id },
       retryAt,
+      { sourceMessageId: q3RetrySource },
     );
     expect(brain.getAssistantBrainResult(q3.id).answeredByTaskId).toBe(reanswer.id);
     brain.cancelAssistantBrainTask(reanswer.id, "user", retryAt);
 
     const q4 = askQuestion("Cancel running question", t0);
+    const q4Source = presentQuestionForAnswer(dm.id, q4.id, t0);
     const runningContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Cancel while running", replyToResultId: q4.id },
       t0,
+      { sourceMessageId: q4Source },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.cancelAssistantBrainTask(runningContinuation.id, "user", t0);
     expect(brain.getAssistantBrainResult(q4.id).answeredByTaskId).toBeNull();
-    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).toContain(q4.id);
+    expect(brain.getAssistantBrainResult(q4.id).deliveryStatus).toBe("delivered");
+    expect(brain.listPendingAssistantBrainResults(dm.id).map((item) => item.id)).not.toContain(
+      q4.id,
+    );
   });
 
   it("rejects stale completion and failure after newer steer and audits consumed watermarks", () => {
@@ -1795,10 +1898,12 @@ describe("assistant brain review regressions", () => {
       },
       t0,
     ).result;
+    const cascadeSource = presentQuestionForAnswer(dm.id, question.id, t0);
     const continuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Cascade answer", replyToResultId: question.id },
       t0,
+      { sourceMessageId: cascadeSource },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.appendAssistantBrainSteer(continuation.id, "Cascade steer", t0);
@@ -1823,7 +1928,17 @@ describe("assistant brain review regressions", () => {
 
     sqlite.prepare("DELETE FROM agent_instance WHERE chat_id = ?").run(dm.id);
     sqlite.prepare("DELETE FROM chat_member WHERE chat_id = ?").run(dm.id);
-    sqlite.prepare("DELETE FROM chat WHERE id = ?").run(dm.id);
+    sqlite.prepare("PRAGMA defer_foreign_keys = ON").run();
+    try {
+      sqlite
+        .transaction(() => {
+          sqlite.prepare("DELETE FROM chat WHERE id = ?").run(dm.id);
+          sqlite.prepare("DELETE FROM message WHERE chat_id = ?").run(dm.id);
+        })
+        .immediate();
+    } finally {
+      sqlite.prepare("PRAGMA defer_foreign_keys = OFF").run();
+    }
 
     expect(
       (
@@ -2066,17 +2181,19 @@ describe("assistant brain second review regressions", () => {
       deliveryStatus: "pending",
       answeredByTaskId: null,
     });
+    const q1Source = presentQuestionForAnswer(dm.id, q1.id, t0);
     const queuedContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer queued", replyToResultId: q1.id },
       t0,
+      { sourceMessageId: q1Source },
     );
     expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBe(queuedContinuation.id);
     expect(() => brain.supersedeAssistantBrainResult(q1.id, "stale tab", t0)).toThrow(
       "已回答的问题不能标记过期作废",
     );
     expect(brain.getAssistantBrainResult(q1.id)).toMatchObject({
-      deliveryStatus: "pending",
+      deliveryStatus: "delivered",
       answeredByTaskId: queuedContinuation.id,
       supersededAt: null,
       supersededReason: null,
@@ -2091,34 +2208,43 @@ describe("assistant brain second review regressions", () => {
     ).toEqual([]);
     brain.cancelAssistantBrainTask(queuedContinuation.id, "user", t0);
     expect(brain.getAssistantBrainResult(q1.id).answeredByTaskId).toBeNull();
-    expect(brain.supersedeAssistantBrainResult(q1.id, "released", t0).deliveryStatus).toBe(
-      "superseded",
+    expect(() => brain.supersedeAssistantBrainResult(q1.id, "released", t0)).toThrow(
+      "只有待投递结果可以标记过期作废",
     );
+    expect(brain.getAssistantBrainResult(q1.id).deliveryStatus).toBe("delivered");
 
     const q2 = askQuestion("Running continuation");
+    const q2Source = presentQuestionForAnswer(dm.id, q2.id, t0);
     const runningContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer running", replyToResultId: q2.id },
       t0,
+      { sourceMessageId: q2Source },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     expect(() => brain.supersedeAssistantBrainResult(q2.id, "stale", t0)).toThrow(
       "已回答的问题不能标记过期作废",
     );
     expect(brain.getAssistantBrainResult(q2.id)).toMatchObject({
-      deliveryStatus: "pending",
+      deliveryStatus: "delivered",
       answeredByTaskId: runningContinuation.id,
     });
     brain.cancelAssistantBrainTask(runningContinuation.id, "user", t0);
-    expect(brain.supersedeAssistantBrainResult(q2.id, "cancelled continuation", t0).deliveryStatus).toBe(
-      "superseded",
-    );
+    expect(() =>
+      brain.supersedeAssistantBrainResult(q2.id, "cancelled continuation", t0),
+    ).toThrow("只有待投递结果可以标记过期作废");
+    expect(brain.getAssistantBrainResult(q2.id)).toMatchObject({
+      deliveryStatus: "delivered",
+      answeredByTaskId: null,
+    });
 
     const q3 = askQuestion("Retrying continuation");
+    const q3Source = presentQuestionForAnswer(dm.id, q3.id, t0);
     const retryingContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer after retry", replyToResultId: q3.id },
       t0,
+      { sourceMessageId: q3Source },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.failAssistantBrainAttempt(
@@ -2146,15 +2272,21 @@ describe("assistant brain second review regressions", () => {
       retryAt,
     );
     expect(brain.getAssistantBrainResult(q3.id).answeredByTaskId).toBeNull();
-    expect(brain.supersedeAssistantBrainResult(q3.id, "final failure released", retryAt).deliveryStatus).toBe(
-      "superseded",
-    );
+    expect(() =>
+      brain.supersedeAssistantBrainResult(q3.id, "final failure released", retryAt),
+    ).toThrow("只有待投递结果可以标记过期作废");
+    expect(brain.getAssistantBrainResult(q3.id)).toMatchObject({
+      deliveryStatus: "delivered",
+      answeredByTaskId: null,
+    });
 
     const q4 = askQuestion("Consumed continuation");
+    const q4Source = presentQuestionForAnswer(dm.id, q4.id, t0);
     const consumedContinuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer consumed", replyToResultId: q4.id },
       t0,
+      { sourceMessageId: q4Source },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.completeAssistantBrainAttempt(
@@ -2167,14 +2299,14 @@ describe("assistant brain second review regressions", () => {
       t0,
     );
     expect(brain.getAssistantBrainResult(q4.id)).toMatchObject({
-      deliveryStatus: "pending",
+      deliveryStatus: "delivered",
       answeredByTaskId: consumedContinuation.id,
     });
     expect(() => brain.supersedeAssistantBrainResult(q4.id, "too late", t0)).toThrow(
       "已回答的问题不能标记过期作废",
     );
     expect(brain.getAssistantBrainResult(q4.id)).toMatchObject({
-      deliveryStatus: "pending",
+      deliveryStatus: "delivered",
       answeredByTaskId: consumedContinuation.id,
     });
   });
@@ -3122,11 +3254,16 @@ describe("assistant brain third review regressions", () => {
         count: number;
       }
     ).count;
+    const corruptSource = presentQuestionForAnswer(dm.id, question.id, t0);
     expect(() =>
       brain.enqueueAssistantBrainTask(
         dm.id,
-        { brief: "Should not occupy corrupt question", replyToResultId: question.id },
+        {
+          brief: "Should not occupy corrupt question",
+          replyToResultId: question.id,
+        },
         t0,
+        { sourceMessageId: corruptSource },
       ),
     ).toThrow("大脑结果数据损坏");
     expect(
@@ -3196,10 +3333,12 @@ describe("assistant brain third review regressions", () => {
       ).result;
     };
     const question = askQuestion("Occupied question");
+    const occupiedSource = presentQuestionForAnswer(dm.id, question.id, t0);
     const continuation = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Answer occupied question", replyToResultId: question.id },
       t0,
+      { sourceMessageId: occupiedSource },
     );
     expect(() =>
       sqlite
@@ -3221,28 +3360,34 @@ describe("assistant brain third review regressions", () => {
         .run(t0.getTime(), question.id),
     ).toThrow(/CHECK constraint failed/);
     expect(brain.getAssistantBrainResult(question.id)).toMatchObject({
-      deliveryStatus: "pending",
+      deliveryStatus: "delivered",
       answeredByTaskId: continuation.id,
       supersededAt: null,
       supersededReason: null,
     });
     brain.cancelAssistantBrainTask(continuation.id, "user", t0);
-    expect(brain.getAssistantBrainResult(question.id).answeredByTaskId).toBeNull();
-    expect(
-      brain.supersedeAssistantBrainResult(question.id, "released by cancellation", t0)
-        .deliveryStatus,
-    ).toBe("superseded");
+    expect(brain.getAssistantBrainResult(question.id)).toMatchObject({
+      deliveryStatus: "delivered",
+      answeredByTaskId: null,
+    });
+    expect(() =>
+      brain.supersedeAssistantBrainResult(question.id, "released by cancellation", t0),
+    ).toThrow("只有待投递结果可以标记过期作废");
+    const pendingQuestion = askQuestion("Pending superseded question");
+    brain.supersedeAssistantBrainResult(pendingQuestion.id, "superseded while pending", t0);
     expect(() =>
       sqlite
         .prepare("UPDATE assistant_brain_result SET answered_by_task_id = ? WHERE id = ?")
-        .run(continuation.id, question.id),
+        .run(continuation.id, pendingQuestion.id),
     ).toThrow(/CHECK constraint failed/);
 
     const completedQuestion = askQuestion("Answered question");
+    const completedSource = presentQuestionForAnswer(dm.id, completedQuestion.id, t0);
     const answered = brain.enqueueAssistantBrainTask(
       dm.id,
       { brief: "Complete answer", replyToResultId: completedQuestion.id },
       t0,
+      { sourceMessageId: completedSource },
     );
     brain.claimNextAssistantBrainTask(dm.id, t0);
     brain.completeAssistantBrainAttempt(

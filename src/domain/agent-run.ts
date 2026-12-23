@@ -2,9 +2,10 @@ import { projectRunAttentionPolicy, runAttentionFacts } from "./run-attention";
 import { crewResourcesReady, hasCrewResourceGate, freezeCrewResources } from "./crew-resource";
 import { markChannelReplyIncomplete } from "./channel-delivery";
 import { cancelInvalidAssistantInputs } from "./assistant";
+import { completeAssistantBrainResultDeliveryForRun } from "./assistant-brain";
 import { enrollChatWatches } from "./assistant-interest";
 import { automationSourceFor } from "./automation-source";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type {
   AgentRun,
   AgentRunInput,
@@ -199,7 +200,12 @@ export function listAgentRunInputs(id: string, ctx: ProjectContext): AgentRunInp
     .select({ input: agentRunInput })
     .from(agentRunInput)
     .innerJoin(message, eq(message.id, agentRunInput.messageId))
-    .where(eq(agentRunInput.runId, id))
+    .where(
+      and(
+        eq(agentRunInput.runId, id),
+        ne(message.senderKind, "assistant_brain_wake"),
+      ),
+    )
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
     .all()
     .map(({ input }: { input: typeof agentRunInput.$inferSelect }) => ({
@@ -343,6 +349,67 @@ export function attachMessageToRun(
   if (activeBefore && !options.skipInterrupt) {
     interruptApprovalCardsForRunInput(run.id, saved.id);
   }
+}
+
+/**
+ * 恢复路径专用：把一条已有输入从终态 run 迁到当前活跃或新排的 run。
+ * 因为 admitted 输入不能原地改回 pending（数据库触发器保护），这里只删除内部输入行再按首次投递插入；
+ * 同一 instance 已有活跃 run 持有该消息时直接复用，不重复创建输入/run。
+ */
+export function reattachMessageToRun(
+  messageId: string,
+  current: Chat,
+  instance: Pick<AgentInstance, "id">,
+  ctx: ProjectContext,
+  options: { skipInterrupt?: boolean } = {},
+): { runId: string; reusedActive: boolean } {
+  const existing = db
+    .select({
+      runId: agentRunInput.runId,
+      runStatus: agentRun.status,
+      instanceId: agentRun.instanceId,
+    })
+    .from(agentRunInput)
+    .innerJoin(agentRun, eq(agentRun.id, agentRunInput.runId))
+    .where(and(eq(agentRunInput.messageId, messageId), eq(agentRun.instanceId, instance.id)))
+    .all();
+  const activeExisting = existing.find(
+    (row: { runId: string; runStatus: string; instanceId: string }) =>
+      row.runStatus === "queued" || row.runStatus === "running",
+  );
+  if (activeExisting) {
+    return { runId: activeExisting.runId, reusedActive: true };
+  }
+  for (const row of existing) {
+    db.delete(agentRunInput)
+      .where(
+        and(eq(agentRunInput.runId, row.runId), eq(agentRunInput.messageId, messageId)),
+      )
+      .run();
+  }
+  const activeBefore = db
+    .select({ id: agentRun.id })
+    .from(agentRun)
+    .where(
+      and(
+        eq(agentRun.instanceId, instance.id),
+        eq(agentRun.chatId, current.id),
+        eq(agentRun.projectId, current.projectId),
+        inArray(agentRun.status, ["queued", "running"]),
+      ),
+    )
+    .get();
+  const run = activeRunFor(
+    { instanceId: instance.id, chatId: current.id, projectId: current.projectId },
+    ctx.requestId,
+  );
+  db.insert(agentRunInput)
+    .values({ runId: run.id, messageId, disposition: "pending" })
+    .run();
+  if (activeBefore && !options.skipInterrupt) {
+    interruptApprovalCardsForRunInput(run.id, messageId);
+  }
+  return { runId: run.id, reusedActive: Boolean(activeBefore) };
 }
 
 /**
@@ -987,6 +1054,9 @@ export function settleAgentRun(
             `${uncertain.length} 条 Task 输入已尝试发送但未收到 ACK，保留原 run 且不重投`,
             "warn",
           );
+        if (assistantMessageId) {
+          completeAssistantBrainResultDeliveryForRun(id, assistantMessageId, new Date());
+        }
       }
       const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
       if (status === "aborted") stopApprovalCardsForRun(id);

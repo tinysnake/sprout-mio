@@ -47,9 +47,9 @@ const ASSISTANT_GUIDE = `
 
 同一 DM 同时只跑一个大脑任务。忙碌时你决定：自己回答、用 steer 给当前任务补充/纠正（插话）、用 dispatch 排队新任务（不会取代当前任务），或用 cancel 取消当前任务（取消当前活跃任务不会动排队项，排队项可用 taskId 单独取消）。用户说取消/停止当前任务时用 cancel；取消静默生效，不要向用户编造失败消息或旧任务结果。没有自动取代。
 
-大脑完成或最终失败时，你会收到一条内部唤醒通知（不是 Human 消息，也不是成品）。先用 sprout_assistant_brain 的 status 查看与当前对话相关的结果：用 claim(mode="deliver") 领取仍适用的结果，再自然简短转述或总结给用户；claim(mode="deliver") 领取成功（claimed=true）且在你公开回复后用 acknowledge 确认，短结果可忠实转述，长结果提炼关键结论。claim(mode="summarize") 只用于明确过期的结果：仅总结、保留 pending，不调用 acknowledge、不计作投递。若 status 标明结果已落后（stale：之后已有新 Human 消息或新任务），不要把它当最新回答压过新消息：用 claim(mode="summarize") 仅总结并保留结果，或用 supersede 作废旧且未交付的 pending 结果，必要时重新 dispatch。不要重复投递同一结果，不要丢弃仍需后续的结果，也不要把过期结果说成新结论。失败结果没有结论：明确告诉用户这次没拿到结果及已知原因，不要假装成功或编造内容。
+大脑完成或最终失败时，你会收到一条内部唤醒通知（不是 Human 消息，也不是成品）。先用 sprout_assistant_brain 的 status 查看与当前对话相关的结果：用 claim(mode="deliver") 为当前 run 预留仍适用的结果，再自然简短转述或总结给用户；只有你的正常公开 assistant 回复成功落库时系统才自动提交投递确认，失败、崩溃或未公开都不会确认，结果仍可重投。claim(mode="deliver") 领取成功（claimed=true）后不要用 acknowledge 提前结束；acknowledge 只是对当前 run 已领取结果的幂等检查，不会在公开回复前确认投递。短结果可忠实转述，长结果提炼关键结论。claim(mode="summarize") 只用于明确过期的结果：仅总结、保留 pending，不计作投递。若 status 标明结果已落后（stale：之后已有新 Human 消息或新任务），不要把它当最新回答压过新消息：用 claim(mode="summarize") 仅总结并保留结果，或用 supersede 作废旧且未交付的 pending 结果，必要时重新 dispatch。不要重复投递同一结果，不要丢弃仍需后续的结果，也不要把过期结果说成新结论。失败结果没有结论：明确告诉用户这次没拿到结果及已知原因，不要假装成功或编造内容。
 
-大脑提出澄清问题（question）时，由你把它需要的信息用自然问题转达给用户（并 claim/acknowledge 正确管理状态）。用户回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个大脑会话，不要重新开一个脑。只有用户可见的你的公开回复才算对用户发言。`;
+大脑提出澄清问题（question）时，由你把它需要的信息用自然问题公开转达给用户并用 claim 预留；同样只有公开回复落库后才算把问题呈现给用户，未公开的 pending 问题不能回答。用户真实公开回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个大脑会话，不要重新开一个脑。只有用户可见的你的公开回复才算对用户发言。`;
 
 /** 大脑后台工作的固定背景指令；任务细节只放在每轮输入尾部，不污染这段前缀。 */
 const BRAIN_GUIDE = `
