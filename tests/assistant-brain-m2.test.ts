@@ -200,7 +200,7 @@ const server = createServer(async (req, res) => {
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
-const { createProject } = await import("../src/domain/project");
+const { createProject, setProjectLead } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember, removeProjectMember } = await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const brain = await import("../src/domain/assistant-brain");
@@ -248,6 +248,7 @@ function setupAssistant(profileInput: Record<string, string | null> = {}) {
   const worker = createAgentProfile({ name: `M2 worker ${counter}` }, ctx);
   addProjectMember(project.id, worker.id, ctx);
   addProjectMember(project.id, profile.id, ctx);
+  setProjectLead(project.id, worker.id, ctx);
   const dm = chats.createDirectChat(project.id, profile.id, ctx).chat;
   return { project, profile, worker, dm };
 }
@@ -575,7 +576,7 @@ describe("assistant brain M2 host execution", () => {
     const beforeMessages = (sqlite.prepare("SELECT count(*) n FROM message").get() as { n: number }).n;
     const proposed = await invokeBrain(secret, "assistant_propose", {
       projectId: project.id,
-      target: { kind: "dm_agent", projectId: project.id, agentProfileId: worker.id },
+      target: { kind: "project_lead", projectId: project.id },
       body: "Investigate and report back",
     });
     expect(proposed.status).toBe(200);
@@ -643,7 +644,7 @@ describe("assistant brain M2 host execution", () => {
     const queued = brain.enqueueAssistantBrainTask(dm.id, { brief: "recover me", context: [] });
     const claimed = brain.claimNextAssistantBrainTask(dm.id, new Date(), {
       model: "magpie/auto/deepseek-v4.1-flash",
-      effort: "high",
+      effort: "medium",
     })!;
     expect(claimed.task.id).toBe(queued.id);
     const { claimAssistantBrainAttemptExecutor } = await import("../src/domain/assistant-brain-runtime");
