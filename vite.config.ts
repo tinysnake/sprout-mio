@@ -114,6 +114,8 @@ export default defineConfig({
   // 只配 IPv4 的容器里两边就会各落一个地址族（监听 ::1、连接 127.0.0.1）而 ECONNREFUSED。
   // 绑字面 IPv4 后监听和 resolvedUrls 都是 127.0.0.1，解析顺序不再影响结果。
   preview: { host: "127.0.0.1" },
+  // 验收沙箱建在仓库内，写入 tsconfig 会触发 Vite 整页刷新，打断其他并行验收页面。
+  server: { watch: { ignored: ["**/.verify/**"] } },
   plugins: process.env.VITEST
     ? []
     : lazyPlugins(() => [
