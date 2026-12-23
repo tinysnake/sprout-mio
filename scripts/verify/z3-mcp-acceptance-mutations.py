@@ -244,7 +244,7 @@ def hardcode_stale_generation(gate: Path) -> None:
     """M6: the old-generation exchange is replaced by a local constant."""
     mutate(
         gate,
-        "    try {ctx.now=new Date(); await mcpSessionExchange({projectId,machineId,authorizationGeneration:1,"
+        "    try {ctx.now=new Date(); await mcpSessionExchange({projectId,environmentId,authorizationGeneration:1,"
         "sessionId:connections.at(-1).transport.sessionId,frames:[],ackServerSeq:0,cancelClientSeqs:[],"
         "protocolVersion:null,confirmInitialized:false,holdMs:0},ctx);} catch(e) {code=(e as any).code; "
         "writeFileSync(join(dir,'release-observation.json'),JSON.stringify({code:code??null,"

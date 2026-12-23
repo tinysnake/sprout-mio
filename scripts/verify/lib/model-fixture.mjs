@@ -129,7 +129,7 @@ function bindLeaseTurn(plan, rawUserText) {
   );
   plan.expectedUserText = userText;
   plan.steps = [
-    { name: "sprout_lease_get", arguments: { machineId: parameters.machineId } },
+    { name: "sprout_lease_get", arguments: { environmentId: parameters.environmentId } },
     { name: `sprout_lease_${action}`, arguments: { ...parameters, requestId } },
   ];
 }
