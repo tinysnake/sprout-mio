@@ -48,16 +48,14 @@ function errorLabel(error: string): string {
   return DELIVERY_ERROR_LABELS[error] ?? error;
 }
 
-function systemDeliveryState(
-  delivery: SystemEventDelivery | null | undefined,
-): { label: string; result: string } {
+function systemDeliveryState(delivery: SystemEventDelivery | null | undefined): {
+  label: string;
+  result: string;
+} {
   if (!delivery) return { label: "尚未投递", result: "事件事实已保存。" };
   if (delivery.state === "waiting_lead") {
     return {
-      label:
-        delivery.lastError === "project_lead_missing"
-          ? "等待首位 Agent"
-          : "等待 Project Lead",
+      label: delivery.lastError === "project_lead_missing" ? "等待首位 Agent" : "等待 Project Lead",
       result:
         delivery.lastError === "project_lead_missing"
           ? "事件事实已保存，首位 Agent 加入并成为 Project Lead 后继续投递。"
@@ -84,13 +82,7 @@ function formatDeliveryTime(iso: string | null): string {
   return label || iso;
 }
 
-function SystemEventCard({
-  event,
-  focused,
-}: {
-  event: SystemEvent;
-  focused: boolean;
-}) {
+function SystemEventCard({ event, focused }: { event: SystemEvent; focused: boolean }) {
   const [open, setOpen] = useState(focused);
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -118,16 +110,10 @@ function SystemEventCard({
         >
           {EVENT_STATUS_LABELS[event.status]}
         </span>
-        <span
-          data-testid="system-event-handoff"
-          className="text-[10px] text-muted-foreground"
-        >
+        <span data-testid="system-event-handoff" className="text-[10px] text-muted-foreground">
           {delivery.label}
         </span>
-        <time
-          className="ml-auto text-[10px] text-muted-foreground"
-          dateTime={event.lastSeenAt}
-        >
+        <time className="ml-auto text-[10px] text-muted-foreground" dateTime={event.lastSeenAt}>
           {chatTimeLabel(event.lastSeenAt)}
         </time>
       </div>
@@ -154,9 +140,7 @@ function SystemEventCard({
               <dt>下次重试</dt>
               <dd>{formatDeliveryTime(event.delivery.nextAttemptAt)}</dd>
               <dt>最近唤醒</dt>
-              <dd>
-                {WAKE_REASON_LABELS[event.delivery.reason] ?? event.delivery.reason}
-              </dd>
+              <dd>{WAKE_REASON_LABELS[event.delivery.reason] ?? event.delivery.reason}</dd>
               {event.delivery.lastError && (
                 <>
                   <dt>最近错误</dt>
@@ -209,19 +193,13 @@ export function SystemEventPanel({
   return (
     <div data-testid="system-event-list" className="mb-4 space-y-2">
       {events.map((event) => (
-        <SystemEventCard
-          key={event.id}
-          event={event}
-          focused={focusEventId === event.id}
-        />
+        <SystemEventCard key={event.id} event={event} focused={focusEventId === event.id} />
       ))}
     </div>
   );
 }
 
-function deliveryState(
-  delivery: CollabSummaryDelivery,
-): { label: string; result: string } {
+function deliveryState(delivery: CollabSummaryDelivery): { label: string; result: string } {
   if (delivery.status === "recorded")
     return { label: "仅记录", result: "仅写入共享消息，未请求唤醒目标。" };
   if (delivery.status === "queued")
@@ -237,29 +215,36 @@ function deliveryState(
   if (delivery.status === "waiting_lead")
     return {
       label: "等待 Lead",
-      result: delivery.lastError === "project_lead_missing"
-        ? "等待项目首位 Agent 成为 Project Lead 后继续。"
-        : "等待目标 Lead 接手。",
+      result:
+        delivery.lastError === "project_lead_missing"
+          ? "等待项目首位 Agent 成为 Project Lead 后继续。"
+          : "等待目标 Lead 接手。",
     };
   if (delivery.status === "invalid")
     return {
       label: "未投递",
       result: `消息已写入，但无法投递${delivery.lastError ? `：${errorLabel(delivery.lastError)}` : "。"}`,
     };
-  if (delivery.status === "cancelled")
-    return { label: "已取消", result: "投递已取消。" };
+  if (delivery.status === "cancelled") return { label: "已取消", result: "投递已取消。" };
   if (delivery.runStatus === "running")
     return { label: "运行中", result: `${delivery.targetName ?? "目标 Lead"} 已开始本轮。` };
   if (delivery.runStatus === "queued")
     return { label: "已排队运行", result: `${delivery.targetName ?? "目标 Lead"} 的 run 已排队。` };
-  if (delivery.runStatus === "failed" || delivery.runStatus === "interrupted" || delivery.runStatus === "canceled") {
+  if (
+    delivery.runStatus === "failed" ||
+    delivery.runStatus === "interrupted" ||
+    delivery.runStatus === "canceled"
+  ) {
     return {
       label: "运行未完成",
       result: `消息已写入。${delivery.runError ? `运行失败：${delivery.runError}` : `run 状态：${delivery.runStatus}`}`,
     };
   }
   if (delivery.runStatus === "completed")
-    return { label: "已送达", result: `${delivery.targetName ?? "目标 Lead"} 已收到消息并完成本轮。` };
+    return {
+      label: "已送达",
+      result: `${delivery.targetName ?? "目标 Lead"} 已收到消息并完成本轮。`,
+    };
   return { label: "已送达", result: "消息已写入并交给目标。" };
 }
 
@@ -268,7 +253,8 @@ function messageSenderLabel(
   senderNames: ReadonlyMap<string, string> | undefined,
 ): string {
   if (!message) return "消息";
-  if (message.senderKind === "human") return senderNames?.get(senderKey("human", message.senderId)) ?? "Human";
+  if (message.senderKind === "human")
+    return senderNames?.get(senderKey("human", message.senderId)) ?? "Human";
   if (message.senderKind === "agent")
     return senderNames?.get(senderKey("agent", message.senderId)) ?? "Agent";
   if (message.senderKind === "system_event") return "系统";
@@ -290,12 +276,14 @@ export function CollabDeliveryDetails({
   const byMessage = new Map(messages.map((message) => [message.id, message]));
   const deliveries = summary.deliveries;
   return (
-    <details data-run-details data-testid="collab-delivery-details" className="mt-4 rounded-container border border-border bg-card/50 p-3 text-xs">
+    <details
+      data-run-details
+      data-testid="collab-delivery-details"
+      className="mt-4 rounded-container border border-border bg-card/50 p-3 text-xs"
+    >
       <summary className="w-fit cursor-pointer font-medium">投递与运行</summary>
       {deliveries.length === 0 ? (
-        <p className="mt-2 text-[11px] text-muted-foreground">
-          这份协作还没有记录到投递状态。
-        </p>
+        <p className="mt-2 text-[11px] text-muted-foreground">这份协作还没有记录到投递状态。</p>
       ) : (
         <ul className="mt-2 space-y-3">
           {deliveries.map((delivery) => {
@@ -324,7 +312,9 @@ export function CollabDeliveryDetails({
                 </p>
                 <p className="text-[10px] text-muted-foreground">
                   尝试 {delivery.attempts} 次 · 更新 {formatDeliveryTime(delivery.updatedAt)}
-                  {delivery.nextAttemptAt ? ` · 下次重试 ${formatDeliveryTime(delivery.nextAttemptAt)}` : ""}
+                  {delivery.nextAttemptAt
+                    ? ` · 下次重试 ${formatDeliveryTime(delivery.nextAttemptAt)}`
+                    : ""}
                 </p>
                 {delivery.lastError && (
                   <p className="text-[10px] text-muted-foreground">

@@ -38,7 +38,7 @@ import {
 } from "../../src/domain/chat";
 
 import { mutateTask } from "../../src/domain/task";
-import { createProject } from "../../src/domain/project";
+import { createProject, setProjectLead } from "../../src/domain/project";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
 import { openInitialMembership } from "../../src/server/membership";
 import { createCrewChat, crewInput } from "./crew-chat";
@@ -58,7 +58,10 @@ export function setup({ stayingLead = false } = {}) {
   const lead = stayingLead
     ? createAgentProfile({ name: "Staying lead", persona: "", harness: "pi" }, ctx)
     : agent;
-  if (stayingLead) addProjectMember(project.id, lead.id, ctx);
+  if (stayingLead) {
+    addProjectMember(project.id, lead.id, ctx);
+    setProjectLead(project.id, lead.id, ctx);
+  }
   const dm = createDirectChat(project.id, agent.id, ctx);
   const group = createCrewChat(
     project.id,

@@ -47,7 +47,7 @@ export const ASSISTANT_TOOL_SPEC = {
   sprout_assistant_propose: {
     call: "assistant_propose",
     description:
-      "Create an immutable concrete work proposal in this DM addressed only to the target Project's current Project Lead in a dedicated ordinary Agent collaboration (never a system-event collaboration). Use target { kind: \"project_lead\", projectId } and omit chatId; direct targets to ordinary Agents or Crew are rejected. It fails if the Project has no eligible Lead or the Lead/membership changes before Human confirmation. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it; confirmation records the work message in that collaboration and wakes the Lead by the normal delivery path. No work starts before confirmation.",
+      'Create an immutable concrete work proposal in this DM addressed only to the target Project\'s current Project Lead in a dedicated ordinary Agent collaboration (never a system-event collaboration). Use target { kind: "project_lead", projectId } and omit chatId; direct targets to ordinary Agents or Crew are rejected. It fails if the Project has no eligible Lead or the Lead/membership changes before Human confirmation. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it; confirmation records the work message in that collaboration and wakes the Lead by the normal delivery path. No work starts before confirmation.',
     input: propose,
   },
   sprout_assistant_watch: {

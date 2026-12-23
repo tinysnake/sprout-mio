@@ -344,8 +344,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             }
           case "collab_system_report": {
             const input = parsed.call.input;
-            if (input.category !== "lease_contention")
-              throw new RemoteError("validation_failed");
+            if (input.category !== "lease_contention") throw new RemoteError("validation_failed");
             reportLeaseWaitTimeout({
               projectId: actorContext.projectId,
               requesterInstanceId: actorContext.instanceId,
@@ -386,8 +385,18 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
               case "collab_mutate": {
                 const { action, ...payload } = call.input;
                 if (action === "create")
-                  return createCollab(payload as CollabCreateInput, projectContext, requestId, current.now);
-                return sendCollab(payload as CollabSendInput, projectContext, requestId, current.now);
+                  return createCollab(
+                    payload as CollabCreateInput,
+                    projectContext,
+                    requestId,
+                    current.now,
+                  );
+                return sendCollab(
+                  payload as CollabSendInput,
+                  projectContext,
+                  requestId,
+                  current.now,
+                );
               }
               case "approval_mutate": {
                 const input = call.input;

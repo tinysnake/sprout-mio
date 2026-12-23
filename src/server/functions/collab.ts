@@ -68,11 +68,10 @@ export async function listSystemEventsBoundary(
 ): Promise<AppResult<SystemEvent[]>> {
   return collabBoundary(headers, requestId, (deps, ctx) => {
     const { projectId, status, limit } = systemEventListInputSchema.parse(raw);
-    return deps.listSystemEvents(
-      projectId,
-      ctx,
-      { ...(status ? { status } : {}), ...(limit ? { limit } : {}) },
-    );
+    return deps.listSystemEvents(projectId, ctx, {
+      ...(status ? { status } : {}),
+      ...(limit ? { limit } : {}),
+    });
   });
 }
 

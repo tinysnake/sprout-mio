@@ -273,8 +273,7 @@ export function recordSystemEvent(
     existing.impact !== report.impact ||
     report.summary !== existing.summary ||
     JSON.stringify(existing.refs) !== JSON.stringify(mergeRefs(existing.refs, report.refs)) ||
-    JSON.stringify(existing.detail) !==
-      JSON.stringify({ ...existing.detail, ...report.detail });
+    JSON.stringify(existing.detail) !== JSON.stringify({ ...existing.detail, ...report.detail });
   const mergedRefs = mergeRefs(existing.refs, report.refs);
   const mergedDetail = { ...existing.detail, ...report.detail };
   const updated = db
@@ -296,7 +295,10 @@ export function recordSystemEvent(
     scheduleWake(
       updated,
       options.reason ?? (expanded ? "expanded" : "expanded"),
-      factBody(updated, expanded ? `影响扩大：${updated.summary}` : `重复信号更新：${updated.summary}`),
+      factBody(
+        updated,
+        expanded ? `影响扩大：${updated.summary}` : `重复信号更新：${updated.summary}`,
+      ),
       now,
     );
     notifyWake(report.projectId, now);
@@ -306,9 +308,7 @@ export function recordSystemEvent(
 
 function mergeRefs(a: SystemEventRefs, b: SystemEventRefs): SystemEventRefs {
   const runIds = [...new Set([...(a.runIds ?? []), ...(b.runIds ?? [])])].sort();
-  const crewChatIds = [
-    ...new Set([...(a.crewChatIds ?? []), ...(b.crewChatIds ?? [])]),
-  ].sort();
+  const crewChatIds = [...new Set([...(a.crewChatIds ?? []), ...(b.crewChatIds ?? [])])].sort();
   return {
     ...a,
     ...b,
@@ -318,18 +318,16 @@ function mergeRefs(a: SystemEventRefs, b: SystemEventRefs): SystemEventRefs {
 }
 
 /** 恢复证据：把活跃事件标记解决并通知当前 Lead（有 Lead 时立即排一次唤醒）。 */
-export function resolveSystemEvent(
-  input: {
-    projectId: string;
-    category: SystemEventCategory;
-    scopeKey: string;
-    now: Date;
-    summary: string;
-    detail?: Record<string, unknown>;
-    refs?: SystemEventRefs;
-    wake?: boolean;
-  },
-): SystemEvent | null {
+export function resolveSystemEvent(input: {
+  projectId: string;
+  category: SystemEventCategory;
+  scopeKey: string;
+  now: Date;
+  summary: string;
+  detail?: Record<string, unknown>;
+  refs?: SystemEventRefs;
+  wake?: boolean;
+}): SystemEvent | null {
   const dedupeKey = `${input.category}:${input.scopeKey}`;
   const existing = db
     .select()
@@ -353,7 +351,7 @@ export function resolveSystemEvent(
       lastSeenAt: now,
       updatedAt: now,
       summary: input.summary,
-      detail: { ...existing.detail, ...(input.detail ?? {}) },
+      detail: { ...existing.detail, ...input.detail },
       refs: mergeRefs(existing.refs, input.refs ?? {}),
     })
     .where(eq(systemCollabEvent.id, existing.id))
@@ -381,15 +379,13 @@ export function resolveSystemEvent(
   return toSystemEvent(updated);
 }
 
-export function scheduleRecoveryUnknown(
-  input: {
-    projectId: string;
-    category: SystemEventCategory;
-    scopeKey: string;
-    now: Date;
-    summary: string;
-  },
-): SystemEvent | null {
+export function scheduleRecoveryUnknown(input: {
+  projectId: string;
+  category: SystemEventCategory;
+  scopeKey: string;
+  now: Date;
+  summary: string;
+}): SystemEvent | null {
   const dedupeKey = `${input.category}:${input.scopeKey}`;
   const existing = db
     .select()
@@ -403,7 +399,12 @@ export function scheduleRecoveryUnknown(
     )
     .get();
   if (!existing) return null;
-  scheduleWake(existing, "recovery_unknown", `[系统事件 ${existing.id}] 恢复仍未知\n${input.summary}`, input.now);
+  scheduleWake(
+    existing,
+    "recovery_unknown",
+    `[系统事件 ${existing.id}] 恢复仍未知\n${input.summary}`,
+    input.now,
+  );
   notifyWake(input.projectId, input.now);
   return toSystemEvent(existing);
 }
@@ -522,7 +523,7 @@ export function reportWorkerNetwork(input: {
       impact: `Machine ${input.machineId} 上的 Worker 连接不可达`,
       summary: "Worker 连接状态判定为离线或已关闭",
       detail: { observed: true, ...input.detail },
-      refs: { machineId: input.machineId, ...(input.refs ?? {}) },
+      refs: { machineId: input.machineId, ...input.refs },
     },
     { now: input.now },
   );
@@ -579,11 +580,7 @@ export function reportLeaseWaitTimeout(input: {
     .get();
   if (!lease || lease.state === "free") return;
   const waiter = input.requesterInstanceId
-    ? db
-        .select()
-        .from(agentInstance)
-        .where(eq(agentInstance.id, input.requesterInstanceId))
-        .get()
+    ? db.select().from(agentInstance).where(eq(agentInstance.id, input.requesterInstanceId)).get()
     : undefined;
   if (!waiter || waiter.projectId !== input.projectId) return;
   if (lease.holderInstanceId) {
@@ -593,7 +590,11 @@ export function reportLeaseWaitTimeout(input: {
       .where(eq(agentInstance.id, lease.holderInstanceId))
       .get();
     if (!holder || holder.projectId !== input.projectId) return;
-    if (holder.agentProfileId === waiter.agentProfileId && holder.chatId === waiter.chatId && !lease.holderCrewChatId)
+    if (
+      holder.agentProfileId === waiter.agentProfileId &&
+      holder.chatId === waiter.chatId &&
+      !lease.holderCrewChatId
+    )
       return;
   } else if (lease.holderCrewChatId) {
     const crew = db.select().from(chat).where(eq(chat.id, lease.holderCrewChatId)).get();
@@ -614,7 +615,7 @@ export function reportLeaseWaitTimeout(input: {
         environmentId: input.environmentId,
         leaseState: lease.state,
         holderCrewChatId: lease.holderCrewChatId ?? null,
-        ...(input.detail ?? {}),
+        ...input.detail,
       },
       refs: {
         machineId,
@@ -748,10 +749,7 @@ export function handleRunOutcome(runId: string, status: "failed" | "completed", 
     .select()
     .from(systemCollabWake)
     .where(
-      and(
-        inArray(systemCollabWake.messageId, inputs),
-        eq(systemCollabWake.state, "delivered"),
-      ),
+      and(inArray(systemCollabWake.messageId, inputs), eq(systemCollabWake.state, "delivered")),
     )
     .all();
   for (const wake of wakes) {

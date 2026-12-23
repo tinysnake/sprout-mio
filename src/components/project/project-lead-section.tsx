@@ -6,7 +6,14 @@ import type { AppError } from "../../contracts/result";
 import type { AgentProfile, AgentResult, ProjectMember } from "../../contracts/agent";
 import { setProjectLeadFn } from "../../server/functions/project";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../ui/dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "../ui/dialog";
 import { ResultError } from "./result-error";
 import { SettingsSection } from "./settings-section";
 
@@ -37,8 +44,18 @@ export function ProjectLeadSection({
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState<AppError | null>(null);
 
-  if (!profiles.ok) return <div className="border-t border-border py-6"><ResultError error={profiles.error} testId="project-lead-profiles-error" /></div>;
-  if (!members.ok) return <div className="border-t border-border py-6"><ResultError error={members.error} testId="project-lead-members-error" /></div>;
+  if (!profiles.ok)
+    return (
+      <div className="border-t border-border py-6">
+        <ResultError error={profiles.error} testId="project-lead-profiles-error" />
+      </div>
+    );
+  if (!members.ok)
+    return (
+      <div className="border-t border-border py-6">
+        <ResultError error={members.error} testId="project-lead-members-error" />
+      </div>
+    );
 
   const byId = new Map(profiles.data.map((profile) => [profile.id, profile]));
   const eligible = members.data
@@ -97,7 +114,9 @@ export function ProjectLeadSection({
         <>
           <div data-testid="project-lead-value" className="flex flex-wrap items-baseline gap-2">
             <strong className="text-sm font-medium">{current?.name ?? "Agent"}</strong>
-            {current && <span className="text-xs text-muted-foreground">{profileMeta(current)}</span>}
+            {current && (
+              <span className="text-xs text-muted-foreground">{profileMeta(current)}</span>
+            )}
           </div>
           <div className="mt-3">
             <Button
@@ -127,7 +146,12 @@ export function ProjectLeadSection({
           {error.message}
         </p>
       )}
-      <Dialog open={open} onOpenChange={(next) => { if (!pending) setOpen(next); }}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (!pending) setOpen(next);
+        }}
+      >
         <DialogContent data-testid="project-lead-dialog">
           <DialogHeader>
             <DialogTitle>换任 Project Lead</DialogTitle>
@@ -152,7 +176,10 @@ export function ProjectLeadSection({
               ))}
             </select>
             {changed && (
-              <p data-testid="project-lead-impact" className="text-xs leading-6 text-muted-foreground">
+              <p
+                data-testid="project-lead-impact"
+                className="text-xs leading-6 text-muted-foreground"
+              >
                 系统事件入口与未接手的投递会移到新负责人。已开始的 run 由原执行者继续。
               </p>
             )}

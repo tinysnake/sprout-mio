@@ -359,7 +359,9 @@ export function CrewRail({
           </div>
         ) : activeTab === "topic" ? (
           <>
-            {!hasTopics && <p className="px-5 pb-4 pt-2 text-[11px] text-muted-foreground">暂无话题</p>}
+            {!hasTopics && (
+              <p className="px-5 pb-4 pt-2 text-[11px] text-muted-foreground">暂无话题</p>
+            )}
             {activeTopics.length > 0 && (
               <ul
                 aria-label="话题"
@@ -417,7 +419,9 @@ export function CrewRail({
           </>
         ) : (
           <>
-            {!hasDelegations && <p className="px-5 pb-4 pt-2 text-[11px] text-muted-foreground">暂无委托</p>}
+            {!hasDelegations && (
+              <p className="px-5 pb-4 pt-2 text-[11px] text-muted-foreground">暂无委托</p>
+            )}
             {[...delegationData.active, ...recentInactive].length > 0 && (
               <ul
                 aria-label="委派"

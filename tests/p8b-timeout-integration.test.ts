@@ -338,9 +338,7 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     const types = seenRequests.map((entry) => entry.type);
     assert.ok(types.filter((type) => type === "lease_get").length > 1);
     assert.ok(
-      types.every(
-        (type) => type === "lease_get" || type === "collab_system_report",
-      ),
+      types.every((type) => type === "lease_get" || type === "collab_system_report"),
       "等待期间只允许读租约与上报竞争事实",
     );
     assert.ok(types.filter((type) => type === "collab_system_report").length <= 1);

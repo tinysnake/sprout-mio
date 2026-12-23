@@ -768,7 +768,10 @@ export function forceRemoveProjectMember(
         .where(eq(project.id, projectId))
         .get()?.leadProfileId;
       if (currentLead === agentProfileId)
-        throw new AgentError("conflict", "现任 Project Lead 需先换任后才能移除；没有其他候选时保留现任");
+        throw new AgentError(
+          "conflict",
+          "现任 Project Lead 需先换任后才能移除；没有其他候选时保留现任",
+        );
       return writeIdentity(
         ctx,
         { event: "project_member.removed", message: "Project 成员已强制移除", projectId },

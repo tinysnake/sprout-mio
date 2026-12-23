@@ -31,11 +31,7 @@ import type {
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
 import { ChatError, createDirectChat, ensureInstance, getChat, readCrewLeadId } from "./chat";
 import { attachMessageToRun } from "./agent-run";
-import {
-  appendSystemFact,
-  pendingWakeBackoff,
-  setWakeDeliveryHandler,
-} from "./fault-store";
+import { appendSystemFact, pendingWakeBackoff, setWakeDeliveryHandler } from "./fault-store";
 
 export class CollabError extends Error {
   constructor(
@@ -136,9 +132,18 @@ function resolveTarget(
   projectId: string,
   target: CollabCreateInput["target"],
   ctx: ProjectContext,
-): { endpointKind: "agent" | "crew"; endpointProfileId: string | null; entryChatId: string; label: string } {
+): {
+  endpointKind: "agent" | "crew";
+  endpointProfileId: string | null;
+  entryChatId: string;
+  label: string;
+} {
   if (target.kind === "agent") {
-    const profile = db.select().from(agentProfile).where(eq(agentProfile.id, target.agentProfileId)).get();
+    const profile = db
+      .select()
+      .from(agentProfile)
+      .where(eq(agentProfile.id, target.agentProfileId))
+      .get();
     if (!profile) throw new CollabError("not_found", "Agent 不存在");
     if (profile.purpose !== "worker")
       throw new CollabError("conflict", "只能与工作 Agent 或 Crew 协作");
@@ -190,13 +195,14 @@ function participantsOf(collabChatId: string): CollabParticipant[] {
     }));
 }
 
-function deliveryStatusFor(messageId: string, targetSide: "initiator" | "target"): CollabDeliveryStatus {
+function deliveryStatusFor(
+  messageId: string,
+  targetSide: "initiator" | "target",
+): CollabDeliveryStatus {
   const row = db
     .select()
     .from(collabDelivery)
-    .where(
-      and(eq(collabDelivery.messageId, messageId), eq(collabDelivery.targetSide, targetSide)),
-    )
+    .where(and(eq(collabDelivery.messageId, messageId), eq(collabDelivery.targetSide, targetSide)))
     .get();
   return row?.status ?? "recorded";
 }
@@ -235,8 +241,7 @@ function attemptDelivery(input: {
       ),
     )
     .get();
-  if (!participant)
-    throw new CollabError("not_found", "协作目标端不存在");
+  if (!participant) throw new CollabError("not_found", "协作目标端不存在");
   let targetProfileId: string | null = null;
   if (participant.endpointKind === "agent") {
     const profile = participant.endpointProfileId;
@@ -266,10 +271,7 @@ function attemptDelivery(input: {
       .select()
       .from(projectMember)
       .where(
-        and(
-          eq(projectMember.projectId, input.projectId),
-          eq(projectMember.agentProfileId, lead),
-        ),
+        and(eq(projectMember.projectId, input.projectId), eq(projectMember.agentProfileId, lead)),
       )
       .get();
     if (!member) {
@@ -295,29 +297,22 @@ function attemptDelivery(input: {
     return saveDelivery(input, "invalid", null, "collab_chat_missing");
   try {
     const instance = ensureInstance(input.collabChatId, targetProfileId, ctx);
-    attachMessageToRun(
-      { id: input.messageId },
-      getChat(input.collabChatId, ctx),
-      instance,
-      ctx,
-    );
+    attachMessageToRun({ id: input.messageId }, getChat(input.collabChatId, ctx), instance, ctx);
     const linkedRunId =
       db
         .select({ runId: agentRunInput.runId })
         .from(agentRunInput)
         .innerJoin(agentRun, eq(agentRun.id, agentRunInput.runId))
         .where(
-          and(
-            eq(agentRunInput.messageId, input.messageId),
-            eq(agentRun.instanceId, instance.id),
-          ),
+          and(eq(agentRunInput.messageId, input.messageId), eq(agentRun.instanceId, instance.id)),
         )
         .get()?.runId ?? null;
     return saveDelivery(input, "delivered", targetProfileId, null, linkedRunId);
   } catch (error) {
     const invalid =
       error instanceof ChatError ||
-      (error instanceof Error && /not_found|forbidden|conflict/.test(String((error as { code?: string }).code)));
+      (error instanceof Error &&
+        /not_found|forbidden|conflict/.test(String((error as { code?: string }).code)));
     if (invalid) return saveDelivery(input, "invalid", targetProfileId, "target_unavailable");
     return saveDelivery(input, "queued", targetProfileId, "delivery_failed");
   }
@@ -351,7 +346,10 @@ function saveDelivery(
     .select()
     .from(collabDelivery)
     .where(
-      and(eq(collabDelivery.messageId, input.messageId), eq(collabDelivery.targetSide, input.targetSide)),
+      and(
+        eq(collabDelivery.messageId, input.messageId),
+        eq(collabDelivery.targetSide, input.targetSide),
+      ),
     )
     .get();
   const attempts = (existing?.attempts ?? 0) + 1;
@@ -377,7 +375,9 @@ function saveDelivery(
   if (existing) {
     db.update(collabDelivery).set(values).where(eq(collabDelivery.id, existing.id)).run();
   } else {
-    db.insert(collabDelivery).values({ id: newId(ID_PREFIXES.collabDelivery), ...values, createdAt: input.now }).run();
+    db.insert(collabDelivery)
+      .values({ id: newId(ID_PREFIXES.collabDelivery), ...values, createdAt: input.now })
+      .run();
   }
   return { status, profileId: targetProfileId, reason };
 }
@@ -391,9 +391,7 @@ function writeResult(
   const delivery = db
     .select()
     .from(collabDelivery)
-    .where(
-      and(eq(collabDelivery.messageId, messageId), eq(collabDelivery.targetSide, targetSide)),
-    )
+    .where(and(eq(collabDelivery.messageId, messageId), eq(collabDelivery.targetSide, targetSide)))
     .get();
   return {
     projectId,
@@ -426,10 +424,18 @@ export function createCollab(
           .select()
           .from(collabParticipant)
           .where(
-            and(eq(collabParticipant.collabChatId, existing.collabChatId), eq(collabParticipant.side, "target")),
+            and(
+              eq(collabParticipant.collabChatId, existing.collabChatId),
+              eq(collabParticipant.side, "target"),
+            ),
           )
           .get();
-        const result = writeResult(existing.projectId, existing.collabChatId, existing.messageId, "target");
+        const result = writeResult(
+          existing.projectId,
+          existing.collabChatId,
+          existing.messageId,
+          "target",
+        );
         return { ...result, deliveryStatus: target ? result.deliveryStatus : "recorded" };
       }
       const initiator = runEndpoint(ctx, input.projectId);
@@ -448,7 +454,7 @@ export function createCollab(
       const initiatorLabel =
         initiator.endpointKind === "agent"
           ? profileName(initiator.endpointProfileId)
-          : rowChat(initiator.entryChatId)?.title ?? "Crew";
+          : (rowChat(initiator.entryChatId)?.title ?? "Crew");
       db.insert(chat)
         .values({
           id: collabChatId,
@@ -614,7 +620,11 @@ export function sendCollab(
 }
 
 /** 系统事件与 Agent 协作的待处理项统一投递；换任、恢复与定时重试都汇入这里。 */
-export function deliverPendingCollab(projectId: string, now: Date, requestId = "collab-delivery"): void {
+export function deliverPendingCollab(
+  projectId: string,
+  now: Date,
+  requestId = "collab-delivery",
+): void {
   const owner = rowProject(projectId);
   if (!owner) return;
   const leadProfileId = owner.leadProfileId;
@@ -667,10 +677,7 @@ export function deliverPendingCollab(projectId: string, now: Date, requestId = "
         .from(agentRunInput)
         .innerJoin(agentRun, eq(agentRun.id, agentRunInput.runId))
         .where(
-          and(
-            eq(agentRunInput.messageId, deliveryMessageId),
-            eq(agentRun.instanceId, instance.id),
-          ),
+          and(eq(agentRunInput.messageId, deliveryMessageId), eq(agentRun.instanceId, instance.id)),
         )
         .get();
       if (previous && previous.status !== "queued" && previous.status !== "running") {
@@ -691,12 +698,7 @@ export function deliverPendingCollab(projectId: string, now: Date, requestId = "
             .run();
         }
       }
-      attachMessageToRun(
-        { id: deliveryMessageId },
-        getChat(wake.collabChatId, ctx),
-        instance,
-        ctx,
-      );
+      attachMessageToRun({ id: deliveryMessageId }, getChat(wake.collabChatId, ctx), instance, ctx);
       db.update(systemCollabWake)
         .set({
           state: "delivered",
@@ -782,47 +784,47 @@ export function listCollabEntries(
   const ordinary: CollabEntryCard[] = rows
     .map(({ participant }: { participant: typeof collabParticipant.$inferSelect }) => {
       const collab = rowChat(participant.collabChatId)!;
-    const counterpart = db
-      .select()
-      .from(collabParticipant)
-      .where(
-        and(
-          eq(collabParticipant.collabChatId, participant.collabChatId),
-          eq(collabParticipant.side, participant.side === "initiator" ? "target" : "initiator"),
-        ),
-      )
-      .get();
-    const lastMessage = db
-      .select({ id: message.id, body: message.body })
-      .from(message)
-      .where(eq(message.chatId, collab.id))
-      .orderBy(desc(message.createdAt), desc(message.id))
-      .get();
-    const delivery = lastMessage
-      ? db
-          .select({ status: collabDelivery.status })
-          .from(collabDelivery)
-          .where(eq(collabDelivery.messageId, lastMessage.id))
-          .orderBy(desc(collabDelivery.updatedAt))
-          .get()
-      : undefined;
-    const counterpartLabel = counterpart
-      ? counterpart.endpointKind === "agent"
-        ? profileName(counterpart.endpointProfileId)
-        : rowChat(counterpart.entryChatId)?.title ?? "Crew"
-      : "未知";
-    return {
-      chatId: collab.id,
-      projectId,
-      kind: collab.collabKind ?? "agent",
-      title: collab.title ?? "协作",
-      participantSide: participant.side,
-      counterpartLabel,
-      updatedAt: collab.updatedAt.toISOString(),
-      lastMessagePreview: lastMessage?.body.slice(0, 120) ?? null,
-      // 末条消息没有投递行（wake=false 或普通记录）时，服务端事实是「仅记录」。
-      lastDeliveryStatus: lastMessage ? (delivery?.status ?? "recorded") : null,
-    };
+      const counterpart = db
+        .select()
+        .from(collabParticipant)
+        .where(
+          and(
+            eq(collabParticipant.collabChatId, participant.collabChatId),
+            eq(collabParticipant.side, participant.side === "initiator" ? "target" : "initiator"),
+          ),
+        )
+        .get();
+      const lastMessage = db
+        .select({ id: message.id, body: message.body })
+        .from(message)
+        .where(eq(message.chatId, collab.id))
+        .orderBy(desc(message.createdAt), desc(message.id))
+        .get();
+      const delivery = lastMessage
+        ? db
+            .select({ status: collabDelivery.status })
+            .from(collabDelivery)
+            .where(eq(collabDelivery.messageId, lastMessage.id))
+            .orderBy(desc(collabDelivery.updatedAt))
+            .get()
+        : undefined;
+      const counterpartLabel = counterpart
+        ? counterpart.endpointKind === "agent"
+          ? profileName(counterpart.endpointProfileId)
+          : (rowChat(counterpart.entryChatId)?.title ?? "Crew")
+        : "未知";
+      return {
+        chatId: collab.id,
+        projectId,
+        kind: collab.collabKind ?? "agent",
+        title: collab.title ?? "协作",
+        participantSide: participant.side,
+        counterpartLabel,
+        updatedAt: collab.updatedAt.toISOString(),
+        lastMessagePreview: lastMessage?.body.slice(0, 120) ?? null,
+        // 末条消息没有投递行（wake=false 或普通记录）时，服务端事实是「仅记录」。
+        lastDeliveryStatus: lastMessage ? (delivery?.status ?? "recorded") : null,
+      };
     })
     .filter((entry: CollabEntryCard) => entry.lastMessagePreview !== null);
   const systemRows: CollabEntryCard[] = [];
@@ -884,11 +886,7 @@ export function createAssistantOperationCollab(input: {
     .from(agentProfile)
     .where(eq(agentProfile.id, input.assistantProfileId))
     .get();
-  const lead = db
-    .select()
-    .from(agentProfile)
-    .where(eq(agentProfile.id, input.leadProfileId))
-    .get();
+  const lead = db.select().from(agentProfile).where(eq(agentProfile.id, input.leadProfileId)).get();
   if (!assistant || assistant.purpose !== "assistant")
     throw new CollabError("conflict", "小助手来源无效");
   if (!lead || lead.purpose !== "worker")
@@ -1060,7 +1058,11 @@ export function getCollabSummary(
           .where(eq(collabRequest.messageId, row.id))
           .get();
         const run = request
-          ? db.select({ chatId: agentRun.chatId }).from(agentRun).where(eq(agentRun.id, request.runId)).get()
+          ? db
+              .select({ chatId: agentRun.chatId })
+              .from(agentRun)
+              .where(eq(agentRun.id, request.runId))
+              .get()
           : undefined;
         const senderSide =
           (run

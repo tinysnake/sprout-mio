@@ -52,20 +52,38 @@ import { mergeProjectMachines } from "../../components/info-hub/merge-info-hub";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
   loader: async ({ params }) => {
-    const [project, profile, repo, infoHub, machines, executions, environments, agentProfiles, projectMembers] = await Promise.all(
-      [
-        getProjectFn({ data: { projectId: params.projectId } }),
-        getProjectProfileFn({ data: { projectId: params.projectId } }),
-        getProjectRepoStateFn({ data: { projectId: params.projectId } }),
-        getProjectInfoHubFn({ data: { projectId: params.projectId } }),
-        listMachinesFn({ data: {} }),
-        listProjectExecutionsFn({ data: { projectId: params.projectId } }),
-        listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
-        listAgentProfilesFn(),
-        listProjectMembersFn({ data: { projectId: params.projectId } }),
-      ],
-    );
-    return { project, profile, repo, infoHub, machines, executions, environments, agentProfiles, projectMembers };
+    const [
+      project,
+      profile,
+      repo,
+      infoHub,
+      machines,
+      executions,
+      environments,
+      agentProfiles,
+      projectMembers,
+    ] = await Promise.all([
+      getProjectFn({ data: { projectId: params.projectId } }),
+      getProjectProfileFn({ data: { projectId: params.projectId } }),
+      getProjectRepoStateFn({ data: { projectId: params.projectId } }),
+      getProjectInfoHubFn({ data: { projectId: params.projectId } }),
+      listMachinesFn({ data: {} }),
+      listProjectExecutionsFn({ data: { projectId: params.projectId } }),
+      listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
+      listAgentProfilesFn(),
+      listProjectMembersFn({ data: { projectId: params.projectId } }),
+    ]);
+    return {
+      project,
+      profile,
+      repo,
+      infoHub,
+      machines,
+      executions,
+      environments,
+      agentProfiles,
+      projectMembers,
+    };
   },
   component: ProjectSettingsPage,
 });
@@ -129,8 +147,17 @@ const SETTINGS_LIVE_QUERY = { view: "project", section: "machines", limit: 25 } 
 const EXECUTIONS_REFRESH_MS = 5000;
 
 function ProjectSettingsView() {
-  const { project, profile, repo, infoHub, machines, executions, environments, agentProfiles, projectMembers } =
-    Route.useLoaderData();
+  const {
+    project,
+    profile,
+    repo,
+    infoHub,
+    machines,
+    executions,
+    environments,
+    agentProfiles,
+    projectMembers,
+  } = Route.useLoaderData();
   const live = useInfoHubLive();
   const liveHub = infoHub.ok
     ? { ...infoHub, data: mergeProjectMachines(infoHub.data, live?.view ?? null) }

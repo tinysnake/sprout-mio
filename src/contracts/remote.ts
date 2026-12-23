@@ -808,7 +808,10 @@ export const remoteAgentRequestSchema = z.strictObject({
     z.strictObject({ type: z.literal("thread_create"), input: threadCreateInputSchema }),
     z.strictObject({ type: z.literal("thread_send_back"), input: threadSendBackInputSchema }),
     z.strictObject({ type: z.literal("collab_mutate"), input: collabMutateInputSchema }),
-    z.strictObject({ type: z.literal("collab_system_report"), input: collabSystemReportInputSchema }),
+    z.strictObject({
+      type: z.literal("collab_system_report"),
+      input: collabSystemReportInputSchema,
+    }),
   ]),
 });
 export const remoteToolGrantSchema = z.strictObject({

@@ -14,7 +14,8 @@ const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
 const { createProject, setProjectLead } = await import("../src/domain/project");
-const { createAgentProfile, addProjectMember, removeProjectMember, forceRemoveProjectMember } = await import("../src/domain/agent");
+const { createAgentProfile, addProjectMember, removeProjectMember, forceRemoveProjectMember } =
+  await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const runs = await import("../src/domain/agent-run");
 const collab = await import("../src/domain/collab");
@@ -58,7 +59,11 @@ function startRun(chatId: string, body = "start") {
 const runLead = startRun(dmLead.id);
 const runA = startRun(dmA.id);
 const runOut = (() => {
-  chats.sendMessage(dmOut.id, { senderKind: "human", senderId: otherCtx.userId, body: "start" }, otherCtx);
+  chats.sendMessage(
+    dmOut.id,
+    { senderKind: "human", senderId: otherCtx.userId, body: "start" },
+    otherCtx,
+  );
   return runs.listAgentRuns(dmOut.id, otherCtx)[0]!;
 })();
 const agentCtx = (
@@ -98,7 +103,10 @@ afterAll(() => {
 
 describe("Project Lead 任命与协作", () => {
   it("首位普通 worker 自动任 Lead，Human 只能改任、不能清空或选非法目标", () => {
-    expect(sqlite.prepare("select lead_profile_id from project where id=?").get(project.id)!.lead_profile_id).toBe(lead.id);
+    expect(
+      sqlite.prepare("select lead_profile_id from project where id=?").get(project.id)!
+        .lead_profile_id,
+    ).toBe(lead.id);
     expect(setProjectLead(project.id, lead.id, ctx, now).leadProfileId).toBe(lead.id);
     expect(setProjectLead(project.id, lead.id, ctx, now).leadProfileId).toBe(lead.id);
     expect(() => setProjectLead(project.id, lead.id, otherCtx)).toThrow();
@@ -110,26 +118,42 @@ describe("Project Lead 任命与协作", () => {
 
   it("并发加入保持首位 Lead；换任后移除/强制移除现任必须先换任", async () => {
     const flow = createProject({ name: "Lead flow" }, ctx);
-    const assistantProfile = createAgentProfile({ name: "Flow assistant", purpose: "assistant" }, ctx);
+    const assistantProfile = createAgentProfile(
+      { name: "Flow assistant", purpose: "assistant" },
+      ctx,
+    );
     const first = createAgentProfile({ name: "Flow first" }, ctx);
     const second = createAgentProfile({ name: "Flow second" }, ctx);
     addProjectMember(flow.id, assistantProfile.id, ctx);
-    expect(sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!.lead_profile_id).toBeNull();
+    expect(
+      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
+        .lead_profile_id,
+    ).toBeNull();
     await Promise.all([
       Promise.resolve().then(() => addProjectMember(flow.id, first.id, ctx)),
       Promise.resolve().then(() => addProjectMember(flow.id, second.id, ctx)),
     ]);
-    expect(sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!.lead_profile_id).toBe(first.id);
+    expect(
+      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
+        .lead_profile_id,
+    ).toBe(first.id);
     expect(setProjectLead(flow.id, second.id, ctx).leadProfileId).toBe(second.id);
     expect(() => removeProjectMember(flow.id, second.id, ctx)).toThrow(/阻塞/);
-    expect(() => forceRemoveProjectMember(flow.id, second.id, { ...ctx, bootId: "boot-test", now })).toThrow(/先换任/);
+    expect(() =>
+      forceRemoveProjectMember(flow.id, second.id, { ...ctx, bootId: "boot-test", now }),
+    ).toThrow(/先换任/);
     expect(() => setProjectLead(flow.id, null as unknown as string, ctx)).toThrow(/不能清空/);
     // 唯一合格成员时保留现任，不进入可移除分支。
     setProjectLead(flow.id, first.id, ctx);
     expect(() => removeProjectMember(flow.id, first.id, ctx)).toThrow(/阻塞/);
-    expect(() => forceRemoveProjectMember(flow.id, first.id, { ...ctx, bootId: "boot-test", now })).toThrow(/先换任/);
+    expect(() =>
+      forceRemoveProjectMember(flow.id, first.id, { ...ctx, bootId: "boot-test", now }),
+    ).toThrow(/先换任/);
     removeProjectMember(flow.id, second.id, ctx);
-    expect(sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!.lead_profile_id).toBe(first.id);
+    expect(
+      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
+        .lead_profile_id,
+    ).toBe(first.id);
   });
 
   it("Agent 协作支持静默记录、显式唤醒、反向追加、幂等与两端读取", () => {
@@ -148,13 +172,16 @@ describe("Project Lead 任命与协作", () => {
     const collabChat = collab.getCollabSummary(project.id, created.collabChatId, ctxA);
     expect(collabChat.kind).toBe("agent");
     expect(collabChat.participants).toHaveLength(2);
-    expect(count("select count(*) n from collab_delivery where message_id=?", created.messageId)).toBe(0);
+    expect(
+      count("select count(*) n from collab_delivery where message_id=?", created.messageId),
+    ).toBe(0);
     expect(collabChat.deliveries.find((row) => row.messageId === created.messageId)).toMatchObject({
       status: "recorded",
       targetProfileId: workerB.id,
     });
     expect(
-      collab.listCollabEntries(project.id, dmA.id, ctx)
+      collab
+        .listCollabEntries(project.id, dmA.id, ctx)
         .find((entry) => entry.chatId === created.collabChatId)?.lastDeliveryStatus,
     ).toBe("recorded");
 
@@ -171,7 +198,12 @@ describe("Project Lead 任命与协作", () => {
     );
     expect(replay.collabChatId).toBe(created.collabChatId);
     expect(replay.messageId).toBe(created.messageId);
-    expect(count("select count(*) n from chat where project_id=? and kind='collab' and collab_kind='agent'", project.id)).toBe(1);
+    expect(
+      count(
+        "select count(*) n from chat where project_id=? and kind='collab' and collab_kind='agent'",
+        project.id,
+      ),
+    ).toBe(1);
 
     const sent = collab.sendCollab(
       { projectId: project.id, collabChatId: created.collabChatId, body: "先唤醒你", wake: true },
@@ -183,9 +215,9 @@ describe("Project Lead 任命与协作", () => {
     expect(sent.targetProfileId).toBe(workerB.id);
     const runBInCollab = collabRuns(created.collabChatId, workerB.id)[0]!;
     expect(runBInCollab).toBeTruthy();
-    expect(
-      count("select count(*) n from agent_run_input where message_id=?", sent.messageId),
-    ).toBe(1);
+    expect(count("select count(*) n from agent_run_input where message_id=?", sent.messageId)).toBe(
+      1,
+    );
     const sendReplay = collab.sendCollab(
       { projectId: project.id, collabChatId: created.collabChatId, body: "先唤醒你", wake: true },
       ctxA,
@@ -198,7 +230,12 @@ describe("Project Lead 任命与协作", () => {
 
     const ctxBInCollab = agentCtx(workerB.id, runBInCollab);
     const reply = collab.sendCollab(
-      { projectId: project.id, collabChatId: created.collabChatId, body: "收到，我来处理", wake: true },
+      {
+        projectId: project.id,
+        collabChatId: created.collabChatId,
+        body: "收到，我来处理",
+        wake: true,
+      },
       ctxBInCollab,
       "req-send-2",
       now,
@@ -208,7 +245,12 @@ describe("Project Lead 任命与协作", () => {
     expect(collabRuns(created.collabChatId, workerA.id)).toHaveLength(1);
 
     const quietReply = collab.sendCollab(
-      { projectId: project.id, collabChatId: created.collabChatId, body: "结论写在这里", wake: false },
+      {
+        projectId: project.id,
+        collabChatId: created.collabChatId,
+        body: "结论写在这里",
+        wake: false,
+      },
       ctxBInCollab,
       "req-send-3",
       now,
@@ -226,7 +268,9 @@ describe("Project Lead 任命与协作", () => {
     });
     expect(() => collab.listCollabEntries(project.id, dmB.id, ctxA)).toThrow(/当前入口/);
     expect(() => collab.listCollabEntries(project.id, dmA.id, ctxOut)).toThrow();
-    expect(() => collab.getCollabSummary(project.id, created.collabChatId, ctxLead)).toThrow(/参与方/);
+    expect(() => collab.getCollabSummary(project.id, created.collabChatId, ctxLead)).toThrow(
+      /参与方/,
+    );
     expect(() => collab.getCollabSummary(project.id, created.collabChatId, ctxOut)).toThrow();
     expect(() =>
       collab.createCollab(
@@ -271,7 +315,12 @@ describe("Project Lead 任命与协作", () => {
       humanActor,
     );
     const toCrew = collab.createCollab(
-      { projectId: project.id, target: { kind: "crew", chatId: crew.id }, body: "给 Crew", wake: true },
+      {
+        projectId: project.id,
+        target: { kind: "crew", chatId: crew.id },
+        body: "给 Crew",
+        wake: true,
+      },
       ctxA,
       "req-crew-1",
       now,
@@ -290,7 +339,12 @@ describe("Project Lead 任命与协作", () => {
       humanActor,
     );
     const waiting = collab.createCollab(
-      { projectId: project.id, target: { kind: "crew", chatId: emptyCrew.id }, body: "等待 lead", wake: true },
+      {
+        projectId: project.id,
+        target: { kind: "crew", chatId: emptyCrew.id },
+        body: "等待 lead",
+        wake: true,
+      },
       ctxA,
       "req-crew-2",
       now,
@@ -304,7 +358,9 @@ describe("Project Lead 任命与协作", () => {
     );
     expect(readyCrew.leadProfileId).toBe(workerA.id);
     const summary = collab.getCollabSummary(project.id, waiting.collabChatId, ctxA);
-    expect(summary.deliveries.find((d) => d.messageId === waiting.messageId)?.status).toBe("delivered");
+    expect(summary.deliveries.find((d) => d.messageId === waiting.messageId)?.status).toBe(
+      "delivered",
+    );
     expect(collabRuns(waiting.collabChatId, workerA.id)).toHaveLength(1);
   });
 
@@ -323,7 +379,9 @@ describe("Project Lead 任命与协作", () => {
     expect(opened.event.collabChatId).toBeTruthy();
     const systemChatId = opened.event.collabChatId;
     const factMessage = sqlite
-      .prepare("select id, sender_kind, system_event_id, body from message where chat_id=? and system_event_id=? order by created_at, id")
+      .prepare(
+        "select id, sender_kind, system_event_id, body from message where chat_id=? and system_event_id=? order by created_at, id",
+      )
       .get(systemChatId, opened.event.id) as {
       id: string;
       sender_kind: string;
@@ -332,7 +390,9 @@ describe("Project Lead 任命与协作", () => {
     };
     expect(factMessage.sender_kind).toBe("system_event");
     expect(factMessage.system_event_id).toBe(opened.event.id);
-    expect(count("select count(*) n from agent_run_input where message_id=?", factMessage.id)).toBe(1);
+    expect(count("select count(*) n from agent_run_input where message_id=?", factMessage.id)).toBe(
+      1,
+    );
     const leadRunInSystem = collabRuns(systemChatId, lead.id)[0]!;
     expect(leadRunInSystem).toBeTruthy();
 
@@ -344,24 +404,39 @@ describe("Project Lead 任命与协作", () => {
     });
     expect(network?.event.collabChatId).toBe(systemChatId);
     expect(
-      count("select count(*) n from chat where project_id=? and kind='collab' and collab_kind='system'", project.id),
+      count(
+        "select count(*) n from chat where project_id=? and kind='collab' and collab_kind='system'",
+        project.id,
+      ),
     ).toBe(1);
 
     const repeated = fault.recordSystemEvent(leaseReport, { now });
     expect(repeated.created).toBe(false);
     expect(repeated.wakeScheduled).toBe(false);
     expect(
-      count("select count(*) n from message where chat_id=? and system_event_id=?", systemChatId, opened.event.id),
+      count(
+        "select count(*) n from message where chat_id=? and system_event_id=?",
+        systemChatId,
+        opened.event.id,
+      ),
     ).toBe(1); // 重复信号只更新活跃事件，不追加事实消息
 
     const expanded = fault.recordSystemEvent(
-      { ...leaseReport, impact: "Machine machine-1 与 machine-3 租约争用", detail: { observed: true, holders: 2 } },
+      {
+        ...leaseReport,
+        impact: "Machine machine-1 与 machine-3 租约争用",
+        detail: { observed: true, holders: 2 },
+      },
       { now: later(1000) },
     );
     expect(expanded.expanded).toBe(true);
     expect(expanded.wakeScheduled).toBe(true);
     expect(
-      count("select count(*) n from message where chat_id=? and system_event_id=?", systemChatId, opened.event.id),
+      count(
+        "select count(*) n from message where chat_id=? and system_event_id=?",
+        systemChatId,
+        opened.event.id,
+      ),
     ).toBe(2);
 
     const resolved = fault.resolveSystemEvent({
@@ -394,23 +469,34 @@ describe("Project Lead 任命与协作", () => {
       .get(stored.event.id) as { state: string; last_error: string | null };
     expect(wakeWhileMissing.state).toBe("waiting_lead");
     expect(
-      count("select count(*) n from message where chat_id=? and system_event_id=?", initSystemChatId, stored.event.id),
+      count(
+        "select count(*) n from message where chat_id=? and system_event_id=?",
+        initSystemChatId,
+        stored.event.id,
+      ),
     ).toBe(1);
     expect(collabRuns(initSystemChatId)).toHaveLength(0);
 
     // 首位普通 worker 加入即自动任命，待处理系统唤醒接着投递。
     addProjectMember(initProject.id, workerB.id, ctx);
-    expect(sqlite.prepare("select lead_profile_id from project where id=?").get(initProject.id)!.lead_profile_id).toBe(workerB.id);
+    expect(
+      sqlite.prepare("select lead_profile_id from project where id=?").get(initProject.id)!
+        .lead_profile_id,
+    ).toBe(workerB.id);
     const activated = sqlite
       .prepare("select state, message_id from system_collab_wake where event_id=?")
       .get(stored.event.id) as { state: string; message_id: string };
     expect(activated.state).toBe("delivered");
     expect(collabRuns(initSystemChatId, workerB.id)).toHaveLength(1);
-    expect(count("select count(*) n from agent_run_input where message_id=?", activated.message_id)).toBe(1);
+    expect(
+      count("select count(*) n from agent_run_input where message_id=?", activated.message_id),
+    ).toBe(1);
 
     const leadFailureRun = collabRuns(initSystemChatId, workerB.id).at(-1)!;
     sqlite
-      .prepare("UPDATE agent_run SET status='failed', settled_at=?, error_code='conflict', error_message='lead failed' WHERE id=?")
+      .prepare(
+        "UPDATE agent_run SET status='failed', settled_at=?, error_code='conflict', error_message='lead failed' WHERE id=?",
+      )
       .run(Math.floor(Date.now() / 1000), leadFailureRun.id);
     fault.handleRunOutcome(leadFailureRun.id, "failed", later(61000));
     const failedWake = sqlite
@@ -425,7 +511,10 @@ describe("Project Lead 任命与协作", () => {
     expect(retried.state).toBe("delivered");
     expect(retried.message_id).not.toBe(failedWake.message_id);
     expect(
-      count("select count(*) n from message where id=? and sender_kind='system_event'", retried.message_id),
+      count(
+        "select count(*) n from message where id=? and sender_kind='system_event'",
+        retried.message_id,
+      ),
     ).toBe(1);
     expect(collabRuns(initSystemChatId, workerB.id).length).toBeGreaterThanOrEqual(2);
     // 历史事件与系统协作会话在换任后保留
@@ -538,13 +627,11 @@ describe("Project Lead 任命与协作", () => {
       value: "wait",
     });
     expect(
-      sqlite
-        .prepare("select system_event_id from approval_card where id=?")
-        .get(created.cardId),
+      sqlite.prepare("select system_event_id from approval_card where id=?").get(created.cardId),
     ).toEqual({ system_event_id: event.event.id });
-    expect(
-      approvals.getApprovalCardDetail({ cardId: created.cardId }, ctx).systemEventId,
-    ).toBe(event.event.id);
+    expect(approvals.getApprovalCardDetail({ cardId: created.cardId }, ctx).systemEventId).toBe(
+      event.event.id,
+    );
     const source = approvals.readApprovalSourceWindow({ cardId: created.cardId }, ctx);
     expect(source.window.messages.some((row) => row.id === created.anchorMessageId)).toBe(true);
     expect(
@@ -586,7 +673,12 @@ describe("Project Lead 任命与协作", () => {
         { configSnapshot: snapshotFor(run, profile) },
         ctx,
       );
-      runs.transitionAgentRun(run.id, "failed", { errorCode: "upstream_error", errorMessage: "fetch failed" }, ctx);
+      runs.transitionAgentRun(
+        run.id,
+        "failed",
+        { errorCode: "upstream_error", errorMessage: "fetch failed" },
+        ctx,
+      );
       failedRunIds.push(run.id);
     }
     const events = collab.listSystemEvents(project.id, ctx, { status: "open" });
@@ -596,7 +688,11 @@ describe("Project Lead 任命与协作", () => {
     expect(upstream?.detail.observed).toBe(true);
 
     const recoveryDm = chats.createDirectChat(project.id, helper.id, ctx).chat;
-    chats.sendMessage(recoveryDm.id, { senderKind: "human", senderId: ctx.userId, body: "recover" }, ctx);
+    chats.sendMessage(
+      recoveryDm.id,
+      { senderKind: "human", senderId: ctx.userId, body: "recover" },
+      ctx,
+    );
     const recoveryRun = runs.listAgentRuns(recoveryDm.id, ctx)[0]!;
     runs.transitionAgentRun(
       recoveryRun.id,
@@ -673,13 +769,13 @@ describe("Project Lead 任命与协作", () => {
       later(70000),
     );
     expect(
-      sqlite
-        .prepare("select kind,collab_kind from chat where id=?")
-        .get(proposed.target.chatId),
+      sqlite.prepare("select kind,collab_kind from chat where id=?").get(proposed.target.chatId),
     ).toEqual({ kind: "collab", collab_kind: "agent" });
     expect(proposed.target.chatId).not.toBe(
       sqlite
-        .prepare("select id from chat where project_id=? and kind='collab' and collab_kind='system'")
+        .prepare(
+          "select id from chat where project_id=? and kind='collab' and collab_kind='system'",
+        )
         .get(project.id)!.id,
     );
     const result = assistant.confirmAssistantProposal(

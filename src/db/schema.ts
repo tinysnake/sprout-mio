@@ -467,7 +467,6 @@ export const chatMember = sqliteTable(
   ],
 );
 
-
 /**
  * Agent 协作的两端。每条协作恰有两个参与端：发起方与目标方，各自保留原入口 Chat
  * （DM 或 Crew）；两端通过同一个 collab chatId 打开同一会话。Crew 端的实际执行者
@@ -558,11 +557,7 @@ export const systemCollabEvent = sqliteTable(
       table.category,
       table.dedupeKey,
     ),
-    index("system_collab_event_project_idx").on(
-      table.projectId,
-      table.status,
-      table.lastSeenAt,
-    ),
+    index("system_collab_event_project_idx").on(table.projectId, table.status, table.lastSeenAt),
     check(
       "system_collab_event_category_check",
       sql`${table.category} in ('lease_contention', 'worker_network', 'model_upstream')`,
@@ -624,8 +619,7 @@ export const collabDelivery = sqliteTable(
     targetProfileId: text("target_profile_id"),
     status: text("status", {
       enum: ["queued", "delivered", "waiting_lead", "invalid", "cancelled"],
-    })
-      .notNull(),
+    }).notNull(),
     runId: text("run_id"),
     attempts: integer("attempts").notNull().default(0),
     nextAttemptAt: integer("next_attempt_at", { mode: "timestamp" }),

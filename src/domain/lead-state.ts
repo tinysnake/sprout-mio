@@ -1,6 +1,13 @@
 import { and, asc, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
-import { agentProfile, collabDelivery, project, projectMember, systemCollabWake, systemCollabEvent } from "../db/schema";
+import {
+  agentProfile,
+  collabDelivery,
+  project,
+  projectMember,
+  systemCollabWake,
+  systemCollabEvent,
+} from "../db/schema";
 
 /** 历史回填与首位成员自动任命共用的确定性候选：最早加入的普通 worker，同时间按 id。 */
 export function firstEligibleProjectLead(projectId: string): string | null {

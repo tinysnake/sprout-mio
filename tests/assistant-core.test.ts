@@ -364,7 +364,12 @@ describe("native assistant authority and durable work", () => {
       "Restricted work",
       instant,
     );
-    const forgedTarget = (kind: string, projectId: string, chatId?: string, agentProfileId?: string) =>
+    const forgedTarget = (
+      kind: string,
+      projectId: string,
+      chatId?: string,
+      agentProfileId?: string,
+    ) =>
       ({ kind, projectId, chatId, agentProfileId }) as unknown as Parameters<
         typeof assistant.createAssistantProposal
       >[1];
@@ -611,13 +616,9 @@ describe("native assistant authority and durable work", () => {
         .prepare("SELECT count(*) AS n FROM agent_run_input WHERE message_id=?")
         .get(receipt.messageId),
     ).toEqual({ n: 1 });
-    expect(input.instance_id).toBe(
-      chats.ensureInstance(pinned.target.chatId, worker.id, ctx).id,
-    );
+    expect(input.instance_id).toBe(chats.ensureInstance(pinned.target.chatId, worker.id, ctx).id);
     expect(
-      sqlite
-        .prepare("SELECT kind,collab_kind FROM chat WHERE id=?")
-        .get(pinned.target.chatId),
+      sqlite.prepare("SELECT kind,collab_kind FROM chat WHERE id=?").get(pinned.target.chatId),
     ).toEqual({ kind: "collab", collab_kind: "agent" });
     expect(
       sqlite
@@ -907,9 +908,9 @@ describe("native assistant authority and durable work", () => {
     }
     const proposal = proposalRecord(freshPrincipal, action, "Queued valid work", instant);
     assistant.confirmAssistantProposal(proposal.id, fresh.id, ctx, instant);
-    const laneChats = sqlite
-      .prepare("SELECT id FROM chat WHERE project_id=?")
-      .all(lane.id) as { id: string }[];
+    const laneChats = sqlite.prepare("SELECT id FROM chat WHERE project_id=?").all(lane.id) as {
+      id: string;
+    }[];
     for (const chat of laneChats)
       for (const run of runs.listAgentRuns(chat.id, ctx))
         if (["queued", "running"].includes(run.status))

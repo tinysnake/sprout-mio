@@ -215,15 +215,14 @@ export function classifyUpstreamFailure(input: {
         : /deepseek/.test(text)
           ? "deepseek"
           : "configured-upstream";
-  const safeSummary = /econnrefused|connection refused|fetch failed|network error|socket hang up/.test(
-    text,
-  )
-    ? "上游连接失败"
-    : /timed?out|504/.test(text)
-      ? "上游临时不可用（超时）"
-      : /503|service unavailable|temporarily unavailable|overloaded/.test(text)
-        ? "上游临时不可用"
-        : "上游请求失败";
+  const safeSummary =
+    /econnrefused|connection refused|fetch failed|network error|socket hang up/.test(text)
+      ? "上游连接失败"
+      : /timed?out|504/.test(text)
+        ? "上游临时不可用（超时）"
+        : /503|service unavailable|temporarily unavailable|overloaded/.test(text)
+          ? "上游临时不可用"
+          : "上游请求失败";
   return { upstream, safeSummary };
 }
 

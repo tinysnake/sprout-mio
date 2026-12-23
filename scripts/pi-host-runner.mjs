@@ -379,7 +379,9 @@ async function open(config) {
             profile: config.profile,
             persona: config.profile.persona,
             htmlGuide: HTML_ARTIFACT_GUIDE,
-          }) + (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) + (config.projectLead ? `\n\n${projectLeadSection()}` : "")
+          }) +
+          (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
+          (config.projectLead ? `\n\n${projectLeadSection()}` : "")
         : `${config.profile.persona}${assistant ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${assistant ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const baseFactories = loaderOptions.extensionFactories;

@@ -138,8 +138,7 @@ try {
   fixtures.lead2 = { id: lead2.id, name: lead2.name };
   fixtures.worker = { id: worker.id, name: worker.name };
   assert.equal(
-    sqlite.prepare("select lead_profile_id from project where id=?").get(projectId)
-      .lead_profile_id,
+    sqlite.prepare("select lead_profile_id from project where id=?").get(projectId).lead_profile_id,
     lead1.id,
   );
   const dmLead1 = chats.createDirectChat(projectId, lead1.id, ctx).chat;
@@ -206,7 +205,9 @@ try {
     .prepare("select run_id from collab_delivery where message_id=?")
     .get(liveCollab.messageId).run_id;
   sqlite
-    .prepare("update agent_run set status='running', started_at=unixepoch(), settled_at=null where id=?")
+    .prepare(
+      "update agent_run set status='running', started_at=unixepoch(), settled_at=null where id=?",
+    )
     .run(liveRun);
 
   const quiet = collab.sendCollab(
@@ -282,14 +283,12 @@ try {
     new RegExp(`已换任 ${lead2.name}`),
   );
   await waitUntil(
-    async () =>
-      (await page.getByTestId("project-lead-value").innerText()).includes(lead2.name),
+    async () => (await page.getByTestId("project-lead-value").innerText()).includes(lead2.name),
     "settings reload to new Lead",
   );
   await shot("04-lead-reassigned");
   assert.equal(
-    sqlite.prepare("select lead_profile_id from project where id=?").get(projectId)
-      .lead_profile_id,
+    sqlite.prepare("select lead_profile_id from project where id=?").get(projectId).lead_profile_id,
     lead2.id,
   );
   const pendingAfter = collab
@@ -319,10 +318,14 @@ try {
     )
     .run(failedRunId, liveRun);
   sqlite
-    .prepare("update collab_delivery set status='delivered', run_id=?, last_error=null where message_id=?")
+    .prepare(
+      "update collab_delivery set status='delivered', run_id=?, last_error=null where message_id=?",
+    )
     .run(failedRunId, failedMsg.messageId);
   sqlite
-    .prepare("update collab_delivery set run_id=?, status='delivered', last_error=null where message_id=?")
+    .prepare(
+      "update collab_delivery set run_id=?, status='delivered', last_error=null where message_id=?",
+    )
     .run(liveRun, liveCollab.messageId);
 
   // 5. 新 Lead 系统事件入口与历史连续性
@@ -337,9 +340,7 @@ try {
     if ((await tab.getAttribute("aria-selected")) !== "true") await tab.click();
   };
   await ensureRail();
-  const systemRow = page.locator(
-    '[data-testid="collab-rail-row"][data-collab-kind="system"]',
-  );
+  const systemRow = page.locator('[data-testid="collab-rail-row"][data-collab-kind="system"]');
   await systemRow.waitFor();
   assert.equal(await systemRow.count(), 1);
   assert.equal(await systemRow.getAttribute("data-chat-id"), fixtures.systemChatId);
@@ -393,11 +394,15 @@ try {
   );
   await page.getByTestId("system-event-list").waitFor();
   assert.equal(
-    await page.locator(`[data-testid="system-event-card"][data-event-id="${fixtures.waitingEventId}"]`).count(),
+    await page
+      .locator(`[data-testid="system-event-card"][data-event-id="${fixtures.waitingEventId}"]`)
+      .count(),
     1,
   );
   assert.equal(
-    await page.locator(`[data-testid="system-event-card"][data-event-id="${fixtures.pendingEventId}"]`).count(),
+    await page
+      .locator(`[data-testid="system-event-card"][data-event-id="${fixtures.pendingEventId}"]`)
+      .count(),
     1,
   );
   const upstreamCard = page.locator(
@@ -521,7 +526,9 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
-  const narrowItem = page.getByTestId("approval-list-item").filter({ hasText: fixtures.approvalTitle });
+  const narrowItem = page
+    .getByTestId("approval-list-item")
+    .filter({ hasText: fixtures.approvalTitle });
   await narrowItem.waitFor();
   await narrowItem.click();
   await page.getByTestId("approval-detail").waitFor();
@@ -538,7 +545,10 @@ try {
   );
   await focusedCard.waitFor();
   assert.equal(await focusedCard.getAttribute("data-focused"), "true");
-  assert.equal(await focusedCard.locator("[data-event-details]").evaluate((node) => node.open), true);
+  assert.equal(
+    await focusedCard.locator("[data-event-details]").evaluate((node) => node.open),
+    true,
+  );
   await page.getByTestId("collab-back-link").waitFor();
   assert.match(
     await page.getByTestId("collab-back-link").getAttribute("href"),
@@ -553,7 +563,9 @@ try {
   assert.equal(await page.getByTestId("collab-readonly-notice").isVisible(), true);
   await shot("11-system-event-narrow");
   await page.getByTestId("collab-back-link").click();
-  await page.waitForURL((url) => url.pathname === `/projects/${projectId}/inbox/${approval.cardId}`);
+  await page.waitForURL(
+    (url) => url.pathname === `/projects/${projectId}/inbox/${approval.cardId}`,
+  );
   await page.getByTestId("approval-detail").waitFor();
   await page.getByTestId("approval-back").waitFor();
   await page.setViewportSize({ width: 1440, height: 1000 });
@@ -595,7 +607,9 @@ try {
   await shot("13-rail-collab-wide");
 
   await liveRow.click();
-  await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${fixtures.liveCollabId}`);
+  await page.waitForURL(
+    (url) => url.pathname === `/projects/${projectId}/chats/${fixtures.liveCollabId}`,
+  );
   await page.getByTestId("collab-readonly-notice").waitFor();
   await page.getByTestId("message-item").first().waitFor();
   const messagesText = await page.locator('[data-testid="message-item"]').allInnerTexts();
@@ -618,7 +632,10 @@ try {
   await details.waitFor();
   const statusLabels = await details.getByTestId("collab-delivery-status").allInnerTexts();
   for (const label of ["仅记录", "运行中", "唤醒失败", "未投递", "运行未完成"]) {
-    assert(statusLabels.includes(label), `missing delivery status ${label}: ${statusLabels.join(",")}`);
+    assert(
+      statusLabels.includes(label),
+      `missing delivery status ${label}: ${statusLabels.join(",")}`,
+    );
   }
   const rowStatuses = await details
     .getByTestId("collab-delivery-row")
@@ -633,9 +650,7 @@ try {
   const backHref = await page.getByTestId("collab-back-link").getAttribute("href");
   assert.match(backHref, new RegExp(`/projects/${projectId}/chats/${dmLead1.id}$`));
   await page.getByTestId("collab-back-link").click();
-  await page.waitForURL(
-    (url) => url.pathname === `/projects/${projectId}/chats/${dmLead1.id}`,
-  );
+  await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmLead1.id}`);
   record("ordinary_collab_lead_entry_and_statuses", fixtures.liveCollabId);
 
   // Worker 端入口打开同一个 Chat ID 与共享记录
@@ -650,7 +665,9 @@ try {
   await workerLiveRow.waitFor();
   assert.equal(await workerLiveRow.getAttribute("data-chat-id"), fixtures.liveCollabId);
   await workerLiveRow.click();
-  await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${fixtures.liveCollabId}`);
+  await page.waitForURL(
+    (url) => url.pathname === `/projects/${projectId}/chats/${fixtures.liveCollabId}`,
+  );
   await page.getByTestId("message-item").first().waitFor();
   assert.match(
     await page.locator('[data-testid="message-item"]').first().innerText(),
@@ -677,7 +694,9 @@ try {
   await narrowLive.waitFor();
   await shot("16-rail-collab-narrow");
   await narrowLive.click();
-  await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${fixtures.liveCollabId}`);
+  await page.waitForURL(
+    (url) => url.pathname === `/projects/${projectId}/chats/${fixtures.liveCollabId}`,
+  );
   await page.getByTestId("collab-readonly-notice").waitFor();
   await page.getByTestId("message-item").first().waitFor();
   await page.getByTestId("collab-delivery-details").waitFor();
@@ -690,22 +709,18 @@ try {
   const lead2Row = page.locator("li").filter({ hasText: lead2.name }).first();
   await lead2Row.waitFor();
   const removeButton = lead2Row.getByRole("button", { name: /移除/ });
-  if ((await removeButton.count()) > 0) {
-    await removeButton.first().click();
-    await page.getByTestId("confirm-member-mutation").click();
-    await page.getByTestId("members-blocked-note").waitFor();
-    const blocker = page.getByTestId("member-blocker-project_lead");
-    await blocker.waitFor();
-    assert.match(await blocker.innerText(), /现任 Project Lead 不能直接移除/);
-    assert.match(await blocker.innerText(), /前往项目设置换任/);
-    const link = page.getByTestId("member-blocker-project-lead-link");
-    assert.match(await link.getAttribute("href"), new RegExp(`/projects/${projectId}/settings$`));
-    assert.equal(await page.getByTestId("force-remove-member").count(), 0);
-    await shot("18-member-lead-blocked");
-    record("current_lead_removal_blocker_ui", lead2.name);
-  } else {
-    record("current_lead_removal_blocker_ui", "remove button not located in member row");
-  }
+  await removeButton.first().click();
+  await page.getByTestId("confirm-member-mutation").click();
+  await page.getByTestId("members-blocked-note").waitFor();
+  const blocker = page.getByTestId("member-blocker-project_lead");
+  await blocker.waitFor();
+  assert.match(await blocker.innerText(), /现任 Project Lead 不能直接移除/);
+  assert.match(await blocker.innerText(), /前往项目设置换任/);
+  const link = page.getByTestId("member-blocker-project-lead-link");
+  assert.match(await link.getAttribute("href"), new RegExp(`/projects/${projectId}/settings$`));
+  assert.equal(await page.getByTestId("force-remove-member").count(), 0);
+  await shot("18-member-lead-blocked");
+  record("current_lead_removal_blocker_ui", lead2.name);
 
   writeFileSync(
     resolve(EVIDENCE, "results.json"),

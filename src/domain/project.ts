@@ -157,7 +157,6 @@ export function updateProject(
   })();
 }
 
-
 /**
  * 在有效普通 worker 成员之间改任 Project Lead；不能清空。首位普通 worker 在加入成员
  * 的同一事务自动任命，历史数据由迁移回填。保存即生效：系统协作与未接受的投递重新

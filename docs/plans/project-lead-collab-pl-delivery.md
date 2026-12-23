@@ -33,7 +33,6 @@
 - B 线 / 集成 Agent 按自己的确认实现 Project Lead 与 collab/system inbox 页面、移除阻塞 UI 文案与换任入口；本功能线未改生产页面设计。
 - 已由集成 Agent 合并 UI/API 接线；UI 消费 `chat.kind = "collab"`、`message.senderKind = "system_event"` 与移除阻塞 `project_lead`。
 
-
 ## PL-UI 与 PL-6 集成记录（集成基线 `68e3a0ea1a5f5dfd7f13ea99af50551e1b23158f`）
 
 - 设置页 `ProjectLeadPanel`：显示现任 Lead 或「等待首位 Agent」，通过「换任」弹窗选择其他有效普通 Agent 成员；保存成功后回到同一记录入口，未接手投递随换任迁移。移除现任 Lead 在既有 Members 流程中被阻塞，说明和设置链接由 `MemberRemovalBlockers` 提供；普通的确认移除/强制移除流程不变。

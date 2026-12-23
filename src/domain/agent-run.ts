@@ -665,7 +665,9 @@ export function appendHumanRunInput(saved: Message, ctx: ProjectContext): void {
       .all();
     for (const part of parts) {
       const profileId =
-        part.endpointKind === "agent" ? part.endpointProfileId : readCrewLeadId(part.entryChatId) ?? null;
+        part.endpointKind === "agent"
+          ? part.endpointProfileId
+          : (readCrewLeadId(part.entryChatId) ?? null);
       if (!profileId) continue;
       const member = db
         .select()

@@ -212,7 +212,6 @@ function ownChannelByAgent(f: Fixture) {
  */
 const removalCtx = (f: Fixture) => ({ ...f.machineCtx, now: new Date() });
 
-
 /** 新契约下首位普通 worker 自动成为 Project Lead，移除前必须先换任给另一成员。 */
 function switchProjectLeadAway(f: Fixture) {
   const replacement = createAgentProfile(

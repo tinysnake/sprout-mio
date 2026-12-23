@@ -1,5 +1,13 @@
 import { afterAll, describe, expect, it } from "vite-plus/test";
-import { cpSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
@@ -29,9 +37,11 @@ describe("Project Lead 迁移回填", () => {
     sqlite.pragma("foreign_keys = OFF");
     migrate(drizzle(sqlite), { migrationsFolder: migrations });
 
-    sqlite.prepare(
-      "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES ('u','u','u@e.test',0,1,1)",
-    ).run();
+    sqlite
+      .prepare(
+        "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES ('u','u','u@e.test',0,1,1)",
+      )
+      .run();
     for (const id of ["p1", "p2", "p3"])
       sqlite
         .prepare(
@@ -52,7 +62,9 @@ describe("Project Lead 迁移回填", () => {
         .run(id, name, purpose);
     const add = (projectId: string, agentId: string, addedAt: number) =>
       sqlite
-        .prepare("INSERT INTO project_member(project_id,agent_profile_id,added_by,added_at) VALUES (?,?,'u',?)")
+        .prepare(
+          "INSERT INTO project_member(project_id,agent_profile_id,added_by,added_at) VALUES (?,?,'u',?)",
+        )
         .run(projectId, agentId, addedAt);
     add("p1", "a1", 1);
     add("p1", "w3", 30);
@@ -67,9 +79,11 @@ describe("Project Lead 迁移回填", () => {
       if (statement.trim()) sqlite.exec(statement);
     }
     const lead = (id: string) =>
-      (sqlite.prepare("SELECT lead_profile_id FROM project WHERE id=?").get(id) as {
-        lead_profile_id: string | null;
-      }).lead_profile_id;
+      (
+        sqlite.prepare("SELECT lead_profile_id FROM project WHERE id=?").get(id) as {
+          lead_profile_id: string | null;
+        }
+      ).lead_profile_id;
     expect(lead("p1")).toBe("w1"); // addedAt 20 并列，按 agentProfileId
     expect(lead("p2")).toBeNull(); // 只有 assistant，保持等待首位合格 Agent
     expect(lead("p3")).toBe("w1"); // 按 membership addedAt 而非创建顺序

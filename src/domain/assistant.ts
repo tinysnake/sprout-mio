@@ -129,8 +129,7 @@ function resolveLeadProfileId(target: AssistantTarget, ctx: ProjectContext): str
       ),
     )
     .get();
-  if (!member)
-    throw new AssistantError("conflict", "Project Lead 不再是有效普通成员，请改任");
+  if (!member) throw new AssistantError("conflict", "Project Lead 不再是有效普通成员，请改任");
   return current.leadProfileId;
 }
 
@@ -325,11 +324,7 @@ function currentProposalTarget(row: typeof assistantProposal.$inferSelect, ctx: 
   if (row.target.kind !== "project_lead" || !row.target.chatId)
     throw new AssistantError("conflict", "目标已改变，请重新提案");
   const leadProfileId = resolveLeadProfileId(row.target, ctx);
-  const collab = db
-    .select()
-    .from(chat)
-    .where(eq(chat.id, row.target.chatId))
-    .get();
+  const collab = db.select().from(chat).where(eq(chat.id, row.target.chatId)).get();
   if (
     row.target.chatId !== row.targetChatId ||
     collab?.projectId !== row.targetProjectId ||
