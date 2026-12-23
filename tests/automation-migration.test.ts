@@ -86,6 +86,7 @@ describe("0037 webhook migration: populated upgrade and SQL counterexamples", ()
             assistant_proposal_id: null,
             delegation_id: null,
             delegation_prompt_for_chat_id: null,
+            system_event_id: null,
           })),
         );
         expect(rows(after, "agent_run_input")).toEqual(

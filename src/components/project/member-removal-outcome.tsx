@@ -167,6 +167,7 @@ export function MemberRemovalOutcome({
     else if (blocker.kind === "leases") blockerLeases.push(...blocker.items);
     else if (blocker.kind === "owner_duties")
       for (const item of blocker.items) chatRefs.set(item.chat.chatId, item.chat);
+    else if (blocker.kind === "project_lead") continue;
     else
       for (const item of blocker.items) {
         taskRefs.set(item.taskId, item);

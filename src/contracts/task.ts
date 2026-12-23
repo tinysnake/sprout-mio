@@ -1,16 +1,17 @@
 import { z } from "zod";
 import { agentProfileIdSchema } from "./agent";
 import { chatKindSchema } from "./chat";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import { APP_ERROR_CODES, type AppResult } from "./result";
 import { TASK_ACTIONS } from "./task-capabilities";
 import type { FieldErrors } from "./project";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(appIdPattern(prefix));
+const chatRef = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 export const taskIdSchema = id(ID_PREFIXES.task);
 const projectId = id(ID_PREFIXES.project);
-const chatId = id(ID_PREFIXES.chat);
+const chatId = chatRef;
 const messageId = id(ID_PREFIXES.message);
 const runId = id(ID_PREFIXES.run);
 const itemId = id(ID_PREFIXES.taskChecklistItem);

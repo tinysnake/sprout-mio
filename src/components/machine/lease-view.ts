@@ -157,14 +157,15 @@ export function escrowStateLabel(state: LeaseEscrowView["state"]): LeaseLabel {
   return LEASE_ESCROW_STATE_LABELS[state];
 }
 
-const CHAT_KIND_LABELS: Record<"dm" | "crew" | "delegation" | "thread", string> = {
+const CHAT_KIND_LABELS: Record<"dm" | "crew" | "delegation" | "thread" | "collab", string> = {
   dm: "DM",
   crew: "Crew",
   delegation: "Delegation",
   thread: "话题",
+  collab: "协作",
 };
 
-export function chatKindLabel(kind: "dm" | "crew" | "delegation" | "thread"): string {
+export function chatKindLabel(kind: "dm" | "crew" | "delegation" | "thread" | "collab"): string {
   return CHAT_KIND_LABELS[kind];
 }
 
@@ -174,7 +175,7 @@ export function chatKindLabel(kind: "dm" | "crew" | "delegation" | "thread"): st
  */
 export type EscrowNames = {
   chats?: Readonly<Record<string, string>>;
-  chatKinds?: Readonly<Record<string, "dm" | "crew" | "delegation" | "thread">>;
+  chatKinds?: Readonly<Record<string, "dm" | "crew" | "delegation" | "thread" | "collab">>;
   agents?: Readonly<Record<string, string>>;
 };
 

@@ -16,6 +16,7 @@ import {
   assistantPreferences,
   chat,
   chatEffectiveMember,
+  collabParticipant,
   message,
   project,
   projectMember,
@@ -26,8 +27,7 @@ import { readAssistantNativeFacts } from "./assistant-native-facts";
 import type { AssistantCall, AssistantFact, AssistantTarget } from "../contracts/assistant";
 import { assertProjectAccess, ProjectAccessError, type ProjectContext } from "./access";
 import { getChat, ensureInstance, ChatError } from "./chat";
-import { allocateRunFor } from "./agent-run";
-import { resolveAutomationTarget } from "./automation-target";
+import { createAssistantOperationCollab, deliverCollabMessage } from "./collab";
 import {
   enrollAssistantInterest,
   rescheduleWatch,
@@ -101,12 +101,38 @@ function visibleTarget(projectId: string, chatId: string, ctx: ProjectContext) {
   if (target.projectId !== projectId || target.archivedAt) throw new AssistantError("not_found");
   return target;
 }
-function resolvedTarget(target: AssistantTarget, ctx: ProjectContext) {
-  const resolved = resolveAutomationTarget(target.projectId, target, ctx);
-  if ("reason" in resolved)
-    throw new AssistantError("conflict", `工作目标不可用：${resolved.reason}`);
-  return { ...resolved, instance: ensureInstance(resolved.chatId, resolved.agentProfileId, ctx) };
+function resolveLeadProfileId(target: AssistantTarget, ctx: ProjectContext): string {
+  if (target.kind !== "project_lead")
+    throw new AssistantError("conflict", "小助手的主动项目沟通只面向当前 Project Lead");
+  assertProjectAccess(ctx, target.projectId);
+  const current = db.select().from(project).where(eq(project.id, target.projectId)).get();
+  if (!current) throw new AssistantError("not_found");
+  if (!current.leadProfileId)
+    throw new AssistantError(
+      "conflict",
+      "这个 Project 还没有合格的普通 Agent 担任 Lead（等待首位成员加入）",
+    );
+  const lead = db
+    .select()
+    .from(agentProfile)
+    .where(eq(agentProfile.id, current.leadProfileId))
+    .get();
+  if (!lead || lead.purpose !== "worker")
+    throw new AssistantError("conflict", "Project Lead 不是合格的普通 Agent，请改任");
+  const member = db
+    .select()
+    .from(projectMember)
+    .where(
+      and(
+        eq(projectMember.projectId, target.projectId),
+        eq(projectMember.agentProfileId, current.leadProfileId),
+      ),
+    )
+    .get();
+  if (!member) throw new AssistantError("conflict", "Project Lead 不再是有效普通成员，请改任");
+  return current.leadProfileId;
 }
+
 function operationHash(
   target: AssistantTarget,
   agentProfileId: string,
@@ -220,8 +246,21 @@ export function createAssistantProposal(
   return sqlite
     .transaction(() => {
       assistantPrincipal(source.run.id, source.ctx.userId, source.ctx.requestId);
-      const resolved = resolvedTarget(requestedTarget, source.ctx);
-      const target = { ...requestedTarget, chatId: resolved.chatId };
+      const leadProfileId = resolveLeadProfileId(requestedTarget, source.ctx);
+      const operation = createAssistantOperationCollab({
+        projectId: requestedTarget.projectId,
+        assistantProfileId: source.profile.id,
+        assistantChatId: source.current.id,
+        leadProfileId,
+        ctx: source.ctx,
+        now,
+        requestId: source.ctx.requestId,
+      });
+      const target = {
+        kind: "project_lead" as const,
+        projectId: requestedTarget.projectId,
+        chatId: operation.collabChatId,
+      };
       const proposalId = id();
       db.insert(assistantProposal)
         .values({
@@ -231,11 +270,11 @@ export function createAssistantProposal(
           humanId: source.ctx.userId,
           target,
           targetProjectId: target.projectId,
-          targetChatId: target.chatId,
-          agentProfileId: resolved.agentProfileId,
-          instanceId: resolved.instance.id,
+          targetChatId: operation.collabChatId,
+          agentProfileId: leadProfileId,
+          instanceId: operation.leadInstanceId,
           body,
-          operationHash: operationHash(target, resolved.agentProfileId, resolved.instance.id, body),
+          operationHash: operationHash(target, leadProfileId, operation.leadInstanceId, body),
           createdAt: now,
           expiresAt: new Date(now.getTime() + 86400000),
         })
@@ -247,8 +286,8 @@ export function createAssistantProposal(
           kind: "decision",
           proposalId,
           targetProjectId: target.projectId,
-          targetChatId: target.chatId,
-          body: `待确认工作 · ${resolved.agentProfileId}\n${body}`,
+          targetChatId: operation.collabChatId,
+          body: `待确认工作 · ${leadProfileId}\n${body}`,
           sampledAt: now.toISOString(),
         },
         now,
@@ -258,7 +297,7 @@ export function createAssistantProposal(
         proposalId,
         status: "pending" as const,
         target,
-        agentProfileId: resolved.agentProfileId,
+        agentProfileId: leadProfileId,
         body,
       };
     })
@@ -282,14 +321,52 @@ function proposalAccess(proposalId: string, assistantChatId: string, ctx: Projec
   return row;
 }
 function currentProposalTarget(row: typeof assistantProposal.$inferSelect, ctx: ProjectContext) {
-  const current = resolvedTarget(row.target, ctx);
+  if (row.target.kind !== "project_lead" || !row.target.chatId)
+    throw new AssistantError("conflict", "目标已改变，请重新提案");
+  const leadProfileId = resolveLeadProfileId(row.target, ctx);
+  const collab = db.select().from(chat).where(eq(chat.id, row.target.chatId)).get();
   if (
-    current.agentProfileId !== row.agentProfileId ||
-    current.instance.id !== row.instanceId ||
+    row.target.chatId !== row.targetChatId ||
+    collab?.projectId !== row.targetProjectId ||
+    collab.kind !== "collab" ||
+    collab.collabKind !== "agent"
+  )
+    throw new AssistantError("conflict", "目标协作已改变，请重新提案");
+  const source = assistantSource(row.assistantChatId, ctx);
+  const participants = db
+    .select()
+    .from(collabParticipant)
+    .where(eq(collabParticipant.collabChatId, row.target.chatId))
+    .all();
+  const initiator = participants.find(
+    (participant: typeof collabParticipant.$inferSelect) => participant.side === "initiator",
+  );
+  const target = participants.find(
+    (participant: typeof collabParticipant.$inferSelect) => participant.side === "target",
+  );
+  if (
+    initiator?.endpointKind !== "agent" ||
+    initiator.endpointProfileId !== source.profile.id ||
+    initiator.entryChatId !== row.assistantChatId ||
+    target?.endpointKind !== "agent" ||
+    target.endpointProfileId !== row.agentProfileId ||
+    leadProfileId !== row.agentProfileId
+  )
+    throw new AssistantError("conflict", "目标已改变，请重新提案");
+  let instance;
+  try {
+    instance = ensureInstance(row.target.chatId, row.agentProfileId, ctx);
+  } catch (error) {
+    if (error instanceof ProjectAccessError || error instanceof ChatError)
+      throw new AssistantError("conflict", "目标已改变，请重新提案");
+    throw error;
+  }
+  if (
+    instance.id !== row.instanceId ||
     operationHash(row.target, row.agentProfileId, row.instanceId, row.body) !== row.operationHash
   )
     throw new AssistantError("conflict", "目标已改变，请重新提案");
-  return current;
+  return { chatId: row.target.chatId, agentProfileId: row.agentProfileId, instance };
 }
 export function assertAssistantProposalCurrent(
   proposalId: string,
@@ -309,12 +386,11 @@ export function confirmAssistantProposal(
   return sqlite
     .transaction(() => {
       const row = proposalAccess(proposalId, assistantChatId, ctx);
-      currentProposalTarget(row, ctx);
       if (row.status === "submitted")
         return { proposalId, messageId: row.workMessageId!, status: row.status };
       if (row.status !== "pending" || row.expiresAt <= now)
         throw new AssistantError("conflict", "提案已失效");
-      const target = currentProposalTarget(row, ctx);
+      currentProposalTarget(row, ctx);
       const messageId = id();
       db.update(assistantProposal)
         .set({
@@ -336,16 +412,14 @@ export function confirmAssistantProposal(
           createdAt: now,
         })
         .run();
-      const run = allocateRunFor(
-        {
-          instanceId: target.instance.id,
-          chatId: row.targetChatId,
-          projectId: row.targetProjectId,
-        },
-        ctx.requestId,
+      db.update(chat).set({ updatedAt: now }).where(eq(chat.id, row.targetChatId)).run();
+      const delivery = deliverCollabMessage({
+        projectId: row.targetProjectId,
+        collabChatId: row.targetChatId,
+        messageId,
         now,
-      );
-      db.insert(agentRunInput).values({ runId: run.id, messageId, disposition: "pending" }).run();
+        requestId: ctx.requestId,
+      });
       captureAssistantFact(
         row.assistantChatId,
         `proposal:${row.id}:confirmed`,
@@ -355,7 +429,7 @@ export function confirmAssistantProposal(
           targetProjectId: row.targetProjectId,
           targetChatId: row.targetChatId,
           sampledAt: now.toISOString(),
-          body: `Human 已确认提案 ${row.id}，已创建工作输入 ${messageId}；等待工作 Agent 实际接收。\n${row.body}`,
+          body: `Human 已确认提案 ${row.id}，工作输入 ${messageId} 已写入本次普通协作（投递：${delivery.deliveryStatus}）；等待 Project Lead 实际接收。\n${row.body}`,
         },
         now,
       );
@@ -827,13 +901,14 @@ export function assistantPanel(
 ): {
   proposals: (typeof assistantProposal.$inferSelect & {
     targetLabel: string;
+    targetProjectName: string;
     agentName: string;
     expired: boolean;
   })[];
   decisions: (typeof assistantEvent.$inferSelect & { targetLabel: string })[];
   watches: (typeof assistantWatch.$inferSelect & {
     targetLabel: string;
-    targetKind: "dm" | "crew";
+    targetKind: import("../contracts/chat").ChatKind;
     targetProjectName: string;
   })[];
   intervalSeconds: number;
@@ -866,6 +941,12 @@ export function assistantPanel(
         ...row,
         expired: row.expiresAt.getTime() <= now.getTime(),
         targetLabel: targetLabel(row.targetChatId),
+        targetProjectName:
+          db
+            .select({ name: project.name })
+            .from(project)
+            .where(eq(project.id, row.targetProjectId))
+            .get()?.name ?? "",
         agentName: db
           .select({ name: agentProfile.name })
           .from(agentProfile)

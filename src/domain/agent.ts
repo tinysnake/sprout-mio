@@ -22,6 +22,7 @@ import {
   environmentLease,
   projectEnvironment,
   projectMember,
+  project,
   task,
 } from "../db/schema";
 import {
@@ -49,6 +50,8 @@ import {
   revokeProjectAgentEnrollmentUnchecked,
 } from "./chat";
 import { readChatEffectiveMembers } from "./chat-members";
+import { firstEligibleProjectLead, onProjectLeadChanged } from "./lead-state";
+import { deliverPendingCollab } from "./collab";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
 import type { MachineContext } from "./machine";
@@ -232,6 +235,10 @@ export function collectProjectMemberRemovalBlockers(
     )
     .all() as ProjectMemberRemovalTaskRef[];
   const blockers: ProjectMemberRemovalBlocker[] = [];
+  const isProjectLead =
+    chatId === undefined &&
+    db.select({ lead: project.leadProfileId }).from(project).where(eq(project.id, projectId)).get()
+      ?.lead === agentProfileId;
   if (runs.length)
     blockers.push({
       kind: "active_runs",
@@ -250,6 +257,11 @@ export function collectProjectMemberRemovalBlockers(
       items: uniqueBy(owners, (row) => row.chat.chatId).sort((a, b) =>
         compareIds(a.chat.chatId, b.chat.chatId),
       ),
+    });
+  if (isProjectLead)
+    blockers.push({
+      kind: "project_lead",
+      items: [{ projectId, role: "project_lead" }],
     });
   if (chatId === undefined && tasks.length)
     blockers.push({
@@ -430,6 +442,36 @@ export function addProjectMember(
       }
       // 重新加入时恢复既有 DM（归档清除）；顺序在成员行之后，同事务内一起提交。
       setProjectAgentDirectChatsArchived(projectId, agentProfileId, null);
+      // 首位有效普通 worker 加入时在同一事务自动成为 Project Lead；已有任命不被后来的加入覆盖。
+      const currentLead = db
+        .select({ leadProfileId: project.leadProfileId })
+        .from(project)
+        .where(eq(project.id, projectId))
+        .get()?.leadProfileId;
+      if (currentLead === null) {
+        const firstLead = firstEligibleProjectLead(projectId);
+        if (firstLead) {
+          const at = new Date();
+          db.update(project)
+            .set({ leadProfileId: firstLead, updatedAt: at })
+            .where(eq(project.id, projectId))
+            .run();
+          db.insert(diagnosticEvent)
+            .values({
+              id: newId(ID_PREFIXES.diagnostic),
+              at,
+              level: "info",
+              event: "project.lead_changed",
+              requestId: ctx.requestId,
+              projectId,
+              message: "首位普通成员自动成为 Project Lead",
+              data: JSON.stringify({ previousLeadProfileId: null, leadProfileId: firstLead }),
+            })
+            .run();
+          onProjectLeadChanged(projectId, at);
+          deliverPendingCollab(projectId, at);
+        }
+      }
       return toProjectMember(row);
     },
     hooks,
@@ -521,6 +563,8 @@ function projectAgentRemovalPlan(projectId: string, agentProfileId: string) {
       }
     } else if (blocker.kind === "owner_duties") {
       for (const item of blocker.items) plan.ownerChatIds.push(item.chat.chatId);
+    } else if (blocker.kind === "project_lead") {
+      // 现任 Lead 的强制移除已在入口拒绝；这里只是保持阻塞类型穷尽。
     } else {
       for (const item of blocker.items) plan.dmTaskIds.push(item.taskId);
     }
@@ -726,6 +770,16 @@ export function forceRemoveProjectMember(
         .get();
       // 幂等空操作：成员行已不在时不再中止、不再记诊断，也不会重复动租约与 Task。
       if (!membership) return emptyRemovalOutcome(projectId, agentProfileId);
+      const currentLead = db
+        .select({ leadProfileId: project.leadProfileId })
+        .from(project)
+        .where(eq(project.id, projectId))
+        .get()?.leadProfileId;
+      if (currentLead === agentProfileId)
+        throw new AgentError(
+          "conflict",
+          "现任 Project Lead 需先换任后才能移除；没有其他候选时保留现任",
+        );
       return writeIdentity(
         ctx,
         { event: "project_member.removed", message: "Project 成员已强制移除", projectId },

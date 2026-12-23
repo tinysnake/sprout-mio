@@ -68,6 +68,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { ID_PREFIXES, newId } from '../../src/contracts/ids.ts';
+import { remoteEnvironmentId } from '../../src/contracts/environment.ts';
 import { migrateDatabase } from '../../src/db/migrate.ts';
 import { sqlite } from '../../src/db/index.ts';
 import { createMachine, saveProjectMachineBinding } from '../../src/domain/machine.ts';
@@ -101,8 +102,9 @@ insert("INSERT INTO project(id,name,created_by) VALUES (?,'Z3','owner')",project
 const ctx = seedRemoteActor(sqlite,'owner',projectId,bootId);
 const machine = createMachine({name:'Z3 roots'},ctx);
 const machineId = machine.detail.machine.id;
+const environmentId = remoteEnvironmentId(projectId, machineId);
 saveProjectMachineBinding({projectId,machineId,description:'Z3',expectedRevision:null},ctx);
-acquireLease({projectId,machineId,action:'acquire',requestId:newId(ID_PREFIXES.request),expectedGeneration:0},ctx);
+acquireLease({projectId,environmentId,action:'acquire',requestId:newId(ID_PREFIXES.request),expectedGeneration:0},ctx);
 const wire = {machineId,secret:'z'.repeat(43),version:3 as const,requestId:newId(ID_PREFIXES.request)};
 enrollWorker({...wire,ticket:machine.ticket},ctx);
 const worker = openWorker({...wire,attemptId:randomUUID()},ctx).session;
@@ -163,7 +165,7 @@ try {
       return {version:sdkVersion,stdioConnected:true,stdioToolCount:stdioTools.tools.length,streamableHttpConnected:true,httpToolCount:httpTools.tools.length,referenceOnly:true};
     } finally {await stdio.close();await http.close();await server.close();}
   });
-  const catalog = () => mcpCatalogGet({projectId,machineId,authorizationGeneration:1},ctx);
+  const catalog = () => mcpCatalogGet({projectId,environmentId,authorizationGeneration:1},ctx);
   const connect = async (name:string) => {
     ctx.now = new Date();
     const reg = catalog().registrations.find(r=>r.name===name)!;
@@ -281,16 +283,16 @@ try {
   });
   await checked('release',async()=>{
     ctx.now=new Date();
-    const released=releaseLease({projectId,machineId,action:'release',requestId:newId(ID_PREFIXES.request),expectedGeneration:1},ctx);
-    await waitFor(()=> {tick(); return (sqlite.prepare('SELECT state FROM machine_lease WHERE project_id=? AND machine_id=?').get(projectId,machineId) as any).state==='free';},5000);
-    const row=sqlite.prepare('SELECT generation,state FROM machine_lease WHERE project_id=? AND machine_id=?').get(projectId,machineId) as any;
+    const released=releaseLease({projectId,environmentId,action:'release',requestId:newId(ID_PREFIXES.request),expectedGeneration:1},ctx);
+    await waitFor(()=> {tick(); return (sqlite.prepare('SELECT state FROM environment_lease WHERE project_id=? AND environment_id=?').get(projectId,environmentId) as any).state==='free';},5000);
+    const row=sqlite.prepare('SELECT generation,state FROM environment_lease WHERE project_id=? AND environment_id=?').get(projectId,environmentId) as any;
     assert.equal(row.state,'free'); assert(row.generation>1);
     assert(alive(processB.pid));
     const running=facts.filter(f=>f.id!==processA.id); assert(running.every(f=>alive(f.pid)));
     let code:string|undefined;
     const framesBefore=sqlite.prepare('SELECT count(*) AS n FROM mcp_frame').get() as any;
     // 只有真的捕获到错误才写这份原始观察值：没有发生调用就没有文件，门禁据此判 FAIL。
-    try {ctx.now=new Date(); await mcpSessionExchange({projectId,machineId,authorizationGeneration:1,sessionId:connections.at(-1).transport.sessionId,frames:[],ackServerSeq:0,cancelClientSeqs:[],protocolVersion:null,confirmInitialized:false,holdMs:0},ctx);} catch(e) {code=(e as any).code; writeFileSync(join(dir,'release-observation.json'),JSON.stringify({code:code??null,framesBefore:framesBefore.n,framesAfter:(sqlite.prepare('SELECT count(*) AS n FROM mcp_frame').get() as any).n}));}
+    try {ctx.now=new Date(); await mcpSessionExchange({projectId,environmentId,authorizationGeneration:1,sessionId:connections.at(-1).transport.sessionId,frames:[],ackServerSeq:0,cancelClientSeqs:[],protocolVersion:null,confirmInitialized:false,holdMs:0},ctx);} catch(e) {code=(e as any).code; writeFileSync(join(dir,'release-observation.json'),JSON.stringify({code:code??null,framesBefore:framesBefore.n,framesAfter:(sqlite.prepare('SELECT count(*) AS n FROM mcp_frame').get() as any).n}));}
     assert.equal(code,'lease_stale_generation');
     assert.deepEqual(sqlite.prepare('SELECT count(*) AS n FROM mcp_frame').get(),framesBefore);
     return {leaseState:row.state,generationAdvanced:true,remainingServerProcessesAlive:running.length,oldGenerationRejected:code};

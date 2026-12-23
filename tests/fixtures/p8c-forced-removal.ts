@@ -32,7 +32,7 @@ import {
 } from "../../src/domain/agent";
 import { createDirectChat, ensureInstance, getChat } from "../../src/domain/chat";
 import { saveProjectMachineBinding } from "../../src/domain/machine";
-import { createProject } from "../../src/domain/project";
+import { createProject, setProjectLead } from "../../src/domain/project";
 import { mutateTask } from "../../src/domain/task";
 import { openInitialMembership } from "../../src/server/membership";
 import { completeLeaseMutation } from "../../src/server/lease";
@@ -212,11 +212,22 @@ function ownChannelByAgent(f: Fixture) {
  */
 const removalCtx = (f: Fixture) => ({ ...f.machineCtx, now: new Date() });
 
+/** 新契约下首位普通 worker 自动成为 Project Lead，移除前必须先换任给另一成员。 */
+function switchProjectLeadAway(f: Fixture) {
+  const replacement = createAgentProfile(
+    { name: "Staying project lead", persona: "", harness: "pi" },
+    f.ctx,
+  );
+  addProjectMember(f.project.id, replacement.id, f.ctx);
+  setProjectLead(f.project.id, replacement.id, f.ctx, new Date());
+}
+
 const sortedIds = (ids: readonly string[]) =>
   [...ids].sort((left, right) => left.localeCompare(right));
 
 function scenarioNormal() {
   const f = setup();
+  switchProjectLeadAway(f);
   const lease = seedLease(f, "held");
   // agent_run_one_active_instance 只允许每个 instance 一个活动 run，第二个 run 另开分身。
   const queuedRun = seedRun(f, "queued");
@@ -298,6 +309,7 @@ function scenarioNormal() {
 
 function scenarioRetained() {
   const f = setup();
+  switchProjectLeadAway(f);
   const lease = seedLease(f, "held");
   const run = seedRun(f, "running");
   insertDispatchedExecution({
@@ -336,6 +348,7 @@ function scenarioRetained() {
 
 function scenarioFencing() {
   const f = setup();
+  switchProjectLeadAway(f);
   const fencing = seedLease(f, "fencing");
   const beforeLease = leaseRow(fencing.key);
   const beforeMutation = db
@@ -365,6 +378,7 @@ function scenarioFencing() {
  */
 function scenarioHandoff() {
   const f = setup();
+  switchProjectLeadAway(f);
   const holderAgent = createAgentProfile({ name: "Holder", persona: "", harness: "pi" }, f.ctx);
   addProjectMember(f.project.id, holderAgent.id, f.ctx);
   const holderDm = createDirectChat(f.project.id, holderAgent.id, f.ctx);
@@ -492,6 +506,7 @@ function scenarioHandoff() {
 /** 同一台物理机上的另一个 Project：A 的移除不能碰 B 的任何一行。 */
 function scenarioIsolation() {
   const f = setup();
+  switchProjectLeadAway(f);
   const machine = f.makeMachine();
   insertHeldLease(machine, f.instance.id);
 

@@ -30,7 +30,7 @@ function proposal() {
   const source = s.principal();
   const p = f.assistant.createAssistantProposal(
     source,
-    { kind: "dm_agent", projectId: s.project.id, agentProfileId: s.worker.id },
+    { kind: "project_lead", projectId: s.project.id },
     "Concrete Human-approved job",
     s.now,
   );
@@ -137,7 +137,11 @@ it.each(["identity", "switch", "expiry", "altered", "unknown", "permission", "co
     if (change === "expiry") now = new Date(s.now.getTime() + 10 * 60_000);
     if (change === "altered") token += "x";
     if (change === "unknown") token = "opaque-not-real";
-    if (change === "permission") f.agents.removeProjectMember(s.project.id, s.worker.id, s.ctx);
+    if (change === "permission") {
+      sqlite
+        .prepare("DELETE FROM project_member WHERE project_id=? AND agent_profile_id=?")
+        .run(s.project.id, s.crewLead.id);
+    }
     if (change === "content") {
       expect(() =>
         sqlite
@@ -185,7 +189,7 @@ it("does not disclose consumed results after identity/route/permission loss", ()
   ).toThrow();
   sqlite
     .prepare("DELETE FROM project_member WHERE project_id=? AND agent_profile_id=?")
-    .run(s.project.id, s.worker.id);
+    .run(s.project.id, s.crewLead.id);
   expect(() =>
     f.delivery.consumeFeishuAction(s.identity, s.scope, s.card.confirm, s.now),
   ).toThrow();

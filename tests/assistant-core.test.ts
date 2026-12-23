@@ -8,11 +8,11 @@ process.env.DATABASE_URL = join(directory, "core.sqlite");
 process.env.SPROUT_PI_ENABLED = "false";
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
 process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
-const { createCrewChat, setChatOwnerCompat } = await import("./fixtures/crew-chat");
+const { createCrewChat } = await import("./fixtures/crew-chat");
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
-const { createProject } = await import("../src/domain/project");
+const { createProject, setProjectLead } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember, removeProjectMember } =
   await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
@@ -64,7 +64,7 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 describe("native assistant authority and durable work", () => {
-  it("observes visible workers without DM and freezes an Agent-only proposal to its canonical DM", () => {
+  it("observes visible workers without DM and freezes a proposal to the current Project Lead's ordinary collaboration", () => {
     const source = activeHelper();
     const fresh = createAgentProfile({ name: "No existing DM" }, ctx);
     addProjectMember(project.id, fresh.id, ctx);
@@ -97,11 +97,16 @@ describe("native assistant authority and durable work", () => {
     ).toBe(before);
     const proposed = assistant.createAssistantProposal(
       source,
-      { kind: "dm_agent", projectId: project.id, agentProfileId: fresh.id },
+      { kind: "project_lead", projectId: project.id },
       "hi",
       instant,
     );
-    expect(proposed.target.chatId).toBe(chats.createDirectChat(project.id, fresh.id, ctx).chat.id);
+    const collab = sqlite
+      .prepare("SELECT kind,collab_kind FROM chat WHERE id=?")
+      .get(proposed.target.chatId) as { kind: string; collab_kind: string };
+    expect(collab).toEqual({ kind: "collab", collab_kind: "agent" });
+    expect(proposed.agentProfileId).toBe(worker.id);
+    expect(proposed.target.chatId).not.toBe(work.id);
     expect(runs.listAgentRuns(proposed.target.chatId, ctx)).toEqual([]);
     expect(
       assistant.confirmAssistantProposal(proposed.proposalId, dm.id, ctx, instant),
@@ -111,7 +116,7 @@ describe("native assistant authority and durable work", () => {
       .find((row) => row.senderKind === "assistant_event");
     expect(notice?.senderKind).toBe("assistant_event");
     if (notice?.senderKind === "assistant_event") {
-      expect(notice.nativeSource.summary).toContain(fresh.name);
+      expect(notice.nativeSource.summary).toContain(worker.name);
       expect(notice.nativeSource.summary).not.toMatch(/(?:msg|cnv|run|prj)_[a-z0-9]+/);
       expect(notice.nativeSource.summary).toContain("等待你确认");
       expect(notice.body).toContain("待确认工作");
@@ -126,6 +131,30 @@ describe("native assistant authority and durable work", () => {
     }
   });
 
+  it("rejects direct Agent or Crew proposal targets at the tool contract boundary", async () => {
+    const { assistantCallSchema } = await import("../src/contracts/assistant");
+    for (const target of [
+      { kind: "dm_agent", projectId: project.id, agentProfileId: worker.id },
+      { kind: "crew", projectId: project.id, chatId: work.id },
+    ]) {
+      expect(
+        assistantCallSchema.safeParse({
+          type: "assistant_propose",
+          input: { projectId: project.id, target, body: "Direct bypass" },
+        }).success,
+      ).toBe(false);
+    }
+    expect(
+      assistantCallSchema.safeParse({
+        type: "assistant_propose",
+        input: {
+          projectId: project.id,
+          target: { kind: "project_lead", projectId: project.id },
+          body: "Ordinary lead collaboration",
+        },
+      }).success,
+    ).toBe(true);
+  });
   it("keeps watch intervals and clocks independent and never activates tool intent without Human consent", () => {
     const profile = createAgentProfile({ name: "Interval helper", purpose: "assistant" }, ctx);
     addProjectMember(project.id, profile.id, ctx);
@@ -195,12 +224,7 @@ describe("native assistant authority and durable work", () => {
     addProjectMember(project.id, profile.id, ctx);
     const sourceChat = chats.createDirectChat(project.id, profile.id, ctx).chat;
     const source = activeHelper(sourceChat.id);
-    const target = {
-      kind: "dm_agent" as const,
-      projectId: project.id,
-      chatId: work.id,
-      agentProfileId: worker.id,
-    };
+    const target = { kind: "project_lead" as const, projectId: project.id };
     assistant.createAssistantProposal(source, target, "First fresh native decision", instant);
     const first = chats.sendMessage(
       sourceChat.id,
@@ -248,10 +272,9 @@ describe("native assistant authority and durable work", () => {
     ).toThrow("assistant_input_context_immutable");
     const otherProject = createProject({ name: "Revocable native target" }, ctx);
     addProjectMember(otherProject.id, worker.id, ctx);
-    const otherChat = chats.createDirectChat(otherProject.id, worker.id, ctx).chat;
     assistant.createAssistantProposal(
       source,
-      { ...target, projectId: otherProject.id, chatId: otherChat.id },
+      { kind: "project_lead", projectId: otherProject.id },
       "Private target decision",
       instant,
     );
@@ -282,14 +305,9 @@ describe("native assistant authority and durable work", () => {
     expect(carried.assistant_context).toBeNull();
     expect(carried.assistant_context_submitted_at).toBeNull();
   });
-  it("confirms once, admits exact input once, observes failure once per DM", () => {
+  it("confirms once, admits exact input once, observes failure once per work item", () => {
     const source = activeHelper();
-    const target = {
-      kind: "dm_agent" as const,
-      projectId: project.id,
-      chatId: work.id,
-      agentProfileId: worker.id,
-    };
+    const target = { kind: "project_lead" as const, projectId: project.id };
     const proposal = assistant.createAssistantProposal(source, target, "Do concrete work", instant);
     const receipt = assistant.confirmAssistantProposal(proposal.proposalId, dm.id, ctx, instant);
     expect(assistant.confirmAssistantProposal(proposal.proposalId, dm.id, ctx, instant)).toEqual(
@@ -342,23 +360,48 @@ describe("native assistant authority and durable work", () => {
     const source = activeHelper();
     const proposal = assistant.createAssistantProposal(
       source,
-      { kind: "dm_agent", projectId: project.id, chatId: work.id, agentProfileId: worker.id },
+      { kind: "project_lead", projectId: project.id },
       "Restricted work",
       instant,
     );
+    const forgedTarget = (
+      kind: string,
+      projectId: string,
+      chatId?: string,
+      agentProfileId?: string,
+    ) =>
+      ({ kind, projectId, chatId, agentProfileId }) as unknown as Parameters<
+        typeof assistant.createAssistantProposal
+      >[1];
+    expect(() =>
+      assistant.createAssistantProposal(
+        source,
+        forgedTarget("dm_agent", project.id, work.id, worker.id),
+        "Direct agent work",
+        instant,
+      ),
+    ).toThrow("只面向当前 Project Lead");
+    expect(() =>
+      assistant.createAssistantProposal(
+        source,
+        forgedTarget("crew", project.id, work.id),
+        "Crew work",
+        instant,
+      ),
+    ).toThrow("只面向当前 Project Lead");
+    expect(() =>
+      assistant.createAssistantProposal(
+        source,
+        { kind: "project_lead", projectId: "prj_00000000" },
+        "Wrong project",
+        instant,
+      ),
+    ).toThrow();
     expect(() =>
       assistant.confirmAssistantProposal(
         proposal.proposalId,
         dm.id,
         { ...ctx, userId: "intruder" },
-        instant,
-      ),
-    ).toThrow();
-    expect(() =>
-      assistant.createAssistantProposal(
-        source,
-        { kind: "dm_agent", projectId: "prj_00000000", chatId: work.id, agentProfileId: worker.id },
-        "Wrong project",
         instant,
       ),
     ).toThrow();
@@ -389,12 +432,12 @@ describe("native assistant authority and durable work", () => {
     const source = activeHelper();
     const proposal = assistant.createAssistantProposal(
       source,
-      { kind: "dm_agent", projectId: project.id, chatId: work.id, agentProfileId: worker.id },
+      { kind: "project_lead", projectId: project.id },
       "Watched work",
       now,
     );
     const receipt = assistant.confirmAssistantProposal(proposal.proposalId, dm.id, ctx, now);
-    observer.setAssistantWatch(dm.id, project.id, work.id, true, ctx, now, 60);
+    observer.setAssistantWatch(dm.id, project.id, proposal.target.chatId, true, ctx, now, 60);
     const input = sqlite
       .prepare("SELECT run_id FROM agent_run_input WHERE message_id=? AND disposition='pending'")
       .get(receipt.messageId) as { run_id: string };
@@ -478,6 +521,8 @@ describe("native assistant authority and durable work", () => {
         .prepare("SELECT * FROM assistant_event WHERE event_key LIKE ?")
         .all(`${input.run_id}:%`),
     ).toHaveLength(3);
+    observer.setAssistantWatch(dm.id, project.id, proposal.target.chatId, false, ctx);
+    observer.setAssistantWatch(dm.id, project.id, work.id, true, ctx, now, 60);
     chats.sendMessage(
       work.id,
       { senderKind: "human", senderId: ctx.userId, body: "New short run" },
@@ -512,7 +557,7 @@ describe("native assistant authority and durable work", () => {
     const now = new Date();
     const proposal = assistant.createAssistantProposal(
       source,
-      { kind: "dm_agent", projectId: project.id, chatId: work.id, agentProfileId: worker.id },
+      { kind: "project_lead", projectId: project.id },
       "Uncertain send",
       now,
     );
@@ -551,25 +596,11 @@ describe("native assistant authority and durable work", () => {
       );
     expect(runs.previousSessionFile(source.run.id, ctx)).toBe("/tmp/assistant-history.jsonl");
   });
-  it("pins a Crew proposal to its lead without fanout", () => {
+  it("pins Project Lead work to one ordinary collaboration without fanout or system-channel reuse", () => {
     const source = activeHelper();
-    const actor = { kind: "human" as const, userId: ctx.userId, ctx };
-    let group = createCrewChat(
-      project.id,
-      {
-        projectId: project.id,
-        title: "Pinned owner",
-        members: [
-          { kind: "human", id: ctx.userId },
-          { kind: "agent", id: worker.id },
-        ],
-        initialOwner: { kind: "agent", id: worker.id },
-      },
-      actor,
-    );
     const pinned = proposalRecord(
       source,
-      { kind: "crew", projectId: project.id, chatId: group.id },
+      { kind: "project_lead", projectId: project.id },
       "Pinned concrete operation",
       instant,
     );
@@ -585,23 +616,15 @@ describe("native assistant authority and durable work", () => {
         .prepare("SELECT count(*) AS n FROM agent_run_input WHERE message_id=?")
         .get(receipt.messageId),
     ).toEqual({ n: 1 });
-    expect(input.instance_id).toBe(chats.ensureInstance(group.id, worker.id, ctx).id);
-    expect(() =>
-      setChatOwnerCompat(group.id, { kind: "agent", id: worker.id }, group.governanceRevision, {
-        kind: "human",
-        userId: ctx.userId,
-        ctx,
-      }),
-    ).toThrowError(expect.objectContaining({ code: "project_member_removal_blocked" }));
-    for (const run of runs.listAgentRuns(group.id, ctx))
-      if (["queued", "running"].includes(run.status))
-        runs.transitionAgentRun(run.id, "aborted", { stopReason: "human_stop" }, ctx);
-    group = setChatOwnerCompat(
-      group.id,
-      { kind: "agent", id: worker.id },
-      group.governanceRevision,
-      actor,
-    );
+    expect(input.instance_id).toBe(chats.ensureInstance(pinned.target.chatId, worker.id, ctx).id);
+    expect(
+      sqlite.prepare("SELECT kind,collab_kind FROM chat WHERE id=?").get(pinned.target.chatId),
+    ).toEqual({ kind: "collab", collab_kind: "agent" });
+    expect(
+      sqlite
+        .prepare("SELECT count(*) AS n FROM chat WHERE project_id=? AND collab_kind='system'")
+        .get(project.id),
+    ).toEqual({ n: 0 });
     expect(() => assistant.confirmAssistantProposal(pinned.id, dm.id, ctx, instant)).not.toThrow();
     expect(() =>
       sqlite.prepare("UPDATE assistant_proposal SET body='forged' WHERE id=?").run(pinned.id),
@@ -612,21 +635,25 @@ describe("native assistant authority and durable work", () => {
   });
   it("carries only unadmitted proposal lineage and enrolls the real next run on admission", () => {
     const source = activeHelper();
-    const isolated = createAgentProfile({ name: "Carry worker" }, ctx);
-    addProjectMember(project.id, isolated.id, ctx);
-    const target = chats.createDirectChat(project.id, isolated.id, ctx).chat;
-    chats.sendMessage(
-      target.id,
-      { senderKind: "human", senderId: ctx.userId, body: "Earlier work" },
-      ctx,
+    const lane = createProject({ name: "Lineage project" }, ctx);
+    const lead = createAgentProfile({ name: "Lineage lead" }, ctx);
+    addProjectMember(lane.id, lead.id, ctx);
+    const leadDm = chats.createDirectChat(lane.id, lead.id, ctx).chat;
+    const first = runs.allocateRunFor(
+      {
+        projectId: lane.id,
+        chatId: leadDm.id,
+        instanceId: chats.ensureInstance(leadDm.id, lead.id, ctx).id,
+      },
+      ctx.requestId,
+      instant,
     );
-    const first = runs.listAgentRuns(target.id, ctx)[0];
     sqlite
       .prepare("UPDATE agent_run SET status='running',started_at=?,config_snapshot='{}' WHERE id=?")
       .run(instant.getTime() / 1000, first.id);
     const proposal = proposalRecord(
       source,
-      { kind: "dm_agent", projectId: project.id, chatId: target.id, agentProfileId: isolated.id },
+      { kind: "project_lead", projectId: lane.id },
       "Follow this message only",
       instant,
     );
@@ -656,12 +683,9 @@ describe("native assistant authority and durable work", () => {
   });
   it("reports queued cancellation without enrolling an unadmitted proposal or waking any Agent", () => {
     const source = activeHelper();
-    const isolated = createAgentProfile({ name: "Canceled worker" }, ctx);
-    addProjectMember(project.id, isolated.id, ctx);
-    const target = chats.createDirectChat(project.id, isolated.id, ctx).chat;
     const proposal = proposalRecord(
       source,
-      { kind: "dm_agent", projectId: project.id, chatId: target.id, agentProfileId: isolated.id },
+      { kind: "project_lead", projectId: project.id },
       "Queued operation",
       instant,
     );
@@ -831,6 +855,9 @@ describe("native assistant authority and durable work", () => {
     const source = chats.createDirectChat(lane.id, helper.id, ctx).chat;
     const target = chats.createDirectChat(lane.id, targetWorker.id, ctx).chat;
     const watch = observer.setAssistantWatch(source.id, lane.id, target.id, true, ctx, instant);
+    const replacement = createAgentProfile({ name: "Archived watch replacement" }, ctx);
+    addProjectMember(lane.id, replacement.id, ctx);
+    setProjectLead(lane.id, replacement.id, ctx, instant);
     removeProjectMember(lane.id, targetWorker.id, ctx);
     expect(chats.getChat(target.id, ctx).archivedAt).not.toBeNull();
     expect(
@@ -867,15 +894,9 @@ describe("native assistant authority and durable work", () => {
       addProjectMember(lane.id, profile.id, ctx);
     const stale = chats.createDirectChat(lane.id, staleHelper.id, ctx).chat;
     const fresh = chats.createDirectChat(lane.id, freshHelper.id, ctx).chat;
-    const target = chats.createDirectChat(lane.id, targetWorker.id, ctx).chat;
     const stalePrincipal = activeHelper(stale.id);
     const freshPrincipal = activeHelper(fresh.id);
-    const action = {
-      kind: "dm_agent" as const,
-      projectId: lane.id,
-      chatId: target.id,
-      agentProfileId: targetWorker.id,
-    };
+    const action = { kind: "project_lead" as const, projectId: lane.id };
     for (let index = 0; index < 100; index++) {
       const proposal = proposalRecord(
         stalePrincipal,
@@ -887,10 +908,13 @@ describe("native assistant authority and durable work", () => {
     }
     const proposal = proposalRecord(freshPrincipal, action, "Queued valid work", instant);
     assistant.confirmAssistantProposal(proposal.id, fresh.id, ctx, instant);
-    for (const run of runs.listAgentRuns(target.id, ctx))
-      if (["queued", "running"].includes(run.status))
-        runs.settleAgentRun(run.id, { status: "aborted" }, ctx);
-    runs.settleAgentRun(stalePrincipal.run.id, { status: "aborted" }, ctx);
+    const laneChats = sqlite.prepare("SELECT id FROM chat WHERE project_id=?").all(lane.id) as {
+      id: string;
+    }[];
+    for (const chat of laneChats)
+      for (const run of runs.listAgentRuns(chat.id, ctx))
+        if (["queued", "running"].includes(run.status))
+          runs.settleAgentRun(run.id, { status: "aborted" }, ctx);
     removeProjectMember(lane.id, staleHelper.id, ctx);
     observer.sampleAssistantRuns(new Date(instant.getTime() + 1000));
     observer.sampleAssistantRuns(new Date(instant.getTime() + 2000));

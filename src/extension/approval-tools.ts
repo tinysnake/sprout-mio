@@ -9,7 +9,7 @@ const AWAIT_CHUNK_MS = 20_000;
 
 const descriptions: Record<ApprovalToolName, string> = {
   sprout_approval_create:
-    "Create an approval card for the Human in this DM, Crew, or ordinary thread (forbidden in delegation child chats). kind=blocking waits by default for the first answer and returns the blocking outcome; kind=answer_needed posts questions and continues; kind=report is read-only and archives once read. Questions carry stable ids, types, required flags, and isolated HTML stems/options; Sprout owns controls and whole-card submission. Set wait=false to return immediately after creating a blocking card.",
+    "Create an approval card for the Human in this DM, Crew, ordinary thread, or the Project system-event collaboration (forbidden in delegation child chats). In the system-event collaboration, pass systemEventId from the triggering event so the Inbox decision links back to that event. kind=blocking waits by default for the first answer and returns the blocking outcome; kind=answer_needed posts questions and continues; kind=report is read-only and archives once read. Questions carry stable ids, types, required flags, and isolated HTML stems/options; Sprout owns controls and whole-card submission. Set wait=false to return immediately after creating a blocking card.",
   sprout_approval_await:
     "Wait for an existing blocking card of this Agent to resolve (answer, cancel, timeout, or interruption). Safe to call again after a restart: the outcome is delivered once and repeated calls are deduplicated.",
   sprout_approval_get:

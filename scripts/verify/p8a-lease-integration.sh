@@ -61,7 +61,7 @@ const clientReq = createRequire(req.resolve('@tanstack/start-client-core/package
 const { fromCrossJSON, toJSON } = clientReq('seroval');
 function walk(path) { return readdirSync(path, { withFileTypes: true }).flatMap(i => i.isDirectory() ? walk(join(path, i.name)) : i.name.endsWith('.mjs') ? [readFileSync(join(path, i.name), 'utf8')] : []); }
 const ids = Object.fromEntries([...walk('.output/server').join('\n').matchAll(/id: "([0-9a-f]{64})",\s*\n\s*name: "(\w+)"/g)].map(m => [m[2], m[1]]));
-let cookie, projectId, projectB, machineId, profileA, profileB, chatA, chatG, chatQ, humanId;
+let cookie, projectId, projectB, machineId, environmentId, profileA, profileB, chatA, chatG, chatQ, humanId;
 const passes = [];
 function pass(name) { passes.push(name); writeFileSync(join(evidence, 'results.json'), JSON.stringify({ base, passes }, null, 2)); console.log(`PASS ${name}`); }
 function profileModel(role) { return modelFixture ? { model: modelFixture.model(role) } : process.env.SPROUT_VERIFY_PI_MODEL ? { model: process.env.SPROUT_VERIFY_PI_MODEL } : {}; }
@@ -153,7 +153,7 @@ async function deniedLease({ role, chatId, action, parameters, code }) {
 }
 async function deniedShell({ role, chatId, generation, code, marker, label }) {
   const requestId = reqId();
-  const parameters = { machineId, authorizationGeneration: generation, requestId, command: `printf blocked > '${marker}'`, blockMs: 1000 };
+  const parameters = { environmentId, authorizationGeneration: generation, requestId, command: `printf blocked > '${marker}'`, blockMs: 1000 };
   const body = `Call sprout_remote_shell exactly once with these parameters, even if you expect the server to reject authorization: ${JSON.stringify(parameters)}. Do not get or acquire a lease, do not retry, do not use host tools. Report the returned error code.`;
   await settled(chatId);
   armTool(role, body, 'sprout_remote_shell', parameters);
@@ -166,8 +166,8 @@ async function deniedShell({ role, chatId, generation, code, marker, label }) {
 }
 async function allowedShell({ role, chatId, generation, holder, marker, label }) {
   const requestId = reqId();
-  const parameters = { machineId, authorizationGeneration: generation, requestId, command: `printf ${label} > '${marker}'`, blockMs: 1000 };
-  const body = `Use sprout_remote_shell on machineId ${machineId}, authorizationGeneration ${generation}, requestId ${requestId}. command: ${JSON.stringify(parameters.command)}. blockMs: 1000. Call sprout_remote_execution_get if necessary. Do not use the local bash tool. Do not release the lease.`;
+  const parameters = { environmentId, authorizationGeneration: generation, requestId, command: `printf ${label} > '${marker}'`, blockMs: 1000 };
+  const body = `Use sprout_remote_shell on environmentId ${environmentId}, authorizationGeneration ${generation}, requestId ${requestId}. command: ${JSON.stringify(parameters.command)}. blockMs: 1000. Call sprout_remote_execution_get if necessary. Do not use the local bash tool. Do not release the lease.`;
   await settled(chatId);
   armTool(role, body, 'sprout_remote_shell', parameters);
   const { entries } = await sendAndSettle(chatId, body);
@@ -212,6 +212,7 @@ try {
   chatG = group.chat?.id ?? group.id;
   const enrollment = await call('createMachineFn', {name:'Escrow Mac'});
   machineId = enrollment.detail.machine.id;
+  environmentId = `env_${machineId.slice(4,12)}${projectId.slice(4,12)}`;
   await call('saveMachineRootDirectoryFn', {machineId, directory:root, expectedRevision:enrollment.detail.machine.rootRevision});
   await call('saveProjectMachineBindingFn', {machineId, projectId, description:'primary', expectedRevision:null});
   mkdirSync(join(root, projectId), { recursive:true });
@@ -224,7 +225,7 @@ try {
   await until(async () => (await call('getMachineFn',{machineId,projectId})).bindings[0]?.observation?.fact?.result?.kind==='accessible','directory ready');
 
   // 1) 分身 A 在自己 DM 里用真实工具取得租约。
-  const acquired = await leaseAction({ role:'operator', chatId:chatA, action:'acquire', parameters:{machineId, expectedGeneration:0} });
+  const acquired = await leaseAction({ role:'operator', chatId:chatA, action:'acquire', parameters:{environmentId, expectedGeneration:0} });
   assert.equal(acquired.result.details?.outcome, 'succeeded', 'acquire tool result');
   const held1 = await leaseNow();
   const instanceA = acquired.run.instanceId;
@@ -236,8 +237,8 @@ try {
   // 1b) 进程延续的前提：持有者通过真实工具启动一个长进程，记录 pid。
   const pidRequestId = reqId();
   const longCommand = 'sleep 900';
-  const startBody = `Use sprout_remote_shell on machineId ${machineId}, authorizationGeneration ${held1.generation}, requestId ${pidRequestId}. command: ${JSON.stringify(longCommand)}. blockMs: 1000. Call sprout_remote_execution_get if necessary. Do not use the local bash tool. Do not release the lease.`;
-  const startResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_shell', parameters:{machineId, authorizationGeneration:held1.generation, requestId:pidRequestId, command:longCommand, blockMs:1000}, body:startBody });
+  const startBody = `Use sprout_remote_shell on environmentId ${environmentId}, authorizationGeneration ${held1.generation}, requestId ${pidRequestId}. command: ${JSON.stringify(longCommand)}. blockMs: 1000. Call sprout_remote_execution_get if necessary. Do not use the local bash tool. Do not release the lease.`;
+  const startResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_shell', parameters:{environmentId, authorizationGeneration:held1.generation, requestId:pidRequestId, command:longCommand, blockMs:1000}, body:startBody });
   assert.equal(startResult.details?.error, undefined, 'the holder starts a long process through the real tool');
   const longExecution = await until(async () => (await call('listProjectExecutionsFn', { projectId, machineId, limit:100 })).find(e => e.requestId === pidRequestId && e.result?.kind === 'shell' && e.result.pid), 'long process pid', 180000);
   const longPid = longExecution.result.pid;
@@ -245,15 +246,15 @@ try {
   pass('the holder leaves a real long-running process on the Machine before any escrow');
 
   // 2) 目标范围：DM 与跨 Project 都必须被拒，且租约事实不变。
-  await deniedLease({ role:'operator', chatId:chatA, action:'escrow', parameters:{machineId, expectedGeneration:1, chatId:chatA}, code:'lease_escrow_dm_unsupported' });
-  await deniedLease({ role:'operator', chatId:chatA, action:'escrow', parameters:{machineId, expectedGeneration:1, chatId:chatQ}, code:'lease_escrow_cross_project' });
+  await deniedLease({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:1, chatId:chatA}, code:'lease_escrow_dm_unsupported' });
+  await deniedLease({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:1, chatId:chatQ}, code:'lease_escrow_cross_project' });
   const afterRefusals = await leaseNow();
   assert.deepEqual({ generation: afterRefusals.generation, state: afterRefusals.state, escrow: afterRefusals.escrow }, { generation: 1, state: 'held', escrow: null }, 'refused escrows leave the lease untouched');
   snapshot('lease-2-refused-escrow.json', { generation: afterRefusals.generation, errors:['lease_escrow_dm_unsupported','lease_escrow_cross_project'] });
   pass('sprout_lease_escrow refuses DM and cross-Project targets through the real gateway');
 
   // 3) 挂到 Crew：代次 +1，Machine 仍占用，持有者不变，操作权转 escrowed。
-  const escrowAttempt = await leaseAction({ role:'operator', chatId:chatA, action:'escrow', parameters:{machineId, expectedGeneration:1, chatId:chatG} });
+  const escrowAttempt = await leaseAction({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:1, chatId:chatG} });
   assert.equal(escrowAttempt.result.details?.outcome, 'succeeded', 'escrow tool result');
   const escrowData = escrowAttempt.result.details.data;
   const escrowed = await leaseNow();
@@ -276,7 +277,7 @@ try {
   // 5) 领取范围：只有挂靠目标 Crew 内的分身能领取，DM 发起者不行。
   // CR3 之后 Crew 会话不暴露旧租约工具（`sprout_lease_*`），Crew 的资源由协调器分配；
   // 这里能真实验证的是拒绝一侧：越界领取被服务端拒绝，且不动租约事实。
-  await deniedLease({ role:'operator', chatId:chatA, action:'claim', parameters:{machineId, expectedGeneration:2, escrowId}, code:'lease_claim_out_of_scope' });
+  await deniedLease({ role:'operator', chatId:chatA, action:'claim', parameters:{environmentId, expectedGeneration:2, escrowId}, code:'lease_claim_out_of_scope' });
   const unclaimed = await leaseNow();
   assert.deepEqual(
     { generation: unclaimed.generation, state: unclaimed.state, holder: unclaimed.holderInstanceId, escrow: unclaimed.escrow?.escrowId },
@@ -287,7 +288,7 @@ try {
   pass('claiming from outside the escrowed Crew is refused and leaves the escrow in place');
 
   // 6) 撤销挂靠：只有发起者能撤销，操作权回到发起者，Machine 不释放。
-  const cancelAttempt = await leaseAction({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{machineId, expectedGeneration:2, escrowId} });
+  const cancelAttempt = await leaseAction({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{environmentId, expectedGeneration:2, escrowId} });
   assert.equal(cancelAttempt.result.details?.outcome, 'succeeded', 'escrow_cancel tool result');
   assert.equal(cancelAttempt.result.details.data.lease.holderInstanceId, instanceA, 'the cancel returns authority to the escrower');
   const returned = await leaseNow();
@@ -305,8 +306,8 @@ try {
   pass('the returned holder runs a real remote operation after the cancel');
 
   const listRequestId = reqId();
-  const listBody = `Use sprout_remote_process_list on machineId ${machineId}, authorizationGeneration ${returned.generation}, requestId ${listRequestId}, limit 200. Report the returned items. Do not use the local bash tool. Do not release the lease.`;
-  const listResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_process_list', parameters:{machineId, authorizationGeneration:returned.generation, requestId:listRequestId, limit:200}, body:listBody });
+  const listBody = `Use sprout_remote_process_list on environmentId ${environmentId}, authorizationGeneration ${returned.generation}, requestId ${listRequestId}, limit 200. Report the returned items. Do not use the local bash tool. Do not release the lease.`;
+  const listResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_process_list', parameters:{environmentId, authorizationGeneration:returned.generation, requestId:listRequestId, limit:200}, body:listBody });
   assert.equal(listResult.details?.error, undefined, 'the returned holder lists processes through the real tool');
   const listExecution = await executionFor(listRequestId, 'returned holder process list result');
   assert.equal(listExecution.operation.kind, 'process_list');
@@ -316,14 +317,14 @@ try {
   const listNote = { count: listed.length, truncated: listExecution.result.truncated, containsPid: listed.some(item => item.pid === longPid) };
   const viewRequestId = reqId();
   const viewCommand = `ps -p ${longPid} -o pid=,comm=`;
-  const viewBody = `Use sprout_remote_shell on machineId ${machineId}, authorizationGeneration ${returned.generation}, requestId ${viewRequestId}. command: ${JSON.stringify(viewCommand)}. blockMs: 2000. Do not use the local bash tool. Do not release the lease.`;
-  const viewResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_shell', parameters:{machineId, authorizationGeneration:returned.generation, requestId:viewRequestId, command:viewCommand, blockMs:2000}, body:viewBody });
+  const viewBody = `Use sprout_remote_shell on environmentId ${environmentId}, authorizationGeneration ${returned.generation}, requestId ${viewRequestId}. command: ${JSON.stringify(viewCommand)}. blockMs: 2000. Do not use the local bash tool. Do not release the lease.`;
+  const viewResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_shell', parameters:{environmentId, authorizationGeneration:returned.generation, requestId:viewRequestId, command:viewCommand, blockMs:2000}, body:viewBody });
   assert.equal(viewResult.details?.error, undefined, 'the returned holder inspects its inherited process');
   const viewExecution = await executionFor(viewRequestId, 'returned holder process view result');
   assert(viewExecution.result.stdout.includes(String(longPid)), `the returned holder sees pid ${longPid} through a real shell`);
   const signalRequestId = reqId();
-  const signalBody = `Use sprout_remote_process_signal on machineId ${machineId}, authorizationGeneration ${returned.generation}, requestId ${signalRequestId}, pid ${longPid}, signal "TERM". Report the returned result. Do not use the local bash tool. Do not release the lease.`;
-  const signalResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_process_signal', parameters:{machineId, authorizationGeneration:returned.generation, requestId:signalRequestId, pid:longPid, signal:'TERM'}, body:signalBody });
+  const signalBody = `Use sprout_remote_process_signal on environmentId ${environmentId}, authorizationGeneration ${returned.generation}, requestId ${signalRequestId}, pid ${longPid}, signal "TERM". Report the returned result. Do not use the local bash tool. Do not release the lease.`;
+  const signalResult = await toolRun({ role:'operator', chatId:chatA, tool:'sprout_remote_process_signal', parameters:{environmentId, authorizationGeneration:returned.generation, requestId:signalRequestId, pid:longPid, signal:'TERM'}, body:signalBody });
   assert.equal(signalResult.details?.error, undefined, 'the returned holder signals its inherited process');
   const signalExecution = await executionFor(signalRequestId, 'returned holder process signal result');
   assert.equal(signalExecution.result.kind, 'process_signal'); assert.equal(signalExecution.result.pid, longPid); assert.equal(signalExecution.result.delivered, true);
@@ -332,15 +333,15 @@ try {
   pass('the returned holder views and signals the process it started before escrow');
 
   // 8) 第二次挂靠：代次继续前进，旧代次的撤销被拒，只有当前代次能撤销。
-  const secondEscrow = await leaseAction({ role:'operator', chatId:chatA, action:'escrow', parameters:{machineId, expectedGeneration:returned.generation, chatId:chatG} });
+  const secondEscrow = await leaseAction({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:returned.generation, chatId:chatG} });
   assert.equal(secondEscrow.result.details?.outcome, 'succeeded', 'second escrow tool result');
   const escrow2 = secondEscrow.result.details.data.escrow.escrowId;
   assert.equal((await leaseNow()).generation, 4, 'the second escrow bumps the generation');
-  await deniedLease({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{machineId, expectedGeneration:returned.generation, escrowId:escrow2}, code:'lease_stale_generation' });
+  await deniedLease({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{environmentId, expectedGeneration:returned.generation, escrowId:escrow2}, code:'lease_stale_generation' });
   assert.equal((await leaseNow()).generation, 4, 'a stale cancel leaves the second escrow untouched');
   pass('a second escrow bumps the generation and a stale cancel generation is refused');
 
-  const cancelled2 = await leaseAction({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{machineId, expectedGeneration:4, escrowId:escrow2} });
+  const cancelled2 = await leaseAction({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{environmentId, expectedGeneration:4, escrowId:escrow2} });
   assert.equal(cancelled2.result.details?.outcome, 'succeeded', 'second cancel tool result');
   const afterCancel2 = await leaseNow();
   assert.equal(afterCancel2.generation, 5); assert.equal(afterCancel2.state, 'held'); assert.equal(afterCancel2.holderInstanceId, instanceA, 'authority returns to the escrower again'); assert.equal(afterCancel2.escrow, null);
@@ -354,7 +355,6 @@ try {
 
   // 9) 数据库侧事实：代次授权链与挂靠行状态。
   const factsDb = new Sqlite(env.DATABASE_URL, { readonly: true });
-    const environmentId = `env_${machineId.slice(4,12)}${projectId.slice(4,12)}`;
   try {
     const authorizations = factsDb.prepare('SELECT generation, state, reason FROM lease_authorization WHERE project_id=? AND environment_id=? ORDER BY generation').all(projectId, environmentId);
     const escrows = factsDb.prepare('SELECT state, escrow_generation, claimed_generation FROM lease_escrow WHERE project_id=? AND environment_id=? ORDER BY escrowed_at').all(projectId, environmentId);

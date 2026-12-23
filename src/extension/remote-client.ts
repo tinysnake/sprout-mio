@@ -189,11 +189,7 @@ function readResponse(
           value.body === call.input.body &&
           value.target.projectId === target.projectId &&
           value.target.kind === target.kind &&
-          (!target.chatId || value.target.chatId === target.chatId) &&
-          (target.kind === "crew" ||
-            ("agentProfileId" in value.target &&
-              value.target.agentProfileId === target.agentProfileId &&
-              value.agentProfileId === target.agentProfileId))
+          (!target.chatId || value.target.chatId === target.chatId)
         )
           data = value;
       }

@@ -1,6 +1,7 @@
 /**
- * 本机 provider 的重放契约：建 root / 认领 boundary / 走 remote operation 契约执行 /
- * 释放。脚本自带临时 DATABASE_URL 与 SPROUT_ENVIRONMENT_ROOT，输出只有固定 PASS 行。
+ * 本机 provider 的重放契约：建 Project 工作区 root / 认领 boundary / 走 remote operation
+ * 契约执行 / 释放。脚本自带临时 DATABASE_URL、SPROUT_ENVIRONMENT_ROOT 与
+ * SPROUT_REPO_DIR，输出只有固定 PASS 行。
  */
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -10,6 +11,10 @@ import { join } from "node:path";
 process.env.DATABASE_URL ??= join(
   process.env.TMPDIR ?? "/tmp",
   `sprout-local-contracts-${process.pid}.sqlite`,
+);
+process.env.SPROUT_REPO_DIR ??= join(
+  process.env.TMPDIR ?? "/tmp",
+  `sprout-local-contracts-${process.pid}`,
 );
 
 const { ID_PREFIXES, newId } = await import("../../src/contracts/ids");
@@ -157,8 +162,8 @@ if (!containmentStatus().available) {
 }
 
 const generation = mutate("acquire", 0);
-const root = join(process.env.SPROUT_ENVIRONMENT_ROOT!, projectId, environmentId);
-assert.ok(existsSync(root), "acquire 必须建出 managed root");
+const root = join(process.env.SPROUT_REPO_DIR!, ".workspaces", projectId);
+assert.ok(existsSync(root), "acquire 必须建出 Project 工作区 root");
 const boundary = sqlite
   .prepare("SELECT boundary_key AS boundaryKey FROM environment_boundary WHERE environment_id=?")
   .get(environmentId) as { boundaryKey: string };

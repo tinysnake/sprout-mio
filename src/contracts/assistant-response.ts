@@ -5,7 +5,7 @@ const project = z.strictObject({ id: z.string(), name: z.string() });
 const agent = project.extend({ agentProfileId: z.string(), purpose: z.literal("worker") });
 const chat = z.strictObject({
   id: z.string(),
-  kind: z.enum(["dm", "crew"]),
+  kind: z.enum(["dm", "crew", "delegation", "thread", "collab"]),
   title: z.string().nullable(),
   ownerKind: z.enum(["human", "agent"]),
   ownerId: z.string(),
@@ -18,7 +18,15 @@ export const assistantObserveResponseSchema = z.union([
       .array(
         z.strictObject({
           id: z.string(),
-          senderKind: z.enum(["human", "agent", "automation", "assistant_work", "assistant_event"]),
+          senderKind: z.enum([
+            "human",
+            "agent",
+            "automation",
+            "assistant_work",
+            "assistant_event",
+            "delegation_event",
+            "system_event",
+          ]),
           senderId: z.string(),
           body: z.string(),
           createdAt: z.iso.datetime(),

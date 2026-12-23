@@ -9,15 +9,13 @@ export const assistantInputContextSchema = z.strictObject({
 });
 export type AssistantInputContext = z.infer<typeof assistantInputContextSchema>;
 
-export const assistantTargetSchema = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("dm_agent"),
-    projectId: z.string(),
-    chatId: z.string().optional(),
-    agentProfileId: z.string(),
-  }),
-  z.strictObject({ kind: z.literal("crew"), projectId: z.string(), chatId: z.string() }),
-]);
+/** 小助手的主动项目沟通只指向 Project Lead；普通 Agent 或 Crew 不再作为提案目标。 */
+export const assistantTargetSchema = z.strictObject({
+  kind: z.literal("project_lead"),
+  projectId: z.string(),
+  /** 仅用于服务端回填该次普通协作的 Chat ID；提案输入里即使出现也会被服务端重建。 */
+  chatId: z.string().optional(),
+});
 export type AssistantTarget = z.infer<typeof assistantTargetSchema>;
 const observe = z.strictObject({
   projectId: z.string(),
@@ -49,7 +47,7 @@ export const ASSISTANT_TOOL_SPEC = {
   sprout_assistant_propose: {
     call: "assistant_propose",
     description:
-      "Create an immutable concrete work proposal in this DM. For dm_agent give projectId and agentProfileId; chatId is optional and resolves to the Human's canonical DM. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it. No work starts here.",
+      'Create an immutable concrete work proposal in this DM addressed only to the target Project\'s current Project Lead in a dedicated ordinary Agent collaboration (never a system-event collaboration). Use target { kind: "project_lead", projectId } and omit chatId; direct targets to ordinary Agents or Crew are rejected. It fails if the Project has no eligible Lead or the Lead/membership changes before Human confirmation. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it; confirmation records the work message in that collaboration and wakes the Lead by the normal delivery path. No work starts before confirmation.',
     input: propose,
   },
   sprout_assistant_watch: {

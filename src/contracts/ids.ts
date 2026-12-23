@@ -42,6 +42,12 @@ export const ID_PREFIXES = {
   approvalAnswer: "apa",
   approvalEditSession: "ape",
   approvalDelivery: "apd",
+  collab: "clb",
+  collabParticipant: "clp",
+  collabDelivery: "cld",
+  collabRequest: "clr",
+  systemEvent: "sev",
+  systemWake: "swk",
   assistantBrain: "abn",
   assistantBrainTask: "abt",
   assistantBrainSteer: "abs",
@@ -66,6 +72,10 @@ export function appIdSource(prefix: IdPrefix): string {
 /** 与 newId 一致的前缀加随机段格式，供所有运行时边界复用。 */
 export function appIdPattern(prefix: IdPrefix): RegExp {
   return new RegExp(`^${appIdSource(prefix)}$`);
+}
+/** 一般 Chat 引用可指向普通会话或协作会话；专指 DM/Crew 的入口仍用 appIdPattern(chat)。 */
+export function appIdRefPattern(...prefixes: IdPrefix[]): RegExp {
+  return new RegExp(`^(?:${prefixes.map(appIdSource).join("|")})$`);
 }
 /**
  * 全文随机 id。安全上下文（HTTPS、localhost）直接用 randomUUID；局域网 HTTP 这类不安全上下文里

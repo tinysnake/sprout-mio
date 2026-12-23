@@ -1,9 +1,9 @@
 import { z } from "zod";
 import { agentProfileIdSchema } from "./agent";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 
 const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
-const chatId = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatId = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const ruleId = z.string().regex(appIdPattern(ID_PREFIXES.webhookRule));
 const triggerId = z.string().regex(appIdPattern(ID_PREFIXES.webhookTrigger));
 

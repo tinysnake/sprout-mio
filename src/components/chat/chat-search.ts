@@ -13,6 +13,8 @@ export const chatsSearchSchema = z.object({
   info: z.coerce.number().int().min(0).max(1).optional().catch(undefined),
   /** 右栏当前页签：信息还是文件。缺省是信息，坏值一并当作缺省。 */
   pane: z.enum(["info", "files"]).optional().catch(undefined),
+  /** 子会话页签，返回协作来源时恢复到协作列表。 */
+  railTab: z.enum(["topic", "delegation", "collab"]).optional().catch(undefined),
   /**
    * 正在中栏预览的工作区文件（相对工作区根的路径）。放在 URL 里，
    * 刷新、前进后退和「复制链接给同事」都能回到同一个文件。
@@ -27,6 +29,12 @@ export const chatsSearchSchema = z.object({
   machine: z.string().min(1).optional().catch(undefined),
   /** 可直接打开并滚动到的一条历史消息（例如审批卡片跳回来源 Chat）。 */
   anchor: z.string().min(1).optional().catch(undefined),
+  /** Inbox 审批条目回链的具体系统事件 ID。 */
+  event: z.string().min(1).optional().catch(undefined),
+  /** 协作 Chat 的来源入口 Chat ID，用于返回原窗口。 */
+  from: z.string().min(1).optional().catch(undefined),
+  /** 从系统事件返回 Inbox 时的具体审批条目 ID。 */
+  inboxCard: z.string().min(1).optional().catch(undefined),
 });
 
 export type ChatsSearch = z.infer<typeof chatsSearchSchema>;

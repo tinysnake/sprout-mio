@@ -8,6 +8,8 @@ import { assistantDuration, assistantTextPreview } from "../../lib/assistant-dis
 import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 
+import type { ChatKind } from "../../contracts/chat";
+
 type Panel = ReturnType<typeof assistantPanel>;
 type WatchTargetMeta = Pick<Panel["watches"][number], "targetKind" | "targetProjectName">;
 type ActionData =
@@ -25,9 +27,16 @@ type ActionData =
     }
   | { action: "reject_watch"; chatId: string; eventId: string };
 
+const WATCH_TARGET_KIND_LABELS: Record<ChatKind, string> = {
+  dm: "私聊",
+  crew: "Crew",
+  delegation: "委派",
+  thread: "话题",
+  collab: "协作",
+};
+
 function watchTargetMeta(meta: WatchTargetMeta): string {
-  const kinds = { dm: "私聊", crew: "Crew" };
-  return `${kinds[meta.targetKind]} · ${meta.targetProjectName}`;
+  return `${WATCH_TARGET_KIND_LABELS[meta.targetKind]} · ${meta.targetProjectName}`;
 }
 
 type AssistantController = {
@@ -246,7 +255,7 @@ export function AssistantPendingBar() {
                 href={`/projects/${proposal.targetProjectId}/chats/${proposal.targetChatId}`}
               >
                 {proposal.agentName}
-                {proposal.targetLabel !== proposal.agentName ? ` · ${proposal.targetLabel}` : ""}
+                {proposal.targetProjectName ? ` · ${proposal.targetProjectName}` : ""}
               </a>
               <span className="text-muted-foreground">待确认</span>
             </summary>

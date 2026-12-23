@@ -1,5 +1,3 @@
--- Provisional assistant brain migration: CHECK constraints mirror schema.ts and SQLite triggers
--- enforce cross-row guards. Final integration owner regenerates this migration and keeps guards.
 CREATE TABLE `assistant_brain` (
 	`id` text PRIMARY KEY NOT NULL,
 	`assistant_chat_id` text NOT NULL,
@@ -108,23 +106,23 @@ CREATE TABLE `assistant_brain_event` (
                 json_type("assistant_brain_event"."payload", '$.nextAttemptAt') IS 'text'
                 and (
                   (
-                  length(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = 20
-                  and json_extract("assistant_brain_event"."payload", '$.nextAttemptAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'
-                  and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 12, 2) between '00' and '23'
-                  and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 15, 2) between '00' and '59'
-                  and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 18, 2) between '00' and '59'
-                  and strftime('%Y-%m-%dT%H:%M:%SZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) is not null
-                  and strftime('%Y-%m-%dT%H:%M:%SZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')
-                )
-                or (
-                  length(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = 24
-                  and json_extract("assistant_brain_event"."payload", '$.nextAttemptAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
-                  and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 12, 2) between '00' and '23'
-                  and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 15, 2) between '00' and '59'
-                  and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 18, 2) between '00' and '59'
-                  and strftime('%Y-%m-%dT%H:%M:%fZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) is not null
-                  and strftime('%Y-%m-%dT%H:%M:%fZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')
-                )
+                    length(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = 20
+                    and json_extract("assistant_brain_event"."payload", '$.nextAttemptAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9]Z'
+                    and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 12, 2) between '00' and '23'
+                    and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 15, 2) between '00' and '59'
+                    and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 18, 2) between '00' and '59'
+                    and strftime('%Y-%m-%dT%H:%M:%SZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) is not null
+                    and strftime('%Y-%m-%dT%H:%M:%SZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')
+                  )
+                  or (
+                    length(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = 24
+                    and json_extract("assistant_brain_event"."payload", '$.nextAttemptAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z'
+                    and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 12, 2) between '00' and '23'
+                    and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 15, 2) between '00' and '59'
+                    and substr(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'), 18, 2) between '00' and '59'
+                    and strftime('%Y-%m-%dT%H:%M:%fZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) is not null
+                    and strftime('%Y-%m-%dT%H:%M:%fZ', json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')) = json_extract("assistant_brain_event"."payload", '$.nextAttemptAt')
+                  )
                 )
               )
             )

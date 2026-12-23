@@ -13,13 +13,13 @@ import {
   EXECUTION_LOG_FRAME_MAX_BYTES,
   EXECUTION_LOG_RETAIN_BYTES,
   EXECUTION_LOG_RETAIN_FRAMES,
-  dispatchedOperationSchema,
   executionCancelInputSchema,
   executionCancelRequestSchema,
   executionLogReadInputSchema,
   executionReadInputSchema,
   executionSubmitInputSchema,
   holderExecutionListRequestSchema,
+  remoteMachineOperationSchema,
 } from "../contracts/remote";
 import type {
   ExecutionCancel,
@@ -750,7 +750,7 @@ function asRemoteCall<T>(run: () => T): T {
 
 /** remote_machine 的路径仍是绝对路径契约，和本机 root-relative 严格区分开。 */
 function assertRemoteOperationPaths(operation: RemoteOperation): void {
-  dispatchedOperationSchema.parse(operation);
+  remoteMachineOperationSchema.parse(operation);
 }
 
 export function requestExecution(

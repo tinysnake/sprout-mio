@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "5135b71c-d71c-42ed-ade0-685fafba4105",
+  "id": "dede24c0-d425-4aab-8c44-c5fa4d1a89f5",
   "prevId": "8bf09c4b-ac65-4ae7-843d-f088faf40415",
   "tables": {
     "agent_instance": {
@@ -179,20 +179,6 @@
         },
         "effort": {
           "name": "effort",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "brain_model": {
-          "name": "brain_model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "brain_effort": {
-          "name": "brain_effort",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -1791,978 +1777,6 @@
       "uniqueConstraints": {},
       "checkConstraints": {}
     },
-    "assistant_brain": {
-      "name": "assistant_brain",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "assistant_chat_id": {
-          "name": "assistant_chat_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "project_id": {
-          "name": "project_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "agent_profile_id": {
-          "name": "agent_profile_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_brain_assistant_chat_unique": {
-          "name": "assistant_brain_assistant_chat_unique",
-          "columns": [
-            "assistant_chat_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_project_idx": {
-          "name": "assistant_brain_project_idx",
-          "columns": [
-            "project_id"
-          ],
-          "isUnique": false
-        },
-        "assistant_brain_profile_idx": {
-          "name": "assistant_brain_profile_idx",
-          "columns": [
-            "agent_profile_id"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistant_brain_agent_profile_id_agent_profile_id_fk": {
-          "name": "assistant_brain_agent_profile_id_agent_profile_id_fk",
-          "tableFrom": "assistant_brain",
-          "tableTo": "agent_profile",
-          "columnsFrom": [
-            "agent_profile_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "assistant_brain_assistant_chat_id_project_id_chat_id_project_id_fk": {
-          "name": "assistant_brain_assistant_chat_id_project_id_chat_id_project_id_fk",
-          "tableFrom": "assistant_brain",
-          "tableTo": "chat",
-          "columnsFrom": [
-            "assistant_chat_id",
-            "project_id"
-          ],
-          "columnsTo": [
-            "id",
-            "project_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {}
-    },
-    "assistant_brain_attempt": {
-      "name": "assistant_brain_attempt",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "attempt_number": {
-          "name": "attempt_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "effort": {
-          "name": "effort",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "consumed_steer_sequence": {
-          "name": "consumed_steer_sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "cache_read_tokens": {
-          "name": "cache_read_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "cache_write_tokens": {
-          "name": "cache_write_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "total_tokens": {
-          "name": "total_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "error_code": {
-          "name": "error_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "error_message": {
-          "name": "error_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_brain_attempt_task_number_unique": {
-          "name": "assistant_brain_attempt_task_number_unique",
-          "columns": [
-            "task_id",
-            "attempt_number"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_attempt_id_task_unique": {
-          "name": "assistant_brain_attempt_id_task_unique",
-          "columns": [
-            "id",
-            "task_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_attempt_running_task_unique": {
-          "name": "assistant_brain_attempt_running_task_unique",
-          "columns": [
-            "task_id"
-          ],
-          "isUnique": true,
-          "where": "\"assistant_brain_attempt\".\"status\" = 'running'"
-        }
-      },
-      "foreignKeys": {
-        "assistant_brain_attempt_task_id_assistant_brain_task_id_fk": {
-          "name": "assistant_brain_attempt_task_id_assistant_brain_task_id_fk",
-          "tableFrom": "assistant_brain_attempt",
-          "tableTo": "assistant_brain_task",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_brain_attempt_number_check": {
-          "name": "assistant_brain_attempt_number_check",
-          "value": "typeof(\"assistant_brain_attempt\".\"attempt_number\") = 'integer' and \"assistant_brain_attempt\".\"attempt_number\" between 1 and 3"
-        },
-        "assistant_brain_attempt_consumed_steer_sequence_check": {
-          "name": "assistant_brain_attempt_consumed_steer_sequence_check",
-          "value": "typeof(\"assistant_brain_attempt\".\"consumed_steer_sequence\") = 'integer' and \"assistant_brain_attempt\".\"consumed_steer_sequence\" >= 0"
-        },
-        "assistant_brain_attempt_model_check": {
-          "name": "assistant_brain_attempt_model_check",
-          "value": "(\"assistant_brain_attempt\".\"model\" is null or length(trim(\"assistant_brain_attempt\".\"model\")) between 1 and 200) and (\"assistant_brain_attempt\".\"effort\" is null or length(trim(\"assistant_brain_attempt\".\"effort\")) between 1 and 200)"
-        },
-        "assistant_brain_attempt_usage_check": {
-          "name": "assistant_brain_attempt_usage_check",
-          "value": "typeof(\"assistant_brain_attempt\".\"input_tokens\") = 'integer' and \"assistant_brain_attempt\".\"input_tokens\" >= 0 and typeof(\"assistant_brain_attempt\".\"output_tokens\") = 'integer' and \"assistant_brain_attempt\".\"output_tokens\" >= 0 and typeof(\"assistant_brain_attempt\".\"cache_read_tokens\") = 'integer' and \"assistant_brain_attempt\".\"cache_read_tokens\" >= 0 and typeof(\"assistant_brain_attempt\".\"cache_write_tokens\") = 'integer' and \"assistant_brain_attempt\".\"cache_write_tokens\" >= 0 and typeof(\"assistant_brain_attempt\".\"total_tokens\") = 'integer' and \"assistant_brain_attempt\".\"total_tokens\" >= 0"
-        },
-        "assistant_brain_attempt_error_check": {
-          "name": "assistant_brain_attempt_error_check",
-          "value": "(\"assistant_brain_attempt\".\"error_code\" is null or length(trim(\"assistant_brain_attempt\".\"error_code\")) between 1 and 100) and (\"assistant_brain_attempt\".\"error_message\" is null or length(trim(\"assistant_brain_attempt\".\"error_message\")) between 1 and 4000)"
-        },
-        "assistant_brain_attempt_status_check": {
-          "name": "assistant_brain_attempt_status_check",
-          "value": "(\n        (\"assistant_brain_attempt\".\"status\" = 'running' and \"assistant_brain_attempt\".\"finished_at\" is null and \"assistant_brain_attempt\".\"error_code\" is null and \"assistant_brain_attempt\".\"error_message\" is null)\n        or (\"assistant_brain_attempt\".\"status\" = 'succeeded' and \"assistant_brain_attempt\".\"finished_at\" is not null and \"assistant_brain_attempt\".\"error_code\" is null and \"assistant_brain_attempt\".\"error_message\" is null)\n        or (\"assistant_brain_attempt\".\"status\" = 'failed' and \"assistant_brain_attempt\".\"finished_at\" is not null and \"assistant_brain_attempt\".\"error_code\" is not null)\n        or (\"assistant_brain_attempt\".\"status\" = 'cancelled' and \"assistant_brain_attempt\".\"finished_at\" is not null and \"assistant_brain_attempt\".\"error_code\" is null and \"assistant_brain_attempt\".\"error_message\" is null)\n      )"
-        }
-      }
-    },
-    "assistant_brain_event": {
-      "name": "assistant_brain_event",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "brain_id": {
-          "name": "brain_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "at": {
-          "name": "at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "payload": {
-          "name": "payload",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_brain_event_brain_sequence_unique": {
-          "name": "assistant_brain_event_brain_sequence_unique",
-          "columns": [
-            "brain_id",
-            "sequence"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_event_task_idx": {
-          "name": "assistant_brain_event_task_idx",
-          "columns": [
-            "task_id",
-            "sequence"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistant_brain_event_brain_id_assistant_brain_id_fk": {
-          "name": "assistant_brain_event_brain_id_assistant_brain_id_fk",
-          "tableFrom": "assistant_brain_event",
-          "tableTo": "assistant_brain",
-          "columnsFrom": [
-            "brain_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_brain_event_task_id_brain_id_assistant_brain_task_id_brain_id_fk": {
-          "name": "assistant_brain_event_task_id_brain_id_assistant_brain_task_id_brain_id_fk",
-          "tableFrom": "assistant_brain_event",
-          "tableTo": "assistant_brain_task",
-          "columnsFrom": [
-            "task_id",
-            "brain_id"
-          ],
-          "columnsTo": [
-            "id",
-            "brain_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_brain_event_sequence_check": {
-          "name": "assistant_brain_event_sequence_check",
-          "value": "typeof(\"assistant_brain_event\".\"sequence\") = 'integer' and \"assistant_brain_event\".\"sequence\" >= 1"
-        },
-        "assistant_brain_event_payload_check": {
-          "name": "assistant_brain_event_payload_check",
-          "value": "json_valid(\"assistant_brain_event\".\"payload\")\n        and json_type(\"assistant_brain_event\".\"payload\") IS 'object'\n        and json_type(\"assistant_brain_event\".\"payload\", '$.kind') IS 'text'\n        and json_extract(\"assistant_brain_event\".\"payload\", '$.kind') in ('task_queued', 'task_started', 'task_steered', 'attempt_failed', 'task_completed', 'task_failed', 'task_cancelled', 'result_delivered', 'result_acknowledged', 'result_superseded')\n        and json_type(\"assistant_brain_event\".\"payload\", '$.taskId') IS 'text'\n        and json_extract(\"assistant_brain_event\".\"payload\", '$.taskId') = \"assistant_brain_event\".\"task_id\"\n        and (\n          (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_queued'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.taskSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.taskSequence') >= 1\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.model') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.model') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.model'))) between 1 and 200\n              )\n            )\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.effort') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.effort') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.effort'))) between 1 and 200\n              )\n            )\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_started'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptNumber') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptNumber') between 1 and 3\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_steered'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.steerId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.steerId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.steerSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.steerSequence') >= 1\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'attempt_failed'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptNumber') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptNumber') between 1 and 3\n            and json_type(\"assistant_brain_event\".\"payload\", '$.errorCode') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.errorCode'))) between 1 and 100\n            and (json_type(\"assistant_brain_event\".\"payload\", '$.transient') IS 'true' or json_type(\"assistant_brain_event\".\"payload\", '$.transient') IS 'false')\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.nextAttemptAt') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.nextAttemptAt') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.nextAttemptAt'))) between 1 and 40\n              )\n            )\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_completed'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptNumber') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptNumber') between 1 and 3\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.resultId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultKind') IS 'text'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultKind') in ('message', 'question')\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultSequence') >= 1\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_failed'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptCount') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptCount') between 1 and 3\n            and json_type(\"assistant_brain_event\".\"payload\", '$.errorCode') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.errorCode'))) between 1 and 100\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.errorMessage') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.errorMessage') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.errorMessage'))) between 1 and 4000\n              )\n            )\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_cancelled'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.cancelReason') IS 'text'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.cancelReason') in ('user', 'assistant_removed', 'chat_archived')\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') in ('result_delivered', 'result_acknowledged')\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.resultId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultSequence') >= 1\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'result_superseded'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.resultId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultSequence') >= 1\n            and json_type(\"assistant_brain_event\".\"payload\", '$.reason') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.reason'))) between 1 and 500\n          )\n        )"
-        }
-      }
-    },
-    "assistant_brain_result": {
-      "name": "assistant_brain_result",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "brain_id": {
-          "name": "brain_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "attempt_id": {
-          "name": "attempt_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "kind": {
-          "name": "kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "content": {
-          "name": "content",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "consumed_steer_sequence": {
-          "name": "consumed_steer_sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "delivery_status": {
-          "name": "delivery_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'pending'"
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "delivered_at": {
-          "name": "delivered_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "acknowledged_at": {
-          "name": "acknowledged_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "superseded_at": {
-          "name": "superseded_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "superseded_reason": {
-          "name": "superseded_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "answered_by_task_id": {
-          "name": "answered_by_task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_brain_result_task_unique": {
-          "name": "assistant_brain_result_task_unique",
-          "columns": [
-            "task_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_result_brain_sequence_unique": {
-          "name": "assistant_brain_result_brain_sequence_unique",
-          "columns": [
-            "brain_id",
-            "sequence"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_result_answer_task_unique": {
-          "name": "assistant_brain_result_answer_task_unique",
-          "columns": [
-            "answered_by_task_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_result_delivery_idx": {
-          "name": "assistant_brain_result_delivery_idx",
-          "columns": [
-            "brain_id",
-            "delivery_status",
-            "sequence"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistant_brain_result_brain_id_assistant_brain_id_fk": {
-          "name": "assistant_brain_result_brain_id_assistant_brain_id_fk",
-          "tableFrom": "assistant_brain_result",
-          "tableTo": "assistant_brain",
-          "columnsFrom": [
-            "brain_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_brain_result_task_id_brain_id_assistant_brain_task_id_brain_id_fk": {
-          "name": "assistant_brain_result_task_id_brain_id_assistant_brain_task_id_brain_id_fk",
-          "tableFrom": "assistant_brain_result",
-          "tableTo": "assistant_brain_task",
-          "columnsFrom": [
-            "task_id",
-            "brain_id"
-          ],
-          "columnsTo": [
-            "id",
-            "brain_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_brain_result_attempt_id_task_id_assistant_brain_attempt_id_task_id_fk": {
-          "name": "assistant_brain_result_attempt_id_task_id_assistant_brain_attempt_id_task_id_fk",
-          "tableFrom": "assistant_brain_result",
-          "tableTo": "assistant_brain_attempt",
-          "columnsFrom": [
-            "attempt_id",
-            "task_id"
-          ],
-          "columnsTo": [
-            "id",
-            "task_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "assistant_brain_result_answered_by_task_id_brain_id_assistant_brain_task_id_brain_id_fk": {
-          "name": "assistant_brain_result_answered_by_task_id_brain_id_assistant_brain_task_id_brain_id_fk",
-          "tableFrom": "assistant_brain_result",
-          "tableTo": "assistant_brain_task",
-          "columnsFrom": [
-            "answered_by_task_id",
-            "brain_id"
-          ],
-          "columnsTo": [
-            "id",
-            "brain_id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_brain_result_sequence_check": {
-          "name": "assistant_brain_result_sequence_check",
-          "value": "typeof(\"assistant_brain_result\".\"sequence\") = 'integer' and \"assistant_brain_result\".\"sequence\" >= 1"
-        },
-        "assistant_brain_result_kind_check": {
-          "name": "assistant_brain_result_kind_check",
-          "value": "\"assistant_brain_result\".\"kind\" in ('message', 'question')"
-        },
-        "assistant_brain_result_consumed_steer_sequence_check": {
-          "name": "assistant_brain_result_consumed_steer_sequence_check",
-          "value": "typeof(\"assistant_brain_result\".\"consumed_steer_sequence\") = 'integer' and \"assistant_brain_result\".\"consumed_steer_sequence\" >= 0"
-        },
-        "assistant_brain_result_content_check": {
-          "name": "assistant_brain_result_content_check",
-          "value": "json_valid(\"assistant_brain_result\".\"content\") and json_type(\"assistant_brain_result\".\"content\") IS 'object' and json_type(\"assistant_brain_result\".\"content\", '$.kind') IS 'text' and json_extract(\"assistant_brain_result\".\"content\", '$.kind') in ('message', 'question') and json_extract(\"assistant_brain_result\".\"content\", '$.kind') = \"assistant_brain_result\".\"kind\" and json_type(\"assistant_brain_result\".\"content\", '$.text') IS 'text' and length(trim(json_extract(\"assistant_brain_result\".\"content\", '$.text'))) between 1 and 8000"
-        },
-        "assistant_brain_result_answer_check": {
-          "name": "assistant_brain_result_answer_check",
-          "value": "\"assistant_brain_result\".\"answered_by_task_id\" is null or (\"assistant_brain_result\".\"kind\" = 'question' and \"assistant_brain_result\".\"answered_by_task_id\" <> \"assistant_brain_result\".\"task_id\")"
-        },
-        "assistant_brain_result_superseded_reason_check": {
-          "name": "assistant_brain_result_superseded_reason_check",
-          "value": "\"assistant_brain_result\".\"superseded_reason\" is null or length(trim(\"assistant_brain_result\".\"superseded_reason\")) between 1 and 500"
-        },
-        "assistant_brain_result_delivery_check": {
-          "name": "assistant_brain_result_delivery_check",
-          "value": "(\n        (\"assistant_brain_result\".\"delivery_status\" = 'pending' and \"assistant_brain_result\".\"delivered_at\" is null and \"assistant_brain_result\".\"acknowledged_at\" is null and \"assistant_brain_result\".\"superseded_at\" is null and \"assistant_brain_result\".\"superseded_reason\" is null)\n        or (\"assistant_brain_result\".\"delivery_status\" = 'delivered' and \"assistant_brain_result\".\"delivered_at\" is not null and \"assistant_brain_result\".\"acknowledged_at\" is null and \"assistant_brain_result\".\"superseded_at\" is null and \"assistant_brain_result\".\"superseded_reason\" is null)\n        or (\"assistant_brain_result\".\"delivery_status\" = 'acknowledged' and \"assistant_brain_result\".\"delivered_at\" is not null and \"assistant_brain_result\".\"acknowledged_at\" is not null and \"assistant_brain_result\".\"superseded_at\" is null and \"assistant_brain_result\".\"superseded_reason\" is null)\n        or (\"assistant_brain_result\".\"delivery_status\" = 'superseded' and \"assistant_brain_result\".\"delivered_at\" is null and \"assistant_brain_result\".\"acknowledged_at\" is null and \"assistant_brain_result\".\"superseded_at\" is not null and \"assistant_brain_result\".\"superseded_reason\" is not null)\n      )"
-        }
-      }
-    },
-    "assistant_brain_steer": {
-      "name": "assistant_brain_steer",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "task_id": {
-          "name": "task_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "body": {
-          "name": "body",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_brain_steer_task_sequence_unique": {
-          "name": "assistant_brain_steer_task_sequence_unique",
-          "columns": [
-            "task_id",
-            "sequence"
-          ],
-          "isUnique": true
-        }
-      },
-      "foreignKeys": {
-        "assistant_brain_steer_task_id_assistant_brain_task_id_fk": {
-          "name": "assistant_brain_steer_task_id_assistant_brain_task_id_fk",
-          "tableFrom": "assistant_brain_steer",
-          "tableTo": "assistant_brain_task",
-          "columnsFrom": [
-            "task_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_brain_steer_sequence_check": {
-          "name": "assistant_brain_steer_sequence_check",
-          "value": "typeof(\"assistant_brain_steer\".\"sequence\") = 'integer' and \"assistant_brain_steer\".\"sequence\" >= 1"
-        },
-        "assistant_brain_steer_body_check": {
-          "name": "assistant_brain_steer_body_check",
-          "value": "length(trim(\"assistant_brain_steer\".\"body\")) between 1 and 8000"
-        }
-      }
-    },
-    "assistant_brain_task": {
-      "name": "assistant_brain_task",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "brain_id": {
-          "name": "brain_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "sequence": {
-          "name": "sequence",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "brief": {
-          "name": "brief",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "context": {
-          "name": "context",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "model": {
-          "name": "model",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "effort": {
-          "name": "effort",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "attempt_count": {
-          "name": "attempt_count",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "input_tokens": {
-          "name": "input_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "output_tokens": {
-          "name": "output_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "cache_read_tokens": {
-          "name": "cache_read_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "cache_write_tokens": {
-          "name": "cache_write_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "total_tokens": {
-          "name": "total_tokens",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": 0
-        },
-        "error_code": {
-          "name": "error_code",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "error_message": {
-          "name": "error_message",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "cancel_reason": {
-          "name": "cancel_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "queued_at": {
-          "name": "queued_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "started_at": {
-          "name": "started_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "finished_at": {
-          "name": "finished_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "next_attempt_at": {
-          "name": "next_attempt_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "assistant_brain_task_brain_sequence_unique": {
-          "name": "assistant_brain_task_brain_sequence_unique",
-          "columns": [
-            "brain_id",
-            "sequence"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_task_id_brain_unique": {
-          "name": "assistant_brain_task_id_brain_unique",
-          "columns": [
-            "id",
-            "brain_id"
-          ],
-          "isUnique": true
-        },
-        "assistant_brain_task_active_unique": {
-          "name": "assistant_brain_task_active_unique",
-          "columns": [
-            "brain_id"
-          ],
-          "isUnique": true,
-          "where": "\"assistant_brain_task\".\"status\" in ('running', 'retrying')"
-        },
-        "assistant_brain_task_queue_idx": {
-          "name": "assistant_brain_task_queue_idx",
-          "columns": [
-            "brain_id",
-            "status",
-            "sequence"
-          ],
-          "isUnique": false
-        },
-        "assistant_brain_task_retry_idx": {
-          "name": "assistant_brain_task_retry_idx",
-          "columns": [
-            "status",
-            "next_attempt_at"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {
-        "assistant_brain_task_brain_id_assistant_brain_id_fk": {
-          "name": "assistant_brain_task_brain_id_assistant_brain_id_fk",
-          "tableFrom": "assistant_brain_task",
-          "tableTo": "assistant_brain",
-          "columnsFrom": [
-            "brain_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "cascade",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "assistant_brain_task_sequence_check": {
-          "name": "assistant_brain_task_sequence_check",
-          "value": "typeof(\"assistant_brain_task\".\"sequence\") = 'integer' and \"assistant_brain_task\".\"sequence\" >= 1"
-        },
-        "assistant_brain_task_brief_check": {
-          "name": "assistant_brain_task_brief_check",
-          "value": "length(trim(\"assistant_brain_task\".\"brief\")) between 1 and 8000"
-        },
-        "assistant_brain_task_context_check": {
-          "name": "assistant_brain_task_context_check",
-          "value": "json_valid(\"assistant_brain_task\".\"context\") and json_type(\"assistant_brain_task\".\"context\") = 'array'"
-        },
-        "assistant_brain_task_model_check": {
-          "name": "assistant_brain_task_model_check",
-          "value": "(\"assistant_brain_task\".\"model\" is null or length(trim(\"assistant_brain_task\".\"model\")) between 1 and 200) and (\"assistant_brain_task\".\"effort\" is null or length(trim(\"assistant_brain_task\".\"effort\")) between 1 and 200)"
-        },
-        "assistant_brain_task_attempt_count_check": {
-          "name": "assistant_brain_task_attempt_count_check",
-          "value": "typeof(\"assistant_brain_task\".\"attempt_count\") = 'integer' and \"assistant_brain_task\".\"attempt_count\" between 0 and 3"
-        },
-        "assistant_brain_task_usage_check": {
-          "name": "assistant_brain_task_usage_check",
-          "value": "typeof(\"assistant_brain_task\".\"input_tokens\") = 'integer' and \"assistant_brain_task\".\"input_tokens\" >= 0 and typeof(\"assistant_brain_task\".\"output_tokens\") = 'integer' and \"assistant_brain_task\".\"output_tokens\" >= 0 and typeof(\"assistant_brain_task\".\"cache_read_tokens\") = 'integer' and \"assistant_brain_task\".\"cache_read_tokens\" >= 0 and typeof(\"assistant_brain_task\".\"cache_write_tokens\") = 'integer' and \"assistant_brain_task\".\"cache_write_tokens\" >= 0 and typeof(\"assistant_brain_task\".\"total_tokens\") = 'integer' and \"assistant_brain_task\".\"total_tokens\" >= 0"
-        },
-        "assistant_brain_task_error_check": {
-          "name": "assistant_brain_task_error_check",
-          "value": "(\"assistant_brain_task\".\"error_code\" is null or length(trim(\"assistant_brain_task\".\"error_code\")) between 1 and 100) and (\"assistant_brain_task\".\"error_message\" is null or length(trim(\"assistant_brain_task\".\"error_message\")) between 1 and 4000)"
-        },
-        "assistant_brain_task_cancel_reason_check": {
-          "name": "assistant_brain_task_cancel_reason_check",
-          "value": "\"assistant_brain_task\".\"cancel_reason\" is null or \"assistant_brain_task\".\"cancel_reason\" in ('user', 'assistant_removed', 'chat_archived')"
-        },
-        "assistant_brain_task_status_check": {
-          "name": "assistant_brain_task_status_check",
-          "value": "(\n        (\"assistant_brain_task\".\"status\" = 'queued' and \"assistant_brain_task\".\"started_at\" is null and \"assistant_brain_task\".\"finished_at\" is null and \"assistant_brain_task\".\"next_attempt_at\" is null and \"assistant_brain_task\".\"cancel_reason\" is null and \"assistant_brain_task\".\"error_code\" is null and \"assistant_brain_task\".\"error_message\" is null and \"assistant_brain_task\".\"attempt_count\" = 0)\n        or (\"assistant_brain_task\".\"status\" = 'running' and \"assistant_brain_task\".\"started_at\" is not null and \"assistant_brain_task\".\"finished_at\" is null and \"assistant_brain_task\".\"next_attempt_at\" is null and \"assistant_brain_task\".\"cancel_reason\" is null and \"assistant_brain_task\".\"error_code\" is null and \"assistant_brain_task\".\"error_message\" is null and \"assistant_brain_task\".\"attempt_count\" between 1 and 3)\n        or (\"assistant_brain_task\".\"status\" = 'retrying' and \"assistant_brain_task\".\"started_at\" is not null and \"assistant_brain_task\".\"finished_at\" is null and \"assistant_brain_task\".\"next_attempt_at\" is not null and \"assistant_brain_task\".\"cancel_reason\" is null and \"assistant_brain_task\".\"error_code\" is not null and \"assistant_brain_task\".\"attempt_count\" between 1 and 2)\n        or (\"assistant_brain_task\".\"status\" = 'completed' and \"assistant_brain_task\".\"started_at\" is not null and \"assistant_brain_task\".\"finished_at\" is not null and \"assistant_brain_task\".\"next_attempt_at\" is null and \"assistant_brain_task\".\"cancel_reason\" is null and \"assistant_brain_task\".\"error_code\" is null and \"assistant_brain_task\".\"error_message\" is null and \"assistant_brain_task\".\"attempt_count\" between 1 and 3)\n        or (\"assistant_brain_task\".\"status\" = 'failed' and \"assistant_brain_task\".\"started_at\" is not null and \"assistant_brain_task\".\"finished_at\" is not null and \"assistant_brain_task\".\"next_attempt_at\" is null and \"assistant_brain_task\".\"cancel_reason\" is null and \"assistant_brain_task\".\"error_code\" is not null and \"assistant_brain_task\".\"attempt_count\" between 1 and 3)\n        or (\"assistant_brain_task\".\"status\" = 'cancelled' and ((\"assistant_brain_task\".\"started_at\" is null and \"assistant_brain_task\".\"attempt_count\" = 0) or (\"assistant_brain_task\".\"started_at\" is not null and \"assistant_brain_task\".\"attempt_count\" between 1 and 3)) and \"assistant_brain_task\".\"finished_at\" is not null and \"assistant_brain_task\".\"next_attempt_at\" is null and \"assistant_brain_task\".\"cancel_reason\" is not null and \"assistant_brain_task\".\"error_code\" is null and \"assistant_brain_task\".\"error_message\" is null)\n      )"
-        }
-      }
-    },
     "assistant_event": {
       "name": "assistant_event",
       "columns": {
@@ -4194,6 +3208,13 @@
           "notNull": true,
           "autoincrement": false
         },
+        "collab_kind": {
+          "name": "collab_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "title": {
           "name": "title",
           "type": "text",
@@ -4285,6 +3306,14 @@
           ],
           "isUnique": true
         },
+        "chat_project_system_collab_unique": {
+          "name": "chat_project_system_collab_unique",
+          "columns": [
+            "project_id"
+          ],
+          "isUnique": true,
+          "where": "\"chat\".\"kind\" = 'collab' and \"chat\".\"collab_kind\" = 'system'"
+        },
         "chat_project_updated_idx": {
           "name": "chat_project_updated_idx",
           "columns": [
@@ -4365,7 +3394,15 @@
       "checkConstraints": {
         "chat_kind_check": {
           "name": "chat_kind_check",
-          "value": "\"chat\".\"kind\" in ('dm', 'crew', 'delegation', 'thread')"
+          "value": "\"chat\".\"kind\" in ('dm', 'crew', 'delegation', 'thread', 'collab')"
+        },
+        "chat_collab_kind_check": {
+          "name": "chat_collab_kind_check",
+          "value": "(\"chat\".\"kind\" = 'collab' and \"chat\".\"collab_kind\" is not null) or (\"chat\".\"kind\" <> 'collab' and \"chat\".\"collab_kind\" is null)"
+        },
+        "chat_collab_owner_check": {
+          "name": "chat_collab_owner_check",
+          "value": "\"chat\".\"kind\" <> 'collab' or (\"chat\".\"owner_kind\" = 'human' and \"chat\".\"owner_id\" = \"chat\".\"created_by\")"
         },
         "chat_title_check": {
           "name": "chat_title_check",
@@ -4826,6 +3863,454 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
+    },
+    "collab_delivery": {
+      "name": "collab_delivery",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "collab_chat_id": {
+          "name": "collab_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_side": {
+          "name": "target_side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_entry_chat_id": {
+          "name": "target_entry_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_endpoint_kind": {
+          "name": "target_endpoint_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "target_profile_id": {
+          "name": "target_profile_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        }
+      },
+      "indexes": {
+        "collab_delivery_message_side_unique": {
+          "name": "collab_delivery_message_side_unique",
+          "columns": [
+            "message_id",
+            "target_side"
+          ],
+          "isUnique": true
+        },
+        "collab_delivery_pending_idx": {
+          "name": "collab_delivery_pending_idx",
+          "columns": [
+            "collab_chat_id",
+            "status",
+            "next_attempt_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "collab_delivery_project_id_project_id_fk": {
+          "name": "collab_delivery_project_id_project_id_fk",
+          "tableFrom": "collab_delivery",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "collab_delivery_collab_chat_id_chat_id_fk": {
+          "name": "collab_delivery_collab_chat_id_chat_id_fk",
+          "tableFrom": "collab_delivery",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "collab_chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "collab_delivery_message_id_message_id_fk": {
+          "name": "collab_delivery_message_id_message_id_fk",
+          "tableFrom": "collab_delivery",
+          "tableTo": "message",
+          "columnsFrom": [
+            "message_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "collab_delivery_side_check": {
+          "name": "collab_delivery_side_check",
+          "value": "\"collab_delivery\".\"target_side\" in ('initiator', 'target')"
+        },
+        "collab_delivery_status_check": {
+          "name": "collab_delivery_status_check",
+          "value": "\"collab_delivery\".\"status\" in ('queued', 'delivered', 'waiting_lead', 'invalid', 'cancelled')"
+        }
+      }
+    },
+    "collab_participant": {
+      "name": "collab_participant",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "collab_chat_id": {
+          "name": "collab_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "side": {
+          "name": "side",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "endpoint_kind": {
+          "name": "endpoint_kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "endpoint_profile_id": {
+          "name": "endpoint_profile_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "entry_chat_id": {
+          "name": "entry_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        }
+      },
+      "indexes": {
+        "collab_participant_side_unique": {
+          "name": "collab_participant_side_unique",
+          "columns": [
+            "collab_chat_id",
+            "side"
+          ],
+          "isUnique": true
+        },
+        "collab_participant_entry_unique": {
+          "name": "collab_participant_entry_unique",
+          "columns": [
+            "collab_chat_id",
+            "entry_chat_id"
+          ],
+          "isUnique": true
+        },
+        "collab_participant_entry_idx": {
+          "name": "collab_participant_entry_idx",
+          "columns": [
+            "entry_chat_id"
+          ],
+          "isUnique": false
+        },
+        "collab_participant_profile_idx": {
+          "name": "collab_participant_profile_idx",
+          "columns": [
+            "project_id",
+            "endpoint_profile_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "collab_participant_collab_chat_id_chat_id_fk": {
+          "name": "collab_participant_collab_chat_id_chat_id_fk",
+          "tableFrom": "collab_participant",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "collab_chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "collab_participant_project_id_project_id_fk": {
+          "name": "collab_participant_project_id_project_id_fk",
+          "tableFrom": "collab_participant",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "collab_participant_entry_chat_id_chat_id_fk": {
+          "name": "collab_participant_entry_chat_id_chat_id_fk",
+          "tableFrom": "collab_participant",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "entry_chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "collab_participant_side_check": {
+          "name": "collab_participant_side_check",
+          "value": "\"collab_participant\".\"side\" in ('initiator', 'target')"
+        },
+        "collab_participant_endpoint_check": {
+          "name": "collab_participant_endpoint_check",
+          "value": "\"collab_participant\".\"endpoint_kind\" in ('agent', 'crew') and ((\"collab_participant\".\"endpoint_kind\" = 'agent' and \"collab_participant\".\"endpoint_profile_id\" is not null and length(trim(\"collab_participant\".\"endpoint_profile_id\")) > 0) or (\"collab_participant\".\"endpoint_kind\" = 'crew' and \"collab_participant\".\"endpoint_profile_id\" is null))"
+        }
+      }
+    },
+    "collab_request": {
+      "name": "collab_request",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "request_id": {
+          "name": "request_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "collab_chat_id": {
+          "name": "collab_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        }
+      },
+      "indexes": {
+        "collab_request_run_request_unique": {
+          "name": "collab_request_run_request_unique",
+          "columns": [
+            "run_id",
+            "request_id"
+          ],
+          "isUnique": true
+        },
+        "collab_request_collab_idx": {
+          "name": "collab_request_collab_idx",
+          "columns": [
+            "collab_chat_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "collab_request_project_id_project_id_fk": {
+          "name": "collab_request_project_id_project_id_fk",
+          "tableFrom": "collab_request",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "collab_request_collab_chat_id_chat_id_fk": {
+          "name": "collab_request_collab_chat_id_chat_id_fk",
+          "tableFrom": "collab_request",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "collab_chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "collab_request_kind_check": {
+          "name": "collab_request_kind_check",
+          "value": "\"collab_request\".\"kind\" in ('create', 'send')"
+        }
+      }
     },
     "crew_control": {
       "name": "crew_control",
@@ -11193,6 +10678,13 @@
           "notNull": false,
           "autoincrement": false
         },
+        "system_event_id": {
+          "name": "system_event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
         "created_at": {
           "name": "created_at",
           "type": "integer",
@@ -11203,6 +10695,14 @@
         }
       },
       "indexes": {
+        "message_system_event_idx": {
+          "name": "message_system_event_idx",
+          "columns": [
+            "system_event_id",
+            "created_at"
+          ],
+          "isUnique": false
+        },
         "message_assistant_event_unique": {
           "name": "message_assistant_event_unique",
           "columns": [
@@ -11336,6 +10836,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
+        "message_system_event_id_system_collab_event_id_fk": {
+          "name": "message_system_event_id_system_collab_event_id_fk",
+          "tableFrom": "message",
+          "tableTo": "system_collab_event",
+          "columnsFrom": [
+            "system_event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
         "message_automation_trigger_id_id_chat_id_webhook_trigger_id_message_id_chat_id_fk": {
           "name": "message_automation_trigger_id_id_chat_id_webhook_trigger_id_message_id_chat_id_fk",
           "tableFrom": "message",
@@ -11404,7 +10917,7 @@
       "checkConstraints": {
         "message_sender_kind_check": {
           "name": "message_sender_kind_check",
-          "value": "\"message\".\"sender_kind\" in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'delegation_event')"
+          "value": "\"message\".\"sender_kind\" in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'delegation_event', 'system_event')"
         },
         "message_automation_shape_check": {
           "name": "message_automation_shape_check",
@@ -11413,6 +10926,10 @@
         "message_assistant_source_check": {
           "name": "message_assistant_source_check",
           "value": "(\"message\".\"sender_kind\"='assistant_event' and \"message\".\"assistant_event_id\"=\"message\".\"sender_id\" and \"message\".\"assistant_event_id\" is not null and \"message\".\"assistant_proposal_id\" is null and \"message\".\"task_id\" is null) or (\"message\".\"sender_kind\"='assistant_work' and \"message\".\"assistant_proposal_id\"=\"message\".\"sender_id\" and \"message\".\"assistant_proposal_id\" is not null and \"message\".\"assistant_event_id\" is null and \"message\".\"task_id\" is null) or (\"message\".\"sender_kind\" not in ('assistant_event','assistant_work') and \"message\".\"assistant_event_id\" is null and \"message\".\"assistant_proposal_id\" is null)"
+        },
+        "message_system_event_source_check": {
+          "name": "message_system_event_source_check",
+          "value": "(\"message\".\"sender_kind\" = 'system_event' and \"message\".\"system_event_id\" = \"message\".\"sender_id\" and \"message\".\"system_event_id\" is not null and \"message\".\"assistant_event_id\" is null and \"message\".\"assistant_proposal_id\" is null) or (\"message\".\"sender_kind\" <> 'system_event' and \"message\".\"system_event_id\" is null)"
         },
         "message_task_shape_check": {
           "name": "message_task_shape_check",
@@ -11737,6 +11254,13 @@
         },
         "description": {
           "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "lead_profile_id": {
+          "name": "lead_profile_id",
           "type": "text",
           "primaryKey": false,
           "notNull": false,
@@ -13563,6 +13087,374 @@
         }
       }
     },
+    "system_collab_event": {
+      "name": "system_collab_event",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "collab_chat_id": {
+          "name": "collab_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "category": {
+          "name": "category",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "scope_key": {
+          "name": "scope_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "dedupe_key": {
+          "name": "dedupe_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'open'"
+        },
+        "impact": {
+          "name": "impact",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "summary": {
+          "name": "summary",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "detail": {
+          "name": "detail",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "refs": {
+          "name": "refs",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "first_seen_at": {
+          "name": "first_seen_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "last_seen_at": {
+          "name": "last_seen_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "resolved_at": {
+          "name": "resolved_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        }
+      },
+      "indexes": {
+        "system_collab_event_active_unique": {
+          "name": "system_collab_event_active_unique",
+          "columns": [
+            "project_id",
+            "category",
+            "dedupe_key"
+          ],
+          "isUnique": true
+        },
+        "system_collab_event_project_idx": {
+          "name": "system_collab_event_project_idx",
+          "columns": [
+            "project_id",
+            "status",
+            "last_seen_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "system_collab_event_project_id_project_id_fk": {
+          "name": "system_collab_event_project_id_project_id_fk",
+          "tableFrom": "system_collab_event",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "system_collab_event_collab_chat_id_chat_id_fk": {
+          "name": "system_collab_event_collab_chat_id_chat_id_fk",
+          "tableFrom": "system_collab_event",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "collab_chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "system_collab_event_category_check": {
+          "name": "system_collab_event_category_check",
+          "value": "\"system_collab_event\".\"category\" in ('lease_contention', 'worker_network', 'model_upstream')"
+        },
+        "system_collab_event_status_check": {
+          "name": "system_collab_event_status_check",
+          "value": "\"system_collab_event\".\"status\" in ('open', 'acknowledged', 'resolved')"
+        },
+        "system_collab_event_resolved_check": {
+          "name": "system_collab_event_resolved_check",
+          "value": "(\"system_collab_event\".\"status\" = 'resolved' and \"system_collab_event\".\"dedupe_key\" is null) or (\"system_collab_event\".\"status\" <> 'resolved' and \"system_collab_event\".\"dedupe_key\" is not null)"
+        }
+      }
+    },
+    "system_collab_wake": {
+      "name": "system_collab_wake",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "text",
+          "primaryKey": true,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "collab_chat_id": {
+          "name": "collab_chat_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "dedupe_key": {
+          "name": "dedupe_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "'pending'"
+        },
+        "message_id": {
+          "name": "message_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "attempts": {
+          "name": "attempts",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
+        "next_attempt_at": {
+          "name": "next_attempt_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "last_error": {
+          "name": "last_error",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "autoincrement": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": "(unixepoch())"
+        }
+      },
+      "indexes": {
+        "system_collab_wake_dedupe_unique": {
+          "name": "system_collab_wake_dedupe_unique",
+          "columns": [
+            "event_id",
+            "dedupe_key"
+          ],
+          "isUnique": true
+        },
+        "system_collab_wake_pending_idx": {
+          "name": "system_collab_wake_pending_idx",
+          "columns": [
+            "state",
+            "next_attempt_at"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "system_collab_wake_project_id_project_id_fk": {
+          "name": "system_collab_wake_project_id_project_id_fk",
+          "tableFrom": "system_collab_wake",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "system_collab_wake_collab_chat_id_chat_id_fk": {
+          "name": "system_collab_wake_collab_chat_id_chat_id_fk",
+          "tableFrom": "system_collab_wake",
+          "tableTo": "chat",
+          "columnsFrom": [
+            "collab_chat_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "system_collab_wake_event_id_system_collab_event_id_fk": {
+          "name": "system_collab_wake_event_id_system_collab_event_id_fk",
+          "tableFrom": "system_collab_wake",
+          "tableTo": "system_collab_event",
+          "columnsFrom": [
+            "event_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "system_collab_wake_message_id_message_id_fk": {
+          "name": "system_collab_wake_message_id_message_id_fk",
+          "tableFrom": "system_collab_wake",
+          "tableTo": "message",
+          "columnsFrom": [
+            "message_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "system_collab_wake_reason_check": {
+          "name": "system_collab_wake_reason_check",
+          "value": "\"system_collab_wake\".\"reason\" in ('opened', 'expanded', 'recovery_pending', 'recovery_unknown', 'lead_failed')"
+        },
+        "system_collab_wake_state_check": {
+          "name": "system_collab_wake_state_check",
+          "value": "\"system_collab_wake\".\"state\" in ('pending', 'delivered', 'waiting_lead')"
+        }
+      }
+    },
     "task": {
       "name": "task",
       "columns": {
@@ -15172,7 +15064,7 @@
       },
       "name": "chat_effective_member",
       "isExisting": false,
-      "definition": "\n  WITH RECURSIVE chat_root(chat_id, crew_id) AS (\n    SELECT id, id FROM chat WHERE kind = 'crew'\n    UNION ALL\n    SELECT c.id, r.crew_id\n    FROM chat c\n    JOIN chat_root r ON c.parent_crew_chat_id = r.chat_id\n    WHERE c.kind = 'delegation'\n  ),\n  delegation_parent_lead(child_chat_id, parent_chat_id, parent_lead_profile_id) AS (\n    SELECT d.child_chat_id, d.parent_crew_chat_id,\n      CASE\n        WHEN p.kind = 'crew' THEN p.lead_profile_id\n        WHEN p.kind = 'delegation' THEN (\n          SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id\n        )\n        ELSE NULL\n      END\n    FROM delegation d\n    JOIN chat p ON p.id = d.parent_crew_chat_id\n  )\n  SELECT\n    c.id AS chat_id,\n    c.project_id,\n    cm.member_kind,\n    cm.member_id,\n    cm.added_at,\n    'chat_member' AS source\n  FROM chat c\n  JOIN chat_member cm ON cm.chat_id = c.id\n  WHERE c.kind IN ('dm', 'crew', 'thread') AND (\n    cm.member_kind = 'human' OR c.kind = 'dm' OR EXISTS (\n      SELECT 1 FROM project_member pm\n      WHERE pm.project_id = c.project_id AND pm.agent_profile_id = cm.member_id\n    )\n  )\n  UNION ALL\n  SELECT c.id, c.project_id, cm.member_kind, cm.member_id, cm.added_at, 'delegation'\n  FROM chat c\n  JOIN chat_root r ON r.chat_id = c.id\n  JOIN chat_member cm ON cm.chat_id = r.crew_id AND cm.member_kind = 'human'\n  WHERE c.kind = 'delegation'\n    AND EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', l.parent_lead_profile_id, d.created_at, 'delegation'\n  FROM chat c\n  JOIN delegation d ON d.child_chat_id = c.id\n  JOIN delegation_parent_lead l ON l.child_chat_id = c.id\n  WHERE c.kind = 'delegation' AND l.parent_lead_profile_id IS NOT NULL\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', d.worker_profile_id, d.created_at, 'delegation'\n  FROM chat c\n  JOIN delegation d ON d.child_chat_id = c.id\n  WHERE c.kind = 'delegation'\n  UNION ALL\n  SELECT c.id, c.project_id, 'human', cm.member_id, cm.added_at, 'delegation'\n  FROM chat c\n  JOIN chat p ON p.id = c.parent_crew_chat_id\n  JOIN chat_member cm ON cm.chat_id = p.id AND cm.member_kind = 'human'\n  WHERE c.kind = 'delegation'\n    AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent',\n    CASE\n      WHEN p.kind = 'crew' THEN p.lead_profile_id\n      WHEN p.kind = 'delegation' THEN (\n        SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id\n      )\n      ELSE NULL\n    END,\n    c.created_at,\n    'delegation'\n  FROM chat c\n  JOIN chat p ON p.id = c.parent_crew_chat_id\n  WHERE c.kind = 'delegation'\n    AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)\n    AND (\n      (p.kind = 'crew' AND p.lead_profile_id IS NOT NULL)\n      OR (p.kind = 'delegation' AND EXISTS (\n        SELECT 1 FROM delegation pd WHERE pd.child_chat_id = p.id\n      ))\n    )\n"
+      "definition": "\n  WITH RECURSIVE chat_root(chat_id, crew_id) AS (\n    SELECT id, id FROM chat WHERE kind = 'crew'\n    UNION ALL\n    SELECT c.id, r.crew_id\n    FROM chat c\n    JOIN chat_root r ON c.parent_crew_chat_id = r.chat_id\n    WHERE c.kind = 'delegation'\n  ),\n  delegation_parent_lead(child_chat_id, parent_chat_id, parent_lead_profile_id) AS (\n    SELECT d.child_chat_id, d.parent_crew_chat_id,\n      CASE\n        WHEN p.kind = 'crew' THEN p.lead_profile_id\n        WHEN p.kind = 'delegation' THEN (\n          SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id\n        )\n        ELSE NULL\n      END\n    FROM delegation d\n    JOIN chat p ON p.id = d.parent_crew_chat_id\n  )\n  SELECT\n    c.id AS chat_id,\n    c.project_id,\n    cm.member_kind,\n    cm.member_id,\n    cm.added_at,\n    'chat_member' AS source\n  FROM chat c\n  JOIN chat_member cm ON cm.chat_id = c.id\n  WHERE c.kind IN ('dm', 'crew', 'thread') AND (\n    cm.member_kind = 'human' OR c.kind = 'dm' OR EXISTS (\n      SELECT 1 FROM project_member pm\n      WHERE pm.project_id = c.project_id AND pm.agent_profile_id = cm.member_id\n    )\n  )\n  UNION ALL\n  SELECT c.id, c.project_id, cm.member_kind, cm.member_id, cm.added_at, 'delegation'\n  FROM chat c\n  JOIN chat_root r ON r.chat_id = c.id\n  JOIN chat_member cm ON cm.chat_id = r.crew_id AND cm.member_kind = 'human'\n  WHERE c.kind = 'delegation'\n    AND EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', l.parent_lead_profile_id, d.created_at, 'delegation'\n  FROM chat c\n  JOIN delegation d ON d.child_chat_id = c.id\n  JOIN delegation_parent_lead l ON l.child_chat_id = c.id\n  WHERE c.kind = 'delegation' AND l.parent_lead_profile_id IS NOT NULL\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', d.worker_profile_id, d.created_at, 'delegation'\n  FROM chat c\n  JOIN delegation d ON d.child_chat_id = c.id\n  WHERE c.kind = 'delegation'\n  UNION ALL\n  SELECT c.id, c.project_id, 'human', cm.member_id, cm.added_at, 'delegation'\n  FROM chat c\n  JOIN chat p ON p.id = c.parent_crew_chat_id\n  JOIN chat_member cm ON cm.chat_id = p.id AND cm.member_kind = 'human'\n  WHERE c.kind = 'delegation'\n    AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent',\n    CASE\n      WHEN p.kind = 'crew' THEN p.lead_profile_id\n      WHEN p.kind = 'delegation' THEN (\n        SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id\n      )\n      ELSE NULL\n    END,\n    c.created_at,\n    'delegation'\n  FROM chat c\n  JOIN chat p ON p.id = c.parent_crew_chat_id\n  WHERE c.kind = 'delegation'\n    AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)\n    AND (\n      (p.kind = 'crew' AND p.lead_profile_id IS NOT NULL)\n      OR (p.kind = 'delegation' AND EXISTS (\n        SELECT 1 FROM delegation pd WHERE pd.child_chat_id = p.id\n      ))\n    )\n  UNION ALL\n  SELECT c.id, c.project_id, 'human', c.created_by, c.created_at, 'chat_member'\n  FROM chat c\n  WHERE c.kind = 'collab'\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', p.endpoint_profile_id, p.created_at, 'collab'\n  FROM chat c\n  JOIN collab_participant p ON p.collab_chat_id = c.id\n  WHERE c.kind = 'collab' AND p.endpoint_kind = 'agent'\n    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = p.endpoint_profile_id)\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', e.lead_profile_id, p.created_at, 'collab'\n  FROM chat c\n  JOIN collab_participant p ON p.collab_chat_id = c.id AND p.endpoint_kind = 'crew'\n  JOIN chat e ON e.id = p.entry_chat_id AND e.kind = 'crew'\n  WHERE c.kind = 'collab' AND e.lead_profile_id IS NOT NULL\n    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = e.lead_profile_id)\n  UNION ALL\n  SELECT c.id, c.project_id, 'agent', pr.lead_profile_id, c.created_at, 'collab'\n  FROM chat c\n  JOIN project pr ON pr.id = c.project_id\n  WHERE c.kind = 'collab' AND c.collab_kind = 'system' AND pr.lead_profile_id IS NOT NULL\n    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = pr.lead_profile_id)\n"
     }
   },
   "enums": {},

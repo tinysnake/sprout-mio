@@ -5,6 +5,8 @@ import type { AgentProfile, AgentResult } from "../../contracts/agent";
 import type { AgentRunResult, ChatRunActivity, ChatRunState } from "../../contracts/agent-run";
 import type { ChatSession, ChatResult, Message, MessageWindow } from "../../contracts/chat";
 import type { ChatInfoView } from "../../contracts/info-hub";
+import type { CollabSummary, SystemEvent } from "../../contracts/collab";
+import type { AppResult } from "../../contracts/result";
 import type { FieldErrors } from "../../contracts/project";
 import { isOffline } from "../../lib/connectivity";
 import type { AppError } from "../../contracts/result";
@@ -24,6 +26,8 @@ import { useChatWindow } from "./use-chat-window";
 import type { ChatLiveFacts } from "./use-chat-live";
 import type { MentionMember } from "./mention-picker";
 import { ChatTitleEditor } from "./chat-title-editor";
+import { CollabDeliveryDetails, SystemEventPanel } from "./collab-details";
+import { ResultError } from "../project/result-error";
 import { useChatDraft } from "./chat-drafts";
 import { useChatUnread } from "./chat-notifications";
 import {
@@ -57,6 +61,11 @@ export function ChatPane({
   onToggleFiles,
   onChanged,
   anchorMessageId,
+  collabSummary,
+  systemEvents,
+  focusEventId,
+  returnFrom,
+  inboxCardId,
 }: {
   projectId: string;
   session: ChatSession;
@@ -77,6 +86,13 @@ export function ChatPane({
   onToggleFiles?: () => void;
   onChanged: () => void;
   anchorMessageId?: string;
+  collabSummary?: AppResult<CollabSummary>;
+  systemEvents?: AppResult<SystemEvent[]>;
+  focusEventId?: string;
+  /** 从哪个入口 Chat 打开当前协作，返回链接据此回到来源。 */
+  returnFrom?: string;
+  /** 从 Inbox 审批条目打开系统事件时，返回该条目。 */
+  inboxCardId?: string;
 }) {
   const chat = session.chat;
   const parentLink = chatParentLink(chat);
@@ -314,18 +330,79 @@ export function ChatPane({
             )
           }
           back={
-            <Link
-              to="/projects/$projectId/chats"
-              params={{ projectId }}
-              aria-label="返回 Chat 列表"
-              data-testid="back-to-chats"
-              className="hidden size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:grid max-desktop:size-11"
-            >
-              <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
-            </Link>
+            chat.kind === "collab" && inboxCardId ? (
+              <Link
+                to="/projects/$projectId/inbox/$cardId"
+                params={{ projectId, cardId: inboxCardId }}
+                aria-label="返回 Inbox 条目"
+                data-testid="collab-back-link"
+                className="grid size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:size-11"
+              >
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              </Link>
+            ) : chat.kind === "collab" && returnFrom ? (
+              <Link
+                to="/projects/$projectId/chats/$chatId"
+                params={{ projectId, chatId: returnFrom }}
+                search={{ info: 1, railTab: "collab" }}
+                aria-label="返回来源"
+                data-testid="collab-back-link"
+                className="grid size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:size-11"
+              >
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              </Link>
+            ) : (
+              <Link
+                to="/projects/$projectId/chats"
+                params={{ projectId }}
+                aria-label="返回 Chat 列表"
+                data-testid="back-to-chats"
+                className="hidden size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:grid max-desktop:size-11"
+              >
+                <ArrowLeft size={16} strokeWidth={1.5} aria-hidden="true" />
+              </Link>
+            )
+          }
+          beforeMessages={
+            systemEvents ? (
+              systemEvents.ok ? (
+                <SystemEventPanel events={systemEvents.data} focusEventId={focusEventId} />
+              ) : (
+                <div className="mb-4">
+                  <ResultError error={systemEvents.error} testId="system-events-error" />
+                </div>
+              )
+            ) : undefined
+          }
+          afterMessages={
+            collabSummary && chat.collabKind !== "system" ? (
+              collabSummary.ok ? (
+                <CollabDeliveryDetails
+                  summary={collabSummary.data}
+                  messages={messages.ok ? messages.data : []}
+                  senderNames={senderNames}
+                />
+              ) : (
+                <div className="mt-4">
+                  <ResultError error={collabSummary.error} testId="collab-summary-error" />
+                </div>
+              )
+            ) : undefined
+          }
+          readOnlyNotice={
+            chat.kind === "collab" ? (
+              <p
+                data-testid="collab-readonly-notice"
+                className="shrink-0 border-t border-border bg-secondary px-6 py-4 text-[11px] leading-5 text-muted-foreground max-desktop:px-3"
+              >
+                {chat.collabKind === "system"
+                  ? "系统写入事实，Project Lead 记录判断与处置。Human 可查看，不在此对话直接发言。"
+                  : "Human 可查看。双方 Agent 在协作内追加消息，按需请求唤醒。"}
+              </p>
+            ) : undefined
           }
           chat={chat}
-          assistantWatch={<AssistantWatchMenu />}
+          assistantWatch={chat.kind === "collab" ? undefined : <AssistantWatchMenu />}
           assistantPending={<AssistantPendingBar />}
           agentName={agentName}
           members={mentionMembers}

@@ -52,6 +52,7 @@ import {
   message,
   project,
   projectMember,
+  systemCollabEvent,
 } from "../db/schema";
 import { readRunScope, type ProjectContext } from "./access";
 import { appendApprovalRunInput } from "./agent-run";
@@ -310,6 +311,7 @@ function toCardView(card: CardRow, ownerId: string): ApprovalCardView {
     id: card.id,
     projectId: card.projectId,
     chatId: card.chatId,
+    systemEventId: card.systemEventId ?? null,
     anchorMessageId: card.anchorMessageId,
     kind: card.kind,
     status: card.status,
@@ -438,6 +440,21 @@ export function createApprovalCard(
   if (parsed.deadlineAt && Date.parse(parsed.deadlineAt) <= now.getTime())
     throw new ApprovalError("validation_failed", "截止时间必须晚于当前时间");
   const agent = requireAgentRun(projectId, ctx);
+  if (parsed.systemEventId) {
+    const event = db
+      .select()
+      .from(systemCollabEvent)
+      .where(
+        and(
+          eq(systemCollabEvent.id, parsed.systemEventId),
+          eq(systemCollabEvent.projectId, projectId),
+        ),
+      )
+      .get();
+    if (!event) throw new ApprovalError("not_found", "系统事件不存在");
+    if (event.collabChatId !== agent.chatId)
+      throw new ApprovalError("validation_failed", "审批条目必须位于对应系统事件协作");
+  }
   const questions = parsed.kind === "report" ? [] : (parsed.questions ?? []);
   const deadlineAt = parsed.deadlineAt ? new Date(parsed.deadlineAt) : null;
   const status: ApprovalStatus =
@@ -455,6 +472,7 @@ export function createApprovalCard(
           id: cardId,
           projectId,
           chatId: agent.chatId,
+          systemEventId: parsed.systemEventId ?? null,
           anchorMessageId,
           authorProfileId: agent.profileId,
           authorInstanceId: agent.instanceId,
