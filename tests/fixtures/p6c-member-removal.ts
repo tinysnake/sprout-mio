@@ -15,6 +15,7 @@ import {
   diagnosticEvent,
   leaseMutation,
   environmentLease,
+  project,
   task,
 } from "../../src/db/schema";
 import {
@@ -189,7 +190,7 @@ assert.deepEqual(
 pass("blockers.dm-assigned-tasks.excludes-other-states-and-group");
 
 // ── 跨 Project 对照组（设计 §2.1 最后一行、core-scope「移除不影响其他 Projects」）：
-// 同一个 Agent profile 在 B 里同时拥有 run、held 租约、Group owner 职责、DM assigned Task。
+// 同一个 Agent profile 在 B 里同时拥有 run、held 租约、Group owner、Project Lead 职责和 DM assigned Task。
 // A 的阻塞与移除都不得碰到 B 的任何一行。
 const projectB = createProject({ name: "P6c Other" }, f.ctx);
 addProjectMember(projectB.id, f.agent.id, f.ctx);
@@ -255,14 +256,15 @@ mutateTask(
 const blockersB = collectProjectMemberRemovalBlockers(projectB.id, f.agent.id);
 assert.deepEqual(
   blockersB.map((group) => group.kind),
-  ["active_runs", "leases", "owner_duties", "dm_assigned_tasks"],
-  "the control Project must own all four responsibility classes",
+  ["active_runs", "leases", "owner_duties", "project_lead", "dm_assigned_tasks"],
+  "the control Project must own all five responsibility classes",
 );
 const serializedB = JSON.stringify(blockersB);
 const crossProjectIds: [string, string][] = [
   ["run", runB],
   ["lease", machineKeyB.machineId],
   ["owner duty", groupB.id],
+  ["Project Lead", projectB.id],
   ["DM task", taskB.id],
 ];
 for (const [label, id] of crossProjectIds)
@@ -272,7 +274,7 @@ for (const [label, id] of crossProjectIds)
   );
 for (const [label, id] of crossProjectIds)
   assert.ok(!JSON.stringify(collect()).includes(id), `A blockers must not mention B's ${label}`);
-/** B 的四类责任行，逐字段（不接受只比 id）在 A 移除前后比对。 */
+/** B 的五类责任行，逐字段（不接受只比 id）在 A 移除前后比对。 */
 const crossProjectRows = () =>
   JSON.stringify(
     [
@@ -289,6 +291,7 @@ const crossProjectRows = () =>
           .all(),
       },
       { table: "chat", rows: db.select().from(chat).where(eq(chat.projectId, projectB.id)).all() },
+      { table: "project", rows: db.select().from(project).where(eq(project.id, projectB.id)).all() },
       { table: "task", rows: db.select().from(task).where(eq(task.projectId, projectB.id)).all() },
     ].map(({ table, rows }) => ({
       table,
