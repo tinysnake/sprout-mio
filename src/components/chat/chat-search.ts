@@ -13,6 +13,8 @@ export const chatsSearchSchema = z.object({
   info: z.coerce.number().int().min(0).max(1).optional().catch(undefined),
   /** 右栏当前页签：信息还是文件。缺省是信息，坏值一并当作缺省。 */
   pane: z.enum(["info", "files"]).optional().catch(undefined),
+  /** 子会话页签，返回协作来源时恢复到协作列表。 */
+  railTab: z.enum(["topic", "delegation", "collab"]).optional().catch(undefined),
   /**
    * 正在中栏预览的工作区文件（相对工作区根的路径）。放在 URL 里，
    * 刷新、前进后退和「复制链接给同事」都能回到同一个文件。

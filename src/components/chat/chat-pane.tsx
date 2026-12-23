@@ -344,6 +344,7 @@ export function ChatPane({
               <Link
                 to="/projects/$projectId/chats/$chatId"
                 params={{ projectId, chatId: returnFrom }}
+                search={{ info: 1, railTab: "collab" }}
                 aria-label="返回来源"
                 data-testid="collab-back-link"
                 className="grid size-8.5 shrink-0 place-items-center rounded-control border border-transparent text-foreground hover:border-input max-desktop:size-11"

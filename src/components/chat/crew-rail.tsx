@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import type { CrewDelegationCard, CrewDelegationRail } from "../../contracts/delegation";
 import type { ChildSessionTopicCard, ChildSessionsRail } from "../../contracts/child-sessions";
 import type { Chat, ChatSession } from "../../contracts/chat";
 import { crewRailExpanded, crewRailStorageKey, crewVisibleInactiveCount } from "./crew-rail-state";
+import { CHATS_ROUTE_ID, type ChatsSearch } from "./chat-search";
 import { chatTimeLabel } from "./format";
 import { rememberCrewReturn } from "./crew-return-anchor";
 
@@ -174,7 +175,7 @@ function TopicCard({
   );
 }
 
-type RailTab = "topic" | "delegation" | "collab";
+type RailTab = NonNullable<ChatsSearch["railTab"]>;
 
 const COLLAB_RAIL_STATUS: Record<string, string> = {
   recorded: "仅记录",
@@ -202,9 +203,17 @@ export function CrewRail({
   const hasDelegations = data.delegations.active.length > 0 || data.delegations.inactive.length > 0;
   const collabs = data.collabs ?? [];
   const hasCollabs = collabs.length > 0;
-  const [tab, setTab] = useState<RailTab>(
-    hasDelegations ? "delegation" : hasTopics ? "topic" : "collab",
-  );
+  const railTab = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.railTab });
+  const navigate = useNavigate();
+  const activeTab = railTab ?? (hasDelegations ? "delegation" : hasTopics ? "topic" : "collab");
+  function setTab(tab: RailTab) {
+    void navigate({
+      to: "/projects/$projectId/chats/$chatId",
+      params: { projectId, chatId: session.chat.id },
+      search: (previous) => ({ ...previous, railTab: tab }),
+      replace: true,
+    });
+  }
   // 用户显式选择优先于宽度默认；storage 读写失败时也保留在内存里，直到切 Project。
   const chosen = useRef<boolean | null>(null);
   const loadedFor = useRef<string | null>(null);
@@ -229,7 +238,6 @@ export function CrewRail({
     return () => window.removeEventListener("resize", update);
   }, [projectId]);
   if (session.chat.kind === "thread" || (!hasTopics && !hasDelegations && !hasCollabs)) return null;
-  const activeTab: RailTab = tab;
   const activeTopics = data.topics.filter((card) => card.archivedAt === null);
   const archivedTopics = data.topics.filter((card) => card.archivedAt !== null);
   const delegationData: CrewDelegationRail = data.delegations;

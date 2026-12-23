@@ -66,6 +66,7 @@ try {
   const ids = await load("src/contracts/ids.ts");
   const agentDomain = await load("src/domain/agent.ts");
   const chats = await load("src/domain/chat.ts");
+  const threads = await load("src/domain/thread.ts");
   const runs = await load("src/domain/agent-run.ts");
   const collab = await load("src/domain/collab.ts");
   const fault = await load("src/domain/fault-store.ts");
@@ -144,6 +145,7 @@ try {
   const dmLead1 = chats.createDirectChat(projectId, lead1.id, ctx).chat;
   const dmLead2 = chats.createDirectChat(projectId, lead2.id, ctx).chat;
   const dmWorker = chats.createDirectChat(projectId, worker.id, ctx).chat;
+  threads.createThread({ parentChatId: dmWorker.id }, ctx);
   fixtures.dmLead1Id = dmLead1.id;
   fixtures.dmLead2Id = dmLead2.id;
   fixtures.dmWorkerId = dmWorker.id;
@@ -655,9 +657,9 @@ try {
   const sourceBack = page.getByTestId("collab-back-link");
   assert.equal(await sourceBack.innerText(), "");
   assert.equal(await sourceBack.getAttribute("aria-label"), "返回来源");
-  assert.match(
-    await sourceBack.getAttribute("href"),
-    new RegExp(`/projects/${projectId}/chats/${dmLead1.id}$`),
+  assert.equal(
+    new URL(await sourceBack.getAttribute("href"), BASE).pathname,
+    `/projects/${projectId}/chats/${dmLead1.id}`,
   );
   await sourceBack.click();
   await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmLead1.id}`);
@@ -683,9 +685,9 @@ try {
     await page.locator('[data-testid="message-item"]').first().innerText(),
     /Lead 甲|Worker 丙|Human 已确认的工作提案|运行中：请整理发布清单/,
   );
-  assert.match(
-    await page.getByTestId("collab-back-link").getAttribute("href"),
-    new RegExp(`/projects/${projectId}/chats/${dmWorker.id}$`),
+  assert.equal(
+    new URL(await page.getByTestId("collab-back-link").getAttribute("href"), BASE).pathname,
+    `/projects/${projectId}/chats/${dmWorker.id}`,
   );
   await shot("15-collab-worker-same-chat");
   record("both_entries_same_collab_chat", fixtures.liveCollabId);
@@ -719,6 +721,14 @@ try {
   await shot("17-collab-delivery-narrow");
   await narrowBack.click();
   await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmWorker.id}`);
+  assert.equal(new URL(page.url()).searchParams.get("info"), "1");
+  await page.getByTestId("chat-details").waitFor({ state: "visible" });
+  assert.equal(
+    await page.getByTestId("child-sessions-tab-collab").getAttribute("aria-selected"),
+    "true",
+  );
+  await narrowLive.waitFor({ state: "visible" });
+  await shot("17b-collab-return-to-rail-narrow");
   await page.setViewportSize({ width: 1440, height: 1000 });
   record("narrow_rail_and_collab_detail", fixtures.liveCollabId);
 
