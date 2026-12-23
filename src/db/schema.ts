@@ -889,6 +889,7 @@ export const assistantBrainResult = sqliteTable(
     deliveryClaimRunId: text("delivery_claim_run_id").references(() => agentRun.id, { onDelete: "restrict" }),
     claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
     deliveredMessageId: text("delivered_message_id").references(() => message.id, { onDelete: "restrict" }),
+    legacyDelivery: integer("legacy_delivery").notNull().default(0),
   },
   (table) => [
     foreignKey({
@@ -950,8 +951,12 @@ export const assistantBrainResult = sqliteTable(
         or (${table.deliveryStatus} = 'pending' and ${table.deliveryClaimRunId} is not null and typeof(${table.claimedAt}) = 'integer' and ${table.claimedAt} >= 0)
       ) and (
         (${table.deliveryStatus} in ('pending', 'superseded') and ${table.deliveredMessageId} is null)
-        or (${table.deliveryStatus} in ('delivered', 'acknowledged') and ${table.deliveredMessageId} is not null)
+        or (${table.deliveryStatus} in ('delivered', 'acknowledged') and (${table.deliveredMessageId} is not null or ${table.legacyDelivery} = 1))
       )`,
+    ),
+    check(
+      "assistant_brain_result_legacy_delivery_check",
+      sql`typeof(${table.legacyDelivery}) = 'integer' and ${table.legacyDelivery} in (0, 1) and (${table.legacyDelivery} = 0 or (${table.deliveryStatus} in ('delivered', 'acknowledged') and ${table.deliveredMessageId} is null and ${table.deliveredAt} is not null))`,
     ),
   ],
 );

@@ -947,8 +947,8 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       const outcome = await tracked;
       activePromptSteer = null;
       if (steerWaiters.size > 0) {
-        const deadline = Date.now() + STEER_DELIVERY_TIMEOUT_MS;
-        while (steerWaiters.size > 0 && Date.now() < deadline) await sleep(10);
+        const deadline = now().getTime() + STEER_DELIVERY_TIMEOUT_MS;
+        while (steerWaiters.size > 0 && now().getTime() < deadline) await sleep(10);
         entry.abortPending();
       }
       if (stopped || entry.stopRequested || !isTaskActive(entry.taskId, entry.attemptId)) {

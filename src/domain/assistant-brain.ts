@@ -347,6 +347,7 @@ type StoredResultRow = {
   delivery_claim_run_id: string | null;
   claimed_at: number | null;
   delivered_message_id: string | null;
+  legacy_delivery: number;
 };
 
 type StoredEventRow = {
@@ -469,10 +470,17 @@ function storedResultFromRow(row: StoredResultRow): AssistantBrainResultRecord {
 
 function storedResultAssociationValid(row: StoredResultRow): boolean {
   if (row.delivery_status === "delivered" || row.delivery_status === "acknowledged") {
-    const presented = sqlite.prepare(`select 1 from message m join assistant_brain b
-      on b.assistant_chat_id=m.chat_id and b.agent_profile_id=m.sender_id
-      where b.id=? and m.id=? and m.sender_kind='agent'`).get(row.brain_id, row.delivered_message_id);
-    if (!presented) return false;
+    // 0081 之前的投递没有公开消息 id 列，迁移保留状态与时间并标记 legacy，不能按新绑定判损坏。
+    if (row.legacy_delivery === 1) {
+      if (row.delivered_message_id !== null || row.delivered_at === null) return false;
+    } else {
+      const presented = sqlite.prepare(`select 1 from message m join assistant_brain b
+        on b.assistant_chat_id=m.chat_id and b.agent_profile_id=m.sender_id
+        where b.id=? and m.id=? and m.sender_kind='agent'`).get(row.brain_id, row.delivered_message_id);
+      if (!presented) return false;
+    }
+  } else if (row.legacy_delivery !== 0) {
+    return false;
   }
   return resultAssociationValid({
     brainId: row.brain_id,

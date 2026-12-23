@@ -26,6 +26,27 @@ function iso(at: number): string {
   return new Date(at).toISOString();
 }
 
+const BRAIN_RESULT_DECLARATION = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/;
+const BRAIN_RESULT_MARKER_PREFIX = "<!-- sprout-brain-results:";
+
+/** 模型协议标记只供宿主解析，不能进入公开活动记录或中断时的兜底回复。 */
+function withoutBrainResultMarker(value: string, streaming = false): string {
+  const complete = BRAIN_RESULT_DECLARATION.exec(value);
+  if (complete) return value.slice(0, complete.index);
+  if (!streaming) return value;
+  for (let length = Math.min(BRAIN_RESULT_MARKER_PREFIX.length, value.length); length > 0; length--) {
+    if (value.endsWith(BRAIN_RESULT_MARKER_PREFIX.slice(0, length)))
+      return value.slice(0, -length);
+  }
+  const markerStart = value.lastIndexOf(BRAIN_RESULT_MARKER_PREFIX);
+  if (markerStart >= 0) {
+    const tail = value.slice(markerStart);
+    if (!tail.includes("<!--", 1) && (!tail.includes("-->") || /-->\s*$/.test(tail)))
+      return value.slice(0, markerStart);
+  }
+  return value;
+}
+
 function clipDetail(value: string): string {
   const oneLine = value.replace(/\s+/g, " ").trim();
   return oneLine.length > 200 ? `${oneLine.slice(0, 199)}…` : oneLine;
@@ -100,7 +121,7 @@ export function reduceRunActivity(
     const previousEntries = previous?.entries ?? [];
     const current = previous?.current ?? null;
     const pendingText = `${previous?.pendingText ?? ""}${delta}`;
-    const detail = clipDetail(pendingText);
+    const detail = clipDetail(withoutBrainResultMarker(pendingText, true));
     if (current?.kind === "assistant") {
       const step = { ...current, detail };
       return {
@@ -131,7 +152,7 @@ export function reduceRunActivity(
   }
 
   if (event.kind === "text_end") {
-    const text = (event.text ?? previous?.pendingText ?? "").trim();
+    const text = withoutBrainResultMarker(event.text ?? previous?.pendingText ?? "", true).trim();
     const entries = previous?.entries ?? [];
     const current = previous?.current ?? null;
     if (!text) {
@@ -255,7 +276,11 @@ export function readRunActivity(runId: string): RunActivity | undefined {
 
 export function readRunReplyText(runId: string): string | undefined {
   const snapshot = activityStore().get(runId);
-  const text = [snapshot?.replyText, snapshot?.pendingText?.trim()].filter(Boolean).join("\n\n");
+  const text = [snapshot?.replyText, snapshot?.pendingText?.trim()]
+    .filter(Boolean)
+    .map((part) => withoutBrainResultMarker(part!, true).trim())
+    .filter(Boolean)
+    .join("\n\n");
   return text || undefined;
 }
 

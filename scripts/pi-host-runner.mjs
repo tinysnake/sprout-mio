@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  writeFileSync,
 } from "node:fs";
 import { spawn } from "node:child_process";
 import { readBrainSession, verifyBrainHistory, persistBrainSessionSnapshot, brainSteerIds } from "./pi-brain-session.mjs";

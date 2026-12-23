@@ -472,6 +472,12 @@ describe("assistant brain M3 foreground coordination", () => {
     expect(classifyAssistantBrainHumanIntent("请让大脑帮我查怎么配置")?.kind).toBe("dispatch");
     // 否定、引用、疑问、假设和讨论不能触发确定性副作用。
     for (const text of [
+      "使用大脑思考的人需要休息。",
+      "【使用大脑思考的人】需要休息。",
+      "请使用大脑思考这个问题。",
+      "让大脑休息。",
+      "请问大脑怎么记住这么多东西。",
+      "用大脑同时想两件事有多难。",
       "不要用大脑，直接回答",
       "不要取消大脑任务",
       "解释一下「取消大脑任务」是什么意思",
@@ -1234,6 +1240,22 @@ describe("assistant brain M3 foreground coordination", () => {
     expect(brain.getAssistantBrainResult(second.id).deliveryStatus).toBe("acknowledged");
     expect(publicMessages(dm.id).filter(m => m.body === "Only second result")).toHaveLength(1);
     expect(publicMessages(dm.id).some(m => m.body.includes("sprout-brain-results"))).toBe(false);
+    const storedActivity = JSON.parse(
+      (sqlite.prepare("SELECT activity FROM agent_run WHERE id=?").get(runId) as { activity: string }).activity,
+    );
+    expect(JSON.stringify(storedActivity)).not.toContain("sprout-brain-results");
+
+    const activity = await import("../src/server/pi-host/run-activity");
+    const markerRunId = "run-marker-sanitize";
+    activity.recordRunActivity(markerRunId, { type: "progress", id: markerRunId, kind: "text_delta", text: "公开说明" }, Date.now());
+    activity.recordRunActivity(markerRunId, { type: "progress", id: markerRunId, kind: "text_delta", text: "\n<!-- sprout-brain-results:" }, Date.now());
+    expect(activity.readRunReplyText(markerRunId)).toBe("公开说明");
+    activity.recordRunActivity(markerRunId, { type: "progress", id: markerRunId, kind: "text_delta", text: " [\"res_1\"] -->" }, Date.now());
+    expect(activity.readRunReplyText(markerRunId)).toBe("公开说明");
+    activity.recordRunActivity(markerRunId, { type: "progress", id: markerRunId, kind: "text_end", text: "公开说明\n<!-- sprout-brain-results: [\"res_1\"] -->" }, Date.now());
+    expect(activity.readRunActivity(markerRunId)?.entries[0]?.detail).toBe("公开说明");
+    expect(activity.readRunReplyText(markerRunId)).toBe("公开说明");
+    activity.clearRunActivity(markerRunId);
 
     const separate = setupAssistant();
     const unrelatedSecret = await startHeldForeground(separate.profile.id, separate.dm.id, "M3_FOREGROUND_HOLD_UNRELATED");
