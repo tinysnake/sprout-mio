@@ -18,6 +18,7 @@ CREATE TABLE `assistant_brain_attempt` (
 	`status` text NOT NULL,
 	`model` text,
 	`effort` text,
+	`consumed_steer_sequence` integer DEFAULT 0 NOT NULL,
 	`input_tokens` integer DEFAULT 0 NOT NULL,
 	`output_tokens` integer DEFAULT 0 NOT NULL,
 	`cache_read_tokens` integer DEFAULT 0 NOT NULL,
@@ -29,6 +30,7 @@ CREATE TABLE `assistant_brain_attempt` (
 	`finished_at` integer,
 	FOREIGN KEY (`task_id`) REFERENCES `assistant_brain_task`(`id`) ON UPDATE no action ON DELETE cascade,
 	CONSTRAINT "assistant_brain_attempt_number_check" CHECK(typeof("assistant_brain_attempt"."attempt_number") = 'integer' and "assistant_brain_attempt"."attempt_number" between 1 and 3),
+	CONSTRAINT "assistant_brain_attempt_consumed_steer_sequence_check" CHECK(typeof("assistant_brain_attempt"."consumed_steer_sequence") = 'integer' and "assistant_brain_attempt"."consumed_steer_sequence" >= 0),
 	CONSTRAINT "assistant_brain_attempt_model_check" CHECK(("assistant_brain_attempt"."model" is null or length(trim("assistant_brain_attempt"."model")) between 1 and 200) and ("assistant_brain_attempt"."effort" is null or length(trim("assistant_brain_attempt"."effort")) between 1 and 200)),
 	CONSTRAINT "assistant_brain_attempt_usage_check" CHECK(typeof("assistant_brain_attempt"."input_tokens") = 'integer' and "assistant_brain_attempt"."input_tokens" >= 0 and typeof("assistant_brain_attempt"."output_tokens") = 'integer' and "assistant_brain_attempt"."output_tokens" >= 0 and typeof("assistant_brain_attempt"."cache_read_tokens") = 'integer' and "assistant_brain_attempt"."cache_read_tokens" >= 0 and typeof("assistant_brain_attempt"."cache_write_tokens") = 'integer' and "assistant_brain_attempt"."cache_write_tokens" >= 0 and typeof("assistant_brain_attempt"."total_tokens") = 'integer' and "assistant_brain_attempt"."total_tokens" >= 0),
 	CONSTRAINT "assistant_brain_attempt_error_check" CHECK(("assistant_brain_attempt"."error_code" is null or length(trim("assistant_brain_attempt"."error_code")) between 1 and 100) and ("assistant_brain_attempt"."error_message" is null or length(trim("assistant_brain_attempt"."error_message")) between 1 and 4000)),
@@ -42,6 +44,7 @@ CREATE TABLE `assistant_brain_attempt` (
 --> statement-breakpoint
 CREATE UNIQUE INDEX `assistant_brain_attempt_task_number_unique` ON `assistant_brain_attempt` (`task_id`,`attempt_number`);--> statement-breakpoint
 CREATE UNIQUE INDEX `assistant_brain_attempt_id_task_unique` ON `assistant_brain_attempt` (`id`,`task_id`);--> statement-breakpoint
+CREATE UNIQUE INDEX `assistant_brain_attempt_running_task_unique` ON `assistant_brain_attempt` (`task_id`) WHERE "assistant_brain_attempt"."status" = 'running';--> statement-breakpoint
 CREATE TABLE `assistant_brain_event` (
 	`id` text PRIMARY KEY NOT NULL,
 	`brain_id` text NOT NULL,
@@ -50,9 +53,108 @@ CREATE TABLE `assistant_brain_event` (
 	`at` integer NOT NULL,
 	`payload` text NOT NULL,
 	FOREIGN KEY (`brain_id`) REFERENCES `assistant_brain`(`id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`task_id`) REFERENCES `assistant_brain_task`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`task_id`,`brain_id`) REFERENCES `assistant_brain_task`(`id`,`brain_id`) ON UPDATE no action ON DELETE cascade,
 	CONSTRAINT "assistant_brain_event_sequence_check" CHECK(typeof("assistant_brain_event"."sequence") = 'integer' and "assistant_brain_event"."sequence" >= 1),
-	CONSTRAINT "assistant_brain_event_payload_check" CHECK(json_valid("assistant_brain_event"."payload") and json_type("assistant_brain_event"."payload") = 'object' and json_type("assistant_brain_event"."payload", '$.kind') = 'text' and json_type("assistant_brain_event"."payload", '$.taskId') = 'text' and json_extract("assistant_brain_event"."payload", '$.taskId') = "assistant_brain_event"."task_id")
+	CONSTRAINT "assistant_brain_event_payload_check" CHECK(json_valid("assistant_brain_event"."payload")
+        and json_type("assistant_brain_event"."payload") IS 'object'
+        and json_type("assistant_brain_event"."payload", '$.kind') IS 'text'
+        and json_extract("assistant_brain_event"."payload", '$.kind') in ('task_queued', 'task_started', 'task_steered', 'attempt_failed', 'task_completed', 'task_failed', 'task_cancelled', 'result_delivered', 'result_acknowledged', 'result_superseded')
+        and json_type("assistant_brain_event"."payload", '$.taskId') IS 'text'
+        and json_extract("assistant_brain_event"."payload", '$.taskId') = "assistant_brain_event"."task_id"
+        and (
+          (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'task_queued'
+            and json_type("assistant_brain_event"."payload", '$.taskSequence') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.taskSequence') >= 1
+            and (
+              json_type("assistant_brain_event"."payload", '$.model') IS 'null'
+              or (
+                json_type("assistant_brain_event"."payload", '$.model') IS 'text'
+                and length(trim(json_extract("assistant_brain_event"."payload", '$.model'))) between 1 and 200
+              )
+            )
+            and (
+              json_type("assistant_brain_event"."payload", '$.effort') IS 'null'
+              or (
+                json_type("assistant_brain_event"."payload", '$.effort') IS 'text'
+                and length(trim(json_extract("assistant_brain_event"."payload", '$.effort'))) between 1 and 200
+              )
+            )
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'task_started'
+            and json_type("assistant_brain_event"."payload", '$.attemptNumber') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.attemptNumber') between 1 and 3
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'task_steered'
+            and json_type("assistant_brain_event"."payload", '$.steerId') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.steerId'))) between 1 and 100
+            and json_type("assistant_brain_event"."payload", '$.steerSequence') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.steerSequence') >= 1
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'attempt_failed'
+            and json_type("assistant_brain_event"."payload", '$.attemptNumber') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.attemptNumber') between 1 and 3
+            and json_type("assistant_brain_event"."payload", '$.errorCode') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.errorCode'))) between 1 and 100
+            and (json_type("assistant_brain_event"."payload", '$.transient') IS 'true' or json_type("assistant_brain_event"."payload", '$.transient') IS 'false')
+            and (
+              json_type("assistant_brain_event"."payload", '$.nextAttemptAt') IS 'null'
+              or (
+                json_type("assistant_brain_event"."payload", '$.nextAttemptAt') IS 'text'
+                and length(trim(json_extract("assistant_brain_event"."payload", '$.nextAttemptAt'))) between 1 and 40
+              )
+            )
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'task_completed'
+            and json_type("assistant_brain_event"."payload", '$.attemptNumber') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.attemptNumber') between 1 and 3
+            and json_type("assistant_brain_event"."payload", '$.resultId') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.resultId'))) between 1 and 100
+            and json_type("assistant_brain_event"."payload", '$.resultKind') IS 'text'
+            and json_extract("assistant_brain_event"."payload", '$.resultKind') in ('message', 'question')
+            and json_type("assistant_brain_event"."payload", '$.resultSequence') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.resultSequence') >= 1
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'task_failed'
+            and json_type("assistant_brain_event"."payload", '$.attemptCount') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.attemptCount') between 1 and 3
+            and json_type("assistant_brain_event"."payload", '$.errorCode') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.errorCode'))) between 1 and 100
+            and (
+              json_type("assistant_brain_event"."payload", '$.errorMessage') IS 'null'
+              or (
+                json_type("assistant_brain_event"."payload", '$.errorMessage') IS 'text'
+                and length(trim(json_extract("assistant_brain_event"."payload", '$.errorMessage'))) between 1 and 4000
+              )
+            )
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'task_cancelled'
+            and json_type("assistant_brain_event"."payload", '$.cancelReason') IS 'text'
+            and json_extract("assistant_brain_event"."payload", '$.cancelReason') in ('user', 'assistant_removed', 'chat_archived')
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') in ('result_delivered', 'result_acknowledged')
+            and json_type("assistant_brain_event"."payload", '$.resultId') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.resultId'))) between 1 and 100
+            and json_type("assistant_brain_event"."payload", '$.resultSequence') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.resultSequence') >= 1
+          )
+          or (
+            json_extract("assistant_brain_event"."payload", '$.kind') = 'result_superseded'
+            and json_type("assistant_brain_event"."payload", '$.resultId') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.resultId'))) between 1 and 100
+            and json_type("assistant_brain_event"."payload", '$.resultSequence') IS 'integer'
+            and json_extract("assistant_brain_event"."payload", '$.resultSequence') >= 1
+            and json_type("assistant_brain_event"."payload", '$.reason') IS 'text'
+            and length(trim(json_extract("assistant_brain_event"."payload", '$.reason'))) between 1 and 500
+          )
+        ))
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX `assistant_brain_event_brain_sequence_unique` ON `assistant_brain_event` (`brain_id`,`sequence`);--> statement-breakpoint
@@ -65,6 +167,7 @@ CREATE TABLE `assistant_brain_result` (
 	`sequence` integer NOT NULL,
 	`kind` text NOT NULL,
 	`content` text NOT NULL,
+	`consumed_steer_sequence` integer DEFAULT 0 NOT NULL,
 	`delivery_status` text DEFAULT 'pending' NOT NULL,
 	`created_at` integer NOT NULL,
 	`delivered_at` integer,
@@ -75,9 +178,11 @@ CREATE TABLE `assistant_brain_result` (
 	FOREIGN KEY (`brain_id`) REFERENCES `assistant_brain`(`id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`task_id`,`brain_id`) REFERENCES `assistant_brain_task`(`id`,`brain_id`) ON UPDATE no action ON DELETE cascade,
 	FOREIGN KEY (`attempt_id`,`task_id`) REFERENCES `assistant_brain_attempt`(`id`,`task_id`) ON UPDATE no action ON DELETE cascade,
-	FOREIGN KEY (`answered_by_task_id`,`brain_id`) REFERENCES `assistant_brain_task`(`id`,`brain_id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`answered_by_task_id`,`brain_id`) REFERENCES `assistant_brain_task`(`id`,`brain_id`) ON UPDATE no action ON DELETE cascade,
 	CONSTRAINT "assistant_brain_result_sequence_check" CHECK(typeof("assistant_brain_result"."sequence") = 'integer' and "assistant_brain_result"."sequence" >= 1),
-	CONSTRAINT "assistant_brain_result_content_check" CHECK(json_valid("assistant_brain_result"."content") and json_type("assistant_brain_result"."content") = 'object' and json_extract("assistant_brain_result"."content", '$.kind') = "assistant_brain_result"."kind" and json_type("assistant_brain_result"."content", '$.text') = 'text' and length(trim(json_extract("assistant_brain_result"."content", '$.text'))) between 1 and 8000),
+	CONSTRAINT "assistant_brain_result_kind_check" CHECK("assistant_brain_result"."kind" in ('message', 'question')),
+	CONSTRAINT "assistant_brain_result_consumed_steer_sequence_check" CHECK(typeof("assistant_brain_result"."consumed_steer_sequence") = 'integer' and "assistant_brain_result"."consumed_steer_sequence" >= 0),
+	CONSTRAINT "assistant_brain_result_content_check" CHECK(json_valid("assistant_brain_result"."content") and json_type("assistant_brain_result"."content") IS 'object' and json_type("assistant_brain_result"."content", '$.kind') IS 'text' and json_extract("assistant_brain_result"."content", '$.kind') in ('message', 'question') and json_extract("assistant_brain_result"."content", '$.kind') = "assistant_brain_result"."kind" and json_type("assistant_brain_result"."content", '$.text') IS 'text' and length(trim(json_extract("assistant_brain_result"."content", '$.text'))) between 1 and 8000),
 	CONSTRAINT "assistant_brain_result_answer_check" CHECK("assistant_brain_result"."answered_by_task_id" is null or ("assistant_brain_result"."kind" = 'question' and "assistant_brain_result"."answered_by_task_id" <> "assistant_brain_result"."task_id")),
 	CONSTRAINT "assistant_brain_result_superseded_reason_check" CHECK("assistant_brain_result"."superseded_reason" is null or length(trim("assistant_brain_result"."superseded_reason")) between 1 and 500),
 	CONSTRAINT "assistant_brain_result_delivery_check" CHECK((
@@ -152,4 +257,27 @@ CREATE UNIQUE INDEX `assistant_brain_task_active_unique` ON `assistant_brain_tas
 CREATE INDEX `assistant_brain_task_queue_idx` ON `assistant_brain_task` (`brain_id`,`status`,`sequence`);--> statement-breakpoint
 CREATE INDEX `assistant_brain_task_retry_idx` ON `assistant_brain_task` (`status`,`next_attempt_at`);--> statement-breakpoint
 ALTER TABLE `agent_profile` ADD `brain_model` text;--> statement-breakpoint
-ALTER TABLE `agent_profile` ADD `brain_effort` text;
+ALTER TABLE `agent_profile` ADD `brain_effort` text;--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_result_guard_insert` BEFORE INSERT ON assistant_brain_result
+WHEN NOT EXISTS (
+  SELECT 1 FROM assistant_brain_task t
+  JOIN assistant_brain_attempt a ON a.task_id = t.id
+  WHERE t.id = NEW.task_id AND t.brain_id = NEW.brain_id AND a.id = NEW.attempt_id
+    AND t.status = 'completed' AND a.status = 'succeeded'
+    AND a.attempt_number = t.attempt_count
+)
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_result_requires_completed_task_succeeded_attempt');
+END;
+--> statement-breakpoint
+CREATE TRIGGER `assistant_brain_result_guard_update` BEFORE UPDATE OF task_id, attempt_id, brain_id ON assistant_brain_result
+WHEN NOT EXISTS (
+  SELECT 1 FROM assistant_brain_task t
+  JOIN assistant_brain_attempt a ON a.task_id = t.id
+  WHERE t.id = NEW.task_id AND t.brain_id = NEW.brain_id AND a.id = NEW.attempt_id
+    AND t.status = 'completed' AND a.status = 'succeeded'
+    AND a.attempt_number = t.attempt_count
+)
+BEGIN
+  SELECT RAISE(ABORT, 'assistant_brain_result_requires_completed_task_succeeded_attempt');
+END;

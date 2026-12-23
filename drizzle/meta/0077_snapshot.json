@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "abd454a2-7316-471c-9a6c-9f7d2137dfd9",
+  "id": "5135b71c-d71c-42ed-ade0-685fafba4105",
   "prevId": "8bf09c4b-ac65-4ae7-843d-f088faf40415",
   "tables": {
     "agent_instance": {
@@ -1932,6 +1932,14 @@
           "notNull": false,
           "autoincrement": false
         },
+        "consumed_steer_sequence": {
+          "name": "consumed_steer_sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
+        },
         "input_tokens": {
           "name": "input_tokens",
           "type": "integer",
@@ -2017,6 +2025,14 @@
             "task_id"
           ],
           "isUnique": true
+        },
+        "assistant_brain_attempt_running_task_unique": {
+          "name": "assistant_brain_attempt_running_task_unique",
+          "columns": [
+            "task_id"
+          ],
+          "isUnique": true,
+          "where": "\"assistant_brain_attempt\".\"status\" = 'running'"
         }
       },
       "foreignKeys": {
@@ -2040,6 +2056,10 @@
         "assistant_brain_attempt_number_check": {
           "name": "assistant_brain_attempt_number_check",
           "value": "typeof(\"assistant_brain_attempt\".\"attempt_number\") = 'integer' and \"assistant_brain_attempt\".\"attempt_number\" between 1 and 3"
+        },
+        "assistant_brain_attempt_consumed_steer_sequence_check": {
+          "name": "assistant_brain_attempt_consumed_steer_sequence_check",
+          "value": "typeof(\"assistant_brain_attempt\".\"consumed_steer_sequence\") = 'integer' and \"assistant_brain_attempt\".\"consumed_steer_sequence\" >= 0"
         },
         "assistant_brain_attempt_model_check": {
           "name": "assistant_brain_attempt_model_check",
@@ -2137,15 +2157,17 @@
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
-        "assistant_brain_event_task_id_assistant_brain_task_id_fk": {
-          "name": "assistant_brain_event_task_id_assistant_brain_task_id_fk",
+        "assistant_brain_event_task_id_brain_id_assistant_brain_task_id_brain_id_fk": {
+          "name": "assistant_brain_event_task_id_brain_id_assistant_brain_task_id_brain_id_fk",
           "tableFrom": "assistant_brain_event",
           "tableTo": "assistant_brain_task",
           "columnsFrom": [
-            "task_id"
+            "task_id",
+            "brain_id"
           ],
           "columnsTo": [
-            "id"
+            "id",
+            "brain_id"
           ],
           "onDelete": "cascade",
           "onUpdate": "no action"
@@ -2160,7 +2182,7 @@
         },
         "assistant_brain_event_payload_check": {
           "name": "assistant_brain_event_payload_check",
-          "value": "json_valid(\"assistant_brain_event\".\"payload\") and json_type(\"assistant_brain_event\".\"payload\") = 'object' and json_type(\"assistant_brain_event\".\"payload\", '$.kind') = 'text' and json_type(\"assistant_brain_event\".\"payload\", '$.taskId') = 'text' and json_extract(\"assistant_brain_event\".\"payload\", '$.taskId') = \"assistant_brain_event\".\"task_id\""
+          "value": "json_valid(\"assistant_brain_event\".\"payload\")\n        and json_type(\"assistant_brain_event\".\"payload\") IS 'object'\n        and json_type(\"assistant_brain_event\".\"payload\", '$.kind') IS 'text'\n        and json_extract(\"assistant_brain_event\".\"payload\", '$.kind') in ('task_queued', 'task_started', 'task_steered', 'attempt_failed', 'task_completed', 'task_failed', 'task_cancelled', 'result_delivered', 'result_acknowledged', 'result_superseded')\n        and json_type(\"assistant_brain_event\".\"payload\", '$.taskId') IS 'text'\n        and json_extract(\"assistant_brain_event\".\"payload\", '$.taskId') = \"assistant_brain_event\".\"task_id\"\n        and (\n          (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_queued'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.taskSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.taskSequence') >= 1\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.model') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.model') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.model'))) between 1 and 200\n              )\n            )\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.effort') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.effort') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.effort'))) between 1 and 200\n              )\n            )\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_started'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptNumber') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptNumber') between 1 and 3\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_steered'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.steerId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.steerId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.steerSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.steerSequence') >= 1\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'attempt_failed'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptNumber') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptNumber') between 1 and 3\n            and json_type(\"assistant_brain_event\".\"payload\", '$.errorCode') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.errorCode'))) between 1 and 100\n            and (json_type(\"assistant_brain_event\".\"payload\", '$.transient') IS 'true' or json_type(\"assistant_brain_event\".\"payload\", '$.transient') IS 'false')\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.nextAttemptAt') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.nextAttemptAt') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.nextAttemptAt'))) between 1 and 40\n              )\n            )\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_completed'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptNumber') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptNumber') between 1 and 3\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.resultId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultKind') IS 'text'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultKind') in ('message', 'question')\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultSequence') >= 1\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_failed'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.attemptCount') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.attemptCount') between 1 and 3\n            and json_type(\"assistant_brain_event\".\"payload\", '$.errorCode') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.errorCode'))) between 1 and 100\n            and (\n              json_type(\"assistant_brain_event\".\"payload\", '$.errorMessage') IS 'null'\n              or (\n                json_type(\"assistant_brain_event\".\"payload\", '$.errorMessage') IS 'text'\n                and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.errorMessage'))) between 1 and 4000\n              )\n            )\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'task_cancelled'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.cancelReason') IS 'text'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.cancelReason') in ('user', 'assistant_removed', 'chat_archived')\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') in ('result_delivered', 'result_acknowledged')\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.resultId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultSequence') >= 1\n          )\n          or (\n            json_extract(\"assistant_brain_event\".\"payload\", '$.kind') = 'result_superseded'\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultId') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.resultId'))) between 1 and 100\n            and json_type(\"assistant_brain_event\".\"payload\", '$.resultSequence') IS 'integer'\n            and json_extract(\"assistant_brain_event\".\"payload\", '$.resultSequence') >= 1\n            and json_type(\"assistant_brain_event\".\"payload\", '$.reason') IS 'text'\n            and length(trim(json_extract(\"assistant_brain_event\".\"payload\", '$.reason'))) between 1 and 500\n          )\n        )"
         }
       }
     },
@@ -2215,6 +2237,14 @@
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
+        },
+        "consumed_steer_sequence": {
+          "name": "consumed_steer_sequence",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false,
+          "default": 0
         },
         "delivery_status": {
           "name": "delivery_status",
@@ -2356,7 +2386,7 @@
             "id",
             "brain_id"
           ],
-          "onDelete": "no action",
+          "onDelete": "cascade",
           "onUpdate": "no action"
         }
       },
@@ -2367,9 +2397,17 @@
           "name": "assistant_brain_result_sequence_check",
           "value": "typeof(\"assistant_brain_result\".\"sequence\") = 'integer' and \"assistant_brain_result\".\"sequence\" >= 1"
         },
+        "assistant_brain_result_kind_check": {
+          "name": "assistant_brain_result_kind_check",
+          "value": "\"assistant_brain_result\".\"kind\" in ('message', 'question')"
+        },
+        "assistant_brain_result_consumed_steer_sequence_check": {
+          "name": "assistant_brain_result_consumed_steer_sequence_check",
+          "value": "typeof(\"assistant_brain_result\".\"consumed_steer_sequence\") = 'integer' and \"assistant_brain_result\".\"consumed_steer_sequence\" >= 0"
+        },
         "assistant_brain_result_content_check": {
           "name": "assistant_brain_result_content_check",
-          "value": "json_valid(\"assistant_brain_result\".\"content\") and json_type(\"assistant_brain_result\".\"content\") = 'object' and json_extract(\"assistant_brain_result\".\"content\", '$.kind') = \"assistant_brain_result\".\"kind\" and json_type(\"assistant_brain_result\".\"content\", '$.text') = 'text' and length(trim(json_extract(\"assistant_brain_result\".\"content\", '$.text'))) between 1 and 8000"
+          "value": "json_valid(\"assistant_brain_result\".\"content\") and json_type(\"assistant_brain_result\".\"content\") IS 'object' and json_type(\"assistant_brain_result\".\"content\", '$.kind') IS 'text' and json_extract(\"assistant_brain_result\".\"content\", '$.kind') in ('message', 'question') and json_extract(\"assistant_brain_result\".\"content\", '$.kind') = \"assistant_brain_result\".\"kind\" and json_type(\"assistant_brain_result\".\"content\", '$.text') IS 'text' and length(trim(json_extract(\"assistant_brain_result\".\"content\", '$.text'))) between 1 and 8000"
         },
         "assistant_brain_result_answer_check": {
           "name": "assistant_brain_result_answer_check",
