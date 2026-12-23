@@ -1,14 +1,15 @@
 import { z } from "zod";
 import { runIdSchema } from "./agent-run";
-import { appIdPattern, appIdSource, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, appIdSource, ID_PREFIXES } from "./ids";
 import { machineIdSchema, positiveSafeIntegerSchema } from "./machine";
 import { REMOTE_EXECUTION_STATES } from "./remote";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(appIdPattern(prefix));
+const chatRef = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const projectIdSchema = id(ID_PREFIXES.project);
 const instanceIdSchema = id(ID_PREFIXES.instance);
-const chatIdSchema = id(ID_PREFIXES.chat);
+const chatIdSchema = chatRef;
 const executionIdSchema = id(ID_PREFIXES.execution);
 const leaseMutationIdSchema = id(ID_PREFIXES.leaseMutation);
 const nonnegativeSafeIntegerSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);

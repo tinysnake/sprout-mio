@@ -29,6 +29,8 @@ import {
   message,
   projectMember,
   task,
+  collabParticipant,
+  project,
 } from "../db/schema";
 import { ProjectAccessError } from "./access";
 import type { ProjectContext } from "./access";
@@ -39,6 +41,8 @@ import { signalSchedulerChange } from "./scheduler-signal";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
 import { clearRunActivity, settleRunActivity } from "../server/pi-host/run-activity";
 import { interruptApprovalCardsForRunInput, stopApprovalCardsForRun } from "./approval-interrupt";
+
+import { handleRunOutcome } from "./fault-store";
 
 export class AgentRunError extends Error {
   constructor(
@@ -309,7 +313,7 @@ function runIdOfMessage(messageId: string, instanceId: string): string | undefin
  * 重复投递同一个已保存的消息——活跃 run 上重投、或两条 run 都已终结后重投——
  * 返回既有结果，既不抛 `SQLITE_CONSTRAINT_PRIMARYKEY`，也不为每个 Agent 再开第二条 run。
  */
-function attachMessageToRun(
+export function attachMessageToRun(
   saved: Pick<Message, "id">,
   current: Chat,
   instance: Pick<AgentInstance, "id">,
@@ -630,6 +634,57 @@ export function appendHumanRunInput(saved: Message, ctx: ProjectContext): void {
     attachMessageToRun(saved, current, instance, ctx);
     return;
   }
+  if (current.kind === "collab") {
+    const row = db.select().from(chat).where(eq(chat.id, current.id)).get();
+    if (row?.collabKind === "system") {
+      const leadProfileId = db
+        .select({ leadProfileId: project.leadProfileId })
+        .from(project)
+        .where(eq(project.id, current.projectId))
+        .get()?.leadProfileId;
+      if (!leadProfileId) return;
+      const member = db
+        .select()
+        .from(projectMember)
+        .where(
+          and(
+            eq(projectMember.projectId, current.projectId),
+            eq(projectMember.agentProfileId, leadProfileId),
+          ),
+        )
+        .get();
+      if (!member) return;
+      const instance = ensureInstance(current.id, leadProfileId, ctx);
+      attachMessageToRun(saved, current, instance, ctx);
+      return;
+    }
+    const parts = db
+      .select()
+      .from(collabParticipant)
+      .where(eq(collabParticipant.collabChatId, current.id))
+      .all();
+    for (const part of parts) {
+      const profileId =
+        part.endpointKind === "agent"
+          ? part.endpointProfileId
+          : (readCrewLeadId(part.entryChatId) ?? null);
+      if (!profileId) continue;
+      const member = db
+        .select()
+        .from(projectMember)
+        .where(
+          and(
+            eq(projectMember.projectId, current.projectId),
+            eq(projectMember.agentProfileId, profileId),
+          ),
+        )
+        .get();
+      if (!member) continue;
+      const instance = ensureInstance(current.id, profileId, ctx);
+      attachMessageToRun(saved, current, instance, ctx);
+    }
+    return;
+  }
   // Crew 只把人类消息交给 lead：Worker 从 lead 的显式委派得到输入，不按成员广播。
   const leadProfileId = readCrewLeadId(current.id);
   if (!leadProfileId) throw new AgentRunError("conflict", "Crew 还没有 lead，请先添加 Agent 成员");
@@ -718,6 +773,8 @@ export function transitionAgentRun(
   if (settledActivity && !sqlite.inTransaction) clearRunActivity(id);
   // Run 状态是页面最在意的那条变化：一次转移同时影响对话与 Project 的运行列表。
   signalSchedulerChange();
+  if (status === "failed" || status === "completed")
+    handleRunOutcome(id, status, endedAt ?? new Date());
   publishProjectChange(run.projectId, run.chatId);
   return run;
 }

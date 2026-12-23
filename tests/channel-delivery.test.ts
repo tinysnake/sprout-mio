@@ -84,7 +84,7 @@ it("captures Web and Feishu-origin replies in their native commit and rolls sour
       .transaction(() => {
         f.assistant.createAssistantProposal(
           proposalSource,
-          { kind: "dm_agent", projectId: s.project.id, agentProfileId: s.worker.id },
+          { kind: "project_lead", projectId: s.project.id },
           "atomic card",
           new Date(),
         );

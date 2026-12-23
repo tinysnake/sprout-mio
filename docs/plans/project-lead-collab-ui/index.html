@@ -1,0 +1,975 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="darkreader-lock" />
+    <title>Project Lead 与协作 · 设计比较</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --mio-bg: light-dark(#f2f1ed, oklch(0.205 0.005 90));
+        --mio-fg: light-dark(#26251e, oklch(0.92 0.004 90));
+        --mio-muted: light-dark(oklch(0.475 0.009 90), oklch(0.7 0.008 90));
+        --mio-line: light-dark(oklch(0.875 0.006 90), oklch(0.325 0.005 90));
+        --mio-surface: light-dark(color-mix(in oklch, var(--mio-bg) 35%, white), var(--mio-bg));
+        --mio-sidebar: light-dark(var(--mio-bg), oklch(0.17 0.004 90));
+        --mio-selected: light-dark(#e9e6df, oklch(0.29 0.005 90));
+        --mio-popover: light-dark(var(--mio-bg), oklch(0.245 0.005 90));
+        --mio-primary: light-dark(color-mix(in oklch, #f54e00 80%, #26251e), oklch(0.78 0.13 53));
+        --mio-on-primary: light-dark(white, #26251e);
+        --mio-success: light-dark(oklch(0.44 0.085 165), oklch(0.76 0.09 165));
+        --mio-warning: light-dark(oklch(0.46 0.085 70), oklch(0.8 0.09 70));
+        --mio-running: light-dark(#ad3908, oklch(0.75 0.16 42));
+        --mio-error: light-dark(#a92824, #ff9d98);
+        --mio-font: "Geist Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: var(--foreground, var(--mio-fg));
+        font: 14px/1.55 var(--font-sans, var(--mio-font));
+      }
+      main {
+        width: min(100%, 960px);
+        margin-inline: auto;
+        padding-block: 8px 16px;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p {
+        margin: 0;
+      }
+      h1 {
+        font-size: clamp(21px, 4vw, 28px);
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+      }
+      h2 {
+        font-size: 16px;
+        font-weight: 650;
+      }
+      h3 {
+        font-size: 15px;
+        font-weight: 650;
+      }
+      h4 {
+        font-size: 13px;
+        font-weight: 650;
+      }
+      button,
+      select {
+        font: inherit;
+      }
+      button {
+        color: inherit;
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.58;
+      }
+      :is(button, select, summary):focus-visible {
+        outline: 2px solid var(--ring, var(--mio-primary));
+        outline-offset: 2px;
+      }
+      .page-intro {
+        margin-block: 8px 14px;
+        max-width: 67ch;
+        color: var(--muted-foreground, var(--mio-muted));
+      }
+      .controls,
+      .toolbar,
+      .actions,
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .controls {
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .segments {
+        display: inline-flex;
+        flex-wrap: wrap;
+        max-width: 100%;
+        border: 1px solid var(--border, var(--mio-line));
+        border-radius: 6px;
+      }
+      .segments > button {
+        min-height: 34px;
+        background: transparent;
+        border: 0;
+        padding: 4px 9px;
+      }
+      .segments > button + button {
+        border-inline-start: 1px solid var(--border, var(--mio-line));
+      }
+      .segments > button[aria-pressed="true"] {
+        background: var(--mio-selected);
+        color: var(--mio-fg);
+        font-weight: 650;
+      }
+      .scenario {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px 10px;
+        margin-top: 10px;
+      }
+      .scenario label {
+        font-weight: 600;
+      }
+      .help {
+        margin-block: 10px 14px;
+        font-size: 12px;
+        color: var(--muted-foreground, var(--mio-muted));
+      }
+      .samples {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 16px;
+        align-items: start;
+      }
+      .samples > article {
+        min-width: 0;
+      }
+      .sample-head {
+        display: grid;
+        gap: 2px;
+        padding-bottom: 8px;
+        border-bottom: 1px solid var(--border, var(--mio-line));
+      }
+      .sample-head p {
+        font-size: 12px;
+        color: var(--muted-foreground, var(--mio-muted));
+      }
+      .mock {
+        margin-top: 8px;
+        background: var(--mio-surface);
+        color: var(--mio-fg);
+        border: 1px solid var(--mio-line);
+        border-radius: 8px;
+        font: 12px/1.5 var(--mio-font);
+        overflow-wrap: anywhere;
+      }
+      .mock[data-device="narrow"] {
+        max-width: 375px;
+        margin-inline: auto;
+      }
+      .app-nav {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 4px 8px;
+        padding: 7px 10px;
+        border-bottom: 1px solid var(--mio-line);
+        border-radius: 8px 8px 0 0;
+        background: var(--mio-sidebar);
+      }
+      .app-nav strong {
+        margin-inline-end: auto;
+      }
+      .nav-menu {
+        position: relative;
+        margin-left: auto;
+      }
+      .nav-menu summary {
+        cursor: pointer;
+      }
+      .nav-menu .toolbar {
+        position: absolute;
+        z-index: 2;
+        right: 0;
+        top: 24px;
+        width: max-content;
+        background: var(--mio-popover);
+        border: 1px solid var(--mio-line);
+        border-radius: 6px;
+        padding: 4px;
+      }
+      .page-head,
+      .subhead {
+        display: grid;
+        gap: 5px;
+        padding: 9px 10px;
+        border-bottom: 1px solid var(--mio-line);
+      }
+      .page-head nav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 3px 8px;
+      }
+      .page-head nav span[aria-current],
+      .current {
+        font-weight: 650;
+      }
+      .button,
+      select {
+        min-height: 31px;
+        max-width: 100%;
+        padding: 4px 8px;
+        border: 1px solid var(--mio-line);
+        border-radius: 6px;
+        background: var(--mio-surface);
+        color: var(--mio-fg);
+      }
+      #fixture {
+        min-height: 34px;
+      }
+      .button:hover:enabled {
+        background: var(--mio-selected);
+      }
+      .button.primary {
+        background: var(--mio-primary);
+        color: var(--mio-on-primary);
+        border-color: transparent;
+        font-weight: 650;
+      }
+      .button.primary:hover:enabled {
+        filter: brightness(0.92);
+      }
+      .text-button {
+        min-height: 30px;
+        max-width: 100%;
+        padding: 2px 3px;
+        text-align: start;
+        border: 0;
+        background: transparent;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+      }
+      .nav-button {
+        min-height: 27px;
+        padding: 2px 5px;
+        border: 0;
+        background: transparent;
+        border-radius: 6px;
+      }
+      :is(.nav-button:hover, .nav-button[aria-current]) {
+        background: var(--mio-selected);
+      }
+      .area {
+        min-width: 0;
+        padding: 10px;
+      }
+      .area + .area {
+        border-top: 1px solid var(--mio-line);
+      }
+      .stack {
+        display: grid;
+        gap: 6px;
+      }
+      .muted {
+        color: var(--mio-muted);
+      }
+      .tiny {
+        font-size: 11px;
+      }
+      .lead-value {
+        display: flex;
+        align-items: baseline;
+        flex-wrap: wrap;
+        gap: 4px 8px;
+      }
+      .lead-value strong {
+        font-size: 14px;
+      }
+      .feedback {
+        min-height: 1.5em;
+        color: var(--mio-success);
+      }
+      .feedback:empty {
+        display: none;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+      }
+      .split > * {
+        min-width: 0;
+      }
+      .split > aside {
+        border-inline-start: 1px solid var(--mio-line);
+      }
+      .context-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 5px;
+        min-height: 40px;
+        padding: 6px 10px;
+        border-bottom: 1px solid var(--mio-line);
+      }
+      .context-bar h3 {
+        min-width: 0;
+      }
+      .rail-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 1px;
+        padding-block: 3px 5px;
+      }
+      .rail-tabs button {
+        padding-inline: 4px;
+      }
+      .rail-tabs [aria-pressed="true"] {
+        background: var(--mio-selected);
+        font-weight: 650;
+      }
+      .rail-row {
+        display: grid;
+        gap: 2px;
+        width: 100%;
+        padding: 7px 3px;
+        border: 0;
+        border-top: 1px solid var(--mio-line);
+        background: transparent;
+        text-align: start;
+      }
+      .rail-row:hover,
+      .rail-row[aria-current] {
+        background: var(--mio-selected);
+      }
+      .status {
+        display: inline-flex;
+        max-width: 100%;
+        gap: 5px;
+        align-items: baseline;
+        font-weight: 600;
+        color: var(--mio-muted);
+      }
+      .status::before {
+        content: "●";
+        font-size: 8px;
+        flex: none;
+      }
+      .status[data-tone="warning"] {
+        color: var(--mio-warning);
+      }
+      .status[data-tone="success"] {
+        color: var(--mio-success);
+      }
+      .status[data-tone="running"] {
+        color: var(--mio-running);
+      }
+      .status[data-tone="error"] {
+        color: var(--mio-error);
+      }
+      .entry {
+        padding: 8px 0;
+        border-top: 1px solid var(--mio-line);
+      }
+      .entry:last-child {
+        padding-bottom: 0;
+      }
+      .entry .toolbar {
+        gap: 2px 8px;
+      }
+      .entry p {
+        margin-top: 2px;
+      }
+      .read-note {
+        padding: 7px 10px;
+        border-top: 1px solid var(--mio-line);
+        color: var(--mio-muted);
+      }
+      summary {
+        cursor: pointer;
+        font-weight: 600;
+      }
+      details > .stack {
+        padding-top: 7px;
+      }
+      .dialog {
+        outline: 1px solid var(--mio-line);
+        border: none;
+        border-radius: 8px;
+        padding: 0;
+        width: min(400px, calc(100% - 24px));
+        max-height: 360px;
+        overflow: auto;
+        background: var(--mio-popover);
+        color: var(--mio-fg);
+        box-shadow: 0 4px 20px #0003;
+      }
+      .dialog::backdrop {
+        background: #15141066;
+      }
+      .dialog label {
+        display: grid;
+        gap: 4px;
+      }
+      .dialog h3 {
+        scroll-margin: 10px;
+      }
+      .setup-note {
+        margin-top: 8px;
+        padding: 9px 10px;
+        border-inline-start: 2px solid var(--mio-warning);
+        background: var(--mio-sidebar);
+      }
+      .comparison {
+        margin-top: 17px;
+        padding-top: 10px;
+        border-top: 1px solid var(--border, var(--mio-line));
+      }
+      .comparison dl {
+        display: grid;
+        grid-template-columns: minmax(65px, 0.36fr) minmax(0, 1fr);
+        column-gap: 12px;
+        row-gap: 5px;
+        margin: 7px 0;
+        font-size: 12px;
+      }
+      .comparison dt {
+        font-weight: 650;
+      }
+      .comparison dd {
+        margin: 0;
+      }
+      .comparison p {
+        margin-top: 9px;
+        font-size: 12px;
+      }
+      [hidden] {
+        display: none !important;
+      }
+      @media (max-width: 565px) {
+        .samples {
+          grid-template-columns: minmax(0, 1fr);
+          gap: 18px;
+        }
+        .help {
+          margin-bottom: 10px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <h1>Project Lead 与协作</h1>
+      <p class="page-intro">
+        比较 Project
+        设置的任命操作，以及协作和系统事件的状态放在哪里。两套方案使用同一项目、同一对话和同一批事件。
+      </p>
+      <div class="controls">
+        <div class="segments" role="group" aria-label="比较场景">
+          <button type="button" data-sheet="settings" aria-pressed="true">Project settings</button>
+          <button type="button" data-sheet="collab" aria-pressed="false">Agent 协作</button>
+          <button type="button" data-sheet="system" aria-pressed="false">系统事件与 Inbox</button>
+        </div>
+        <div class="segments" role="group" aria-label="示意布局">
+          <button type="button" data-device="desktop" aria-pressed="true">桌面</button>
+          <button type="button" data-device="narrow" aria-pressed="false">窄屏</button>
+        </div>
+      </div>
+      <div class="scenario">
+        <label for="fixture" id="fixture-label">任命样例</label>
+        <select id="fixture"></select>
+      </div>
+      <p class="help" id="sample-help"></p>
+      <div class="samples" id="samples" aria-label="候选方案"></div>
+      <section class="comparison" aria-labelledby="recommendation">
+        <h2 id="recommendation">Human 已选 B · 弹窗与详情</h2>
+        <dl>
+          <dt>任命</dt>
+          <dd>首位 Agent 自动任命。A 在设置区选择并确认换任。B 在弹窗中选择新负责人并确认换任。</dd>
+          <dt>协作</dt>
+          <dd>
+            A 在入口行显示对端和最近投递状态，进入后随消息查看。B
+            保持入口紧凑，在会话内展开分端运行状态；适合先浏览较长的协作列表。
+          </dd>
+          <dt>系统事件</dt>
+          <dd>
+            A 在会话开头显示事件状态与 Lead 投递状态。B
+            把跨事件状态收在事件详情，历史较长时更紧凑，需要展开才能分辨阻塞原因。
+          </dd>
+        </dl>
+        <p>
+          两个方案都让两端打开同一 Chat。系统事件跟随当前 Project Lead。需要 Human 决定时，从 Inbox
+          条目回到相应事件。
+        </p>
+      </section>
+    </main>
+    <script>
+      const options = {
+        settings: {
+          label: "任命样例",
+          values: { assigned: "首位 Agent 已自动任命", initial: "等待首位 Agent" },
+          help: "切换样例查看默认任命与项目初始化状态。已任命时可以试换负责人。",
+        },
+        collab: {
+          label: "投递样例",
+          values: {
+            queued: "唤醒已排队",
+            running: "对端运行中",
+            recorded: "仅写入记录",
+            failed: "记录已写入 · 唤醒失败",
+          },
+          help: "从 Amenda 和 Crew 两端打开同一条协作。桌面示意聚焦 Chat 和右栏，窄屏可依次点击「会话详情 → 协作 → 日志核对」。",
+        },
+        system: {
+          label: "事件样例",
+          values: {
+            pending: "待处理",
+            initial: "等待首位 Agent",
+            upstream: "上游不可用",
+            recovered: "上游已恢复",
+          },
+          help: "切换事件样例查看投递状态。项目尚无 Agent 时查看设置，恢复后从 Inbox 的「等待答复」打开事件出处。",
+        },
+      };
+      const runSamples = {
+        queued: {
+          label: "Lead · 已排队",
+          tone: "warning",
+          mode: "请求唤醒",
+          result: "唤醒已排队，等待 Crew Lead 接手。",
+        },
+        running: {
+          label: "Lead · 运行中",
+          tone: "running",
+          mode: "请求唤醒",
+          result: "Crew Lead 已开始本轮。",
+        },
+        recorded: {
+          label: "仅写入记录",
+          tone: "neutral",
+          mode: "仅记录",
+          result: "仅写入共享消息。",
+        },
+        failed: {
+          label: "唤醒失败",
+          tone: "error",
+          mode: "请求唤醒",
+          result: "消息已写入。Crew Lead 执行环境不可用。",
+        },
+      };
+      const systemSamples = {
+        pending: {
+          fact: "待处理",
+          factTone: "warning",
+          handoff: "Lead 已排队",
+          handoffTone: "warning",
+          detail: "10:24 · 两次独立 run 出现同类上游错误，等待 Project Lead 接手。",
+        },
+        initial: {
+          fact: "待处理",
+          factTone: "warning",
+          handoff: "等待首位 Agent",
+          handoffTone: "warning",
+          detail: "10:24 · 事件已保存。首位 Agent 加入后会继续投递。",
+        },
+        upstream: {
+          fact: "待处理",
+          factTone: "warning",
+          handoff: "上游不可用 · 等待重试",
+          handoffTone: "error",
+          detail: "10:26 · Amenda 的处理 run 遇到同一上游错误。事件和投递保持待处理。",
+        },
+        recovered: {
+          fact: "上游已恢复",
+          factTone: "success",
+          handoff: "等待 Human 答复",
+          handoffTone: "warning",
+          detail:
+            "10:43 · 同一上游已有一次成功 run。Amenda 已请求 Human 决定是否补跑涉及写入的同步。",
+        },
+      };
+      const agentMeta = {
+        Amenda: "Agent · 全能秘书",
+        Lead: "Agent · Crew Lead",
+        Researcher: "Agent",
+      };
+      const titles = { a: "A · 原位操作", b: "B · 弹窗与详情" };
+      const captions = { a: "设置区内选择，行内可见状态。", b: "独立确认，按需展开状态详情。" };
+      const selected = { settings: "assigned", collab: "queued", system: "pending" };
+      const view = {
+        sheet: "settings",
+        device: matchMedia("(max-width: 565px)").matches ? "narrow" : "desktop",
+      };
+      const makeSample = () => ({
+        lead: "Amenda",
+        draft: "",
+        mode: "",
+        feedback: "",
+        screen: "parent",
+        origin: "amenda",
+        rail: "collab",
+        expanded: true,
+      });
+      let samples = { a: makeSample(), b: makeSample() };
+      const fixture = document.querySelector("#fixture");
+      const sampleList = document.querySelector("#samples");
+
+      function escapeHTML(text) {
+        return String(text).replace(
+          /[&<>\"']/g,
+          (character) =>
+            ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[character],
+        );
+      }
+
+      function button(
+        label,
+        action,
+        { appearance = "", value = "", current = false, pressed = null, disabled = false } = {},
+      ) {
+        return `<button type="button" class="${appearance || "button"}" data-action="${action}"${value ? ` data-value="${value}"` : ""}${current ? ' aria-current="page"' : ""}${pressed === null ? "" : ` aria-pressed="${pressed}"`}${disabled ? " disabled" : ""}>${label}</button>`;
+      }
+
+      function status(label, tone = "neutral") {
+        return `<span class="status" data-tone="${tone}">${label}</span>`;
+      }
+
+      function nav(screen) {
+        const items = [
+          button("Inbox", "inbox", {
+            appearance: "nav-button",
+            current: screen === "inbox" || screen === "inbox-detail",
+          }),
+          button("Chats", "parent", {
+            appearance: "nav-button",
+            current: ["parent", "rail", "collab", "system"].includes(screen),
+          }),
+          button("Project settings", "settings", {
+            appearance: "nav-button",
+            current: screen === "settings",
+          }),
+        ].join("");
+        return `<nav class="app-nav" aria-label="Project 导航"><strong>我的项目</strong>${view.device === "narrow" ? `<details class="nav-menu"><summary>Project 导航</summary><div class="toolbar">${items}</div></details>` : items}</nav>`;
+      }
+
+      function leadImpact({ lead, draft }) {
+        if (draft === lead) return "";
+        return "系统事件入口与未接手的投递会移到新负责人。已开始的 run 由原执行者继续。";
+      }
+
+      function leadForm(id, state) {
+        const names = Object.entries(agentMeta)
+          .map(
+            ([name, meta]) =>
+              `<option value="${name}"${name === state.draft ? " selected" : ""}>${name} · ${meta}</option>`,
+          )
+          .join("");
+        const impact = leadImpact(state);
+        return `<div class="stack">
+      <label for="lead-${id}">负责人</label><select id="lead-${id}" data-lead-select>${names}</select>
+      <p class="muted tiny" data-impact${impact ? "" : " hidden"}>${impact}</p>
+      <div class="actions">${button("确认换任", "save", { appearance: "button primary", disabled: !impact })}${button("取消", "cancel")}</div>
+    </div>`;
+      }
+
+      function settingsContent(id, state) {
+        const inline = id === "a";
+        const openDialog = id === "b" && state.mode;
+        return `${nav("settings")}
+      <div class="page-head">
+        <div>${button("‹ 返回 Chats", "parent", { appearance: "text-button" })}</div>
+        <h3>Project settings</h3>
+        <nav aria-label="Project 设置分类"><span aria-current="page">基础信息</span><span class="muted">Webhooks</span><span class="muted">定时任务</span><span class="muted">飞书</span><span class="muted">记忆</span></nav>
+      </div>
+      <div class="area stack"><h4>Project 信息</h4><p class="muted">名称</p><p>我的项目</p></div>
+      <section class="area stack" aria-label="Project Lead">
+        <h4>Project Lead</h4>
+        <p class="muted">负责项目级协调与系统事件。</p>
+        <div class="lead-value"><strong>${state.lead || "等待首位 Agent"}</strong>${state.lead ? `<span class="muted">${agentMeta[state.lead]}</span>` : ""}</div>
+        ${!state.lead && view.sheet === "system" ? `<p class="setup-note">${systemSamples.initial.detail}</p>` : ""}
+        ${!state.lead ? '<p class="muted">首位加入项目的普通 Agent 将自动担任 Project Lead。</p>' : inline ? leadForm(id, state) : `<div class="actions">${button("换任", "edit")}</div>`}
+        <p class="feedback" role="status">${state.feedback}</p>
+      </section>
+      ${openDialog ? `<dialog class="dialog" data-dialog aria-labelledby="dialog-title-${id}"><div class="subhead"><h3 id="dialog-title-${id}">换任 Project Lead</h3></div><div class="area">${leadForm(id, state)}</div></dialog>` : ""}`;
+      }
+
+      function originLabel(state) {
+        if (state.origin === "crew") return "Crew · 右栏验收";
+        if (state.origin === "lead") return state.lead || "Amenda";
+        return "Amenda";
+      }
+
+      function rail(id, state, event, run) {
+        const ownsSystem = state.lead && originLabel(state) === state.lead;
+        const systemRow = `<strong>系统事件</strong>${id === "a" ? status(event.handoff, event.handoffTone) : ""}`;
+        const counterpart = state.origin === "crew" ? "Amenda" : "Crew · 右栏验收";
+        return `<aside aria-label="会话详情"><div class="context-bar"><strong>会话详情</strong>${view.device === "narrow" ? button("返回会话", "parent", { appearance: "text-button" }) : ""}</div>
+      <section class="area" aria-label="子会话">
+        <button class="nav-button" type="button" data-action="toggle-rail" aria-expanded="${state.expanded}" aria-controls="rail-list-${id}">${state.expanded ? "▾" : "▸"} 子会话</button>
+        <div id="rail-list-${id}"${state.expanded ? "" : " hidden"}>
+          <div class="rail-tabs" role="group" aria-label="子会话类型">${[
+            ["topic", "话题"],
+            ["delegation", "委托"],
+            ["collab", "协作"],
+          ]
+            .map(([key, label]) =>
+              button(label, "rail-tab", {
+                appearance: "nav-button",
+                value: key,
+                pressed: state.rail === key,
+              }),
+            )
+            .join("")}</div>
+          ${state.rail === "collab" ? `${view.sheet === "system" && ownsSystem ? button(systemRow, "system-open", { appearance: "rail-row" }) : ""}${state.origin !== "lead" || state.lead === "Amenda" ? button(`<strong>日志核对</strong>${id === "a" ? `<span class="muted tiny">${counterpart}</span>${status(run.label, run.tone)}` : ""}`, "collab-open", { appearance: "rail-row" }) : ownsSystem ? "" : '<p class="muted">暂无协作</p>'}` : `<p class="muted tiny">暂无${state.rail === "topic" ? "话题" : "委托"}</p>`}
+        </div>
+      </section>
+    </aside>`;
+      }
+
+      function parentChat(id, state, event, run) {
+        const narrow = view.device === "narrow";
+        const name = originLabel(state);
+        const switching =
+          view.sheet === "collab"
+            ? `<div class="toolbar" aria-label="选择协作入口">${button("Amenda", "origin", { appearance: "nav-button", value: "amenda", current: state.origin === "amenda" })}${button("Crew · 右栏验收", "origin", { appearance: "nav-button", value: "crew", current: state.origin === "crew" })}</div>`
+            : "";
+        const body = `<section aria-label="当前 Chat"><div class="context-bar"><h3>${name}</h3>${narrow ? button("会话详情", "rail") : ""}</div><div class="area stack"><p class="muted tiny">${name === "Amenda" ? "Human 与 Agent" : state.origin === "crew" ? "Crew Chat" : "Agent Chat"}</p><p>${view.sheet === "collab" ? "请核对右栏验收日志。" : "检查今天的同步运行情况。"}</p></div></section>`;
+        return `${nav("parent")}${switching ? `<div class="subhead">${switching}</div>` : ""}${narrow ? (state.screen === "rail" ? rail(id, state, event, run) : body) : `<div class="split">${body}${rail(id, state, event, run)}</div>`}`;
+      }
+
+      function collabChat(id, state, run) {
+        const first = "请核对右栏验收 run 的日志，确认是否有缺失。";
+        const second = "已找到验收 run 的日志位置，记录备查。";
+        const runBlock =
+          id === "b"
+            ? `<details class="area" data-run-details><summary>投递与运行</summary><div class="stack"><p>Amenda · 已写入消息</p><p>${status(run.label, run.tone)}</p><p class="muted">${run.result}</p></div></details>`
+            : "";
+        return `<div data-chat-id="agent-collab-log">${nav("collab")}<div class="context-bar">${button(`‹ 返回 ${originLabel(state)}`, "back-collab", { appearance: "text-button" })}<h3>日志核对</h3></div>
+      <div class="area stack"><p class="muted">Amenda ↔ Crew · 右栏验收</p>
+        <div class="entry"><div class="toolbar"><strong>Lead</strong><span class="muted tiny">10:10 · 仅记录</span></div><p>${second}</p></div>
+        <div class="entry"><div class="toolbar"><strong>Amenda</strong><span class="muted tiny">10:12 · ${run.mode}</span></div><p>${first}</p>${id === "a" ? `<p>${status(run.label, run.tone)}</p><p class="muted">${run.result}</p>` : ""}</div>
+      </div>${runBlock}<div class="read-note">Human 可查看。双方 Agent 在协作内追加消息，按需请求唤醒。</div></div>`;
+      }
+
+      function systemChat(id, state, event) {
+        const recovered = selected.system === "recovered";
+        const eventDetails = `<p>${status(event.fact, event.factTone)}</p><p>${status(event.handoff, event.handoffTone)}</p><p class="muted">${event.detail}</p>${recovered ? button("查看 Inbox 答复请求", "inbox-detail", { appearance: "text-button" }) : ""}`;
+        return `<div data-chat-id="project-system-events">${nav("system")}<div class="context-bar">${button(state.screen === "system" && state.origin === "inbox" ? "‹ 返回 Inbox 条目" : `‹ 返回 ${state.lead || "Chats"}`, state.origin === "inbox" ? "inbox-detail" : "back-collab", { appearance: "text-button" })}<h3>系统事件</h3></div>
+      <section class="area stack" aria-label="模型上游不可用事件" data-event-id="evt_upstream" tabindex="-1"><h4>模型上游不可用</h4>${id === "a" ? eventDetails : `<details data-event-details${state.origin === "inbox" ? " open" : ""}><summary>事件详情</summary><div class="stack">${eventDetails}</div></details>`}
+        <div class="entry"><strong>系统</strong> <span class="muted tiny">10:24</span><p>同一模型上游有两次独立 run 返回暂时不可用。</p></div>
+        ${recovered ? '<div class="entry"><strong>Amenda</strong> <span class="muted tiny">10:43</span><p>上游探测成功。同步可能已产生写入，需 Human 决定是否补跑。</p></div>' : ""}
+      </section><section class="area stack" aria-label="租约争用事件"><h4>Machine 租约争用</h4>${status("已处理", "success")}<p class="muted">09:20 · 布局验收 Mac 已释放租约，等待方已接手。</p></section>
+      <div class="read-note">系统写入事实，Project Lead 记录判断与处置。</div></div>`;
+      }
+
+      function inboxContent(state, detail) {
+        const hasRequest = selected.system === "recovered";
+        const groups = `<section class="area stack" aria-label="Inbox 列表"><h4>等待答复</h4>${hasRequest ? button('<strong>是否补跑同步 run？</strong><span class="muted">小助手 · 10:43</span>', "inbox-detail", { appearance: "rail-row", current: detail }) : '<p class="muted">当前 Project 没有待处理的条目。</p>'}${hasRequest ? "<h4>非阻塞</h4><h4>最近处理</h4>" : ""}</section>`;
+        const detailBody = `<section class="area stack" aria-label="Inbox 条目"><h4>${detail && hasRequest ? "是否补跑同步 run？" : "Inbox 条目"}</h4>${detail && hasRequest ? `<p>上游已恢复。请确认是否补跑可能产生写入的同步。</p>${button("打开系统事件", "event-from-inbox", { appearance: "text-button", disabled: !state.lead })}` : '<p class="muted">选择条目查看详情。</p>'}</section>`;
+        return `${nav(detail ? "inbox-detail" : "inbox")}<div class="context-bar"><h3>Inbox</h3>${detail && view.device === "narrow" ? button("‹ 返回 Inbox 列表", "inbox", { appearance: "text-button" }) : '<span class="muted">历史</span>'}</div>${view.device === "narrow" ? (detail ? detailBody : groups) : `<div class="split">${groups}<aside>${detailBody}</aside></div>`}`;
+      }
+
+      function eventFor(state) {
+        if (!state.lead) return systemSamples.initial;
+        return systemSamples[selected.system];
+      }
+
+      function renderSample(id) {
+        const state = samples[id];
+        const event = eventFor(state);
+        const run = runSamples[selected.collab];
+        const screen = state.screen;
+        let content;
+        switch (screen) {
+          case "settings":
+            content = settingsContent(id, state);
+            break;
+          case "collab":
+            content = collabChat(id, state, run);
+            break;
+          case "system":
+            content = systemChat(id, state, event);
+            break;
+          case "inbox":
+          case "inbox-detail":
+            content = inboxContent(state, screen === "inbox-detail");
+            break;
+          default:
+            content = parentChat(id, state, event, run);
+        }
+        const article = sampleList.querySelector(`[data-sample="${id}"]`);
+        article.querySelector(".mock").dataset.device = view.device;
+        article.querySelector(".mock").innerHTML = content;
+        const dialog = article.querySelector("[data-dialog]");
+        if (dialog) {
+          dialog.addEventListener("cancel", (event) => {
+            event.preventDefault();
+            perform(id, "cancel");
+          });
+          dialog.showModal();
+        }
+      }
+
+      function resetSamples() {
+        samples = Object.fromEntries(
+          Object.keys(titles).map((id) => {
+            const state = makeSample();
+            if (view.sheet === "settings") {
+              state.screen = "settings";
+              if (selected.settings === "initial") state.lead = "";
+            }
+            if (view.sheet === "system" && selected.system === "initial") {
+              state.lead = "";
+              state.screen = "settings";
+            }
+            if (view.device === "narrow" && view.sheet === "collab") state.rail = "topic";
+            state.draft = state.lead;
+            return [id, state];
+          }),
+        );
+      }
+
+      function render() {
+        for (const control of document.querySelectorAll("[data-sheet], [data-device]:is(button)")) {
+          const isSelected =
+            control.dataset.sheet === view.sheet || control.dataset.device === view.device;
+          control.setAttribute("aria-pressed", isSelected);
+        }
+        const sheet = options[view.sheet];
+        document.querySelector("#fixture-label").textContent = sheet.label;
+        document.querySelector("#sample-help").textContent = sheet.help;
+        fixture.innerHTML = Object.entries(sheet.values)
+          .map(([key, label]) => `<option value="${key}">${label}</option>`)
+          .join("");
+        fixture.value = selected[view.sheet];
+        for (const id of Object.keys(titles)) renderSample(id);
+      }
+
+      function updateLeadDraft(select) {
+        const id = select.closest("[data-sample]").dataset.sample;
+        const state = samples[id];
+        state.draft = select.value;
+        const context = select.closest(".stack");
+        const impact = context.querySelector("[data-impact]");
+        impact.textContent = leadImpact(state);
+        impact.hidden = !impact.textContent;
+        context.querySelector('[data-action="save"]').disabled = impact.hidden;
+      }
+
+      function perform(id, action, value) {
+        const state = samples[id];
+        let focus;
+        switch (action) {
+          case "edit":
+            state.mode = action;
+            state.draft = state.lead;
+            state.feedback = "";
+            focus = "[data-lead-select]";
+            break;
+          case "cancel":
+            focus = id === "a" ? "[data-lead-select]" : '[data-action="edit"]';
+            state.mode = "";
+            state.draft = state.lead;
+            break;
+          case "save":
+            state.lead = state.draft;
+            state.feedback = `已换任 ${escapeHTML(state.lead)} 为 Project Lead。`;
+            state.mode = "";
+            focus = id === "a" ? "[data-lead-select]" : '[data-action="edit"]';
+            break;
+          case "origin":
+            state.screen = "parent";
+            state.origin = value;
+            focus = `[data-action="origin"][data-value="${value}"]`;
+            break;
+          case "rail":
+            state.screen = "rail";
+            focus = '[data-action="toggle-rail"]';
+            break;
+          case "rail-tab":
+            state.rail = value;
+            focus = `[data-action="rail-tab"][data-value="${value}"]`;
+            break;
+          case "toggle-rail":
+            state.expanded = !state.expanded;
+            focus = '[data-action="toggle-rail"]';
+            break;
+          case "collab-open":
+            state.screen = "collab";
+            break;
+          case "system-open":
+            state.screen = "system";
+            break;
+          case "event-from-inbox":
+            state.screen = "system";
+            state.origin = "inbox";
+            focus = '[data-event-id="evt_upstream"]';
+            break;
+          case "back-collab":
+            focus =
+              state.screen === "system"
+                ? '[data-action="system-open"]'
+                : '[data-action="collab-open"]';
+            state.screen = view.device === "narrow" ? "rail" : "parent";
+            break;
+          case "parent":
+            if (view.sheet === "system") state.origin = "lead";
+            if (state.screen === "rail") focus = '[data-action="rail"]';
+            state.screen = "parent";
+            state.mode = "";
+            break;
+          case "settings":
+          case "inbox":
+          case "inbox-detail":
+            state.screen = action;
+            state.mode = "";
+            break;
+          default:
+            return;
+        }
+        renderSample(id);
+        const article = sampleList.querySelector(`[data-sample="${id}"]`);
+        if (focus)
+          article.querySelector(focus)?.focus({ preventScroll: action !== "event-from-inbox" });
+        else {
+          const heading = article.querySelector(".mock h3");
+          if (heading) {
+            heading.tabIndex = -1;
+            heading.focus({ preventScroll: true });
+          }
+        }
+      }
+
+      document.querySelector(".controls").addEventListener("click", (event) => {
+        const control = event.target.closest("button");
+        if (!control) return;
+        if (control.dataset.sheet) {
+          view.sheet = control.dataset.sheet;
+          resetSamples();
+        } else if (control.dataset.device) {
+          view.device = control.dataset.device;
+        }
+        render();
+      });
+      fixture.addEventListener("change", () => {
+        selected[view.sheet] = fixture.value;
+        resetSamples();
+        render();
+      });
+      sampleList.addEventListener("click", (event) => {
+        const control = event.target.closest("[data-action]");
+        if (!control || control.disabled) return;
+        const id = control.closest("[data-sample]").dataset.sample;
+        perform(id, control.dataset.action, control.dataset.value);
+      });
+      sampleList.addEventListener("change", (event) => {
+        if (event.target.matches("[data-lead-select]")) updateLeadDraft(event.target);
+      });
+      sampleList.innerHTML = Object.keys(titles)
+        .map(
+          (id) =>
+            `<article data-sample="${id}" aria-labelledby="sample-${id}"><header class="sample-head"><h2 id="sample-${id}">${titles[id]}</h2><p>${captions[id]}</p></header><div class="mock"></div></article>`,
+        )
+        .join("");
+      resetSamples();
+      render();
+    </script>
+  </body>
+</html>

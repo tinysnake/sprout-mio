@@ -333,13 +333,15 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     expect(JSON.stringify(result.details)).toContain("是否结束当前 run 由你自行决定");
     expect(elapsed).toBeGreaterThanOrEqual(1_000);
 
-    // 真实 HTTP 链路上只出现只读的 lease_get，且都带申请方自己的 grant。
+    // 轮询期间只读 lease_get；超时后最多追加一条 lease_contention 事实，不改变租约。
     assert.ok(seenRequests.length > 1, `期望多次轮询，实际 ${seenRequests.length} 次`);
-    assert.deepEqual(
-      [...new Set(seenRequests.map((entry) => entry.type))],
-      ["lease_get"],
-      "等待期间只允许读租约",
+    const types = seenRequests.map((entry) => entry.type);
+    assert.ok(types.filter((type) => type === "lease_get").length > 1);
+    assert.ok(
+      types.every((type) => type === "lease_get" || type === "collab_system_report"),
+      "等待期间只允许读租约与上报竞争事实",
     );
+    assert.ok(types.filter((type) => type === "collab_system_report").length <= 1);
 
     // 持有者一侧完全不可见：没有消息、没有新 run、租约与挂靠行一字未动。
     assert.equal(reminders(groupOwner.id).length, messagesBefore);

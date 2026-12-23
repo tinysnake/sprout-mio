@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { agentProfileIdSchema } from "./agent";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import { environmentIdSchema } from "./environment";
 import { positiveSafeIntegerSchema } from "./machine";
 import { leaseEscrowTimeoutSchema } from "./lease-timeout";
@@ -8,7 +8,7 @@ import { leaseEscrowTimeoutSchema } from "./lease-timeout";
 const projectIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.project));
 const instanceIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.instance));
 const mutationIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.leaseMutation));
-const chatIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.chat));
+const chatIdSchema = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const escrowIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.leaseEscrow));
 const grantIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.leaseGrant));
 const runIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.run));

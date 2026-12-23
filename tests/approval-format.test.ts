@@ -20,6 +20,7 @@ function card(overrides: Partial<ApprovalCardView> = {}): ApprovalCardView {
     id: "apc_test",
     projectId: "prj_test",
     chatId: "chat_test",
+    systemEventId: null,
     anchorMessageId: "msg_test",
     kind: "blocking",
     status: "waiting",

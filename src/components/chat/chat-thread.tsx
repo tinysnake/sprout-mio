@@ -164,6 +164,9 @@ export function ChatThread({
   unreadCount = 0,
   onReadThrough,
   anchorMessageId,
+  beforeMessages,
+  afterMessages,
+  readOnlyNotice,
 }: {
   /** 返回列表入口：正式路由传 Link，演示传按钮。 */
   back?: ReactNode;
@@ -234,6 +237,12 @@ export function ChatThread({
   onReadThrough?: (messageId: string) => void;
   /** 从审批来源直达的历史消息；加载旧页并滚动到位后消费一次。 */
   anchorMessageId?: string;
+  /** 消息列表前的协作上下文（例如系统事件详情）。 */
+  beforeMessages?: ReactNode;
+  /** 消息列表后的协作投递事实。 */
+  afterMessages?: ReactNode;
+  /** 协作会话的只读说明：替代输入区，不宣称 Human 可以直接发消息。 */
+  readOnlyNotice?: ReactNode;
 }) {
   const scroll = useRef<HTMLDivElement>(null);
   /** 上一次落定后的视口：上方内容变化时据此把位置还原回去。 */
@@ -587,6 +596,7 @@ export function ChatThread({
         }}
         className="min-h-0 flex-1 overflow-y-auto px-7 pt-5.75 pb-4.5 max-desktop:px-3.75 max-desktop:py-5 [overflow-anchor:none]"
       >
+        {beforeMessages}
         {runActivitiesError && (
           <p
             role="status"
@@ -655,6 +665,7 @@ export function ChatThread({
             />
           </>
         )}
+        {afterMessages}
         {history !== undefined && history.hasNewer && (
           <div className="mt-3 flex justify-center">
             <button
@@ -709,6 +720,8 @@ export function ChatThread({
         >
           这是已归档会话，仅可阅读消息与运行记录。
         </p>
+      ) : readOnlyNotice ? (
+        readOnlyNotice
       ) : (
         <MessageComposer
           skills={skills}

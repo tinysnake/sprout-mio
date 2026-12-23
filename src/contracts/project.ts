@@ -35,6 +35,8 @@ export const projectSchema = createProjectInput.extend({
   id: projectIdSchema,
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
+  /** 当前 Project Lead（Agent Profile id）；null 仅表示 Project 尚无合格成员、等待首位普通 worker Agent。 */
+  leadProfileId: z.string().nullable(),
 });
 /** 字段形状由 schema 推导，文本与日期约束在解析时保证。 */
 export type Project = z.infer<typeof projectSchema>;
@@ -46,5 +48,12 @@ export type ProjectResult<T> = AppResult<T> & { fieldErrors?: FieldErrors };
 
 /** 详情页与查询从 URL 取 id，使用完整 Project 相同的 ID 格式。 */
 export const projectIdInput = z.object({ projectId: projectIdSchema });
+
+/** 在有效普通成员之间改任 Project Lead；不能清空/null。只有 Project 的 Human 可调用。 */
+export const setProjectLeadInput = z.object({
+  projectId: projectIdSchema,
+  leadProfileId: z.string().min(1),
+});
+export type SetProjectLeadInput = z.infer<typeof setProjectLeadInput>;
 
 export { fieldErrorsFrom } from "./field-errors";

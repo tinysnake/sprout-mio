@@ -44,13 +44,15 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 
 - **DM**：只有一位 Agent 的直接对话，可以承接 Task；由唯一 Agent 分身负责推进，选择“立即开始”时唤醒它。机器信息展示该分身持有的 Machines 和租约状态。
 - **Crew**：每个 Project 内唯一的协作对话，可以承接 Task；由一位 lead 代表 Human 协调。成员显式加入，不随 Project 成员自动同步；Human 消息、任务与自动化只路由给 lead，不触发其他 Agent 的级联唤醒。lead 可以通过委派把工作交给成员，委派创建独立子对话并可继续嵌套委派。一期通过指定分身直接交接租约，二期支持租约挂靠与领取。详细契约见 [Crew](crew-core.md)。
-- **话题（Thread）**：从 DM 或 Crew 开启的子会话，有独立的 Agent 分身和 session；话题和委派从所属会话的右栏进入，不进入左侧聊天列表。见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
+- **话题（Thread）**：从 DM 或 Crew 开启的子会话，有独立的 Agent 分身和 session；话题和委派从所属会话的右栏进入。见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
+- **协作（Collab）**：Agent 与 Agent、Agent 与 Crew 可建立共享 Chat，双方各自拥有独立运行上下文；系统事件按 Project 保留一条固定协作。协作从原 Chat 右栏进入，左侧聊天列表只显示 DM 和 Crew。见 [Project Lead 与协作](plans/project-lead-collab.md)。
 - **Agent 分身**：由 Agent profile × Chat 唯一确定，是持续的工作个体。Info Hub 分别展示 Agent status 和按 Chat 关联的活动 agent-runs；没有活动 run 的对话不显示运行条目。
 - **Agent run**：分身的一轮执行。同一分身可经历多次 run，身份和租约可以跨 run 保留。结束前软性要求判断租约应保留、直接交接还是释放；不强制调用租约工具才能结束，也不因 run 结束自动释放。二期增加挂靠选项。
 
 ## Project 隔离、成员与 Machine 归属
 
 - Project 是 Sprout 管理的 Agent 信息、上下文与操作授权的硬边界。Sprout 只向 Agent 提供当前 Project 的对话、Tasks、运行、租约及协调信息。Agent status 只汇总当前 Project 内的 runs。
+- 首位普通 Agent 自动担任 Project Lead，Human 可换任。Crew Lead 负责 Crew 内部协调，Project Lead 负责项目级及跨 Agent 事项、项目级模型判断和故障处置，跨 Project 事项由各自项目负责人处理。小助手主动沟通通过 Project Lead，现任负责人退出前须先换任。见 [Project Lead 与协作](plans/project-lead-collab.md)。
 - Machine 加入 Project 后才供其分身查看和申请；同一物理 Machine 可以加入多个 Projects。
 - 租约互斥单位为 Project × Machine。一期同一 Project 内一台 Machine 只能由一个分身持有；二期挂靠期间也保持占用。不同 Projects 可以同时在同一物理 Machine 上持有独立租约。
 - 申请、直接交接、释放和收回均限于当前 Project；二期挂靠、领取和遇阻等待也遵守此边界。其他 Project 的租约不影响本项目申请或占用显示，也不暴露其工作信息。

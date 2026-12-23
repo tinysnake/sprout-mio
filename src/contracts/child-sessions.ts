@@ -1,10 +1,11 @@
 import { z } from "zod";
+import type { CollabEntryCard } from "./collab";
 import type { CrewDelegationRail } from "./delegation";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdRefPattern, ID_PREFIXES } from "./ids";
 
 export const childSessionsInput = z.strictObject({
   projectId: z.string().min(1),
-  chatId: z.string().regex(appIdPattern(ID_PREFIXES.chat)),
+  chatId: z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab)),
 });
 
 export type ChildSessionTopicCard = {
@@ -20,6 +21,7 @@ export type ChildSessionTopicCard = {
 export type ChildSessionsRail = {
   topics: ChildSessionTopicCard[];
   delegations: CrewDelegationRail;
+  collabs: CollabEntryCard[];
 };
 
 export function emptyDelegationRail(): CrewDelegationRail {

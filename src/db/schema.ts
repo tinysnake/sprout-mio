@@ -55,6 +55,8 @@ export const project = sqliteTable(
       .default("custom"),
     agentPrompt: text("agent_prompt"),
     description: text("description"),
+    /** Human 任命的 Project Lead（Agent Profile id）；0 或 1 个，清除后为 null。 */
+    leadProfileId: text("lead_profile_id"),
     createdBy: text("created_by")
       .notNull()
       .references(() => user.id),
@@ -344,7 +346,8 @@ export const chat = sqliteTable(
     projectId: text("project_id")
       .notNull()
       .references(() => project.id),
-    kind: text("kind", { enum: ["dm", "crew", "delegation", "thread"] }).notNull(),
+    kind: text("kind", { enum: ["dm", "crew", "delegation", "thread", "collab"] }).notNull(),
+    collabKind: text("collab_kind", { enum: ["agent", "system"] }),
     title: text("title"),
     // 委派对话只有一个父 Crew；普通 DM/Crew 必须为空。复合外键保证父对话属于同一 Project。
     parentCrewChatId: text("parent_crew_chat_id"),
@@ -367,7 +370,18 @@ export const chat = sqliteTable(
       .default(sql`(unixepoch())`),
   },
   (table) => [
-    check("chat_kind_check", sql`${table.kind} in ('dm', 'crew', 'delegation', 'thread')`),
+    check(
+      "chat_kind_check",
+      sql`${table.kind} in ('dm', 'crew', 'delegation', 'thread', 'collab')`,
+    ),
+    check(
+      "chat_collab_kind_check",
+      sql`(${table.kind} = 'collab' and ${table.collabKind} is not null) or (${table.kind} <> 'collab' and ${table.collabKind} is null)`,
+    ),
+    check(
+      "chat_collab_owner_check",
+      sql`${table.kind} <> 'collab' or (${table.ownerKind} = 'human' and ${table.ownerId} = ${table.createdBy})`,
+    ),
     check(
       "chat_title_check",
       sql`${table.title} is null or length(trim(${table.title})) between 1 and 80`,
@@ -409,6 +423,9 @@ export const chat = sqliteTable(
       foreignColumns: [table.id, table.projectId],
     }),
     uniqueIndex("chat_id_project_unique").on(table.id, table.projectId),
+    uniqueIndex("chat_project_system_collab_unique")
+      .on(table.projectId)
+      .where(sql`${table.kind} = 'collab' and ${table.collabKind} = 'system'`),
     index("chat_project_updated_idx").on(table.projectId, table.updatedAt, table.id),
     index("chat_project_owner_idx").on(table.projectId, table.ownerKind, table.ownerId),
   ],
@@ -447,6 +464,227 @@ export const chatMember = sqliteTable(
     check("chat_member_kind_check", sql`${table.memberKind} in ('human', 'agent')`),
     check("chat_member_id_check", sql`length(trim(${table.memberId})) > 0`),
     index("chat_member_identity_idx").on(table.memberKind, table.memberId, table.chatId),
+  ],
+);
+
+/**
+ * Agent 协作的两端。每条协作恰有两个参与端：发起方与目标方，各自保留原入口 Chat
+ * （DM 或 Crew）；两端通过同一个 collab chatId 打开同一会话。Crew 端的实际执行者
+ * 在执行/投递时按当前 Crew Lead 解析，不在行里固化。
+ */
+export const collabParticipant = sqliteTable(
+  "collab_participant",
+  {
+    id: text("id").primaryKey(),
+    collabChatId: text("collab_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    side: text("side", { enum: ["initiator", "target"] }).notNull(),
+    endpointKind: text("endpoint_kind", { enum: ["agent", "crew"] }).notNull(),
+    endpointProfileId: text("endpoint_profile_id"),
+    entryChatId: text("entry_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("collab_participant_side_unique").on(table.collabChatId, table.side),
+    uniqueIndex("collab_participant_entry_unique").on(table.collabChatId, table.entryChatId),
+    index("collab_participant_entry_idx").on(table.entryChatId),
+    index("collab_participant_profile_idx").on(table.projectId, table.endpointProfileId),
+    check("collab_participant_side_check", sql`${table.side} in ('initiator', 'target')`),
+    check(
+      "collab_participant_endpoint_check",
+      sql`${table.endpointKind} in ('agent', 'crew') and ((${table.endpointKind} = 'agent' and ${table.endpointProfileId} is not null and length(trim(${table.endpointProfileId})) > 0) or (${table.endpointKind} = 'crew' and ${table.endpointProfileId} is null))`,
+    ),
+  ],
+);
+
+/**
+ * 系统事件：按 Project 统一收集租约竞争、Worker 断连、模型上游故障与恢复证据。
+ * 活跃事件用 dedupe_key 合并重复信号；解决后清空 dedupe_key，让新事件可以重新建立。
+ */
+export const systemCollabEvent = sqliteTable(
+  "system_collab_event",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    collabChatId: text("collab_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    category: text("category", {
+      enum: ["lease_contention", "worker_network", "model_upstream"],
+    }).notNull(),
+    scopeKey: text("scope_key").notNull(),
+    dedupeKey: text("dedupe_key"),
+    status: text("status", { enum: ["open", "acknowledged", "resolved"] })
+      .notNull()
+      .default("open"),
+    impact: text("impact").notNull(),
+    summary: text("summary").notNull(),
+    detail: text("detail", { mode: "json" }).$type<Record<string, unknown>>().notNull(),
+    refs: text("refs", { mode: "json" })
+      .$type<{
+        machineId?: string;
+        leaseId?: string;
+        holderInstanceId?: string;
+        waiterInstanceId?: string;
+        runIds?: string[];
+        crewChatIds?: string[];
+        upstream?: string;
+      }>()
+      .notNull(),
+    firstSeenAt: integer("first_seen_at", { mode: "timestamp" }).notNull(),
+    lastSeenAt: integer("last_seen_at", { mode: "timestamp" }).notNull(),
+    resolvedAt: integer("resolved_at", { mode: "timestamp" }),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("system_collab_event_active_unique").on(
+      table.projectId,
+      table.category,
+      table.dedupeKey,
+    ),
+    index("system_collab_event_project_idx").on(table.projectId, table.status, table.lastSeenAt),
+    check(
+      "system_collab_event_category_check",
+      sql`${table.category} in ('lease_contention', 'worker_network', 'model_upstream')`,
+    ),
+    check(
+      "system_collab_event_status_check",
+      sql`${table.status} in ('open', 'acknowledged', 'resolved')`,
+    ),
+    check(
+      "system_collab_event_resolved_check",
+      sql`(${table.status} = 'resolved' and ${table.dedupeKey} is null) or (${table.status} <> 'resolved' and ${table.dedupeKey} is not null)`,
+    ),
+  ],
+);
+
+/** 工具调用幂等记录：同一 run 的同一 requestId 只产生一次协作写入。 */
+export const collabRequest = sqliteTable(
+  "collab_request",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    runId: text("run_id").notNull(),
+    requestId: text("request_id").notNull(),
+    kind: text("kind", { enum: ["create", "send"] }).notNull(),
+    collabChatId: text("collab_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    messageId: text("message_id").notNull(),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("collab_request_run_request_unique").on(table.runId, table.requestId),
+    index("collab_request_collab_idx").on(table.collabChatId),
+    check("collab_request_kind_check", sql`${table.kind} in ('create', 'send')`),
+  ],
+);
+
+/** 协作消息对目标端的投递状态：写入与送达是两件事。 */
+export const collabDelivery = sqliteTable(
+  "collab_delivery",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    collabChatId: text("collab_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    messageId: text("message_id")
+      .notNull()
+      .references(() => message.id),
+    targetSide: text("target_side", { enum: ["initiator", "target"] }).notNull(),
+    targetEntryChatId: text("target_entry_chat_id").notNull(),
+    targetEndpointKind: text("target_endpoint_kind", { enum: ["agent", "crew"] }).notNull(),
+    targetProfileId: text("target_profile_id"),
+    status: text("status", {
+      enum: ["queued", "delivered", "waiting_lead", "invalid", "cancelled"],
+    }).notNull(),
+    runId: text("run_id"),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: integer("next_attempt_at", { mode: "timestamp" }),
+    lastError: text("last_error"),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("collab_delivery_message_side_unique").on(table.messageId, table.targetSide),
+    index("collab_delivery_pending_idx").on(table.collabChatId, table.status, table.nextAttemptAt),
+    check("collab_delivery_side_check", sql`${table.targetSide} in ('initiator', 'target')`),
+    check(
+      "collab_delivery_status_check",
+      sql`${table.status} in ('queued', 'delivered', 'waiting_lead', 'invalid', 'cancelled')`,
+    ),
+  ],
+);
+
+/** 系统协作的待处理唤醒：事件先落库，唤醒独立持久化，重启/换任后可重发。 */
+export const systemCollabWake = sqliteTable(
+  "system_collab_wake",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    collabChatId: text("collab_chat_id")
+      .notNull()
+      .references(() => chat.id),
+    eventId: text("event_id")
+      .notNull()
+      .references(() => systemCollabEvent.id),
+    reason: text("reason", {
+      enum: ["opened", "expanded", "recovery_pending", "recovery_unknown", "lead_failed"],
+    }).notNull(),
+    dedupeKey: text("dedupe_key"),
+    state: text("state", { enum: ["pending", "delivered", "waiting_lead"] })
+      .notNull()
+      .default("pending"),
+    messageId: text("message_id").references(() => message.id),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: integer("next_attempt_at", { mode: "timestamp" }).notNull(),
+    lastError: text("last_error"),
+    createdAt: integer("created_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+    updatedAt: integer("updated_at", { mode: "timestamp" })
+      .notNull()
+      .default(sql`(unixepoch())`),
+  },
+  (table) => [
+    uniqueIndex("system_collab_wake_dedupe_unique").on(table.eventId, table.dedupeKey),
+    index("system_collab_wake_pending_idx").on(table.state, table.nextAttemptAt),
+    check(
+      "system_collab_wake_reason_check",
+      sql`${table.reason} in ('opened', 'expanded', 'recovery_pending', 'recovery_unknown', 'lead_failed')`,
+    ),
+    check(
+      "system_collab_wake_state_check",
+      sql`${table.state} in ('pending', 'delivered', 'waiting_lead')`,
+    ),
   ],
 );
 
@@ -571,6 +809,29 @@ export const chatEffectiveMember = sqliteView("chat_effective_member", {
         SELECT 1 FROM delegation pd WHERE pd.child_chat_id = p.id
       ))
     )
+  UNION ALL
+  SELECT c.id, c.project_id, 'human', c.created_by, c.created_at, 'chat_member'
+  FROM chat c
+  WHERE c.kind = 'collab'
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', p.endpoint_profile_id, p.created_at, 'collab'
+  FROM chat c
+  JOIN collab_participant p ON p.collab_chat_id = c.id
+  WHERE c.kind = 'collab' AND p.endpoint_kind = 'agent'
+    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = p.endpoint_profile_id)
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', e.lead_profile_id, p.created_at, 'collab'
+  FROM chat c
+  JOIN collab_participant p ON p.collab_chat_id = c.id AND p.endpoint_kind = 'crew'
+  JOIN chat e ON e.id = p.entry_chat_id AND e.kind = 'crew'
+  WHERE c.kind = 'collab' AND e.lead_profile_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = e.lead_profile_id)
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', pr.lead_profile_id, c.created_at, 'collab'
+  FROM chat c
+  JOIN project pr ON pr.id = c.project_id
+  WHERE c.kind = 'collab' AND c.collab_kind = 'system' AND pr.lead_profile_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = pr.lead_profile_id)
 `);
 
 export const delegation = sqliteTable(
@@ -875,6 +1136,7 @@ export const message = sqliteTable(
         "assistant_event",
         "assistant_work",
         "delegation_event",
+        "system_event",
       ],
     }).notNull(),
     senderId: text("sender_id").notNull(),
@@ -899,6 +1161,7 @@ export const message = sqliteTable(
     taskStartRecipientId: text("task_start_recipient_id"),
     delegationId: text("delegation_id"),
     delegationPromptForChatId: text("delegation_prompt_for_chat_id").references(() => chat.id),
+    systemEventId: text("system_event_id").references((): AnySQLiteColumn => systemCollabEvent.id),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .default(sql`(unixepoch())`),
@@ -910,7 +1173,7 @@ export const message = sqliteTable(
     }),
     check(
       "message_sender_kind_check",
-      sql`${table.senderKind} in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'delegation_event')`,
+      sql`${table.senderKind} in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'delegation_event', 'system_event')`,
     ),
     check(
       "message_automation_shape_check",
@@ -920,6 +1183,11 @@ export const message = sqliteTable(
       "message_assistant_source_check",
       sql`(${table.senderKind}='assistant_event' and ${table.assistantEventId}=${table.senderId} and ${table.assistantEventId} is not null and ${table.assistantProposalId} is null and ${table.taskId} is null) or (${table.senderKind}='assistant_work' and ${table.assistantProposalId}=${table.senderId} and ${table.assistantProposalId} is not null and ${table.assistantEventId} is null and ${table.taskId} is null) or (${table.senderKind} not in ('assistant_event','assistant_work') and ${table.assistantEventId} is null and ${table.assistantProposalId} is null)`,
     ),
+    check(
+      "message_system_event_source_check",
+      sql`(${table.senderKind} = 'system_event' and ${table.systemEventId} = ${table.senderId} and ${table.systemEventId} is not null and ${table.assistantEventId} is null and ${table.assistantProposalId} is null) or (${table.senderKind} <> 'system_event' and ${table.systemEventId} is null)`,
+    ),
+    index("message_system_event_idx").on(table.systemEventId, table.createdAt),
     uniqueIndex("message_assistant_event_unique").on(table.assistantEventId),
     uniqueIndex("message_delegation_event_unique")
       .on(table.delegationId)
@@ -3817,6 +4085,7 @@ export const approvalCard = sqliteTable(
       .notNull()
       .references(() => project.id),
     chatId: text("chat_id").notNull(),
+    systemEventId: text("system_event_id").references(() => systemCollabEvent.id),
     anchorMessageId: text("anchor_message_id").notNull(),
     authorProfileId: text("author_profile_id")
       .notNull()

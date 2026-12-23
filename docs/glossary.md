@@ -10,6 +10,11 @@
 - 关注（watch）：Human 在某个助理 DM 激活的持续 Chat 观察关系，代码为 `assistant_watch`；不等于工作 Agent 的运行生命周期。
 - 工作提案（proposal）：固定目标与正文、经 Human 单次确认后产生原生 `assistant_work` input 的记录，代码为 `assistant_proposal`。
 
+## Project Lead 与协作
+
+- Project Lead：由 Human 任命的项目负责人，代码为 `project.lead_profile_id`。负责项目级判断、协调、故障处置及小助手的主动沟通，可同时担任 Crew Lead。
+- 协作（collab）：`chat.kind = 'collab'` 的共享对话，普通协作由参与双方从各自 Chat 进入同一 Chat ID，系统事件协作按 Project 唯一。详见 [Project Lead 与协作](plans/project-lead-collab.md)。
+
 ## 已移除的旧概念
 
 Group、公共频道、唤醒判定（wake evaluation）与对话接续（chat continuation）已随 Crew 的落地整体移除：Crew 是 Project 内唯一的多人对话，消息、任务与自动化只到 lead。历史文档与迁移里出现的 `group_agent`、`group_owner`、`wake_policy`、`chat_schedule`、`wake_evaluation`、`continuation_delivery` 等名称只用于描述过去，不再是可用的产品或代码概念。

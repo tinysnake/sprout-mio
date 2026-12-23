@@ -169,7 +169,7 @@ function proposalCardToken(s: Scenario): string {
   const source = s.principal();
   f.assistant.createAssistantProposal(
     source,
-    { kind: "dm_agent", projectId: s.project.id, agentProfileId: s.worker.id },
+    { kind: "project_lead", projectId: s.project.id },
     "确认后执行的工作",
     s.now,
   );
@@ -386,17 +386,28 @@ it("confirms a delivered card exactly once and answers without echoing results",
   expect(first.toast?.content).toBe("已处理，结果见 Web 对话");
   expect(JSON.stringify(first)).not.toContain("submitted");
   const workMessages = f.sqlite
-    .prepare("SELECT count(*) n FROM message WHERE chat_id=? AND body=?")
-    .get(s.work.id, "确认后执行的工作") as { n: number };
+    .prepare(
+      "SELECT count(*) n FROM message m JOIN chat c ON c.id=m.chat_id WHERE c.project_id=? AND c.kind='collab' AND c.collab_kind='agent' AND m.sender_kind='assistant_work' AND m.body=?",
+    )
+    .get(s.project.id, "确认后执行的工作") as { n: number };
   expect(workMessages.n).toBe(1);
+  expect(
+    f.sqlite
+      .prepare(
+        "SELECT count(*) n FROM message m JOIN chat c ON c.id=m.chat_id WHERE c.project_id=? AND c.kind='dm' AND m.body=?",
+      )
+      .get(s.project.id, "确认后执行的工作"),
+  ).toEqual({ n: 0 });
 
   // 同一个 token 再来一次：已消费 → 只回「失效」，不会执行第二次。
   // 重放同一个 token 幂等：返回同一次结果，但绝不执行第二次。
   const duplicate = handler(cardEvent(s, token)) as FeishuCardAck;
   expect(duplicate.toast?.type).toBe("success");
   const again = f.sqlite
-    .prepare("SELECT count(*) n FROM message WHERE chat_id=? AND body=?")
-    .get(s.work.id, "确认后执行的工作") as { n: number };
+    .prepare(
+      "SELECT count(*) n FROM message m JOIN chat c ON c.id=m.chat_id WHERE c.project_id=? AND c.kind='collab' AND c.collab_kind='agent' AND m.sender_kind='assistant_work' AND m.body=?",
+    )
+    .get(s.project.id, "确认后执行的工作") as { n: number };
   expect(again.n).toBe(1);
   h.owner.stop();
 });

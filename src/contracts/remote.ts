@@ -15,6 +15,13 @@ import {
   crewResourceTakeoverSchema,
 } from "./crew-resource";
 import { assistantCallSchema } from "./assistant";
+import {
+  collabCreateInputSchema,
+  collabSendInputSchema,
+  collabTargetSchema,
+  collabWriteResultSchema,
+  systemEventReportSchema,
+} from "./collab";
 import { chatSessionSchema, messageCursorSchema, messageSchema } from "./chat";
 import { crewMutateInputSchema, delegationMutateInputSchema } from "./delegation";
 import {
@@ -38,7 +45,7 @@ import {
   mcpSessionCloseCall,
 } from "./mcp";
 import { runIdSchema } from "./agent-run";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import {
   leaseEscrowCommandInputSchema,
   leaseKeySchema,
@@ -56,6 +63,7 @@ import { workerSecretSchema, workerSessionSchema } from "./worker-session";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(appIdPattern(prefix));
+const chatRef = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const executionIdSchema = id(ID_PREFIXES.execution);
 const instanceIdSchema = id(ID_PREFIXES.instance);
 const mutationIdSchema = id(ID_PREFIXES.leaseMutation);
@@ -118,6 +126,13 @@ const otherOperations = [
 export const remoteOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema,
   ...otherOperations,
+]);
+export const remoteMachineOperationSchema = z.discriminatedUnion("kind", [
+  shellOperationSchema.extend({ cwd: absolutePathSchema.optional() }),
+  z.strictObject({ kind: z.literal("file_read"), ...fileReadToolFields }),
+  z.strictObject({ kind: z.literal("file_write"), ...fileWriteToolFields }),
+  z.strictObject({ kind: z.literal("process_list"), ...processListFields }),
+  z.strictObject({ kind: z.literal("process_signal"), ...processSignalFields }),
 ]);
 export const dispatchedOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema.extend({ cwd: absolutePathSchema }),
@@ -289,7 +304,7 @@ export const executionViewSchema = leaseKeySchema
     authority: z.enum(EXECUTION_AUTHORITIES),
     currentAuthorizationGeneration: nonnegativeSafeIntegerSchema.nullable(),
     runId: runIdSchema,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     requestId: requestIdSchema,
     operation: remoteOperationSchema,
     state: z.enum(REMOTE_EXECUTION_STATES),
@@ -640,7 +655,7 @@ export const chatSendInputSchema = taskToolInputSchemas.sprout_chat_send.extend(
 export const readChatInputSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     anchorMessageId: id(ID_PREFIXES.message).optional(),
     before: messageCursorSchema.optional(),
     after: messageCursorSchema.optional(),
@@ -653,7 +668,7 @@ export const readChatInputSchema = z
 export const readChatResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     window: z.strictObject({
       messages: z.array(messageSchema),
       tailCursor: messageCursorSchema.nullable(),
@@ -673,23 +688,23 @@ export const threadCreateInputSchema = z.strictObject({
 });
 export const threadCreateResponseSchema = z.strictObject({
   ...taskProjectFields,
-  chatId: id(ID_PREFIXES.chat),
-  parentChatId: id(ID_PREFIXES.chat),
+  chatId: chatRef,
+  parentChatId: chatRef,
   agentProfileId: z.string().min(1),
   anchorMessageId: id(ID_PREFIXES.message).optional(),
 });
 export const threadSendBackInputSchema = z.strictObject({
   ...taskProjectFields,
-  chatId: id(ID_PREFIXES.chat).optional(),
+  chatId: chatRef.optional(),
   body: z.string().trim().min(1).max(8000),
   requestId: z.string().min(1).max(200).optional(),
   wake: z.boolean().optional(),
 });
 export const threadSendBackResponseSchema = z.strictObject({
   ...taskProjectFields,
-  chatId: id(ID_PREFIXES.chat),
-  threadChatId: id(ID_PREFIXES.chat),
-  targetChatId: id(ID_PREFIXES.chat),
+  chatId: chatRef,
+  threadChatId: chatRef,
+  targetChatId: chatRef,
   messageId: id(ID_PREFIXES.message),
 });
 
@@ -698,7 +713,7 @@ export const taskMutateResponseSchema = taskCommandResultSchema;
 export const taskListResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     items: z.array(taskSummarySchema),
   })
   .refine(
@@ -711,7 +726,7 @@ export const taskListResponseSchema = z
 export const chatGetResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     session: chatSessionSchema,
     messages: z.array(messageSchema),
   })
@@ -722,10 +737,30 @@ export const chatGetResponseSchema = z
       value.messages.every((message) => message.chatId === value.chatId),
     "会话与消息必须匹配 Project 与 Chat",
   );
+export const collabToolInputSchemas = {
+  /** 发起一个两端 Agent/Crew 协作；默认只记录，显式 wake=true 才唤醒目标。 */
+  sprout_collab_create: z.strictObject({
+    target: collabTargetSchema,
+    body: z.string().trim().min(1, "消息不能为空").max(8000, "消息最多 8000 字"),
+    wake: z.boolean().optional(),
+  }),
+  /** 在已有 Agent 协作里回复另一方；身份与参与端由服务端 run 上下文确定。 */
+  sprout_collab_send: z.strictObject({
+    collabChatId: id(ID_PREFIXES.collab),
+    body: z.string().trim().min(1, "消息不能为空").max(8000, "消息最多 8000 字"),
+    wake: z.boolean().optional(),
+  }),
+} as const;
+export const collabMutateInputSchema = z.discriminatedUnion("action", [
+  collabCreateInputSchema.extend({ action: z.literal("create") }),
+  collabSendInputSchema.extend({ action: z.literal("send") }),
+]);
+export const collabMutateResponseSchema = collabWriteResultSchema;
+export const collabSystemReportInputSchema = systemEventReportSchema;
 export const chatSendResponseSchema = z
   .strictObject({
     ...taskProjectFields,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     message: messageSchema,
   })
   .refine((value) => value.message.chatId === value.chatId, "消息必须匹配 Chat");
@@ -779,6 +814,11 @@ export const remoteAgentRequestSchema = z.strictObject({
     z.strictObject({ type: z.literal("read_chat"), input: readChatInputSchema }),
     z.strictObject({ type: z.literal("thread_create"), input: threadCreateInputSchema }),
     z.strictObject({ type: z.literal("thread_send_back"), input: threadSendBackInputSchema }),
+    z.strictObject({ type: z.literal("collab_mutate"), input: collabMutateInputSchema }),
+    z.strictObject({
+      type: z.literal("collab_system_report"),
+      input: collabSystemReportInputSchema,
+    }),
   ]),
 });
 export const remoteToolGrantSchema = z.strictObject({
@@ -853,7 +893,7 @@ export const remoteToolInputSchemas = {
   sprout_lease_escrow: z.strictObject({
     ...toolMutationBase,
     expectedGeneration: positiveSafeIntegerSchema,
-    chatId: id(ID_PREFIXES.chat),
+    chatId: chatRef,
     targetAgentProfileId: id(ID_PREFIXES.agentProfile).optional(),
   }),
   /** 领取：身份由 grant 注入，这里只给目标挂靠行与当前代次。 */
@@ -905,6 +945,7 @@ export const remoteToolInputSchemas = {
    * 等待是**阻塞当前 run 的只读轮询**（N5），不新增 remote call type；身份（instanceId）
    * 与 Project 由宿主注入，不能作为参数声明。
    */
+  ...collabToolInputSchemas,
   sprout_lease_wait: z.strictObject({
     environmentId: leaseKeySchema.shape.environmentId,
     waitMs: positiveSafeIntegerSchema.optional(),

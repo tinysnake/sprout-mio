@@ -44,7 +44,7 @@ export const CI_GROUPS = Object.freeze({
     "p7-client-pwa",
     "rm3-html",
   ],
-  "browser-a": ["bf-p6b-pages", "y-lease-ui", "approval-ui"],
+  "browser-a": ["bf-p6b-pages", "y-lease-ui", "approval-ui", "project-lead-collab-ui"],
   tooling: ["b-tooling", "deploy-selftest", "worker-artifact", "g-identity-data"],
   base: ["a-base"],
   contracts: [

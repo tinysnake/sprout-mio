@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useNavigate, useSearch } from "@tanstack/react-router";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { cn } from "cn";
 import type { CrewDelegationCard, CrewDelegationRail } from "../../contracts/delegation";
 import type { ChildSessionTopicCard, ChildSessionsRail } from "../../contracts/child-sessions";
 import type { Chat, ChatSession } from "../../contracts/chat";
 import { crewRailExpanded, crewRailStorageKey, crewVisibleInactiveCount } from "./crew-rail-state";
+import { CHATS_ROUTE_ID, type ChatsSearch } from "./chat-search";
 import { chatTimeLabel } from "./format";
 import { rememberCrewReturn } from "./crew-return-anchor";
 
@@ -174,7 +175,15 @@ function TopicCard({
   );
 }
 
-type RailTab = "topic" | "delegation";
+type RailTab = NonNullable<ChatsSearch["railTab"]>;
+
+const COLLAB_RAIL_STATUS: Record<string, string> = {
+  recorded: "仅记录",
+  queued: "排队中",
+  waiting_lead: "未投递",
+  invalid: "未投递",
+  cancelled: "已取消",
+};
 
 export function CrewRail({
   projectId,
@@ -192,7 +201,19 @@ export function CrewRail({
   const [topicHistoryExpanded, setTopicHistoryExpanded] = useState(false);
   const hasTopics = data.topics.length > 0;
   const hasDelegations = data.delegations.active.length > 0 || data.delegations.inactive.length > 0;
-  const [tab, setTab] = useState<RailTab>(hasDelegations ? "delegation" : "topic");
+  const collabs = data.collabs ?? [];
+  const hasCollabs = collabs.length > 0;
+  const railTab = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.railTab });
+  const navigate = useNavigate();
+  const activeTab = railTab ?? (hasDelegations ? "delegation" : hasTopics ? "topic" : "collab");
+  function setTab(tab: RailTab) {
+    void navigate({
+      to: "/projects/$projectId/chats/$chatId",
+      params: { projectId, chatId: session.chat.id },
+      search: (previous) => ({ ...previous, railTab: tab }),
+      replace: true,
+    });
+  }
   // 用户显式选择优先于宽度默认；storage 读写失败时也保留在内存里，直到切 Project。
   const chosen = useRef<boolean | null>(null);
   const loadedFor = useRef<string | null>(null);
@@ -216,13 +237,7 @@ export function CrewRail({
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, [projectId]);
-  if (session.chat.kind === "thread" || (!hasTopics && !hasDelegations)) return null;
-  const activeTab: RailTab =
-    tab === "delegation" && !hasDelegations
-      ? "topic"
-      : tab === "topic" && !hasTopics
-        ? "delegation"
-        : tab;
+  if (session.chat.kind === "thread" || (!hasTopics && !hasDelegations && !hasCollabs)) return null;
   const activeTopics = data.topics.filter((card) => card.archivedAt === null);
   const archivedTopics = data.topics.filter((card) => card.archivedAt !== null);
   const delegationData: CrewDelegationRail = data.delegations;
@@ -254,54 +269,107 @@ export function CrewRail({
       >
         {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
         <span className="flex-1 font-medium">子会话</span>
-        {hasDelegations && activeTab === "delegation" ? (
+        {activeTab === "delegation" ? (
           <>
             <span className="text-muted-foreground">进行中 {delegationData.counts.active}</span>
             {delegationData.counts.needsYou > 0 && (
               <span className="text-status-warning">需处理 {delegationData.counts.needsYou}</span>
             )}
           </>
-        ) : (
+        ) : activeTab === "topic" ? (
           <span className="text-muted-foreground">话题 {data.topics.length}</span>
+        ) : (
+          <span className="text-muted-foreground">协作 {collabs.length}</span>
         )}
       </button>
       <div id={contentId} hidden={!expanded} className="max-h-[min(30rem,50dvh)] overflow-y-auto">
         <div className="px-5">
           <div role="tablist" aria-label="子会话类型" className="flex items-center gap-1">
-            {hasTopics && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "topic"}
-                data-testid="child-sessions-tab-topic"
-                className={cn(
-                  "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
-                  activeTab === "topic" && "bg-selected font-medium text-foreground",
-                )}
-                onClick={() => setTab("topic")}
-              >
-                话题 {data.topics.length}
-              </button>
-            )}
-            {hasDelegations && (
-              <button
-                type="button"
-                role="tab"
-                aria-selected={activeTab === "delegation"}
-                data-testid="child-sessions-tab-delegation"
-                className={cn(
-                  "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
-                  activeTab === "delegation" && "bg-selected font-medium text-foreground",
-                )}
-                onClick={() => setTab("delegation")}
-              >
-                委派 {delegationData.active.length + delegationData.inactive.length}
-              </button>
-            )}
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "topic"}
+              data-testid="child-sessions-tab-topic"
+              className={cn(
+                "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
+                activeTab === "topic" && "bg-selected font-medium text-foreground",
+              )}
+              onClick={() => setTab("topic")}
+            >
+              话题 {data.topics.length}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "delegation"}
+              data-testid="child-sessions-tab-delegation"
+              className={cn(
+                "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
+                activeTab === "delegation" && "bg-selected font-medium text-foreground",
+              )}
+              onClick={() => setTab("delegation")}
+            >
+              委派 {delegationData.active.length + delegationData.inactive.length}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "collab"}
+              data-testid="child-sessions-tab-collab"
+              className={cn(
+                "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
+                activeTab === "collab" && "bg-selected font-medium text-foreground",
+              )}
+              onClick={() => setTab("collab")}
+            >
+              协作 {collabs.length}
+            </button>
           </div>
         </div>
-        {activeTab === "topic" ? (
+        {activeTab === "collab" ? (
+          <div className="px-5 pb-4 pt-2">
+            {collabs.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">暂无协作</p>
+            ) : (
+              <ul aria-label="协作" className="space-y-1">
+                {collabs.map((card) => {
+                  const statusLabel = card.lastDeliveryStatus
+                    ? COLLAB_RAIL_STATUS[card.lastDeliveryStatus]
+                    : undefined;
+                  return (
+                    <li key={card.chatId}>
+                      <Link
+                        to="/projects/$projectId/chats/$chatId"
+                        params={{ projectId, chatId: card.chatId }}
+                        search={{ info: undefined, from: session.chat.id }}
+                        data-testid="collab-rail-row"
+                        data-chat-id={card.chatId}
+                        data-collab-kind={card.kind}
+                        className="flex items-center gap-2 rounded-control px-1 py-1.5 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <span className="min-w-0 flex-1 truncate text-[11px] font-medium">
+                          {card.title}
+                        </span>
+                        <span className="shrink-0 text-[10px] text-muted-foreground">
+                          {card.counterpartLabel}
+                        </span>
+                        {card.kind !== "system" && statusLabel && (
+                          <span className="shrink-0 text-[10px] text-muted-foreground">
+                            {statusLabel}
+                          </span>
+                        )}
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        ) : activeTab === "topic" ? (
           <>
+            {!hasTopics && (
+              <p className="px-5 pb-4 pt-2 text-[11px] text-muted-foreground">暂无话题</p>
+            )}
             {activeTopics.length > 0 && (
               <ul
                 aria-label="话题"
@@ -359,6 +427,9 @@ export function CrewRail({
           </>
         ) : (
           <>
+            {!hasDelegations && (
+              <p className="px-5 pb-4 pt-2 text-[11px] text-muted-foreground">暂无委托</p>
+            )}
             {[...delegationData.active, ...recentInactive].length > 0 && (
               <ul
                 aria-label="委派"

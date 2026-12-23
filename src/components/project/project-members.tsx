@@ -154,6 +154,8 @@ export function ProjectMembers({
   }
 
   const blocked = blockedError;
+  const leadBlocked =
+    blocked?.details.blockers.some((blocker) => blocker.kind === "project_lead") ?? false;
 
   return (
     <div>
@@ -355,13 +357,21 @@ export function ProjectMembers({
             <DialogTitle>{blocked ? "无法直接移除 Agent" : "确认移除 Agent？"}</DialogTitle>
             <DialogDescription>
               {blocked ? (
-                <>
-                  「{removing?.name ?? ""}
-                  」仍有未结责任，常规移除被下列事项阻塞。你可以先逐项处理，也可以
-                  一次确认强制移除：强制移除会自动中止运行、尝试收回租约、把 Chat
-                  负责人转接给你，并把 Task 退回
-                  proposed；无法确认撤销的租约保留为占用待处理，不会显示为空闲。
-                </>
+                leadBlocked ? (
+                  <>
+                    「{removing?.name ?? ""}
+                    」是现任 Project Lead，不能直接移除。请先在项目设置中换任给其他普通 Agent
+                    成员，再回来移除；没有其他合格成员时保留现任。
+                  </>
+                ) : (
+                  <>
+                    「{removing?.name ?? ""}
+                    」仍有未结责任，常规移除被下列事项阻塞。你可以先逐项处理，也可以
+                    一次确认强制移除：强制移除会自动中止运行、尝试收回租约、把 Chat
+                    负责人转接给你，并把 Task 退回
+                    proposed；无法确认撤销的租约保留为占用待处理，不会显示为空闲。
+                  </>
+                )
               ) : (
                 <>
                   确认把「{removing?.name ?? ""}」移出这个 Project？移除后，该 Agent 不再是当前
@@ -407,7 +417,7 @@ export function ProjectMembers({
             >
               {pending && !blocked ? "正在提交…" : "确认移除"}
             </Button>
-            {blocked && (
+            {blocked && !leadBlocked && (
               <Button
                 type="button"
                 variant="secondary"
