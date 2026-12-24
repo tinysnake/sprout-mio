@@ -1157,7 +1157,7 @@ describe("assistant brain M3 foreground coordination", () => {
   });
 
   it("filters hidden brain wake messages from observe, run inputs, read markers, and thread anchors", async () => {
-    const { dm, profile, project } = setupAssistant();
+    const { dm, profile, project, worker } = setupAssistant();
     const task = brain.enqueueAssistantBrainTask(dm.id, { brief: "M3_WAKE_PRIVACY", context: [] });
     await until(() => taskById(task.id).status === "completed", "privacy task completed");
     const result = await until(
@@ -1212,16 +1212,25 @@ describe("assistant brain M3 foreground coordination", () => {
     } catch (error) {
       threadError = error;
     }
-    expect(threadError?.code).toBe("not_found");
+    expect(threadError?.code).toBe("conflict");
     expect(publicMessages(dm.id).some((m) => m.id === wake.id)).toBe(false);
-    const thread = createThread({ parentChatId: dm.id }, ctx);
-    sqlite.prepare("UPDATE chat_thread SET anchor_message_id=? WHERE chat_id=?").run(wake.id, thread.chat.id);
+    const normalDm = chats.createDirectChat(project.id, worker.id, ctx).chat;
+    const thread = createThread({ parentChatId: normalDm.id }, ctx);
+    const hiddenAnchorId = `${wake.id}_thread_copy`;
+    sqlite
+      .prepare(
+        "INSERT INTO message (id, chat_id, sender_kind, sender_id, body) VALUES (?, ?, 'assistant_brain_wake', ?, ?)",
+      )
+      .run(hiddenAnchorId, thread.chat.id, task.id, wake.body);
+    sqlite
+      .prepare("UPDATE chat_thread SET anchor_message_id=? WHERE chat_id=?")
+      .run(hiddenAnchorId, thread.chat.id);
     expect(getThread(thread.chat.id).anchorMessageId).toBeUndefined();
     expect(chats.getChat(thread.chat.id, ctx).thread?.anchorMessageId).toBeUndefined();
     const firstMessage = chats.sendMessage(thread.chat.id, { senderKind: "human", senderId: ctx.userId, body: "legacy thread input" }, ctx, {}, [], { wake: false });
     const { preparePiMessage } = await import("../src/server/message-skills");
     const prepared = await preparePiMessage({ projectId: project.id, chatId: thread.chat.id, messageId: firstMessage.id }, { kind: "disabled" }, ctx);
-    expect(prepared.text).not.toContain(wake.id);
+    expect(prepared.text).not.toContain(hiddenAnchorId);
     expect(prepared.text).not.toContain(wake.body);
   });
 

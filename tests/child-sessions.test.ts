@@ -30,7 +30,8 @@ const project = createProject({ name: "Child Sessions" }, human);
 const lead = createAgentProfile({ name: "Lead", persona: "", harness: "pi" }, human);
 const worker = createAgentProfile({ name: "Worker", persona: "", harness: "pi" }, human);
 const other = createAgentProfile({ name: "Other", persona: "", harness: "pi" }, human);
-for (const agent of [lead, worker, other]) addProjectMember(project.id, agent.id, human);
+const assistant = createAgentProfile({ name: "Assistant", purpose: "assistant" }, human);
+for (const agent of [lead, worker, other, assistant]) addProjectMember(project.id, agent.id, human);
 const crew = createCrewChat(
   project.id,
   crewInput({
@@ -121,6 +122,10 @@ describe("Child session rails", () => {
     expect(dmRail.delegations.active).toEqual([]);
     expect(() => createThread({ parentChatId: parent.childChatId }, human)).toThrow(
       /只能从 DM 或 Crew 开启话题/,
+    );
+    const assistantDm = createDirectChat(project.id, assistant.id, human);
+    expect(() => createThread({ parentChatId: assistantDm.chat.id }, human)).toThrow(
+      /小助手不支持子话题/,
     );
   });
 });

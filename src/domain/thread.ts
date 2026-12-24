@@ -10,6 +10,7 @@ import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
 import {
   agentInstance,
+  agentProfile,
   agentRun,
   agentRunInput,
   chat,
@@ -85,6 +86,13 @@ export function createThread(
   const actor = actorFromContext(ctx);
   if (!isEffectiveMember(actor, parent)) throw new ChatError("forbidden", "不是父会话成员");
   const agentProfileId = parentPrimaryAgent(parent.id);
+  const parentAgent = db
+    .select({ purpose: agentProfile.purpose })
+    .from(agentProfile)
+    .where(eq(agentProfile.id, agentProfileId))
+    .get();
+  if (parentAgent?.purpose === "assistant")
+    throw new ChatError("conflict", "小助手不支持子话题");
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
     .from(projectMember)
