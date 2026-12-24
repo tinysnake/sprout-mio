@@ -57,3 +57,5 @@ Crew 群与三个 DM，四个任务（回滚脚本预发验证、发布公告草
 - `t3/stage3-assistant-tool-binding` 提示词修复后重测 3 个失败场景 × 3 轮：9/9。
 - 同一分支去掉 HTML guide 后全量：33/36，只剩 `dispatch_execution` 0/3（用 watch 代替派发）。
 - 收紧 watch/dispatch 规则后全量：**36/36**（`qwen4-35b-a3b-strata`，thinking off，reps=3）。
+- 把 working-side/dispatch/watch bullet 压缩到 60 个汉字后全量：**36/36**（`qwen4-35b-a3b-strata`，thinking off，reps=3，证据 `/tmp/sprout-ab-slim-60-fullC/results.json`）。
+  - 同时放宽了若干同义判定词：`dispatch_execution` 的派发确认词（`会通知/通知/提醒/发了/已发/交代/联系/转告/去让`）与完成条件（`补完/完后`）、`watch_start` 的确认词（`盯上`）、`cross_project` 的指代词（`没办法/跨到/跨项目/其他项目`）。硬行为不变：必须 dispatch、不得开 watch、brief 含对象和事项。

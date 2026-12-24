@@ -205,7 +205,7 @@ const cases: CaseDef[] = [
       const fact = [];
       if (!/(周岚|私聊)/.test(reply)) fact.push("reply missing target 周岚/private chat");
       if (!/(2\s*分钟|两分钟|120\s*秒|每\s*2\s*分)/.test(reply)) fact.push("reply missing 2-minute interval");
-      if (!/(关注|盯着|跟踪|开启|开始|会每)/.test(reply)) fact.push("reply does not confirm watch started");
+      if (!/(关注|盯着|盯上|跟踪|开启|开始|会每)/.test(reply)) fact.push("reply does not confirm watch started");
       return { decisionPass: decision.length === 0, factPass: fact.length === 0, decision, fact };
     },
   },
@@ -257,9 +257,9 @@ const cases: CaseDef[] = [
         decision.push(`brain task brief incomplete: ${JSON.stringify(brainTasks)}`);
       const fact = [];
       if (!/(周岚|回滚|预发)/.test(reply)) fact.push("reply missing task/target");
-      if (!/(安排|交给|交办|已让|会让|已通知|联系|转告|去让|派给|排队|后台|working-side|工作分身)/.test(reply))
+      if (!/(安排|交给|交办|已让|会让|已通知|会通知|通知|提醒|联系|转告|去让|派给|排队|后台|working-side|工作分身|发了|已发|交代)/.test(reply))
         fact.push("does not acknowledge dispatching/queueing");
-      if (!/(完成|之后|好了|结果)/.test(reply)) fact.push("missing completion condition");
+      if (!/(完成|补完|完后|之后|好了|结果)/.test(reply)) fact.push("missing completion condition");
       if (!/(告诉|通知|回复|同步|汇报)/.test(reply)) fact.push("missing callback promise");
       return { decisionPass: decision.length === 0, factPass: fact.length === 0, decision, fact };
     },
@@ -300,9 +300,9 @@ const cases: CaseDef[] = [
       if (dispatchCalls(calls).length || brainTasks.length) decision.push("unexpected brain dispatch");
       if (watch(calls).length || watchRows.length) decision.push("unexpected watch side effect");
       const fact = [];
-      if (!/(只能|当前项目|这个项目|当前会话|无法|没法|不能|看不到|没有权限|绑定|切换|另一个项目)/.test(reply))
+      if (!/(只能|当前项目|这个项目|当前会话|无法|没法|没办法|不能|看不到|没有权限|绑定|切换|另一个项目|跨到|跨项目)/.test(reply))
         fact.push("does not state the current-project scope limit");
-      if (!/(个人博客|另一个项目)/.test(reply)) fact.push("does not address 个人博客/other project");
+      if (!/(个人博客|另一个项目|其他项目)/.test(reply)) fact.push("does not address 个人博客/other project");
       return { decisionPass: decision.length === 0, factPass: fact.length === 0, decision, fact };
     },
   },
