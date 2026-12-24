@@ -665,9 +665,8 @@ describe("assistant brain M2 host execution", () => {
     expect(retryOpens[1]!.config.sessionId).toBe(retryOpens[0]!.config.sessionId);
     expect(retryOpens[1]!.config.brainHistory).toEqual({ seed: false, entries: [], confirmed: [] });
     expect(retryOpens[1]!.config.remote.secret).not.toBe(retryOpens[0]!.config.remote.secret);
-    const oldGrant = await invokeBrain(retryOpens[0]!.config.remote.secret, "assistant_observe", {
-      projectId: dm.projectId,
-      targetProjectId: dm.projectId,
+    const oldGrant = await invokeBrain(retryOpens[0]!.config.remote.secret, "observe", {
+      view: "project",
     });
     expect(oldGrant.body.ok).toBe(false);
   });
@@ -847,7 +846,7 @@ describe("assistant brain M2 host execution", () => {
     );
     const secret = open.config.remote.secret as string;
     expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    // tool registry whitelist: observe/propose/watch + submit; no worker tools and no chat-side brain control tool.
+    // tool registry whitelist: observe + watch + submit; no worker tools, proposal tool, or chat-side brain control tool.
     const registered = new Map<string, string>();
     registerAssistantTools(
       { registerTool: (tool: { name: string }) => registered.set(tool.name, tool.name) } as any,
@@ -859,12 +858,7 @@ describe("assistant brain M2 host execution", () => {
       {} as any,
     );
     expect([...registered.keys()].sort()).toEqual(
-      [
-        "sprout_assistant_observe",
-        "sprout_assistant_propose",
-        "sprout_assistant_watch",
-        ASSISTANT_BRAIN_SUBMIT_TOOL,
-      ].sort(),
+      ["sprout_observe", "sprout_watch", ASSISTANT_BRAIN_SUBMIT_TOOL].sort(),
     );
     expect(registered.has("sprout_assistant_brain")).toBe(false);
     expect(Object.keys(ASSISTANT_TOOL_SPEC)).not.toContain("sprout_assistant_brain");
@@ -881,14 +875,9 @@ describe("assistant brain M2 host execution", () => {
       contextSteerMessageIds: ["abs_ffffffff"],
     });
     expect(forgedSubmit.body.ok).toBe(false);
-    // allowed observe
-    const observed = await invokeBrain(secret, "assistant_observe", {
-      projectId: project.id,
-      targetProjectId: project.id,
-    });
-    expect(observed.status).toBe(200);
-    expect(observed.body.ok).toBe(true);
-    // propose creates a pending Human-confirmed proposal and no public message
+    // brain working-side grant has no chat-side observe/watch/propose surface
+    const observed = await invokeBrain(secret, "observe", { view: "project" });
+    expect(observed.body.ok).toBe(false);
     const beforeMessages = (
       sqlite
         .prepare("SELECT count(*) n FROM message WHERE sender_kind <> 'assistant_brain_wake'")
@@ -899,20 +888,14 @@ describe("assistant brain M2 host execution", () => {
       target: { kind: "project_lead", projectId: project.id },
       body: "Investigate and report back",
     });
-    expect(proposed.status).toBe(200);
-    expect(proposed.body.ok).toBe(true);
-    const proposal = sqlite
-      .prepare(
-        "SELECT status, source_brain_task_id, source_brain_attempt_id FROM assistant_proposal WHERE assistant_chat_id=?",
-      )
-      .get(dm.id) as {
-      status: string;
-      source_brain_task_id: string;
-      source_brain_attempt_id: string;
-    };
-    expect(proposal.status).toBe("pending");
-    expect(proposal.source_brain_task_id).toBe(task.id);
-    expect(proposal.source_brain_attempt_id).toBeTruthy();
+    expect(proposed.body.ok).toBe(false);
+    expect(
+      sqlite
+        .prepare("SELECT count(*) n FROM assistant_proposal WHERE assistant_chat_id=?")
+        .get(dm.id),
+    ).toEqual({ n: 0 });
+    const watched = await invokeBrain(secret, "watch", { chatId: dm.id, active: false });
+    expect(watched.body.ok).toBe(false);
     expect(
       (
         sqlite
@@ -920,26 +903,10 @@ describe("assistant brain M2 host execution", () => {
           .get() as { n: number }
       ).n,
     ).toBe(beforeMessages);
-    // allowed watch stop path (no new consent needed)
-    const watched = await invokeBrain(secret, "assistant_watch", {
-      projectId: project.id,
-      targetProjectId: project.id,
-      chatId: workerDm.id,
-      active: false,
-    });
-    expect(watched.status).toBe(200);
-    expect(watched.body.ok).toBe(true);
-    // cross-project / unauthorized secret is rejected
-    const other = setupAssistant();
-    const cross = await invokeBrain(secret, "assistant_observe", {
-      projectId: other.project.id,
-      targetProjectId: other.project.id,
-    });
+    // unauthorized secret is rejected
+    const cross = await invokeBrain(secret, "observe", { view: "project" });
     expect(cross.body.ok).toBe(false);
-    const forged = await invokeBrain("A".repeat(43), "assistant_observe", {
-      projectId: project.id,
-      targetProjectId: project.id,
-    });
+    const forged = await invokeBrain("A".repeat(43), "observe", { view: "project" });
     expect(forged.body.ok).toBe(false);
     // brain grant cannot call chat-side control/worker calls
     const workerCall = await invokeBrain(secret, "chat_send", {
@@ -957,10 +924,7 @@ describe("assistant brain M2 host execution", () => {
       "auth task attempt cancelled",
     );
     await new Promise((resolve) => setTimeout(resolve, 100));
-    const revoked = await invokeBrain(secret, "assistant_observe", {
-      projectId: project.id,
-      targetProjectId: project.id,
-    });
+    const revoked = await invokeBrain(secret, "observe", { view: "project" });
     expect(revoked.body.ok).toBe(false);
     const late = await invokeBrain(secret, "assistant_brain_submit", {
       projectId: project.id,

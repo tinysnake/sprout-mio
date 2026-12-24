@@ -51,10 +51,8 @@ function fixture() {
       ctx.userId,
       ctx.requestId,
       {
-        type: "assistant_watch",
+        type: "watch",
         input: {
-          projectId: project.id,
-          targetProjectId: project.id,
           chatId: target.id,
           intervalSeconds: 60,
           ...(active === undefined ? {} : { active }),
@@ -92,7 +90,7 @@ function fixture() {
       );
     return { msg, run };
   };
-  return { dm, target, worker, call, events, say };
+  return { dm, target, worker, run, call, events, say };
 }
 afterEach(() => {
   sqlite
@@ -327,67 +325,59 @@ describe("Chat watch digest windows", () => {
     ]);
     expect(assistant.assistantPanel(f.dm.id, ctx).decisions).toEqual([]);
   });
-  it("tool stop is idempotent, suppresses digests and old intents, and permits a fresh Human confirmation", () => {
+  it("tool stop is idempotent, suppresses later digests, and re-enabling records a fresh watch", () => {
     const f = fixture();
-    f.call();
-    expect(
-      assistant.assistantPanel(f.dm.id, ctx).decisions.filter((e) => e.fact.watchIntent),
-    ).toHaveLength(1);
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
-    expect(
-      assistant.assistantPanel(f.dm.id, ctx).decisions.filter((e) => e.fact.watchIntent),
-    ).toHaveLength(0);
+    expect(f.call()).toMatchObject({
+      action: "enabled",
+      active: true,
+      intervalSeconds: 60,
+      target: { chatId: f.target.id },
+    });
+    expect(assistant.assistantPanel(f.dm.id, ctx).watches).toHaveLength(1);
     f.say("Do not forward after stop", 5);
-    expect(f.call(false)).toMatchObject({ active: false, action: "stopped", chatId: f.target.id });
-    expect(f.call(false)).toMatchObject({ active: false, action: "stopped" });
+    expect(f.call(false)).toMatchObject({
+      action: "stopped",
+      active: false,
+      target: { chatId: f.target.id },
+    });
+    expect(f.call(false)).toMatchObject({ action: "stopped", active: false });
     observer.sampleAssistantRuns(at(60));
     expect(f.events()).toEqual([]);
-    expect(assistant.assistantPanel(f.dm.id, ctx).watches).toEqual([]);
     expect(
-      assistant.assistantPanel(f.dm.id, ctx).decisions.filter((e) => e.fact.watchIntent),
+      assistant.assistantPanel(f.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
     ).toEqual([]);
-    f.call();
+    expect(f.call()).toMatchObject({ action: "enabled", active: true });
     expect(
-      assistant.assistantPanel(f.dm.id, ctx).decisions.filter((e) => e.fact.watchIntent),
+      assistant.assistantPanel(f.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
     ).toHaveLength(1);
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(61), 60);
-    expect(assistant.assistantPanel(f.dm.id, ctx).watches).toHaveLength(1);
   });
-  it("does not stop another DM or Human's watch, consumes pending-only intents, and rejects stale confirmation IDs", () => {
+  it("stops only the caller's watch and rejects foreign Human or cross-Project targets", () => {
     const f = fixture();
     const second = fixture();
-    observer.setAssistantWatch(second.dm.id, project.id, f.target.id, true, ctx, instant, 60);
-    f.call();
-    const old = assistant.assistantPanel(f.dm.id, ctx).decisions.find((e) => e.fact.watchIntent)!;
-    f.call(false);
-    expect(assistant.assistantPanel(second.dm.id, ctx).watches).toHaveLength(1);
+    expect(second.call()).toMatchObject({ action: "enabled", active: true });
+    expect(f.call()).toMatchObject({ action: "enabled", active: true });
     expect(
-      sqlite.prepare("SELECT * FROM assistant_watch WHERE assistant_chat_id=?").all(f.dm.id),
+      assistant.assistantPanel(second.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
+    ).toHaveLength(1);
+    expect(f.call(false)).toMatchObject({ action: "stopped", active: false });
+    expect(
+      assistant.assistantPanel(second.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
+    ).toHaveLength(1);
+    expect(
+      assistant.assistantPanel(f.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
     ).toEqual([]);
     expect(() =>
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(1), 60, old.id),
-    ).toThrow("关注意图已处理");
-    expect(() =>
-      observer.setAssistantWatch(
-        second.dm.id,
-        project.id,
-        f.target.id,
-        false,
-        { ...ctx, userId: "unrelated-human" },
-        at(1),
-      ),
+      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, false, {
+        ...ctx,
+        userId: "foreign",
+      }),
     ).toThrow();
-    f.call();
-    const fresh = assistant.assistantPanel(f.dm.id, ctx).decisions.find((e) => e.fact.watchIntent)!;
-    expect(fresh.id).not.toBe(old.id);
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(2), 60, fresh.id);
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(2), 60, fresh.id);
-    expect(assistant.assistantPanel(f.dm.id, ctx).watches).toHaveLength(1);
-    f.call(false);
     expect(() =>
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(3), 60, fresh.id),
-    ).toThrow("关注意图已处理");
-    expect(assistant.assistantPanel(second.dm.id, ctx).watches).toHaveLength(1);
+      observer.setAssistantWatch(second.dm.id, project.id, second.target.id, false, {
+        ...ctx,
+        userId: "foreign",
+      }),
+    ).toThrow();
   });
   it("bounds sampled content with traceable source IDs and does not replay the omitted remainder", () => {
     const f = fixture();
@@ -443,24 +433,32 @@ describe("Chat watch digest windows", () => {
   it("parses stop without overloading intervalSeconds", () => {
     expect(
       assistantCallSchema.safeParse({
-        type: "assistant_watch",
-        input: {
-          projectId: project.id,
-          targetProjectId: project.id,
-          chatId: "chat",
-          active: false,
-        },
+        type: "watch",
+        input: { chatId: "chat", active: false },
       }).success,
     ).toBe(true);
     expect(
       assistantCallSchema.safeParse({
+        type: "watch",
+        input: { chatId: "chat", active: false, intervalSeconds: 60 },
+      }).success,
+    ).toBe(false);
+    expect(
+      assistantCallSchema.safeParse({
+        type: "watch",
+        input: { projectId: project.id, chatId: "chat", intervalSeconds: 60 },
+      }).success,
+    ).toBe(false);
+    expect(
+      assistantCallSchema.safeParse({
+        type: "watch",
+        input: { chatId: "chat", intervalSeconds: 0 },
+      }).success,
+    ).toBe(false);
+    expect(
+      assistantCallSchema.safeParse({
         type: "assistant_watch",
-        input: {
-          projectId: project.id,
-          targetProjectId: project.id,
-          chatId: "chat",
-          intervalSeconds: 0,
-        },
+        input: { chatId: "chat", intervalSeconds: 60 },
       }).success,
     ).toBe(false);
   });
@@ -614,69 +612,54 @@ describe("Chat watch digest windows", () => {
       ).not.toBeNull();
     }
   });
-  it("rejects only the exact Human intent durably without cancelling active or unrelated watches", () => {
+  it("keeps the watch target attached to the caller Project and records restart history", () => {
     const f = fixture();
     const other = fixture();
-    f.call();
-    const intent = assistant
-      .assistantPanel(f.dm.id, ctx)
-      .decisions.find((e) => e.fact.watchIntent)!;
-    observer.setAssistantWatch(other.dm.id, project.id, other.target.id, true, ctx, instant, 60);
-    expect(() => observer.rejectAssistantWatchIntent(other.dm.id, intent.id, ctx)).toThrow();
-    expect(() =>
-      observer.rejectAssistantWatchIntent(f.dm.id, intent.id, { ...ctx, userId: "foreign" }),
-    ).toThrow();
-    expect(observer.rejectAssistantWatchIntent(f.dm.id, intent.id, ctx, at(1))).toEqual({
-      rejected: true,
-    });
-    expect(observer.rejectAssistantWatchIntent(f.dm.id, intent.id, ctx, at(2))).toEqual({
-      rejected: true,
-    });
-    expect(assistant.assistantPanel(f.dm.id, ctx).decisions).toEqual([]);
-    expect(assistant.assistantPanel(f.dm.id, ctx).watches).toEqual([]);
-    expect(assistant.assistantPanel(other.dm.id, ctx).watches).toHaveLength(1);
-    expect(() =>
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(3), 60, intent.id),
-    ).toThrow();
-    f.call();
-    const fresh = assistant.assistantPanel(f.dm.id, ctx).decisions.find((e) => e.fact.watchIntent)!;
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(4), 60, fresh.id);
-    const pending = assistant.captureAssistantFact(
-      f.dm.id,
-      "independent-pending",
-      { ...intent.fact },
-      at(5),
-    );
-    observer.rejectAssistantWatchIntent(f.dm.id, pending.id, ctx, at(6));
-    expect(assistant.assistantPanel(f.dm.id, ctx).watches).toHaveLength(1);
+    expect(f.call()).toMatchObject({ action: "enabled", active: true, intervalSeconds: 60 });
+    expect(other.call()).toMatchObject({ action: "enabled", active: true, intervalSeconds: 60 });
     expect(assistant.assistantPanel(f.dm.id, ctx).watches[0]).toMatchObject({
       targetKind: "dm",
       targetProjectName: "Window project",
       targetLabel: f.worker.name,
     });
+    expect(f.call(false)).toMatchObject({ action: "stopped", active: false, intervalSeconds: 60 });
+    expect(f.call()).toMatchObject({ action: "enabled", active: true, intervalSeconds: 60 });
+    expect(
+      sqlite.prepare("SELECT * FROM assistant_watch WHERE assistant_chat_id=?").all(f.dm.id),
+    ).toHaveLength(2);
+    expect(
+      assistant.assistantPanel(f.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
+    ).toHaveLength(1);
+    expect(
+      assistant.assistantPanel(other.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
+    ).toHaveLength(1);
   });
-  it("reports watch consent and refusal back to the assistant conversation", () => {
+  it("returns target, current state and interval in every watch tool receipt", () => {
     const f = fixture();
-    const receipts = () =>
-      (
-        sqlite
-          .prepare(
-            "SELECT body FROM message WHERE chat_id=? AND sender_kind='assistant_event' ORDER BY created_at",
-          )
-          .all(f.dm.id) as { body: string }[]
-      ).map((row) => row.body);
-    f.call();
-    const refused = assistant
-      .assistantPanel(f.dm.id, ctx)
-      .decisions.find((e) => e.fact.watchIntent)!;
-    observer.rejectAssistantWatchIntent(f.dm.id, refused.id, ctx, at(1));
-    expect(receipts()).toContain(`Human 拒绝持续关注「${f.worker.name}」，不要自动关注这个对话。`);
-    f.call();
-    const accepted = assistant
-      .assistantPanel(f.dm.id, ctx)
-      .decisions.find((e) => e.fact.watchIntent)!;
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(2), 60, accepted.id);
-    expect(receipts()).toContain(`Human 同意持续关注「${f.worker.name}」，每 1 分钟汇报进展。`);
+    const enabled = f.call();
+    expect(enabled).toMatchObject({
+      action: "enabled",
+      projectId: project.id,
+      target: { chatId: f.target.id, kind: "dm" },
+      active: true,
+      intervalSeconds: 60,
+    });
+    expect((enabled as { target?: { title?: string | null } }).target?.title).toBe(
+      f.target.title ?? null,
+    );
+    f.call(false);
+    const started = assistant.dispatchAssistantCall(
+      f.run.id,
+      ctx.userId,
+      ctx.requestId,
+      { type: "watch", input: { chatId: f.target.id } },
+      () => null,
+    );
+    expect(started as unknown).toMatchObject({
+      action: "enabled",
+      active: true,
+      intervalSeconds: 300,
+    });
   });
   it("delivers ready decisions and summaries across DMs behind 100 unfinished summary jobs", () => {
     const blocked = fixture();
@@ -723,17 +706,10 @@ describe("Chat watch digest windows", () => {
       { summary: "讨论已结束，无待办。", model: "fixture", effort: "off" },
       at(120),
     );
-    const decision = fixture();
-    expect(decision.call()).toMatchObject({ active: false, eventId: expect.any(String) });
+    const stopped = fixture();
+    expect(stopped.call(false)).toMatchObject({ action: "stopped", active: false });
     assistant.deliverAssistantEvents(at(121));
     expect(ready.events()[0].message_id).not.toBeNull();
-    const decisionEvent = sqlite
-      .prepare(
-        "SELECT message_id FROM assistant_event WHERE assistant_chat_id=? AND json_extract(fact,'$.kind')='decision'",
-      )
-      .get(decision.dm.id) as { message_id: string | null } | undefined;
-    expect(decisionEvent).toBeDefined();
-    expect(decisionEvent!.message_id).not.toBeNull();
     expect(blocked.events().every((event) => event.message_id === null)).toBe(true);
   });
   it("does not auto-enqueue old delivered digests and never labels raw legacy text a semantic summary", () => {

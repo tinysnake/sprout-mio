@@ -205,6 +205,7 @@ function AgentsScene({ embedded }: { embedded: boolean }) {
       harness: "pi",
       purpose: "worker",
       chatSideEnabled: false,
+      chatSideAssistant: false,
       createdBy: "demo-human",
       createdAt: now,
       updatedAt: now,

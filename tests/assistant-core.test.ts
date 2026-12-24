@@ -37,6 +37,7 @@ const helper = createAgentProfile({ name: "Helper" }, ctx);
 sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(helper.id);
 addProjectMember(project.id, worker.id, ctx);
 addProjectMember(project.id, helper.id, ctx);
+sqlite.prepare("UPDATE agent_profile SET chat_side_assistant=1 WHERE id=?").run(helper.id);
 const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
 const work = chats.createDirectChat(project.id, worker.id, ctx).chat;
 const instant = new Date("2026-11-08T12:00:00Z");
@@ -79,19 +80,18 @@ describe("native assistant authority and durable work", () => {
       ctx.userId,
       ctx.requestId,
       {
-        type: "assistant_observe",
-        input: { projectId: project.id, targetProjectId: project.id, limit: 50, offset: 0 },
+        type: "observe",
+        input: { view: "project" },
       },
       () => null,
-    );
-    expect(observed).toMatchObject({
-      agents: expect.not.arrayContaining([expect.objectContaining({ id: helper.id })]),
-    });
-    expect(observed).toMatchObject({
-      agents: expect.arrayContaining([
-        { id: fresh.id, agentProfileId: fresh.id, name: fresh.name, purpose: "worker" },
+      instant,
+    ) as { agents?: { items: unknown[] } };
+    expect(observed.agents?.items).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ agentProfileId: helper.id, name: helper.name }),
+        expect.objectContaining({ agentProfileId: fresh.id, name: fresh.name }),
       ]),
-    });
+    );
     expect(
       (
         sqlite
@@ -135,7 +135,7 @@ describe("native assistant authority and durable work", () => {
     }
   });
 
-  it("rejects direct Agent or Crew proposal targets at the tool contract boundary", async () => {
+  it("retires the standalone propose tool and rejects Project selection fields", async () => {
     const { assistantCallSchema } = await import("../src/contracts/assistant");
     for (const target of [
       { kind: "dm_agent", projectId: project.id, agentProfileId: worker.id },
@@ -157,9 +157,28 @@ describe("native assistant authority and durable work", () => {
           body: "Ordinary lead collaboration",
         },
       }).success,
+    ).toBe(false);
+    expect(
+      assistantCallSchema.safeParse({
+        type: "observe",
+        input: { view: "project", projectId: project.id },
+      }).success,
+    ).toBe(false);
+    expect(
+      assistantCallSchema.safeParse({
+        type: "observe",
+        input: { view: "project", targetProjectId: project.id },
+      }).success,
+    ).toBe(false);
+    expect(
+      assistantCallSchema.safeParse({ type: "observe", input: { view: "project" } }).success,
+    ).toBe(true);
+    expect(
+      assistantCallSchema.safeParse({ type: "watch", input: { chatId: work.id, active: false } })
+        .success,
     ).toBe(true);
   });
-  it("keeps watch intervals and clocks independent and never activates tool intent without Human consent", () => {
+  it("keeps watch intervals and clocks independent with direct explicit activation", () => {
     const profile = createAgentProfile({ name: "Interval helper", purpose: "assistant" }, ctx);
     addProjectMember(project.id, profile.id, ctx);
     const sourceChat = chats.createDirectChat(project.id, profile.id, ctx).chat;
@@ -173,19 +192,27 @@ describe("native assistant authority and durable work", () => {
         ctx.userId,
         ctx.requestId,
         {
-          type: "assistant_watch",
-          input: { projectId: project.id, targetProjectId: project.id, chatId, intervalSeconds },
+          type: "watch",
+          input: { chatId, intervalSeconds },
         },
         () => null,
+        instant,
       );
-    expect(tool(work.id, 60)).toMatchObject({ active: false, intervalSeconds: 60 });
-    expect(assistant.assistantPanel(sourceChat.id, ctx).watches).toHaveLength(0);
-    observer.setAssistantWatch(sourceChat.id, project.id, work.id, true, ctx, instant, 60);
-    observer.setAssistantWatch(sourceChat.id, project.id, otherChat.id, true, ctx, instant, 900);
+    expect(tool(work.id, 60)).toMatchObject({
+      action: "enabled",
+      active: true,
+      intervalSeconds: 60,
+    });
+    expect(assistant.assistantPanel(sourceChat.id, ctx).watches).toHaveLength(1);
     const consent = assistant
       .assistantPanel(sourceChat.id, ctx)
       .watches.find((w) => w.targetChatId === work.id)!;
-    expect(tool(work.id, 120)).toMatchObject({ active: true, intervalSeconds: 120 });
+    observer.setAssistantWatch(sourceChat.id, project.id, otherChat.id, true, ctx, instant, 900);
+    expect(tool(work.id, 120)).toMatchObject({
+      action: "updated",
+      active: true,
+      intervalSeconds: 120,
+    });
     const updated = assistant.assistantPanel(sourceChat.id, ctx).watches;
     expect(updated.find((w) => w.targetChatId === work.id)).toMatchObject({
       consentedAt: consent.consentedAt,

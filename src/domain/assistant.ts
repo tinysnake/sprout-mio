@@ -2,7 +2,7 @@ import { AGENT_SIDE } from "../contracts/agent-execution";
 import { captureFeishuMessage } from "./feishu-delivery";
 import { assistantTextPreview } from "../lib/assistant-display";
 import { createHash } from "node:crypto";
-import { and, asc, desc, eq, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { db, sqlite } from "../db";
 import {
   agentInstance,
@@ -30,23 +30,14 @@ import { assistantInputContextSchema } from "../contracts/assistant";
 import { readAssistantNativeFacts } from "./assistant-native-facts";
 import type { AssistantCall, AssistantFact, AssistantTarget } from "../contracts/assistant";
 import { assertProjectAccess, ProjectAccessError, type ProjectContext } from "./access";
+import { AssistantError } from "./assistant-errors";
+export { AssistantError };
 import { getChat, ensureInstance, ChatError } from "./chat";
+import { observeProject } from "./assistant-observe";
+import { applyAssistantWatch } from "./assistant-watch-control";
 import { createAssistantOperationCollab, deliverCollabMessage } from "./collab";
-import {
-  enrollAssistantInterest,
-  rescheduleWatch,
-  stopAssistantWatch,
-  resolveWatchIntents,
-} from "./assistant-interest";
+import { enrollAssistantInterest } from "./assistant-interest";
 
-export class AssistantError extends Error {
-  constructor(
-    readonly code: "not_found" | "forbidden" | "conflict",
-    message = "Assistant 操作不可用",
-  ) {
-    super(message);
-  }
-}
 const id = () => newId(ID_PREFIXES.message);
 export function assistantSource(chatId: string, ctx: ProjectContext) {
   if (ctx.agent) throw new AssistantError("forbidden");
@@ -81,7 +72,12 @@ export function assistantSource(chatId: string, ctx: ProjectContext) {
   if (!profile) throw new AssistantError("not_found");
   return { current, profile };
 }
-export function assistantPrincipal(runId: string, userId: string, requestId: string) {
+export function chatSidePrincipal(
+  runId: string,
+  userId: string,
+  requestId: string,
+  options: { watch?: boolean } = {},
+) {
   const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
   const instance =
     run && db.select().from(agentInstance).where(eq(agentInstance.id, run.instanceId)).get();
@@ -94,11 +90,51 @@ export function assistantPrincipal(runId: string, userId: string, requestId: str
     instance.projectId !== run.projectId
   )
     throw new AssistantError("not_found");
-  const ctx = { userId, requestId };
-  const source = assistantSource(run.chatId, ctx);
-  if (source.profile.id !== instance.agentProfileId || source.current.projectId !== run.projectId)
+  const ctx: ProjectContext = { userId, requestId };
+  let current: ReturnType<typeof getChat>;
+  try {
+    current = getChat(run.chatId, ctx);
+  } catch {
     throw new AssistantError("not_found");
-  return { ...source, run, ctx };
+  }
+  if (current.projectId !== run.projectId || current.archivedAt)
+    throw new AssistantError("not_found");
+  const profile = db
+    .select({ profile: agentProfile })
+    .from(chatEffectiveMember)
+    .innerJoin(agentProfile, eq(agentProfile.id, chatEffectiveMember.memberId))
+    .innerJoin(
+      projectMember,
+      and(
+        eq(projectMember.projectId, run.projectId),
+        eq(projectMember.agentProfileId, agentProfile.id),
+      ),
+    )
+    .where(
+      and(
+        eq(chatEffectiveMember.chatId, run.chatId),
+        eq(chatEffectiveMember.memberKind, "agent"),
+        eq(chatEffectiveMember.memberId, instance.agentProfileId),
+        eq(agentProfile.chatSideEnabled, true),
+        eq(agentProfile.createdBy, userId),
+      ),
+    )
+    .get()?.profile;
+  if (!profile || profile.id !== instance.agentProfileId) throw new AssistantError("not_found");
+  if (current.kind !== "dm" && current.kind !== "crew") throw new AssistantError("not_found");
+  if (options.watch) {
+    if (
+      !profile.chatSideAssistant ||
+      current.kind !== "dm" ||
+      current.owner.kind !== "human" ||
+      current.owner.id !== userId
+    )
+      throw new AssistantError("not_found");
+  }
+  return { current, profile, run, ctx };
+}
+export function assistantPrincipal(runId: string, userId: string, requestId: string) {
+  return chatSidePrincipal(runId, userId, requestId);
 }
 /** 大脑调用只按 attempt/task/brain 与 DM 的实时有效状态授权。 */
 export function assistantBrainPrincipal(input: {
@@ -658,204 +694,33 @@ export function dispatchAssistantCall(
   requestId: string,
   call: AssistantCall,
   liveActivity: (runId: string) => unknown,
+  now: Date = new Date(),
 ) {
-  return dispatchAssistantOperation(
-    assistantPrincipal(runId, userId, requestId),
-    call,
-    liveActivity,
-    "public",
-  );
+  if (call.type === "watch") {
+    const source = chatSidePrincipal(runId, userId, requestId, { watch: true });
+    return applyAssistantWatch(
+      {
+        current: source.current,
+        profile: source.profile,
+        userId,
+      },
+      call.input,
+      now,
+    );
+  }
+  const source = chatSidePrincipal(runId, userId, requestId);
+  return observeProject(source.current.projectId, source.ctx, call.input, now, liveActivity);
 }
 
 export function dispatchAssistantBrainCall(
   input: Parameters<typeof assistantBrainPrincipal>[0],
-  call: AssistantCall,
-  liveActivity: (runId: string) => unknown,
+  _call: AssistantCall,
+  _liveActivity: (runId: string) => unknown,
 ) {
-  return dispatchAssistantOperation(assistantBrainPrincipal(input), call, liveActivity, "internal");
+  assistantBrainPrincipal(input);
+  throw new AssistantError("not_found");
 }
 
-function dispatchAssistantOperation(
-  source: AssistantOperationSource,
-  call: AssistantCall,
-  liveActivity: (runId: string) => unknown,
-  deliveryMode: "public" | "internal",
-) {
-  const userId = source.ctx.userId;
-  switch (call.type) {
-    case "assistant_propose":
-      return createAssistantProposal(
-        source,
-        call.input.target,
-        call.input.body,
-        new Date(),
-        deliveryMode,
-      );
-    case "assistant_watch": {
-      const now = new Date();
-      if (call.input.active === false)
-        return stopAssistantWatch(
-          source.current.id,
-          call.input.targetProjectId,
-          call.input.chatId,
-          source.ctx.userId,
-          now,
-        );
-      visibleTarget(call.input.targetProjectId, call.input.chatId, source.ctx);
-      const current = db
-        .select()
-        .from(assistantWatch)
-        .where(
-          and(
-            eq(assistantWatch.assistantChatId, source.current.id),
-            eq(assistantWatch.targetProjectId, call.input.targetProjectId),
-            eq(assistantWatch.targetChatId, call.input.chatId),
-            isNull(assistantWatch.revokedAt),
-          ),
-        )
-        .get();
-      const intervalSeconds = call.input.intervalSeconds ?? current?.intervalSeconds ?? 300;
-      if (current) {
-        db.update(assistantWatch)
-          .set({ intervalSeconds })
-          .where(eq(assistantWatch.id, current.id))
-          .run();
-        rescheduleWatch({ ...current, intervalSeconds }, now);
-      }
-      resolveWatchIntents(source.current.id, call.input.targetProjectId, call.input.chatId, now);
-      const event = captureAssistantFact(
-        source.current.id,
-        `watch-intent:${id()}`,
-        {
-          kind: "decision",
-          watchIntent: !current,
-          intervalSeconds,
-          targetProjectId: call.input.targetProjectId,
-          targetChatId: call.input.chatId,
-          body: current
-            ? `已更新关注间隔为 ${intervalSeconds}s；沿用原 Human 授权。`
-            : `是否每 ${intervalSeconds}s 持续关注此 Chat 的工作？仅确认后生效。`,
-          sampledAt: now.toISOString(),
-        },
-        now,
-        deliveryMode,
-      );
-      if (deliveryMode === "public") deliverAssistantEvents(now);
-      return { eventId: event.id, active: !!current, intervalSeconds };
-    }
-    case "assistant_observe": {
-      const { targetProjectId, chatId, runId: targetRunId, limit, offset } = call.input;
-      if (!targetProjectId) {
-        if (chatId || targetRunId) throw new AssistantError("not_found");
-        return {
-          projects: db
-            .select({ id: project.id, name: project.name })
-            .from(project)
-            .where(eq(project.createdBy, userId))
-            .orderBy(asc(project.id))
-            .limit(limit)
-            .offset(offset)
-            .all(),
-        };
-      }
-      assertProjectAccess(source.ctx, targetProjectId);
-      if (targetRunId) {
-        if (!chatId) throw new AssistantError("not_found");
-        visibleTarget(targetProjectId, chatId, source.ctx);
-        const run = db
-          .select()
-          .from(agentRun)
-          .where(
-            and(
-              eq(agentRun.id, targetRunId),
-              eq(agentRun.projectId, targetProjectId),
-              eq(agentRun.chatId, chatId),
-            ),
-          )
-          .get();
-        if (!run) throw new AssistantError("not_found");
-        return {
-          run: {
-            id: run.id,
-            status: run.status,
-            queuedAt: run.queuedAt,
-            startedAt: run.startedAt,
-            settledAt: run.settledAt,
-            errorCode: run.errorCode,
-            errorMessage: run.errorMessage,
-            assistantMessageId: run.assistantMessageId,
-          },
-          activity: ["queued", "running"].includes(run.status)
-            ? (liveActivity(run.id) ?? null)
-            : run.activity,
-          basis: ["queued", "running"].includes(run.status) ? "live" : "settled",
-        };
-      }
-      if (chatId) {
-        visibleTarget(targetProjectId, chatId, source.ctx);
-        return {
-          messages: db
-            .select({
-              id: message.id,
-              senderKind: message.senderKind,
-              senderId: message.senderId,
-              body: message.body,
-              createdAt: message.createdAt,
-            })
-            .from(message)
-            .where(and(eq(message.chatId, chatId), ne(message.senderKind, "assistant_brain_wake")))
-            .orderBy(desc(message.createdAt), desc(message.id))
-            .limit(limit)
-            .offset(offset)
-            .all(),
-          runs: db
-            .select({ id: agentRun.id, instanceId: agentRun.instanceId, status: agentRun.status })
-            .from(agentRun)
-            .where(eq(agentRun.chatId, chatId))
-            .orderBy(desc(agentRun.queuedAt))
-            .limit(limit)
-            .offset(offset)
-            .all(),
-        };
-      }
-      return {
-        agents: db
-          .select({
-            id: agentProfile.id,
-            agentProfileId: agentProfile.id,
-            name: agentProfile.name,
-            purpose: agentProfile.purpose,
-          })
-          .from(projectMember)
-          .innerJoin(agentProfile, eq(agentProfile.id, projectMember.agentProfileId))
-          .where(
-            and(
-              eq(projectMember.projectId, targetProjectId),
-              eq(agentProfile.chatSideEnabled, false),
-            ),
-          )
-          .orderBy(asc(agentProfile.id))
-          .limit(limit)
-          .offset(offset)
-          .all(),
-        chats: db
-          .select({
-            id: chat.id,
-            kind: chat.kind,
-            title: chat.title,
-            ownerKind: chat.ownerKind,
-            ownerId: chat.ownerId,
-          })
-          .from(chat)
-          .where(eq(chat.projectId, targetProjectId))
-          .orderBy(asc(chat.id))
-          .limit(limit)
-          .offset(offset)
-          .all(),
-      };
-    }
-  }
-}
 export function deliverAssistantEvents(now: Date) {
   return sqlite
     .transaction(() => {

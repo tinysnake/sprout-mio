@@ -925,9 +925,10 @@ describe("真实 HTTP transport", () => {
   it("assistant watch stop accepts only an inactive response bound to this target and rejects stop/start shape confusion", async () => {
     const stopped = {
       action: "stopped",
+      projectId,
+      target: { chatId: "cnv_11111111", kind: "dm", title: "Assistant DM" },
       active: false,
-      targetProjectId: projectId,
-      chatId: "cnv_11111111",
+      intervalSeconds: 60,
     };
     let data: unknown = stopped;
     const http = await service((_req, res) =>
@@ -935,22 +936,16 @@ describe("真实 HTTP transport", () => {
     );
     try {
       const client = createRemoteClient(grant(http.endpoint));
-      const input = {
-        projectId,
-        targetProjectId: projectId,
-        chatId: stopped.chatId,
-        active: false,
-      };
-      const request: RemoteAgentRequest = { version: 2, call: { type: "assistant_watch", input } };
+      const input = { chatId: stopped.target.chatId, active: false };
+      const request: RemoteAgentRequest = { version: 2, call: { type: "watch", input } };
       expect(await client.request(request)).toMatchObject({
         outcome: "response",
         result: { ok: true, data: stopped },
       });
       for (data of [
         { ...stopped, active: true },
-        { ...stopped, chatId: "cnv_22222222" },
-        { ...stopped, targetProjectId: "prj_22222222" },
-        { active: false, eventId: "msg_11111111", intervalSeconds: 60 },
+        { ...stopped, target: { ...stopped.target, chatId: "cnv_22222222" } },
+        { action: "enabled", projectId, target: stopped.target, active: true, intervalSeconds: 60 },
         { ...stopped, eventId: "unexpected" },
       ])
         expect(await client.request(request)).toEqual({
@@ -961,16 +956,22 @@ describe("真实 HTTP transport", () => {
       expect(
         await client.request({
           version: 2,
-          call: { type: "assistant_watch", input: { ...input, active: true } },
+          call: { type: "watch", input: { chatId: stopped.target.chatId, active: true } },
         }),
       ).toEqual({ outcome: "unknown", reason: "invalid_response" });
-      data = { active: false, eventId: "msg_11111111", intervalSeconds: 60 };
+      data = {
+        action: "enabled",
+        projectId,
+        target: stopped.target,
+        active: true,
+        intervalSeconds: 60,
+      };
       expect(
         await client.request({
           version: 2,
           call: {
-            type: "assistant_watch",
-            input: { ...input, active: undefined, intervalSeconds: 60 },
+            type: "watch",
+            input: { chatId: stopped.target.chatId, active: true, intervalSeconds: 60 },
           },
         }),
       ).toMatchObject({ outcome: "response", result: { ok: true, data } });
@@ -978,26 +979,37 @@ describe("真实 HTTP transport", () => {
       http.close();
     }
   });
-
   it("assistant observe validates its own successful envelope instead of execution/lease shapes", async () => {
-    let data: unknown = { projects: [{ id: projectId, name: "Visible Project" }] };
+    const observedAt = "2026-11-08T12:00:00.000Z";
+    const emptyPage = { items: [], nextCursor: null, hasMore: false, truncated: false };
+    let data: unknown = {
+      view: "project",
+      projectId,
+      observedAt,
+      project: {
+        id: projectId,
+        name: "Visible Project",
+        kind: "standard",
+        description: null,
+        agentPrompt: null,
+      },
+      agents: emptyPage,
+      chats: emptyPage,
+    };
     const http = await service((_req, res) =>
       res.end(JSON.stringify({ ok: true, data, requestId })),
     );
     try {
       const client = createRemoteClient(grant(http.endpoint));
-      const call = {
-        type: "assistant_observe" as const,
-        input: { projectId, offset: 0, limit: 20 },
-      };
+      const call = { type: "observe" as const, input: { view: "project" as const } };
       expect(await client.request({ version: 2, call })).toMatchObject({
         outcome: "response",
         result: { ok: true, data },
       });
       for (data of [
-        { projects: "corrupt" },
-        { agents: [], chats: [] },
-        { projects: Array.from({ length: 21 }, () => ({ id: projectId, name: "Visible" })) },
+        { view: "project", projectId, observedAt, chats: "corrupt" },
+        { view: "chat", projectId, observedAt, chat: null },
+        { view: "project", projectId, observedAt, agents: { items: "corrupt" } },
       ]) {
         expect(await client.request({ version: 2, call })).toMatchObject({
           outcome: "unknown",
@@ -1005,68 +1017,21 @@ describe("真实 HTTP transport", () => {
         });
       }
       data = {
-        run: {
-          id: "run_11111111",
-          status: "completed",
-          queuedAt: time,
-          startedAt: time,
-          settledAt: time,
-          errorCode: null,
-          errorMessage: null,
-          assistantMessageId: null,
+        view: "project",
+        projectId,
+        observedAt,
+        targetProjectId: projectId,
+        project: {
+          id: projectId,
+          name: "Visible Project",
+          kind: "standard",
+          description: null,
+          agentPrompt: null,
         },
-        activity: null,
-        basis: "settled",
+        agents: emptyPage,
+        chats: emptyPage,
       };
-      expect(
-        await client.request({
-          version: 2,
-          call: {
-            ...call,
-            input: {
-              ...call.input,
-              targetProjectId: projectId,
-              chatId: "cnv_00000000",
-              runId: "run_00000000",
-            },
-          },
-        }),
-      ).toMatchObject({ outcome: "unknown", reason: "invalid_response" });
-    } finally {
-      http.close();
-    }
-  });
-
-  it("assistant proposal success must describe the requested operation", async () => {
-    const target = { projectId, kind: "project_lead" as const };
-    const data = {
-      proposalId: "proposal_1",
-      status: "pending",
-      target: { ...target, chatId: "cnv_00000000" },
-      agentProfileId: "agp_00000000",
-      body: "Say hi",
-    };
-    const http = await service((_req, res) =>
-      res.end(JSON.stringify({ ok: true, data, requestId })),
-    );
-    try {
-      const client = createRemoteClient(grant(http.endpoint));
-      const request = {
-        version: 2 as const,
-        call: { type: "assistant_propose" as const, input: { projectId, target, body: "Say hi" } },
-      };
-      expect(await client.request(request)).toMatchObject({
-        outcome: "response",
-        result: { ok: true },
-      });
-      data.body = "Different work";
-      expect(await client.request(request)).toMatchObject({
-        outcome: "unknown",
-        reason: "invalid_response",
-      });
-      data.body = "Say hi";
-      data.target.projectId = "prj_11111111";
-      expect(await client.request(request)).toMatchObject({
+      expect(await client.request({ version: 2, call })).toMatchObject({
         outcome: "unknown",
         reason: "invalid_response",
       });
@@ -1074,7 +1039,6 @@ describe("真实 HTTP transport", () => {
       http.close();
     }
   });
-
   it("HTTP 200 的领域失败与 HTTP 401 的撤销都不会包装成成功", async () => {
     let status = 200;
     const http = await service((_req, res) => {

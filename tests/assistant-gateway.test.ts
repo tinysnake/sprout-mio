@@ -40,7 +40,11 @@ const profiles = [
   createAgentProfile({ name: "Chat-capable worker" }, ctx),
   createAgentProfile({ name: "Worker" }, ctx),
 ];
-sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(profiles[0].id);
+sqlite
+  .prepare("UPDATE agent_profile SET chat_side_enabled=1, chat_side_assistant=1 WHERE id=?")
+  .run(profiles[0].id);
+addProjectMember(authorized.id, profiles[0].id, ctx);
+const authorizedChat = chats.createDirectChat(authorized.id, profiles[0].id, ctx).chat;
 const runnerPath = join(directory, "transport.mjs");
 writeFileSync(
   runnerPath,
@@ -164,12 +168,11 @@ describe("Agent gateway side and Human authority matrix", () => {
         },
         createRemoteClient({ ...grants[0], endpoint: `http://127.0.0.1:${port}/api/remote/agent` }),
       );
-      const tool = registered.get("sprout_assistant_watch")!;
+      const tool = registered.get("sprout_watch")!;
       expect(tool.description).toContain("active:false");
       for (let attempt = 0; attempt < 2; attempt++)
         expect(
           await tool.execute("stop", {
-            targetProjectId: project.id,
             chatId: target,
             active: false,
           }),
@@ -177,7 +180,10 @@ describe("Agent gateway side and Human authority matrix", () => {
           isError: false,
           details: {
             outcome: "response",
-            result: { ok: true, data: { active: false, action: "stopped", chatId: target } },
+            result: {
+              ok: true,
+              data: { active: false, action: "stopped", target: { chatId: target } },
+            },
           },
         });
       expect(assistant.assistantPanel(dm, ctx).watches).toEqual([]);
@@ -187,9 +193,7 @@ describe("Agent gateway side and Human authority matrix", () => {
       expect(runs.getAgentRun(active[1].id, ctx).status).toBe("running");
       expect(
         (
-          await invoke(1, "assistant_watch", {
-            projectId: project.id,
-            targetProjectId: project.id,
+          await invoke(1, "watch", {
             chatId: target,
             active: false,
           })
@@ -200,37 +204,26 @@ describe("Agent gateway side and Human authority matrix", () => {
       server.close();
     }
   });
-  it("admits assistant factual reads across authorized Projects but not foreign Human or forged identity", async () => {
-    expect(
-      (
-        await invoke(0, "assistant_observe", {
-          projectId: project.id,
-          targetProjectId: authorized.id,
-        })
-      ).body,
-    ).toMatchObject({ ok: true });
+  it("observes only the run Project within the granting Human read permissions and rejects legacy selection fields", async () => {
+    const first = await invoke(0, "observe", { view: "project" });
+    expect(first.body).toMatchObject({ ok: true });
+    expect(first.body.data).toMatchObject({ view: "project", projectId: project.id });
+    expect(typeof first.body.data.observedAt).toBe("string");
+    expect((await invoke(0, "observe", { view: "attention" })).body).toMatchObject({ ok: true });
+    expect((await invoke(0, "observe", { view: "chat", chatId: authorizedChat.id })).body.ok).toBe(
+      false,
+    );
     for (const input of [
-      { projectId: project.id, targetProjectId: foreign.id },
-      { projectId: authorized.id },
-      { projectId: project.id, targetProjectId: foreign.id, userId: "other-human" },
-      {
-        projectId: project.id,
-        targetProjectId: project.id,
-        runId: active[1].id,
-        chatId: active[0].chatId,
-      },
-      { projectId: project.id, targetProjectId: foreign.id, chatId: active[1].chatId },
-      {
-        projectId: project.id,
-        targetProjectId: authorized.id,
-        runId: active[1].id,
-        chatId: active[1].chatId,
-      },
+      { projectId: project.id, view: "project" },
+      { view: "project", targetProjectId: foreign.id },
+      { view: "project", userId: "other-human" },
+      { view: "chat", chatId: active[0].chatId, runId: active[1].id },
+      { view: "chat", chatId: authorizedChat.id },
+      { view: "project", agentCursor: "foreign" },
     ])
-      expect((await invoke(0, "assistant_observe", input)).body.ok).toBe(false);
-    expect(
-      (await invoke(0, "assistant_observe", { projectId: project.id }, "wrong-secret")).status,
-    ).toBe(401);
+      expect((await invoke(0, "observe", input)).body.ok).toBe(false);
+    expect((await invoke(0, "observe", { view: "project" }, "wrong-secret")).status).toBe(401);
+    expect((await invoke(1, "observe", { view: "project" })).body.ok).toBe(false);
   });
   it("denies every worker call with chat-side grants and assistant calls with working-side grants", async () => {
     const projectScope = { projectId: project.id };
@@ -333,7 +326,7 @@ describe("Agent gateway side and Human authority matrix", () => {
     };
     const actualCalls = remoteAgentRequestSchema.shape.call.options
       .map((option) => option.shape.type.value)
-      .filter((type) => !type.startsWith("assistant_"));
+      .filter((type) => !type.startsWith("assistant_") && type !== "observe" && type !== "watch");
     expect(Object.keys(forbidden).sort()).toEqual(actualCalls.sort());
     for (const [type, input] of Object.entries(forbidden)) {
       expect(
@@ -343,16 +336,8 @@ describe("Agent gateway side and Human authority matrix", () => {
       expect((await invoke(0, type, input)).body.ok, type).toBe(false);
     }
     const assistantInputs = {
-      assistant_observe: projectScope,
-      assistant_watch: { ...projectScope, targetProjectId: project.id, chatId: active[1].chatId },
-      assistant_propose: {
-        ...projectScope,
-        target: {
-          kind: "project_lead",
-          projectId: project.id,
-        },
-        body: "Forged",
-      },
+      observe: { view: "project" },
+      watch: { chatId: active[1].chatId, active: true },
     };
     for (const [type, input] of Object.entries(assistantInputs)) {
       expect(
@@ -361,19 +346,20 @@ describe("Agent gateway side and Human authority matrix", () => {
       ).toBe(true);
       expect((await invoke(1, type, input)).body.ok, type).toBe(false);
     }
+    for (const legacy of ["assistant_observe", "assistant_watch", "assistant_propose"])
+      expect(
+        remoteAgentRequestSchema.safeParse({
+          version: 2,
+          call: { type: legacy, input: { ...projectScope, body: "Forged" } },
+        }).success,
+        legacy,
+      ).toBe(false);
     expect((await invoke(1, "chat_get", { projectId: authorized.id })).body.ok).toBe(false);
     expect((await invoke(1, "chat_get", { projectId: project.id })).body.ok).toBe(true);
   });
   it("revokes a live assistant grant when current Human source rights disappear", async () => {
     sqlite.prepare("UPDATE chat SET archived_at=1 WHERE id=?").run(active[0].chatId);
-    expect(
-      (
-        await invoke(0, "assistant_observe", {
-          projectId: project.id,
-          targetProjectId: authorized.id,
-        })
-      ).body.ok,
-    ).toBe(false);
+    expect((await invoke(0, "observe", { view: "project" })).body.ok).toBe(false);
     sqlite.prepare("UPDATE chat SET archived_at=NULL WHERE id=?").run(active[0].chatId);
   });
 });

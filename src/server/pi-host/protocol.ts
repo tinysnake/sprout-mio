@@ -17,6 +17,7 @@ import {
 import type { RemoteToolGrant } from "../../contracts/remote";
 import { agentSideSchema, type AgentSide } from "../../contracts/agent-execution";
 import { assistantBrainUsageSchema } from "../../contracts/assistant-brain";
+import type { ChatSideContext } from "../../contracts/chat-side";
 
 export type OpenSession = {
   type: "open";
@@ -41,6 +42,8 @@ export type OpenSession = {
   projectContext?: ProjectContext;
   /** 当前 run 的 Agent 是否为本 Project 的 Project Lead（用于提示词职责注入）。 */
   projectLead?: boolean;
+  /** Server-computed chat-side context; absent for working-side runs. */
+  chatSide?: ChatSideContext;
   remote: RemoteToolGrant;
   /** 大脑持久会话模式：受限工具面与固定背景指令；不使用 turnContext。 */
   brain?: boolean;

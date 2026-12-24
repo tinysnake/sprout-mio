@@ -292,6 +292,7 @@ function toAgentProfile(row: typeof agentProfile.$inferSelect): AgentProfile {
     name: row.name,
     purpose: row.purpose,
     chatSideEnabled: row.chatSideEnabled,
+    chatSideAssistant: row.chatSideAssistant,
     ...(row.jobTitle === null ? {} : { jobTitle: row.jobTitle }),
     ...(row.description === null ? {} : { description: row.description }),
     persona: row.persona,
@@ -364,6 +365,7 @@ export function createAgentProfile(
           ...input,
           ...profileModelFields(input, chatSideEnabled),
           chatSideEnabled,
+          chatSideAssistant: chatSideEnabled && input.purpose === "assistant",
           createdBy: ctx.userId,
         })
         .returning()

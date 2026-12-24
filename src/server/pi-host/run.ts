@@ -58,6 +58,7 @@ import { resolveSideRuntime } from "./side-runtime";
 import { AGENT_SIDE, resolveSideModel } from "../../contracts/agent-execution";
 import { chatDisplayTitle } from "../../contracts/chat";
 import type { Situation } from "../../contracts/prompt";
+import type { ChatSideContext } from "../../contracts/chat-side";
 import { getChat } from "../../domain/chat";
 import { db } from "../../db";
 import { agentProfile, chatEffectiveMember, delegation, project } from "../../db/schema";
@@ -205,6 +206,42 @@ export function executeRun(
           try: () => resolveSideRuntime(run.side, run.projectId, ctx),
           catch: (error) => error,
         });
+        const chatSide = yield* Effect.sync(() => {
+          if (!isChatSide) return undefined;
+          const projectRow = db.select().from(project).where(eq(project.id, run.projectId)).get();
+          if (!projectRow) return undefined;
+          let currentChat: ReturnType<typeof getChat> | undefined;
+          try {
+            currentChat = getChat(run.chatId, ctx);
+          } catch {
+            currentChat = undefined;
+          }
+          const assistantDm =
+            currentChat?.kind === "dm" &&
+            currentChat.owner.kind === "human" &&
+            currentChat.owner.id === work.ownerId &&
+            profile.createdBy === work.ownerId &&
+            profile.chatSideEnabled &&
+            profile.chatSideAssistant;
+          const context: ChatSideContext = {
+            assistantDm,
+            project: {
+              id: projectRow.id,
+              name: projectRow.name,
+              kind: projectRow.kind,
+              description: projectRow.description ?? null,
+              agentPrompt: projectRow.agentPrompt ?? null,
+            },
+            agent: {
+              id: profile.id,
+              name: profile.name,
+              jobTitle: profile.jobTitle ?? null,
+              description: profile.description ?? null,
+              persona: profile.persona,
+            },
+          };
+          return context;
+        });
         const snapshot = yield* Effect.tryPromise({
           try: () =>
             process.open({
@@ -222,6 +259,7 @@ export function executeRun(
               ),
               extensionPath: resolve("pi/sprout-extension.ts"),
               ...sideRuntime,
+              ...(chatSide ? { chatSide } : {}),
               remote,
               situation: resolveRunSituation(run.id, ctx, profile),
               projectContext: { kind: assertProjectAccess(ctx, run.projectId).kind },

@@ -1,81 +1,222 @@
 import { z } from "zod";
-import { assistantTargetSchema } from "./assistant";
-
-const project = z.strictObject({ id: z.string(), name: z.string() });
-const agent = project.extend({
-  agentProfileId: z.string(),
-  purpose: z.enum(["worker", "assistant"]),
-});
-const chat = z.strictObject({
-  id: z.string(),
-  kind: z.enum(["dm", "crew", "delegation", "thread", "collab"]),
+const iso = z.iso.datetime();
+const nullableIso = iso.nullable();
+const chatKind = z.enum(["dm", "crew", "delegation", "thread", "collab"]);
+const agentProfileId = z.string();
+const chatId = z.string();
+const chatRef = z.strictObject({
+  chatId,
+  kind: chatKind,
   title: z.string().nullable(),
-  ownerKind: z.enum(["human", "agent"]),
-  ownerId: z.string(),
 });
-export const assistantObserveResponseSchema = z.union([
-  z.strictObject({ projects: z.array(project).max(50) }),
-  z.strictObject({ agents: z.array(agent).max(50), chats: z.array(chat).max(50) }),
+const listMeta = {
+  nextCursor: z.string().nullable(),
+  hasMore: z.boolean(),
+  truncated: z.boolean().optional(),
+};
+const page = <T extends z.ZodTypeAny>(item: T, max: number) =>
   z.strictObject({
-    messages: z
-      .array(
-        z.strictObject({
-          id: z.string(),
-          senderKind: z.enum([
-            "human",
-            "agent",
-            "automation",
-            "assistant_work",
-            "assistant_event",
-            "delegation_event",
-            "system_event",
-          ]),
-          senderId: z.string(),
-          body: z.string(),
-          createdAt: z.iso.datetime(),
-        }),
-      )
-      .max(50),
-    runs: z
-      .array(z.strictObject({ id: z.string(), instanceId: z.string(), status: z.string() }))
-      .max(50),
-  }),
-  z.strictObject({
-    run: z.strictObject({
+    items: z.array(item).max(max),
+    ...listMeta,
+  });
+const agentItem = z.strictObject({
+  agentProfileId,
+  name: z.string(),
+  jobTitle: z.string().nullable(),
+  description: z.string().nullable(),
+  chatSideEnabled: z.boolean(),
+  chatSideAssistant: z.boolean(),
+  dmChatId: chatId.nullable(),
+});
+const childChat = chatRef.extend({
+  name: z.string(),
+  relation: z.enum(["collab", "thread", "delegation"]),
+  parentKind: z.enum(["collab", "thread", "delegation"]).nullable(),
+  hasChildren: z.boolean(),
+  archived: z.boolean(),
+});
+const chatItem = z.strictObject({
+  chatId,
+  kind: chatKind,
+  name: z.string(),
+  title: z.string().nullable(),
+  parentChatIds: z.array(chatId).max(8),
+  primaryAgentProfileId: agentProfileId.nullable(),
+  leadProfileId: agentProfileId.nullable(),
+  workerProfileId: agentProfileId.nullable(),
+  archived: z.boolean(),
+  hasChildren: z.boolean(),
+  children: z.array(childChat).max(50),
+  childrenNextCursor: z.string().nullable(),
+  updatedAt: iso,
+});
+const messageItem = z.strictObject({
+  messageId: z.string(),
+  senderKind: z.enum([
+    "human",
+    "agent",
+    "automation",
+    "assistant_event",
+    "assistant_work",
+    "delegation_event",
+    "system_event",
+  ]),
+  senderId: z.string(),
+  senderName: z.string().nullable(),
+  body: z.string(),
+  truncated: z.boolean(),
+  createdAt: iso,
+});
+const runSummary = z.strictObject({
+  runId: z.string(),
+  instanceId: z.string(),
+  agentProfileId: agentProfileId.nullable(),
+  side: z.enum(["working", "chat"]),
+  status: z.string(),
+  queuedAt: iso,
+  startedAt: nullableIso,
+  settledAt: nullableIso,
+});
+const delegationSummary = z.strictObject({
+  delegationId: z.string(),
+  parentCrewChatId: chatId,
+  childChatId: chatId,
+  workerProfileId: agentProfileId,
+  workerName: z.string().nullable(),
+  requestSummary: z.string(),
+  status: z.enum(["queued", "running", "blocked", "completed", "failed", "canceling", "canceled"]),
+  attempt: z.number().int(),
+  resultRevision: z.number().int(),
+  blockerReason: z.string().nullable(),
+  updatedAt: iso,
+  settledAt: nullableIso,
+});
+const taskBlocker = z.strictObject({
+  kind: z.string(),
+  source: z.string(),
+  sourceId: z.string(),
+  summary: z.string(),
+  recordedAt: nullableIso,
+});
+const taskSummary = z.strictObject({
+  taskId: z.string(),
+  status: z.enum(["proposed", "assigned", "finished", "canceled"]),
+  title: z.string(),
+  revision: z.number().int(),
+  chatId: chatId.nullable(),
+  responsibility: z
+    .union([
+      z.strictObject({ kind: z.literal("human"), userId: z.string() }),
+      z.strictObject({
+        kind: z.literal("agent"),
+        agentProfileId: z.string(),
+        name: z.string(),
+        instanceId: z.string().nullable(),
+      }),
+    ])
+    .nullable(),
+  checklist: z.strictObject({ total: z.number().int(), checked: z.number().int() }),
+  recordCount: z.number().int(),
+  lastRecordRef: z.string().nullable(),
+  updatedAt: iso,
+});
+const taskDetail = taskSummary.extend({
+  truncated: z.boolean(),
+  description: z.string(),
+  constraints: z.string(),
+  completionRequirements: z.string(),
+  chat: chatRef.nullable(),
+  checklistItems: z
+    .array(
+      z.strictObject({
+        id: z.string(),
+        body: z.string(),
+        checked: z.boolean(),
+        position: z.number().int(),
+      }),
+    )
+    .max(100),
+  blockers: z.array(taskBlocker).max(50),
+});
+const approvalSummary = z.strictObject({
+  cardId: z.string(),
+  kind: z.string(),
+  status: z.string(),
+  title: z.string(),
+  summary: z.string().nullable(),
+  chatId: chatId.nullable(),
+  deadlineAt: nullableIso,
+  createdAt: iso,
+  blocking: z.boolean(),
+});
+const leaseSummary = z.strictObject({
+  environmentId: z.string(),
+  state: z.enum(["held", "fencing", "free"]).nullable(),
+  holderKind: z.enum(["instance", "crew"]).nullable(),
+  holderInstanceId: z.string().nullable(),
+  holderCrewChatId: chatId.nullable(),
+  generation: z.number().int().nullable(),
+  pendingMutation: z
+    .strictObject({
+      mutationId: z.string(),
+      action: z.string(),
+      state: z.string(),
+      createdAt: iso,
+    })
+    .nullable(),
+  changedAt: nullableIso,
+});
+
+export const observeResponseSchema = z.strictObject({
+  view: z.enum(["project", "chat", "task", "attention"]),
+  projectId: z.string(),
+  observedAt: iso,
+  project: z
+    .strictObject({
       id: z.string(),
-      status: z.string(),
-      queuedAt: z.iso.datetime(),
-      startedAt: z.iso.datetime().nullable(),
-      settledAt: z.iso.datetime().nullable(),
+      name: z.string(),
+      kind: z.string(),
+      description: z.string().nullable(),
+      agentPrompt: z.string().nullable(),
+    })
+    .optional(),
+  agents: page(agentItem, 50).optional(),
+  chats: page(chatItem, 50).optional(),
+  chat: chatItem
+    .extend({
+      collabParticipants: z.array(chatRef).max(8).optional(),
+    })
+    .optional(),
+  parents: z.array(chatRef).max(8).optional(),
+  children: page(childChat, 50).optional(),
+  messages: page(messageItem, 50).optional(),
+  runs: page(runSummary, 20).optional(),
+  delegations: page(delegationSummary, 50).optional(),
+  run: z
+    .strictObject({
+      ...runSummary.shape,
       errorCode: z.string().nullable(),
       errorMessage: z.string().nullable(),
       assistantMessageId: z.string().nullable(),
-    }),
-    activity: z.unknown().nullable(),
-    basis: z.enum(["live", "settled"]),
-  }),
-]);
-export const assistantProposeResponseSchema = z.strictObject({
-  proposalId: z.string(),
-  status: z.literal("pending"),
-  target: assistantTargetSchema.and(z.object({ chatId: z.string() })),
-  agentProfileId: z.string(),
-  body: z.string(),
+    })
+    .optional(),
+  activity: z.unknown().nullable().optional(),
+  basis: z.enum(["live", "settled"]).optional(),
+  tasks: page(taskSummary, 50).optional(),
+  task: taskDetail.optional(),
+  approvals: page(approvalSummary, 50).optional(),
+  leases: page(leaseSummary, 50).optional(),
+  blockers: page(taskBlocker, 50).optional(),
 });
-export const assistantWatchResponseSchema = z.union([
-  z.strictObject({
-    eventId: z.string(),
-    active: z.boolean(),
-    intervalSeconds: z.number().int().min(60).max(86400),
-  }),
-  z.strictObject({
-    action: z.literal("stopped"),
-    active: z.literal(false),
-    targetProjectId: z.string(),
-    chatId: z.string(),
-  }),
-]);
-export type AssistantResponse =
-  | z.infer<typeof assistantObserveResponseSchema>
-  | z.infer<typeof assistantProposeResponseSchema>
-  | z.infer<typeof assistantWatchResponseSchema>;
+export type ObserveResponse = z.infer<typeof observeResponseSchema>;
+
+export const watchResponseSchema = z.strictObject({
+  action: z.enum(["enabled", "updated", "stopped"]),
+  projectId: z.string(),
+  target: z.strictObject({ chatId, kind: chatKind, title: z.string().nullable() }),
+  active: z.boolean(),
+  intervalSeconds: z.number().int().min(60).max(86400),
+});
+export type WatchResponse = z.infer<typeof watchResponseSchema>;
+
+export type AssistantResponse = ObserveResponse | WatchResponse;
