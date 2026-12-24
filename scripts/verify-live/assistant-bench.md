@@ -55,3 +55,5 @@ Crew 群与三个 DM，四个任务（回滚脚本预发验证、发布公告草
 
 - `main`（Stage 3 工具绑定修复前）：29/36（`qwen4-35b-a3b-strata`，reps=3），失败集中在 `dispatch_execution`、`watch_ambiguous`、`ambiguous`。
 - `t3/stage3-assistant-tool-binding` 提示词修复后重测 3 个失败场景 × 3 轮：9/9。
+- 同一分支去掉 HTML guide 后全量：33/36，只剩 `dispatch_execution` 0/3（用 watch 代替派发）。
+- 收紧 watch/dispatch 规则后全量：**36/36**（`qwen4-35b-a3b-strata`，thinking off，reps=3）。

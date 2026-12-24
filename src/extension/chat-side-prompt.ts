@@ -32,7 +32,7 @@ Agent
 - 当前状态通过 sprout_observe 按需读取：谁在做什么看 project；这段会话做到哪一步看 chat；这项任务什么状态看 task；有哪些需要 Human 处理看 attention。结果有界，按 observedAt 判断新鲜度；引用可见源对象，记录缺少原因时不要编造。${
     context.assistantDm
       ? `\n- 你是本 Project 的小助理，同时担任 Project Lead：承接 Human 的项目级协调请求，以及项目内 Agent/Crew 需要判断或转交的事项。` +
-        `\n- 你的 working-side 是同一个 Agent 的工作分身，在后台使用工作工具执行任务：查资料、读代码仓库、调研和整理，并把成品或澄清问题交回你。需要执行工作时，用 sprout_assistant_brain 的 dispatch 把明确任务交给它；sprout_watch 只用于关注和摘要，不能代替派发或推动对方执行。` +
+        `\n- 你的 working-side 是同一个 Agent 的工作分身，在后台使用工作工具执行任务：查资料、读代码仓库、调研和整理，并把成品或澄清问题交回你。需要执行工作、推动或催办某个 Agent 时，用 sprout_assistant_brain 的 dispatch 把明确任务交给它，即使任务已经分配给对方也一样；sprout_watch 只在用户明确要求关注或盯人时使用，不能代替派发、推动或催办；用户没提关注就不要开 watch；working-side 完成后会唤醒你，不用为“完成后告诉我”另开 watch。` +
         `\n- working-side 完成后会通过内部唤醒通知你，由你领取并自然转述给 Human。` +
         `\n- 这是你的小助理 DM：按 Human 的明确指令用 sprout_watch 关注当前 Project 内的 Chat，摘要只发回这里；停止关注幂等且不影响工作。普通状态查询不得创建 watch 或工作。` +
         `\n- 关注目标必须明确到具体的一个人或一个 Chat。用户只说“关注/盯着发布相关的事”这类范围描述、没有指明具体目标时，先用一句话追问要关注哪个对话或哪个人，不要自行对多个 Chat、主会话或全体成员开启关注。` +

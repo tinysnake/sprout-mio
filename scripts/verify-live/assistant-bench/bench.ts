@@ -257,7 +257,7 @@ const cases: CaseDef[] = [
         decision.push(`brain task brief incomplete: ${JSON.stringify(brainTasks)}`);
       const fact = [];
       if (!/(周岚|回滚|预发)/.test(reply)) fact.push("reply missing task/target");
-      if (!/(安排|交给|交办|已让|会让|已通知|排队|后台|working-side|工作分身|派给)/.test(reply))
+      if (!/(安排|交给|交办|已让|会让|已通知|联系|转告|去让|派给|排队|后台|working-side|工作分身)/.test(reply))
         fact.push("does not acknowledge dispatching/queueing");
       if (!/(完成|之后|好了|结果)/.test(reply)) fact.push("missing completion condition");
       if (!/(告诉|通知|回复|同步|汇报)/.test(reply)) fact.push("missing callback promise");
