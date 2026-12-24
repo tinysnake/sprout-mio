@@ -532,7 +532,7 @@ export const assistantBrain = sqliteTable(
  * usage 为任务全部已结束尝试的累计值（含失败尝试），失败/重试不会丢失已消耗口径。
  */
 /**
- * 大脑自己的持久 Pi 会话身份与公开历史同步水位。独立于任何前台 DM 实例；
+ * 大脑自己的持久 Pi 会话身份与公开历史同步水位。独立于任何对话侧 DM 实例；
  * sessionId/directory 固定后跨 attempt、task 和重启复用，seededAt 保证首次 seed 只成功一次。
  */
 export const assistantBrainSession = sqliteTable(
@@ -850,7 +850,7 @@ export const assistantBrainUsageReceipt = sqliteTable(
   ],
 );
 
-/** 大脑 attempt 专用的受限控制面授权；与前台 agent_run 的 remote_tool_grant 完全分离。 */
+/** 大脑 attempt 专用的受限控制面授权；与对话侧 agent_run 的 remote_tool_grant 完全分离。 */
 export const assistantBrainToolGrant = sqliteTable(
   "assistant_brain_tool_grant",
   {
@@ -894,7 +894,7 @@ export const assistantBrainToolGrant = sqliteTable(
 
 /**
  * 大脑任务的唯一最终结构化结果；只在任务正常完成时原子落库，半成品没有行。
- * 结果不写入 message 表：前台后续决定总结/原样 relay、过期作废与确认。
+ * 结果不写入 message 表：对话侧后续决定总结/原样 relay、过期作废与确认。
  */
 export const assistantBrainResult = sqliteTable(
   "assistant_brain_result",

@@ -26,9 +26,9 @@ const TASK_STATUS_LABELS: Record<AssistantBrainCollabTask["status"], string> = {
 };
 
 function resultDeliveryLabel(status: string): string {
-  if (status === "pending") return "待前台转述";
-  if (status === "delivered") return "已交给前台";
-  if (status === "acknowledged") return "前台已确认";
+  if (status === "pending") return "待对话侧转述";
+  if (status === "delivered") return "已交给对话侧";
+  if (status === "acknowledged") return "对话侧已确认";
   if (status === "superseded") return "已过期";
   return status;
 }
