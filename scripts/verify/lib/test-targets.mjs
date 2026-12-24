@@ -116,6 +116,8 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/chat-skills-delivery.test.ts",
     "tests/chat-skills-spans.test.ts",
     "tests/extension-mcp.test.ts",
+    "tests/project-extension.test.ts",
+    "tests/project-extension-runner.test.ts",
     "tests/worker-report-budget.test.ts",
   ],
 });

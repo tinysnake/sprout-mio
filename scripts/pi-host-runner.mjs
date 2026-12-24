@@ -322,6 +322,8 @@ async function open(config) {
   // 受控目录是分身自己的 loader/session 根。证据里报的 agentDir 就是这个对象里的值：
   // 不让「声明的目录」和「喂给 loader 的目录」变成两个可以互相飘的常量。
   const webAccessEntry = isChatSide ? undefined : resolveWebAccessExtension(config.agentDir);
+  const workingSessionProjectExtensions =
+    !isChatSide && !brainMode ? (config.projectExtensions ?? []) : [];
   const workingFactories = [
     {
       name: "codemode",
@@ -347,7 +349,10 @@ async function open(config) {
     noThemes: true,
     noContextFiles: true,
     // pi-web-access 是宿主已安装的显式扩展，不走宿主扩展目录发现；缺席时 web_* 工具名也不进 allowlist。
-    additionalExtensionPaths: webAccessEntry ? [webAccessEntry] : [],
+    additionalExtensionPaths: [
+      ...(webAccessEntry ? [webAccessEntry] : []),
+      ...workingSessionProjectExtensions,
+    ],
     // 开关只搬 skills 与 prompt templates。extensions / themes / context files 仍然关闭：
     // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
@@ -486,6 +491,19 @@ async function open(config) {
   await resourceLoader.reload();
   const extensions = resourceLoader.getExtensions();
   if (extensions.errors.length) throw new Error("Sprout extension 加载失败");
+  const projectExtensionRoots = new Set(
+    workingSessionProjectExtensions.map((entry) => resolve(entry)),
+  );
+  const projectExtensionToolNames = extensions.extensions
+    .filter((extension) => {
+      const candidates = [extension.path, extension.resolvedPath].filter(
+        (value) => typeof value === "string",
+      );
+      return candidates.some(
+        (value) => projectExtensionRoots.has(resolve(value)) || projectExtensionRoots.has(value),
+      );
+    })
+    .flatMap((extension) => [...extension.tools.keys()]);
   if (brainMode) await acquireBrainSessionLock(config);
   const existing = sdk.SessionManager.findById(
     config.cwd,
@@ -591,6 +609,7 @@ async function open(config) {
           ? [...brainToolNames, ...hostToolNames(webAccessEntry)]
           : [
               "sprout_status",
+              ...projectExtensionToolNames,
               ...hostToolNames(webAccessEntry),
               "mcp__*",
               ...Object.keys(remoteToolInputSchemas).filter(

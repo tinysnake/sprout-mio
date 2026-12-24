@@ -15,6 +15,8 @@ import { ProjectBasicInfoForm } from "../../components/project/project-basic-inf
 import { WebhookSettings } from "../../components/project/webhook-settings";
 import { CronSettings } from "../../components/project/cron-settings";
 import { FeishuSettings } from "../../components/project/feishu-settings";
+import { ProjectExtensionsPanel } from "../../components/project/project-extensions-panel";
+import { listProjectExtensionsFn } from "../../server/functions/project-extension";
 import { ProjectFacts } from "../../components/project/project-facts";
 import { SettingsSection } from "../../components/project/settings-section";
 import { ProjectConfigForm } from "../../components/project-config/project-config-form";
@@ -61,6 +63,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
       environments,
       agentProfiles,
       projectMembers,
+      projectExtensions,
     ] = await Promise.all([
       getProjectFn({ data: { projectId: params.projectId } }),
       getProjectProfileFn({ data: { projectId: params.projectId } }),
@@ -71,6 +74,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
       listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
       listAgentProfilesFn(),
       listProjectMembersFn({ data: { projectId: params.projectId } }),
+      listProjectExtensionsFn({ data: { projectId: params.projectId } }),
     ]);
     return {
       project,
@@ -82,6 +86,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
       environments,
       agentProfiles,
       projectMembers,
+      projectExtensions,
     };
   },
   component: ProjectSettingsPage,
@@ -94,12 +99,13 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
  */
 function ProjectSettingsPage() {
   const { tab = "general" } = getRouteApi("/_authed/projects/$projectId/settings").useSearch();
+  const { profile, projectExtensions } = Route.useLoaderData();
   const { projectId } = Route.useParams();
   if (tab !== "general")
     return (
       <PageFrame
         title="Project settings"
-        description="管理当前 Project 的自动化规则与飞书接入。"
+        description="管理当前 Project 的 Pi 扩展、自动化规则与飞书接入。"
         back={
           <PageBackLink to="/projects/$projectId/chats" params={{ projectId }}>
             <Icon as={ArrowLeft} />
@@ -111,7 +117,14 @@ function ProjectSettingsPage() {
         <SettingsTabs projectId={projectId} tab={tab} />
         {/* tabs 已有下边框，第一个小节的上边框会与它叠成两条线。 */}
         <div className="[&>section:first-child]:border-t-0">
-          {tab === "webhooks" ? (
+          {tab === "extensions" ? (
+            <ProjectExtensionsPanel
+              key={projectId}
+              projectId={projectId}
+              initial={projectExtensions}
+              fallbackEnvironmentKind={profile.ok ? profile.data.environmentKind : "remote_machine"}
+            />
+          ) : tab === "webhooks" ? (
             <WebhookSettings key={projectId} projectId={projectId} />
           ) : tab === "cron" ? (
             <CronSettings key={projectId} projectId={projectId} />

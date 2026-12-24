@@ -29,6 +29,7 @@ import {
   uniqueIndex,
 } from "drizzle-orm/sqlite-core";
 import type { ProjectRuntimePolicy } from "../contracts/project-runtime-policy";
+import { PROJECT_EXTENSION_STATUSES } from "../contracts/project-extension";
 import { TASK_STATUSES } from "../contracts/task";
 import { TASK_ACTIONS } from "../contracts/task-capabilities";
 import { user } from "./auth-schema";
@@ -309,6 +310,31 @@ export const agentProfile = sqliteTable(
     check(
       "agent_profile_description_check",
       sql`${table.description} IS NULL OR length(${table.description}) <= 500`,
+    ),
+  ],
+);
+
+export const projectExtension = sqliteTable(
+  "project_extension",
+  {
+    id: text("id").primaryKey(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id, { onDelete: "cascade" }),
+    source: text("source").notNull(),
+    status: text("status", { enum: PROJECT_EXTENSION_STATUSES }).notNull(),
+    message: text("message").notNull(),
+    output: text("output").notNull(),
+    startedAt: integer("started_at", { mode: "timestamp" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp" }),
+  },
+  (table) => [
+    uniqueIndex("project_extension_project_source_unique").on(table.projectId, table.source),
+    index("project_extension_project_status_idx").on(table.projectId, table.status),
+    check(
+      "project_extension_status_check",
+      sql`${table.status} IN ('installing', 'installed', 'failed')`,
     ),
   ],
 );

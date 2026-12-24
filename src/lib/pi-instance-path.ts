@@ -1,3 +1,4 @@
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { config } from "./config";
 
@@ -11,4 +12,12 @@ export function piInstanceWorkspacePath(instanceId: string) {
 
 export function piInstanceSessionDirectory(instanceId: string) {
   return join(config.SPROUT_PI_DATA_DIR, instanceId, "sessions");
+}
+
+export function hostPiAgentDir(): string {
+  return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+}
+
+export function projectPiProfileDirectory(projectId: string): string {
+  return join(config.SPROUT_PI_DATA_DIR, "projects", projectId, "profile");
 }

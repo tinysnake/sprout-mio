@@ -246,6 +246,8 @@ async function initializeRuntime() {
         )
         .run(bootId, process.pid, APP_VERSION);
     })();
+    const { discardIncompleteProjectExtensions } = await import("../domain/project-extension");
+    discardIncompleteProjectExtensions();
     state.bootId = bootId;
     sqlite.prepare("UPDATE runtime_boot SET phase = 'ready' WHERE id = ?").run(bootId);
     transition("ready");
@@ -307,6 +309,8 @@ function stopFeishu(): void {
 
 async function stopPiHostOnce(): Promise<void> {
   stopFeishu();
+  const { stopActiveProjectExtensionInstalls } = await import("../domain/project-extension");
+  stopActiveProjectExtensionInstalls();
   state.cron?.stop();
   await state.assistant?.stop();
   state.scheduler?.stop();

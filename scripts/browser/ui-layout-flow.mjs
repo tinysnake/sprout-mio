@@ -255,7 +255,7 @@ try {
     const measured = [];
     for (const width of [1440, 900]) {
       await page.setViewportSize({ width, height: 900 });
-      for (const tab of ["general", "webhooks", "cron", "feishu"]) {
+      for (const tab of ["general", "extensions", "webhooks", "cron", "feishu"]) {
         await goto(`/projects/${projectId}/settings?tab=${tab}`);
         measured.push(
           await page.evaluate(() => {
