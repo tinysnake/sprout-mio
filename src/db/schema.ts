@@ -290,6 +290,7 @@ export const agentProfile = sqliteTable(
     model: text("model"),
     effort: text("effort"),
     chatSideEnabled: integer("chat_side_enabled", { mode: "boolean" }).notNull().default(false),
+    chatSideAssistant: integer("chat_side_assistant", { mode: "boolean" }).notNull().default(false),
     chatSideModel: text("chat_side_model"),
     chatSideEffort: text("chat_side_effort"),
     createdBy: text("created_by")
@@ -307,6 +308,7 @@ export const agentProfile = sqliteTable(
   (table) => [
     uniqueIndex("agent_profile_owner_name_unique").on(table.createdBy, table.name),
     check("agent_profile_chat_side_enabled_check", sql`${table.chatSideEnabled} IN (0, 1)`),
+    check("agent_profile_chat_side_assistant_check", sql`${table.chatSideAssistant} IN (0, 1)`),
     check(
       "agent_profile_description_check",
       sql`${table.description} IS NULL OR length(${table.description}) <= 500`,

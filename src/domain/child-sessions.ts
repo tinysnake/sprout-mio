@@ -6,7 +6,7 @@ import { chat, chatThread, message } from "../db/schema";
 import type { ProjectContext } from "./access";
 import { getChat } from "./chat";
 import { listCollabEntries } from "./collab";
-import { isPublicMessageSenderKind } from "./message-visibility";
+import { isPublicMessageSenderKind, visibleMessageCondition } from "./message-visibility";
 import { listCrewDelegationRail } from "./crew-delegation-rail";
 import { DelegationError } from "./delegation";
 
@@ -38,6 +38,7 @@ export function listChildSessions(
               eq(message.id, chatThread.anchorMessageId),
               eq(message.chatId, chatThread.parentChatId),
               ne(message.senderKind, "assistant_brain_wake"),
+              visibleMessageCondition(current.id, current.projectId, ctx),
             ),
           )
           .where(

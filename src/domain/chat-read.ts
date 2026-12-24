@@ -5,7 +5,7 @@ import { db, sqlite } from "../db";
 import { agentProfile, chat, message, user } from "../db/schema";
 import type { ProjectContext } from "./access";
 import { assertProjectAccess } from "./access";
-import { ChatError, getChat } from "./chat";
+import { ChatError, getChat, visibleDelegationIdsForChat } from "./chat";
 
 type SenderKind = (typeof message.$inferSelect)["senderKind"];
 
@@ -20,15 +20,39 @@ type ForeignMessageRow = {
 };
 
 /**
+ * Positive allow-list for delegation completion messages. The message query shares the
+ * same visibility source as domain/chat.ts; anything else is excluded before counting.
+ */
+function visibleMessagePredicate(visibleDelegationIds: readonly string[]): {
+  clause: string;
+  params: string[];
+} {
+  if (visibleDelegationIds.length === 0)
+    return { clause: "m.sender_kind <> 'delegation_event'", params: [] };
+  return {
+    clause: `(m.sender_kind <> 'delegation_event' OR (m.delegation_id = m.sender_id AND m.sender_id IN (${visibleDelegationIds
+      .map(() => "?")
+      .join(",")})))`,
+    params: [...visibleDelegationIds],
+  };
+}
+
+/**
  * 未读数只看游标之后的「非本人」消息：本人刚发的那条不该算自己没读。
  * `rowid` 比较天然吸收并发追加，不需要维护计数。
  */
-function countUnread(chatId: string, userId: string): number {
+function countUnread(
+  chatId: string,
+  userId: string,
+  visibleDelegationIds: readonly string[],
+): number {
+  const predicate = visibleMessagePredicate(visibleDelegationIds);
   const row = sqlite
     .prepare(
       `SELECT COUNT(*) AS count
          FROM message m
         WHERE m.chat_id = ?
+          AND ${predicate.clause}
           AND m.sender_kind <> 'assistant_brain_wake'
           AND m.sender_id <> ?
           AND m.rowid > COALESCE((
@@ -38,22 +62,30 @@ function countUnread(chatId: string, userId: string): number {
                  WHERE r.chat_id = ? AND r.user_id = ?
               ), 0)`,
     )
-    .get(chatId, userId, chatId, userId) as { count: number } | undefined;
+    .get(chatId, ...predicate.params, userId, chatId, userId) as { count: number } | undefined;
   return row?.count ?? 0;
 }
 
 /** 未读项的通知预览取「最新一条他人消息」，本人发的最新消息不作提醒文案。 */
-function latestForeignMessage(chatId: string, userId: string): ForeignMessageRow | undefined {
+function latestForeignMessage(
+  chatId: string,
+  userId: string,
+  visibleDelegationIds: readonly string[],
+): ForeignMessageRow | undefined {
+  const predicate = visibleMessagePredicate(visibleDelegationIds);
   return sqlite
     .prepare(
       `SELECT m.id AS id, m.sender_kind AS senderKind, m.sender_id AS senderId,
               m.body AS body, m.created_at AS createdAt
          FROM message m
-        WHERE m.chat_id = ? AND m.sender_kind <> 'assistant_brain_wake' AND m.sender_id <> ?
+        WHERE m.chat_id = ?
+          AND ${predicate.clause}
+          AND m.sender_kind <> 'assistant_brain_wake'
+          AND m.sender_id <> ?
         ORDER BY m.rowid DESC
         LIMIT 1`,
     )
-    .get(chatId, userId) as ForeignMessageRow | undefined;
+    .get(chatId, ...predicate.params, userId) as ForeignMessageRow | undefined;
 }
 
 /**
@@ -104,9 +136,10 @@ export function listChatUnread(projectId: string, ctx: ProjectContext): ChatUnre
   const items: ChatUnreadItem[] = [];
   for (const row of rows) {
     if (row.kind === "delegation") continue;
-    const unreadCount = countUnread(row.id, ctx.userId);
+    const visibleDelegationIds = visibleDelegationIdsForChat(row.id, projectId, ctx);
+    const unreadCount = countUnread(row.id, ctx.userId, visibleDelegationIds);
     if (unreadCount <= 0) continue;
-    const latest = latestForeignMessage(row.id, ctx.userId);
+    const latest = latestForeignMessage(row.id, ctx.userId, visibleDelegationIds);
     items.push({
       chatId: row.id,
       unreadCount,
@@ -132,12 +165,14 @@ export function markChatRead(
   messageId: string,
   ctx: ProjectContext,
 ): MarkChatReadResult {
-  getChat(chatId, ctx);
+  const current = getChat(chatId, ctx);
+  const visibleDelegationIds = visibleDelegationIdsForChat(chatId, current.projectId, ctx);
+  const predicate = visibleMessagePredicate(visibleDelegationIds);
   const target = sqlite
     .prepare(
-      "SELECT rowid AS cursor FROM message WHERE id = ? AND chat_id = ? AND sender_kind <> 'assistant_brain_wake'",
+      `SELECT rowid AS cursor FROM message m WHERE m.id = ? AND m.chat_id = ? AND ${predicate.clause} AND m.sender_kind <> 'assistant_brain_wake'`,
     )
-    .get(messageId, chatId) as CursorRow | undefined;
+    .get(messageId, chatId, ...predicate.params) as CursorRow | undefined;
   if (!target) throw new ChatError("not_found", "消息不存在");
   sqlite
     .prepare(
@@ -150,5 +185,5 @@ export function markChatRead(
          (SELECT rowid FROM message WHERE id = chat_read_marker.message_id), 0)`,
     )
     .run(chatId, ctx.userId, messageId);
-  return { chatId, unreadCount: countUnread(chatId, ctx.userId) };
+  return { chatId, unreadCount: countUnread(chatId, ctx.userId, visibleDelegationIds) };
 }

@@ -50,7 +50,17 @@ import {
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
 import { applyAssistantBrainHumanIntent } from "./assistant-brain-chat-side";
-import { publicThreadAnchor } from "./message-visibility";
+import {
+  publicThreadAnchor,
+  visibleMessageCondition,
+  visibleTaskReferenceIds,
+} from "./message-visibility";
+export {
+  isVisibleChatRow,
+  optionalVisibleChatRow,
+  visibleDelegationIdsForChat,
+  visibleMessageCondition,
+} from "./message-visibility";
 import { approvalMessageRef } from "./approval-message";
 import { readChatEffectiveMembers } from "./chat-members";
 import { assertChatCapability } from "./chat-capabilities";
@@ -88,7 +98,7 @@ export class ChatError extends Error {
   }
 }
 
-export function toChat(row: typeof chat.$inferSelect): Chat {
+export function toChat(row: typeof chat.$inferSelect, ctx?: ProjectContext): Chat {
   const control =
     row.kind === "crew"
       ? db
@@ -117,7 +127,7 @@ export function toChat(row: typeof chat.$inferSelect): Chat {
     ...(row.kind === "thread"
       ? (() => {
           const t = db.select().from(chatThread).where(eq(chatThread.chatId, row.id)).get();
-          const anchorMessageId = t && publicThreadAnchor(t.parentChatId, t.anchorMessageId);
+          const anchorMessageId = t && publicThreadAnchor(t.parentChatId, t.anchorMessageId, ctx);
           return t
             ? {
                 thread: {
@@ -152,6 +162,7 @@ function toMessage(
   ctx: ProjectContext,
   attachmentSpans: readonly MessageAttachmentSpan[] = [],
   attachments: readonly Attachment[] = [],
+  visibleReferences?: ReadonlySet<string>,
 ): Message {
   const identity = {
     id: row.id,
@@ -306,7 +317,8 @@ function toMessage(
             taskId: row.taskId,
             seq: row.taskRecordSeq,
             kind: row.taskRecordKind,
-            ...(row.taskReferenceMessageId === null
+            ...(row.taskReferenceMessageId === null ||
+            !visibleReferences?.has(row.taskReferenceMessageId)
               ? {}
               : { referenceMessageId: row.taskReferenceMessageId }),
             ...(row.taskAuthorRunId === null ? {} : { authorRunId: row.taskAuthorRunId }),
@@ -558,7 +570,7 @@ export function createDirectChat(
         .get();
       if (existing)
         return {
-          chat: toChat(existing.chat),
+          chat: toChat(existing.chat, ctx),
           instance: toInstance(existing.instance),
         };
       const chatId = newId(ID_PREFIXES.chat);
@@ -597,7 +609,7 @@ export function createDirectChat(
             .values({ id: instanceId, agentProfileId, chatId, projectId })
             .returning()
             .get();
-          return { chat: toChat(created), instance: toInstance(instance) };
+          return { chat: toChat(created, ctx), instance: toInstance(instance) };
         },
         hooks,
       );
@@ -613,14 +625,14 @@ export function listChats(projectId: string, ctx: ProjectContext): Chat[] {
     .where(eq(chat.projectId, projectId))
     .orderBy(desc(chat.updatedAt), desc(sql`rowid`))
     .all()
-    .map(toChat);
+    .map((row: typeof chat.$inferSelect) => toChat(row, ctx));
 }
 
 export function getChat(chatId: string, ctx: ProjectContext): Chat {
   const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
   if (!row) throw new ProjectAccessError();
   assertProjectAccess(ctx, row.projectId);
-  const current = toChat(row);
+  const current = toChat(row, ctx);
   assertChatScope(current, ctx);
   return current;
 }
@@ -630,7 +642,7 @@ function getChatForCrossChatWrite(chatId: string, ctx: ProjectContext): Chat {
   const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
   if (!row) throw new ProjectAccessError();
   assertProjectAccess(ctx, row.projectId);
-  return toChat(row);
+  return toChat(row, ctx);
 }
 
 /**
@@ -671,7 +683,7 @@ export function updateChatTitle(
             .returning()
             .get();
           if (!row) throw new ChatError("not_found", "对话不存在");
-          return toChat(row);
+          return toChat(row, actor.ctx);
         },
         hooks,
       );
@@ -707,7 +719,7 @@ export function clearChatTitle(
             .returning()
             .get();
           if (!row) throw new ChatError("not_found", "对话不存在");
-          return toChat(row);
+          return toChat(row, actor.ctx);
         },
         hooks,
       );
@@ -772,7 +784,11 @@ export function listMessageWindow(
   query: MessageWindowQuery = {},
 ): MessageWindow {
   const limit = Math.min(query.limit ?? CHAT_MESSAGE_PAGE_SIZE, CHAT_MESSAGE_PAGE_LIMIT_MAX);
-  const page = readMessages(chatId, ctx, { after: query.after, before: query.before, limit });
+  const page = readMessages(chatId, ctx, {
+    after: query.after,
+    before: query.before,
+    limit,
+  });
   return {
     messages: page.messages,
     tailCursor: page.tail ?? query.after ?? query.before ?? null,
@@ -861,6 +877,7 @@ export function readMessagesInChat(
         eq(message.chatId, chatId),
         eq(chat.projectId, current.projectId),
         ne(message.senderKind, "assistant_brain_wake"),
+        visibleMessageCondition(chatId, current.projectId, ctx),
         ...(cursor === null
           ? []
           : newer
@@ -928,6 +945,11 @@ export function readMessagesInChat(
     chatId,
     ordered.map((row) => row.entry.id),
   );
+  const visibleReferences = visibleTaskReferenceIds(
+    ordered.map((row) => row.entry),
+    current.projectId,
+    ctx,
+  );
   return {
     messages: ordered.map((row) =>
       toMessage(
@@ -937,6 +959,7 @@ export function readMessagesInChat(
         ctx,
         attachmentSpans.get(row.entry.id) ?? [],
         attachments.get(row.entry.id) ?? [],
+        visibleReferences,
       ),
     ),
     head: first === undefined ? null : rowCursor(first),
@@ -1560,7 +1583,7 @@ export function setCrewLead(
             .returning()
             .get();
           if (!updated) throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
-          return toChat(updated);
+          return toChat(updated, actor.ctx);
         },
         hooks,
       );

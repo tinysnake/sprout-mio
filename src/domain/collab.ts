@@ -30,6 +30,7 @@ import type {
 } from "../contracts/collab";
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
 import { ChatError, createDirectChat, ensureInstance, getChat, readCrewLeadId } from "./chat";
+import { visibleMessageCondition } from "./message-visibility";
 import { attachMessageToRun } from "./agent-run";
 import { listAssistantBrainCollabCards } from "./assistant-brain-collab";
 import { appendSystemFact, pendingWakeBackoff, setWakeDeliveryHandler } from "./fault-store";
@@ -796,7 +797,9 @@ export function listCollabEntries(
       const lastMessage = db
         .select({ id: message.id, body: message.body })
         .from(message)
-        .where(eq(message.chatId, collab.id))
+        .where(
+          and(eq(message.chatId, collab.id), visibleMessageCondition(collab.id, projectId, ctx)),
+        )
         .orderBy(desc(message.createdAt), desc(message.id))
         .get();
       const delivery = lastMessage
@@ -846,7 +849,12 @@ export function listCollabEntries(
         const lastMessage = db
           .select({ body: message.body })
           .from(message)
-          .where(eq(message.chatId, systemChat.id))
+          .where(
+            and(
+              eq(message.chatId, systemChat.id),
+              visibleMessageCondition(systemChat.id, projectId, ctx),
+            ),
+          )
           .orderBy(desc(message.createdAt), desc(message.id))
           .get();
         systemRows.push({
@@ -1040,7 +1048,7 @@ export function getCollabSummary(
         createdAt: message.createdAt,
       })
       .from(message)
-      .where(eq(message.chatId, collab.id))
+      .where(and(eq(message.chatId, collab.id), visibleMessageCondition(collab.id, projectId, ctx)))
       .orderBy(asc(message.createdAt), asc(message.id))
       .all();
     for (const row of messages as {

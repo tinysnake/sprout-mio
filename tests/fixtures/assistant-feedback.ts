@@ -54,8 +54,6 @@ const { startRuntime, shutdownRuntime } = await import("../../src/server/runtime
 const { createProject } = await import("../../src/domain/project");
 const { createAgentProfile, addProjectMember } = await import("../../src/domain/agent");
 const chats = await import("../../src/domain/chat");
-const assistant = await import("../../src/domain/assistant");
-const { setAssistantWatch } = await import("../../src/domain/assistant-observer");
 const ctx = { userId: "feedback-human", requestId: "req_11111111" };
 const until = async <T>(read: () => T | undefined, label: string) => {
   const deadline = Date.now() + 90000;
@@ -119,142 +117,51 @@ try {
   );
   for (const profile of [helper, worker]) addProjectMember(project.id, profile.id, ctx);
   const source = chats.createDirectChat(project.id, helper.id, ctx).chat;
+  const targetChat = chats.createDirectChat(project.id, worker.id, ctx).chat;
   const initialDmCount = sqlite
     .prepare("SELECT count(*) n FROM chat WHERE project_id=? AND kind='dm'")
     .get(project.id) as { n: number };
-  const prompt = "Observe Project workers, propose hi to Amenda and request a 60 second watch";
+  const prompt = "Observe Project workers and set a 60 second watch on Amenda";
   fixture.arm("status", {
     expectedUserText: prompt,
     steps: [
       { name: "sprout_status", arguments: {} },
-      { name: "sprout_assistant_observe", arguments: { targetProjectId: project.id } },
-      {
-        name: "sprout_assistant_propose",
-        arguments: {
-          target: { kind: "project_lead", projectId: project.id },
-          body: "hi",
-        },
-      },
+      { name: "sprout_observe", arguments: { view: "project" } },
+      { name: "sprout_observe", arguments: { view: "chat", chatId: targetChat.id } },
+      { name: "sprout_watch", arguments: { chatId: targetChat.id, intervalSeconds: 60 } },
     ],
-    reply: "现 Project Lead 已可见；hi 已准备等待 Human 确认。",
+    reply: "已读取 Project，并开启 Amenda DM 的 60 秒关注。",
   });
   chats.sendMessage(source.id, { senderKind: "human", senderId: ctx.userId, body: prompt }, ctx);
   const first = await finished(source.id);
   const actual = toolResults(first);
-  assert.equal(actual.tools.length, 3);
+  assert.equal(actual.tools.length, 4);
   for (const tool of actual.tools) assert.equal(tool.isError, false, JSON.stringify(tool));
-  const observe = actual.tools.find((tool) => tool.toolName === "sprout_assistant_observe");
+  const observe = actual.tools.find((tool) => tool.toolName === "sprout_observe" && !tool.isError);
   assert(observe);
-  const observed = JSON.parse(
-    observe.content.find((content: { type: string }) => content.type === "text").text,
-  );
-  assert.equal(observed.outcome, "response");
-  assert.equal(observed.result.ok, true);
-  assert(
-    observed.result.data.agents.some(
-      (agent: { agentProfileId: string }) => agent.agentProfileId === worker.id,
-    ),
-  );
-  assert.equal(
-    observed.result.data.chats.filter((chat: { kind: string }) => chat.kind === "dm").length,
-    initialDmCount.n,
-  );
-  const proposal = assistant.assistantPanel(source.id, ctx).proposals[0];
-  assert.equal(proposal.body, "hi");
-  assert.equal(proposal.target.kind, "project_lead");
-  const target = proposal.target.chatId!;
+  const observeText = JSON.stringify(observe);
+  assert(observeText.includes(worker.id));
   assert.equal(
     (
-      sqlite.prepare("SELECT count(*) n FROM agent_run WHERE chat_id=?").get(target) as {
-        n: number;
-      }
-    ).n,
-    0,
-    "propose creates no work before confirmation",
-  );
-  fixture.arm("chatMentioned", {
-    expectedUserPrefix: `[Human-confirmed assistant proposal ${proposal.id}; source is program-generated work input]\nhi`,
-    steps: [],
-    reply: "Hi from Amenda",
-  });
-  const receipt = assistant.confirmAssistantProposal(proposal.id, source.id, ctx);
-  const repeated = assistant.confirmAssistantProposal(proposal.id, source.id, ctx);
-  assert.equal(receipt.messageId, repeated.messageId);
-  const work = await finished(target);
-  assert.equal(
-    work.status,
-    "completed",
-    work.error_message ?? "Amenda actual installed Pi completion",
-  );
-  assert(chats.listMessages(target, ctx).some((message) => message.body === "Hi from Amenda"));
-  const watchPrompt = "Set a 60 second watch interval intent on Amenda";
-  fixture.arm("status", {
-    expectedUserText: watchPrompt,
-    steps: [
-      { name: "sprout_assistant_observe", arguments: {} },
-      {
-        name: "sprout_assistant_observe",
-        arguments: { targetProjectId: project.id, chatId: target },
-      },
-      {
-        name: "sprout_assistant_observe",
-        arguments: { targetProjectId: project.id, chatId: target, runId: work.id },
-      },
-      {
-        name: "sprout_assistant_watch",
-        arguments: { targetProjectId: project.id, chatId: target, intervalSeconds: 60 },
-      },
-      {
-        name: "sprout_assistant_observe",
-        arguments: { targetProjectId: project.id, chatId: source.id },
-      },
-    ],
-    reply: "Human watch consent is required.",
-  });
-  chats.sendMessage(
-    source.id,
-    { senderKind: "human", senderId: ctx.userId, body: watchPrompt },
-    ctx,
-  );
-  const second = await until(
-    () =>
       sqlite
-        .prepare(
-          "SELECT * FROM agent_run WHERE chat_id=? AND id<>? AND status IN ('completed','failed')",
-        )
-        .get(source.id, first.id) as FinishedRun | undefined,
-    "watch intent roundtrip",
+        .prepare("SELECT count(*) n FROM chat WHERE project_id=? AND kind='dm'")
+        .get(project.id) as { n: number }
+    ).n,
+    initialDmCount.n,
+    "observe creates no chats",
   );
-  const secondTools = toolResults(second).tools.slice(actual.tools.length);
-  assert.equal(secondTools.length, 5);
-  for (const tool of secondTools) assert.equal(tool.isError, false, JSON.stringify(tool));
-  const watch = secondTools.find((tool) => tool.toolName === "sprout_assistant_watch");
-  assert(watch && !watch.isError, JSON.stringify(watch));
-  const watchResult = JSON.parse(
-    watch.content.find((content: { type: string }) => content.type === "text").text,
-  );
-  assert.equal(watchResult.result.data.active, false);
-  assert.equal(watchResult.result.data.intervalSeconds, 60);
-  assert.equal(assistant.assistantPanel(source.id, ctx).watches.length, 0);
-  const intent = assistant
-    .assistantPanel(source.id, ctx)
-    .decisions.find((event) => event.fact.watchIntent)!;
-  setAssistantWatch(source.id, project.id, target, true, ctx, new Date(), 60, intent.id);
-  assert.equal(assistant.assistantPanel(source.id, ctx).watches[0].intervalSeconds, 60);
-  assert.equal(
-    assistant.assistantPanel(source.id, ctx).decisions.filter((event) => event.fact.watchIntent)
-      .length,
-    0,
-  );
+  const watch = actual.tools.find((tool) => tool.toolName === "sprout_watch" && !tool.isError);
+  assert(watch, JSON.stringify(actual.tools));
+  const watchRow = sqlite
+    .prepare(
+      "SELECT interval_seconds FROM assistant_watch WHERE assistant_chat_id=? AND target_chat_id=? AND revoked_at IS NULL",
+    )
+    .get(source.id, targetChat.id) as { interval_seconds: number } | undefined;
+  assert(watchRow && watchRow.interval_seconds === 60, JSON.stringify(watchRow));
   const stopPrompt = "Stop watching Amenda in this DM";
   fixture.arm("status", {
     expectedUserText: stopPrompt,
-    steps: [
-      {
-        name: "sprout_assistant_watch",
-        arguments: { targetProjectId: project.id, chatId: target, active: false },
-      },
-    ],
+    steps: [{ name: "sprout_watch", arguments: { chatId: targetChat.id, active: false } }],
     reply: "已停止关注 Amenda；不会取消正在执行的工作。",
   });
   chats.sendMessage(
@@ -266,50 +173,36 @@ try {
     () =>
       sqlite
         .prepare(
-          "SELECT * FROM agent_run WHERE chat_id=? AND id NOT IN (?,?) AND status IN ('completed','failed')",
+          "SELECT * FROM agent_run WHERE chat_id=? AND id<>? AND status IN ('completed','failed') ORDER BY rowid DESC",
         )
-        .get(source.id, first.id, second.id) as FinishedRun | undefined,
+        .get(source.id, first.id) as FinishedRun | undefined,
     "actual installed Pi stop watch roundtrip",
   );
-  const stopTools = toolResults(stopped).tools.slice(actual.tools.length + secondTools.length);
+  const stopTools = toolResults(stopped).tools.slice(actual.tools.length);
   assert.equal(stopTools.length, 1);
-  assert.equal(stopTools[0].toolName, "sprout_assistant_watch");
+  assert.equal(stopTools[0].toolName, "sprout_watch");
   assert.equal(stopTools[0].isError, false, JSON.stringify(stopTools));
-  const stopResult = JSON.parse(
-    stopTools[0].content.find((content: { type: string }) => content.type === "text").text,
-  );
-  assert.equal(stopResult.result.data.action, "stopped");
-  assert.equal(stopResult.result.data.active, false);
-  assert.equal(stopResult.result.data.chatId, target);
-  assert.equal(assistant.assistantPanel(source.id, ctx).watches.length, 0);
-  assert.equal(
-    assistant.assistantPanel(source.id, ctx).decisions.filter((event) => event.fact.watchIntent)
-      .length,
-    0,
-  );
-  assert.throws(
-    () => setAssistantWatch(source.id, project.id, target, true, ctx, new Date(), 60, intent.id),
-    /关注意图已处理/,
-  );
+  const stoppedRow = sqlite
+    .prepare(
+      "SELECT revoked_at FROM assistant_watch WHERE assistant_chat_id=? AND target_chat_id=?",
+    )
+    .get(source.id, targetChat.id) as { revoked_at: string | null } | undefined;
+  assert(stoppedRow?.revoked_at, JSON.stringify(stoppedRow));
   fixture.assertDrained();
   const evidence = {
     directory,
     assistantRunId: first.id,
-    workerRunId: work.id,
-    watchRunId: second.id,
     stopRunId: stopped.id,
-    stopResult,
+    stopResult: stopTools[0],
     sdkVersion: actual.snapshot.sdkVersion,
     declaredTools: actual.snapshot.tools,
-    observe: observed,
-    target,
-    messageId: receipt.messageId,
-    watchConsent: "Human only",
+    observe,
+    targetChatId: targetChat.id,
     fixture: fixture.metadata(),
   };
   writeFileSync(join(directory, "evidence.json"), JSON.stringify(evidence, null, 2));
   console.log(
-    `PASS installed Pi observe→Agent-only propose→Human confirm→Amenda hi; watch interval intent/consent→actual Pi stop tool; evidence=${join(directory, "evidence.json")}`,
+    `PASS installed Pi observe→watch start/stop without extra confirmation; evidence=${join(directory, "evidence.json")}`,
   );
 } finally {
   await shutdownRuntime("assistant-feedback-done");

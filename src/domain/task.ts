@@ -19,6 +19,7 @@ import {
 } from "../db/schema";
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
 import { getChat, isEffectiveMember } from "./chat";
+import { visibleTaskReferenceIds } from "./message-visibility";
 import { actorFromContext } from "./chat-actor";
 import { appendTaskStartRecord, cancelTaskStartInputs } from "./task-input";
 import {
@@ -134,19 +135,13 @@ function appendRecord(
 ): void {
   if (!row.chatId) throw new TaskError("task_invalid_transition", "任务尚未分配承接对话");
   if (input.referenceMessageId) {
-    const reference = db
-      .select()
-      .from(message)
-      .where(eq(message.id, input.referenceMessageId))
-      .get();
-    if (!reference || reference.chatId !== row.chatId)
+    const visible = visibleTaskReferenceIds(
+      [{ chatId: row.chatId, taskReferenceMessageId: input.referenceMessageId }],
+      row.projectId,
+      ctx,
+    );
+    if (!visible.has(input.referenceMessageId))
       throw new TaskError("task_reference_forbidden", "只能引用当前承接对话中可读取的消息");
-    try {
-      getChat(reference.chatId, ctx);
-    } catch (error) {
-      if (!isTaskScopeError(error)) throw error;
-      throw new TaskError("task_reference_forbidden", "引用消息不可读取");
-    }
   }
   db.insert(message)
     .values({
@@ -434,13 +429,15 @@ function readTaskDetail(row: TaskRow, ctx: ProjectContext): contract.TaskDetail 
       // Historical tasks remain readable after responsibility is revoked.
     }
   }
-  const records: contract.TaskRecordView[] = db
+  const savedRecords = db
     .select()
     .from(message)
     .where(eq(message.taskId, row.id))
     .orderBy(asc(message.taskRecordSeq))
-    .all()
-    .map((saved: typeof message.$inferSelect) => {
+    .all();
+  const visibleReferences = visibleTaskReferenceIds(savedRecords, row.projectId, ctx);
+  const records: contract.TaskRecordView[] = savedRecords.map(
+    (saved: typeof message.$inferSelect) => {
       if (ctx.agent && saved.chatId !== row.chatId)
         return {
           visibility: "restricted",
@@ -458,13 +455,14 @@ function readTaskDetail(row: TaskRow, ctx: ProjectContext): contract.TaskDetail 
         senderKind: saved.senderKind,
         senderId: saved.senderId,
         body: saved.body,
-        ...(saved.taskReferenceMessageId
+        ...(saved.taskReferenceMessageId && visibleReferences.has(saved.taskReferenceMessageId)
           ? { referenceMessageId: saved.taskReferenceMessageId }
           : {}),
         ...(saved.taskAuthorRunId ? { authorRunId: saved.taskAuthorRunId } : {}),
         createdAt: saved.createdAt.toISOString(),
       };
-    });
+    },
+  );
   const events: contract.TaskEvent[] = db
     .select()
     .from(taskEvent)

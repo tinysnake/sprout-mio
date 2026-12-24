@@ -32,13 +32,17 @@ import {
   toChat,
 } from "./chat";
 import { writeIdentity, type IdentityWriteHooks } from "./identity-write";
-import { isPublicMessageSenderKind, publicThreadAnchor } from "./message-visibility";
+import {
+  isPublicMessageSenderKind,
+  publicThreadAnchor,
+  visibleMessageCondition,
+} from "./message-visibility";
 
 export const THREAD_ARCHIVE_IDLE_DAYS = 7;
 const THREAD_ARCHIVE_IDLE_MS = THREAD_ARCHIVE_IDLE_DAYS * 24 * 60 * 60 * 1000;
 
-function toThread(row: typeof chatThread.$inferSelect): ChatThread {
-  const anchorMessageId = publicThreadAnchor(row.parentChatId, row.anchorMessageId);
+function toThread(row: typeof chatThread.$inferSelect, ctx?: ProjectContext): ChatThread {
+  const anchorMessageId = publicThreadAnchor(row.parentChatId, row.anchorMessageId, ctx);
   return {
     parentChatId: row.parentChatId,
     ...(anchorMessageId ? { anchorMessageId } : {}),
@@ -47,10 +51,10 @@ function toThread(row: typeof chatThread.$inferSelect): ChatThread {
   };
 }
 
-export function getThread(chatId: string): ChatThread {
+export function getThread(chatId: string, ctx?: ProjectContext): ChatThread {
   const row = db.select().from(chatThread).where(eq(chatThread.chatId, chatId)).get();
   if (!row) throw new ChatError("not_found", "话题不存在");
-  return toThread(row);
+  return toThread(row, ctx);
 }
 
 function parentPrimaryAgent(parentChatId: string): string {
@@ -112,6 +116,7 @@ export function createThread(
             eq(message.id, input.anchorMessageId),
             eq(message.chatId, parent.id),
             ne(message.senderKind, "assistant_brain_wake"),
+            visibleMessageCondition(parent.id, parent.projectId, ctx),
           ),
         )
         .get()
@@ -193,7 +198,7 @@ export function createThread(
       ctx,
     );
   }
-  return { chat: toChat(created.row), instance: created.instance };
+  return { chat: toChat(created.row, ctx), instance: created.instance };
 }
 
 /** 把一段结论发回父会话。重复 requestId 返回既有消息，不重复写入。 */
@@ -288,6 +293,7 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
           eq(message.id, input.anchorMessageId),
           eq(message.chatId, row.id),
           ne(message.senderKind, "assistant_brain_wake"),
+          visibleMessageCondition(row.id, row.projectId, ctx),
         ),
       )
       .get();

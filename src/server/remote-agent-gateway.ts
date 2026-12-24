@@ -3,10 +3,9 @@ import { coordinateCrewResource } from "./crew-resource-coordinator";
 import { CrewResourceError } from "../domain/crew-resource";
 import { assistantCallSchema } from "../contracts/assistant";
 import {
-  assistantPrincipal,
   assistantBrainPrincipal,
+  chatSidePrincipal,
   dispatchAssistantCall,
-  dispatchAssistantBrainCall,
 } from "../domain/assistant";
 import {
   assistantBrainControlInputSchema,
@@ -529,9 +528,12 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
       .transaction(() => {
         const actorContext = authenticateRequest(request, current);
         const parsed = remoteAgentRequestSchema.parse(raw);
-        if (parsed.call.input.projectId !== actorContext.projectId)
-          throw new RemoteError("not_found");
         const assistant = assistantCallSchema.safeParse(parsed.call);
+        if (
+          !assistant.success &&
+          (parsed.call.input as { projectId?: string }).projectId !== actorContext.projectId
+        )
+          throw new RemoteError("not_found");
         if (actorContext.kind === "brain") {
           const brainContext = {
             userId: actorContext.userId,
@@ -542,8 +544,8 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             attemptId: actorContext.attemptId,
             requestId,
           };
-          if (assistant.success)
-            return dispatchAssistantBrainCall(brainContext, assistant.data, readRunActivity);
+          void brainContext;
+          if (assistant.success) throw new RemoteError("not_found");
           if (parsed.call.type === "assistant_brain_submit") {
             const input = assistantBrainSubmitInputSchema.parse(parsed.call.input);
             if (input.contextSteerMessageIds === undefined) throw new RemoteError("conflict");
@@ -564,10 +566,11 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
         if (actorContext.side === AGENT_SIDE.chat) {
           if (parsed.call.type === "assistant_brain_control") {
             const input = assistantBrainControlInputSchema.parse(parsed.call.input);
-            const principal = assistantPrincipal(
+            const principal = chatSidePrincipal(
               actorContext.runId,
               actorContext.userId,
               requestId,
+              { watch: true },
             );
             return assistantBrainControlResponseSchema.parse(
               dispatchAssistantBrainControl(
@@ -590,6 +593,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             requestId,
             assistant.data,
             readRunActivity,
+            current.now,
           );
         }
         if (assistant.success) throw new RemoteError("not_found");

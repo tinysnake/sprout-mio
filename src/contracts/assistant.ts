@@ -9,58 +9,101 @@ export const assistantInputContextSchema = z.strictObject({
 });
 export type AssistantInputContext = z.infer<typeof assistantInputContextSchema>;
 
-/** 小助手的主动项目沟通只指向 Project Lead；普通 Agent 或 Crew 不再作为提案目标。 */
+/** 历史提案与通知记录仍引用的目标形状；Stage 2 的新工具不再接收它。 */
 export const assistantTargetSchema = z.strictObject({
   kind: z.literal("project_lead"),
   projectId: z.string(),
-  /** 仅用于服务端回填该次普通协作的 Chat ID；提案输入里即使出现也会被服务端重建。 */
   chatId: z.string().optional(),
 });
 export type AssistantTarget = z.infer<typeof assistantTargetSchema>;
-const observe = z.strictObject({
-  projectId: z.string(),
-  targetProjectId: z.string().optional(),
-  chatId: z.string().optional(),
-  runId: z.string().optional(),
-  offset: z.number().int().min(0).max(10000).default(0),
-  limit: z.number().int().min(1).max(50).default(20),
+
+export const OBSERVE_LIMITS = {
+  pageDefault: 20,
+  pageMax: 50,
+  messageDefault: 20,
+  messageMax: 50,
+  childDefault: 20,
+  childMax: 50,
+  runDefault: 10,
+  runMax: 20,
+  delegationDefault: 20,
+  delegationMax: 50,
+  attentionDefault: 20,
+  attentionMax: 50,
+  messageChars: 2000,
+  bodyChars: 4000,
+  detailChars: 2000,
+  titleChars: 200,
+  activityDefault: 10,
+  activityDetailChars: 500,
+  checklistDefault: 50,
+  checklistItemChars: 500,
+} as const;
+
+const cursor = z.string().min(1).max(1024);
+const observeProject = z.strictObject({
+  view: z.literal("project"),
+  agentCursor: cursor.optional(),
+  chatCursor: cursor.optional(),
 });
-const propose = z.strictObject({
-  projectId: z.string(),
-  target: assistantTargetSchema,
-  body: z.string().trim().min(1).max(8000),
+const observeChat = z.strictObject({
+  view: z.literal("chat"),
+  chatId: z.string().min(1).max(128),
+  runId: z.string().min(1).max(128).optional(),
+  messageCursor: cursor.optional(),
+  childCursor: cursor.optional(),
+  runCursor: cursor.optional(),
+  delegationCursor: cursor.optional(),
 });
-const watch = z.strictObject({
-  projectId: z.string(),
-  targetProjectId: z.string(),
-  chatId: z.string(),
-  active: z.boolean().optional(),
-  intervalSeconds: z.number().int().min(60).max(86400).optional(),
+const observeTask = z.strictObject({
+  view: z.literal("task"),
+  taskId: z.string().min(1).max(128).optional(),
+  taskCursor: cursor.optional(),
 });
+const observeAttention = z.strictObject({
+  view: z.literal("attention"),
+  approvalCursor: cursor.optional(),
+  leaseCursor: cursor.optional(),
+  blockerCursor: cursor.optional(),
+});
+export const observeInputSchema = z.discriminatedUnion("view", [
+  observeProject,
+  observeChat,
+  observeTask,
+  observeAttention,
+]);
+export type ObserveInput = z.infer<typeof observeInputSchema>;
+
+export const watchInputSchema = z
+  .strictObject({
+    chatId: z.string().min(1).max(128),
+    active: z.boolean().optional(),
+    intervalSeconds: z.number().int().min(60).max(86400).optional(),
+  })
+  .refine((value) => value.active !== false || value.intervalSeconds === undefined, {
+    message: "停止关注时不要同时携带周期",
+    path: ["intervalSeconds"],
+  });
+export type WatchInput = z.infer<typeof watchInputSchema>;
+
 export const ASSISTANT_TOOL_SPEC = {
-  sprout_assistant_observe: {
-    call: "assistant_observe",
+  sprout_observe: {
+    call: "observe",
     description:
-      "Read bounded Projects, effective worker Agents (with agentProfileId even without a DM), Chats, messages and run activity visible to the Human. Omit targetProjectId to list Projects; provide it to list workers/Chats. Does not execute work.",
-    input: observe,
+      'Read the current Project within the Human\'s current read permissions. Choose view by the user\'s question: "who is doing what" → project (Agents, top-level Chats and one level of direct sub-Chats); "where is this conversation" → chat (select chatId, optionally runId for that run\'s bounded activity); "what is this task\'s status" → task (omit taskId to list, or pass taskId for detail and blockers); "what needs me" → attention (pending approvals, relevant leases/pending mutations, and existing blockers). Results are bounded pages with observedAt; pass the returned cursor fields to continue each list. Inputs never select another Project. Does not execute work or change state.',
+    input: observeInputSchema,
   },
-  sprout_assistant_propose: {
-    call: "assistant_propose",
+  sprout_watch: {
+    call: "watch",
     description:
-      'Create an immutable concrete work proposal in this DM addressed only to the target Project\'s current Project Lead in a dedicated ordinary Agent collaboration (never a system-event collaboration). Use target { kind: "project_lead", projectId } and omit chatId; direct targets to ordinary Agents or Crew are rejected. It fails if the Project has no eligible Lead or the Lead/membership changes before Human confirmation. Write body as a concise concrete work instruction, without internal IDs, routing metadata or forwarding commentary. Only the Human can confirm it; confirmation records the work message in that collaboration and wakes the Lead by the normal delivery path. No work starts before confirmation.',
-    input: propose,
-  },
-  sprout_assistant_watch: {
-    call: "assistant_watch",
-    description:
-      "Watch a Chat in this assistant DM: omit active (or use true) to request Human consent, or update an already authorized interval (integer 60..86400, default 300). Reports combine the window's messages and work activity; never notify per run. active:false STOPS the current Human's watch of that target in this DM immediately, including pending intents; it needs no new consent, is idempotent, and does not cancel work. Only a fresh native Human confirmation can re-enable a stopped watch.",
-    input: watch,
+      "Manage a periodic summary watch on one Chat in this assistant DM's current Project. Pass chatId. Omit active or pass true with an optional intervalSeconds (60..86400, default 300) to start or adjust; pass active:false to stop immediately and idempotently without affecting work. Clear Human instructions take effect directly; ask for clarification when the target is ambiguous. The receipt reports target, current state and interval. Summaries are delivered only to this assistant DM and recheck visibility and watch state.",
+    input: watchInputSchema,
   },
 } as const;
+
 export const assistantCallSchema = z.discriminatedUnion("type", [
-  z.strictObject({ type: z.literal("assistant_observe"), input: observe }),
-  z.strictObject({ type: z.literal("assistant_propose"), input: propose }),
-  z.strictObject({ type: z.literal("assistant_watch"), input: watch }),
+  z.strictObject({ type: z.literal("observe"), input: observeInputSchema }),
+  z.strictObject({ type: z.literal("watch"), input: watchInputSchema }),
 ]);
 export type AssistantCall = z.infer<typeof assistantCallSchema>;
 export type AssistantNativeSource =

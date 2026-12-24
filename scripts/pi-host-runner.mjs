@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { promptWithTurnContext } from "./pi-host-turn-context.mjs";
-import { existsSync, closeSync, openSync, mkdirSync } from "node:fs";
+import { existsSync, closeSync, openSync, mkdirSync, readFileSync } from "node:fs";
 import { spawn } from "node:child_process";
 import {
   readBrainSession,
@@ -37,6 +37,7 @@ let sessionLockFd;
 let brainTaskId;
 let roundSteerIds = [];
 const toolSteerIds = new Map();
+let observeExposureCounts = new Map();
 const submittedContexts = new Set();
 const queuedBrainSteerMessageIds = new Set();
 const consumedBrainSteerMessageIds = new Set();
@@ -91,7 +92,7 @@ function steerMessage(command) {
 
 /** 小助手对话侧的表达约定。 */
 const ASSISTANT_GUIDE = `
-面向 Human 的表达简短自然：先说结论、进展或待决定。用名称，不罗列内部 ID、工具响应字段或活动日志，不重复提案或转发原始数据。确实需要排查时再提供细节。提案 body 只写具体工作要求，不附传话背景、成员 ID。区分已提交/处理中/已回复/结果未经验证，不把运行结束当业务成功。
+面向 Human 的表达简短自然：先说结论、进展或待决定。用名称，不罗列内部 ID、工具响应字段或活动日志，不重复转述或转发原始数据。确实需要排查时再提供细节。只有记录支持时才给出具体阻塞原因。区分已提交/处理中/已回复/结果未经验证，不把运行结束当业务成功。
 
 你是这个助理的对话侧，负责这个 DM 的公开回复。「大脑」是你的工作侧，会异步完成任务并把结果交给你。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是把大脑输出生硬贴出或声称“大脑说”。
 
@@ -106,7 +107,7 @@ const ASSISTANT_GUIDE = `
 /** 大脑工作侧的固定指令。任务细节放在每轮输入尾部。 */
 const BRAIN_GUIDE = `
 
-你是这个助理的工作侧，在「大脑」会话中持续工作，把成品交给对话侧。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作仍通过 sprout_assistant_propose 提交待确认提案，不能直接向频道发消息；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给对话侧的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
+你是这个助理的工作侧，在「大脑」会话中持续工作，把成品交给对话侧。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作通过 working-side 既有 approval 流程处理，不能直接向频道发消息或自行发起独立提案；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给对话侧的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
 
 /** 消息里的 HTML 代码块会进沙箱，这段说清沙箱里有什么、没什么。 */
 const HTML_ARTIFACT_GUIDE = `
@@ -280,21 +281,7 @@ async function open(config) {
   const { ASSISTANT_BRAIN_SUBMIT_TOOL } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant-brain.ts"),
   );
-  const { ASSISTANT_TOOL_SPEC } = await jiti.import(
-    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
-  );
-  const { ASSISTANT_BRAIN_CONTROL_TOOL_SPEC } = await jiti.import(
-    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant-brain.ts"),
-  );
-  const chatSideToolNames = [
-    "sprout_status",
-    ...Object.keys({ ...ASSISTANT_TOOL_SPEC, ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC }),
-  ];
-  const brainToolNames = [
-    "sprout_status",
-    ...Object.keys(ASSISTANT_TOOL_SPEC).filter((name) => name !== "sprout_assistant_brain"),
-    ASSISTANT_BRAIN_SUBMIT_TOOL,
-  ];
+  const brainToolNames = ["sprout_status", ASSISTANT_BRAIN_SUBMIT_TOOL];
   ({ assistantInputContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
   ));
@@ -304,6 +291,27 @@ async function open(config) {
   const { situationSchema, projectContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/prompt.ts"),
   );
+  const { chatSideContextSchema } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/chat-side.ts"),
+  );
+  const { composeChatSidePrompt, CHAT_SIDE_PROMPT_ENTRY_TYPE } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-prompt.ts"),
+  );
+  const {
+    applyObserveStaleness,
+    initialObserveExposureCounts,
+    observeResultIds,
+    OBSERVE_EXPOSURE_ENTRY_TYPE,
+  } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-observation.ts"),
+  );
+  const chatSide =
+    config.chatSide === undefined ? undefined : chatSideContextSchema.parse(config.chatSide);
+  const chatSideToolNames = [
+    "sprout_status",
+    "sprout_observe",
+    ...(chatSide?.assistantDm ? ["sprout_watch", "sprout_assistant_brain"] : []),
+  ];
   const { composeSystemPrompt, projectLeadSection } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/agent-prompt.ts"),
   );
@@ -339,6 +347,31 @@ async function open(config) {
     },
     { name: "tool-search", factory: sdk.createToolSearchExtension() },
   ];
+  const preliminarySessionFile =
+    config.sessionFile ??
+    sdk.SessionManager.findById(config.cwd, config.sessionId, config.sessionDirectory);
+  let storedChatSidePrompt;
+  if (isChatSide && preliminarySessionFile && existsSync(preliminarySessionFile)) {
+    for (const raw of readFileSync(preliminarySessionFile, "utf8").split("\n")) {
+      if (!raw.trim()) continue;
+      try {
+        const entry = JSON.parse(raw);
+        if (
+          entry.type === "custom" &&
+          entry.customType === CHAT_SIDE_PROMPT_ENTRY_TYPE &&
+          entry.data?.version === 1 &&
+          typeof entry.data.prompt === "string"
+        ) {
+          storedChatSidePrompt = entry.data.prompt;
+          break;
+        }
+      } catch {
+        // Ignore unreadable legacy lines when recovering the fixed prompt.
+      }
+    }
+  }
+  const chatSidePrompt =
+    isChatSide && chatSide ? (storedChatSidePrompt ?? composeChatSidePrompt(chatSide)) : undefined;
   const loaderOptions = {
     cwd: config.cwd,
     agentDir: controlledDir,
@@ -358,17 +391,12 @@ async function open(config) {
     additionalSkillPaths: inheritedPaths.skills,
     additionalPromptTemplatePaths: inheritedPaths.prompts,
     extensionFactories:
-      isChatSide || brainMode
+      brainMode || isChatSide
         ? [
             ...(brainMode ? workingFactories : []),
             {
               name: "sprout-assistant",
               factory: async (pi) => {
-                registerAssistantTools(
-                  pi,
-                  remoteClient,
-                  brainMode ? { exclude: new Set(["sprout_assistant_brain"]) } : {},
-                );
                 if (brainMode) {
                   registerBrainTools(pi, remoteClient, (toolCallId) =>
                     toolSteerIds.get(toolCallId),
@@ -376,6 +404,20 @@ async function open(config) {
                   registerCurrentTimeTool(pi);
                   registerSleepTool(pi);
                   registerGitReadTool(pi);
+                } else {
+                  registerAssistantTools(pi, remoteClient, {
+                    include: new Set(chatSideToolNames),
+                  });
+                  pi.on("context", (event) => {
+                    const exposedIds = observeResultIds(event.messages);
+                    if (exposedIds.length > 0)
+                      manager.appendCustomEntry(OBSERVE_EXPOSURE_ENTRY_TYPE, {
+                        version: 1,
+                        toolCallIds: exposedIds,
+                      });
+                    const messages = applyObserveStaleness(event.messages, observeExposureCounts);
+                    if (messages !== event.messages) return { messages };
+                  });
                 }
                 registerSproutStatus(pi);
               },
@@ -485,7 +527,9 @@ async function open(config) {
           (config.projectLead ? `\n\n${projectLeadSection()}` : "")
         : brainMode
           ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}${HTML_ARTIFACT_GUIDE}`
-          : `${config.profile.persona}${isChatSide ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+          : isChatSide && chatSidePrompt
+            ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}`
+            : `${config.profile.persona}${isChatSide ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
@@ -529,6 +573,21 @@ async function open(config) {
     ? sdk.SessionManager.open(sessionFile, config.sessionDirectory, config.cwd)
     : sdk.SessionManager.create(config.cwd, config.sessionDirectory, { id: config.sessionId });
   if (manager.getSessionId() !== config.sessionId) throw new Error("Pi session 身份不匹配");
+  if (isChatSide) {
+    observeExposureCounts = initialObserveExposureCounts(manager.getBranch());
+    if (chatSidePrompt) {
+      const persisted = manager
+        .getEntries()
+        .some(
+          (entry) => entry.type === "custom" && entry.customType === CHAT_SIDE_PROMPT_ENTRY_TYPE,
+        );
+      if (!persisted)
+        manager.appendCustomEntry(CHAT_SIDE_PROMPT_ENTRY_TYPE, {
+          version: 1,
+          prompt: chatSidePrompt,
+        });
+    }
+  }
   if (brainMode) {
     brainTaskId = config.brainTaskId;
     // SDK 1.11.0 _appendEntry calls _persist transactionally. Replace its direct append
@@ -878,7 +937,7 @@ async function prompt(command) {
         submittedContexts,
         line,
       );
-    for (const messageId of [...queuedBrainSteerMessageIds]) {
+    for (const messageId of queuedBrainSteerMessageIds) {
       if (!consumedBrainSteerMessageIds.has(messageId))
         queuedBrainSteerMessageIds.delete(messageId);
     }
