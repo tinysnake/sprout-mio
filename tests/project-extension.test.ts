@@ -32,6 +32,16 @@ const args = process.argv.slice(2);
 const agentDir = args[args.indexOf("--agent-dir") + 1];
 const source = args[args.length - 1];
 const settingsPath = path.join(agentDir, "settings.json");
+const isLocal = (value) =>
+  !/^(?:npm:|git:|https?:[/][/]|ssh:[/][/])/.test(String(value).trim());
+const inputIdentity = (value) =>
+  isLocal(value)
+    ? path.resolve(process.cwd(), String(value).trim())
+    : String(value).trim();
+const settingsIdentity = (value) =>
+  isLocal(value)
+    ? path.resolve(agentDir, String(value).trim())
+    : String(value).trim();
 if (process.env.FAKE_PI_LOG) {
   fs.appendFileSync(
     process.env.FAKE_PI_LOG,
@@ -45,8 +55,9 @@ if (args.includes("remove")) {
   }
   let settings = {};
   try { settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")); } catch {}
+  const target = inputIdentity(source);
   settings.packages = (Array.isArray(settings.packages) ? settings.packages : []).filter(
-    (item) => item !== source,
+    (item) => settingsIdentity(item) !== target,
   );
   fs.mkdirSync(agentDir, { recursive: true });
   fs.writeFileSync(settingsPath, JSON.stringify(settings));
@@ -65,7 +76,14 @@ const finish = () => {
   let settings = {};
   try { settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")); } catch {}
   const packages = Array.isArray(settings.packages) ? settings.packages : [];
-  if (!packages.includes(source)) packages.push(source);
+  const target = inputIdentity(source);
+  if (!packages.some((item) => settingsIdentity(item) === target)) {
+    packages.push(
+      isLocal(source)
+        ? path.relative(agentDir, target) || "."
+        : String(source).trim(),
+    );
+  }
   settings.packages = packages;
   fs.writeFileSync(settingsPath, JSON.stringify(settings));
   console.log("Installed " + source);
@@ -95,6 +113,7 @@ const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
 const { classifyProjectExtensionSource, projectExtensionPortabilityWarning } =
   await import("../src/contracts/project-extension");
 const { projectPiProfileDirectory } = await import("../src/lib/pi-instance-path");
+const { getProjectRepoState } = await import("../src/domain/repository");
 
 const ctx = { userId: "extension-human", requestId: "req_extension" };
 sqlite
@@ -208,7 +227,9 @@ it("rejects version and path aliases that Pi treats as the same package", async 
     );
     return row?.status === "installed" ? row : undefined;
   });
-  const relativeSource = relative(projectPiProfileDirectory(localProject.id), extensionDir);
+  const workspace = getProjectRepoState(localProject.id, ctx).workspacePath;
+  if (!workspace) throw new Error("missing local workspace");
+  const relativeSource = relative(workspace, extensionDir);
   const pathConflict = await failureOf(() =>
     addProjectExtension(
       { projectId: localProject.id, source: relativeSource, confirmedLocalExtension: true },
@@ -218,6 +239,75 @@ it("rejects version and path aliases that Pi treats as the same package", async 
   expect(pathConflict.code).toBe("conflict");
   expect(pathConflict.message).toBe("该扩展已安装。");
   expect(listProjectExtensions({ projectId: localProject.id }, ctx).items).toHaveLength(1);
+});
+
+it("normalizes workspace-relative local sources for identity, persistence, cleanup and resolution", async () => {
+  process.env.FAKE_PI_RESULT = "ok";
+  delete process.env.FAKE_PI_LOG;
+  const project = createProject({ name: "Workspace relative local extension" }, ctx);
+  updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
+  const profileDir = projectPiProfileDirectory(project.id);
+  const workspace = getProjectRepoState(project.id, ctx).workspacePath;
+  if (!workspace) throw new Error("missing project workspace");
+  const localDir = join(workspace, "workspace-local-extension");
+  mkdirSync(localDir, { recursive: true });
+  writeFileSync(
+    join(localDir, "package.json"),
+    JSON.stringify({
+      name: "workspace-local-extension",
+      version: "1.0.0",
+      keywords: ["pi-extension"],
+    }),
+  );
+  writeFileSync(
+    join(localDir, "index.js"),
+    'export default function (pi) { pi.registerTool({ name: "workspace_probe", label: "Workspace Probe", description: "probe", parameters: {}, execute: async () => ({ content: [] }) }); }\n',
+  );
+
+  const started = await addProjectExtension(
+    { projectId: project.id, source: "./workspace-local-extension", confirmedLocalExtension: true },
+    ctx,
+  );
+  expect(started.source).toBe(localDir);
+  await waitFor(() => {
+    const row = listProjectExtensions({ projectId: project.id }, ctx).items.find(
+      (item) => item.id === started.id,
+    );
+    return row?.status === "installed" ? row : undefined;
+  });
+  const settingsPath = join(profileDir, "settings.json");
+  expect(JSON.parse(readFileSync(settingsPath, "utf8")).packages).toEqual([
+    relative(profileDir, localDir),
+  ]);
+  expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([localDir]);
+
+  const duplicate = await failureOf(() =>
+    addProjectExtension(
+      { projectId: project.id, source: localDir, confirmedLocalExtension: true },
+      ctx,
+    ),
+  );
+  expect(duplicate.code).toBe("conflict");
+  expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(1);
+
+  const logPath = join(directory, "workspace-relative.log");
+  process.env.FAKE_PI_LOG = logPath;
+  const other = await addProjectExtension(
+    { projectId: project.id, source: "npm:workspace-other" },
+    ctx,
+  );
+  await waitFor(() => {
+    const row = listProjectExtensions({ projectId: project.id }, ctx).items.find(
+      (item) => item.id === other.id,
+    );
+    return row?.status === "installed" ? row : undefined;
+  });
+  expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual(["install npm:workspace-other"]);
+  expect(JSON.parse(readFileSync(settingsPath, "utf8")).packages).toContain(
+    relative(profileDir, localDir),
+  );
+  expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([localDir]);
+  delete process.env.FAKE_PI_LOG;
 });
 
 it("rolls back the Pi profile when saving the installed record fails", async () => {
@@ -271,7 +361,9 @@ it("keeps unconfirmed extensions unloaded after rollback failure and recovers on
     expect(failed.message).toContain("无法自动回滚");
     expect(failed.message).toContain("不会加载");
     const settingsPath = join(projectPiProfileDirectory(project.id), "settings.json");
-    expect(JSON.parse(readFileSync(settingsPath, "utf8")).packages).toContain(extensionDir);
+    expect(JSON.parse(readFileSync(settingsPath, "utf8")).packages).toContain(
+      relative(projectPiProfileDirectory(project.id), extensionDir),
+    );
     expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(0);
     expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([]);
 

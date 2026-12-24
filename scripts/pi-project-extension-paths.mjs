@@ -27,6 +27,15 @@ try {
         return existing === source;
       }
     });
+  const canonicalSource = (source) => {
+    try {
+      const parsed = packageManager.parseSource(source);
+      if (parsed.type === "local") {
+        return packageManager.resolvePathFromBase(parsed.path, config.agentDir);
+      }
+    } catch {}
+    return source;
+  };
   const action = config.action ?? "resolve";
   if (action === "match") {
     const matches = (config.sources ?? []).filter((source) =>
@@ -38,7 +47,7 @@ try {
     const unconfirmedSources = packageManager
       .listConfiguredPackages()
       .filter((item) => item.scope === "user" && !matchesConfirmed(item.source, confirmed))
-      .map((item) => item.source);
+      .map((item) => canonicalSource(item.source));
     process.stdout.write(JSON.stringify({ unconfirmedSources }) + "\n");
   } else {
     const confirmed = config.confirmedSources ?? [];

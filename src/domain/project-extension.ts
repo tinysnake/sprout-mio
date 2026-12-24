@@ -1,6 +1,8 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { existsSync, mkdirSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { homedir } from "node:os";
+import { isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import {
@@ -140,6 +142,10 @@ export async function addProjectExtension(
 
   const profileDir = projectPiProfileDirectory(input.projectId);
   mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  const source =
+    sourceKind === "local"
+      ? normalizeLocalExtensionSource(input.source, installCwd(input.projectId, profile, ctx))
+      : input.source;
   const installedSources = installedSourcesForProject(input.projectId);
   if (installedSources.length > 0) {
     let matches: string[];
@@ -151,7 +157,7 @@ export async function addProjectExtension(
             agentDir: profileDir,
             hostAgentDir: hostPiAgentDir(),
             sources: installedSources,
-            candidate: input.source,
+            candidate: source,
           },
           matchSchema,
         )
@@ -183,7 +189,7 @@ export async function addProjectExtension(
         .where(
           and(
             eq(projectExtension.projectId, input.projectId),
-            eq(projectExtension.source, input.source),
+            eq(projectExtension.source, source),
             eq(projectExtension.status, "installed"),
           ),
         )
@@ -195,7 +201,7 @@ export async function addProjectExtension(
       for (const job of transientJobs.values()) {
         if (job.projectId !== input.projectId) continue;
         if (job.status === "installing") {
-          if (job.source === input.source) {
+          if (job.source === source) {
             throw new ProjectExtensionError("conflict", "该扩展正在安装，请稍候。");
           }
           throw new ProjectExtensionError(
@@ -204,7 +210,7 @@ export async function addProjectExtension(
           );
         }
         if (job.status === "failed") {
-          if (job.source === input.source) previousFailedId = job.id;
+          if (job.source === source) previousFailedId = job.id;
           transientJobs.delete(job.id);
         }
       }
@@ -212,7 +218,7 @@ export async function addProjectExtension(
         .where(
           and(
             eq(projectExtension.projectId, input.projectId),
-            eq(projectExtension.source, input.source),
+            eq(projectExtension.source, source),
             ne(projectExtension.status, "installed"),
           ),
         )
@@ -220,7 +226,7 @@ export async function addProjectExtension(
       return {
         id: previousFailedId ?? newId(ID_PREFIXES.projectExtension),
         projectId: input.projectId,
-        source: input.source,
+        source,
         status: "installing",
         message: "开始安装…",
         output: "",
@@ -253,6 +259,18 @@ function installCwd(projectId: string, profile: InstallProfile, ctx: ProjectCont
     }
   } catch {}
   return profileDir;
+}
+
+function normalizeLocalExtensionSource(source: string, cwd: string): string {
+  let normalized = source.trim();
+  if (normalized === "~") normalized = homedir();
+  else if (normalized.startsWith("~/")) normalized = join(homedir(), normalized.slice(2));
+  if (normalized.startsWith("file://")) {
+    try {
+      normalized = fileURLToPath(normalized);
+    } catch {}
+  }
+  return isAbsolute(normalized) ? resolve(normalized) : resolve(cwd, normalized);
 }
 
 const ANSI_PATTERN = new RegExp(`${String.fromCharCode(27)}\\[[0-?]*[ -/]*[@-~]`, "g");
@@ -473,9 +491,30 @@ async function installProjectExtension(
         updateProgress(row, `正在清理未确认的扩展 ${source}…`, output);
         try {
           await removePiPackage(profileDir, cwd, source);
-        } catch {}
+        } catch (error) {
+          recordDiagnostic({
+            level: "warn",
+            event: "project_extension.cleanup_unconfirmed_failed",
+            requestId,
+            message: "清理未确认的 Project 扩展失败",
+            projectId: row.projectId,
+            data: {
+              source,
+              error: error instanceof Error ? error.message : String(error),
+            },
+          });
+        }
       }
-    } catch {}
+    } catch (error) {
+      recordDiagnostic({
+        level: "warn",
+        event: "project_extension.cleanup_unconfirmed_failed",
+        requestId,
+        message: "检查未确认的 Project 扩展失败",
+        projectId: row.projectId,
+        data: { error: error instanceof Error ? error.message : String(error) },
+      });
+    }
 
     child = spawn(executable, ["--agent-dir", profileDir, "install", "--no-approve", row.source], {
       cwd,
