@@ -330,6 +330,7 @@ export function chatGovernanceScope(row: Chat): ChatGovernanceScope {
   if (!parent) throw new ProjectAccessError();
   return {
     kind: row.kind,
+    ...(row.collabKind === undefined ? {} : { collabKind: row.collabKind }),
     ownerKind: row.owner.kind,
     ownerId: row.owner.id,
     projectCreatedBy: parent.createdBy,

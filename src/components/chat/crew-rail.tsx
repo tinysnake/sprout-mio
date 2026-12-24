@@ -293,7 +293,7 @@ export function CrewRail({
         )}
       </button>
       <div id={contentId} hidden={!expanded} className="max-h-[min(30rem,50dvh)] overflow-y-auto">
-        <div className="px-5">
+        <div className="px-5 pt-[3px]">
           <div role="tablist" aria-label="子会话类型" className="flex items-center gap-1">
             {hasTopics && (
               <button

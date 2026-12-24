@@ -82,6 +82,10 @@ describe("小助手大脑普通协作只读记录", () => {
     const session = getChatSession(row.id, ctx);
     expect(session.chat.kind).toBe("collab");
     expect(session.chat.collabKind).toBe("brain");
+    expect(session.governance.canRenameTitle).toBe(false);
+    expect(() =>
+      chats.updateChatTitle(row.id, "改名", { kind: "human", userId: ctx.userId, ctx }),
+    ).toThrow("大脑协作标题固定，不能重命名");
 
     const cards = collab.listCollabEntries(project.id, dm.id, ctx);
     const card = cards.find((item) => item.kind === "brain");

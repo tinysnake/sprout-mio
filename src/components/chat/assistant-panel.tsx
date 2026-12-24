@@ -140,10 +140,11 @@ export function AssistantWatchMenu() {
         type="button"
         data-testid="assistant-watch-menu"
         aria-label={`正在关注 ${watches.length} 个对象`}
+        title={`正在关注 ${watches.length} 个对象`}
         className="inline-flex min-h-7 shrink-0 items-center justify-center gap-1.75 rounded-control border border-transparent bg-transparent px-2 text-[0.6875rem] font-medium text-muted-foreground select-none hover:border-input focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-desktop:min-h-11"
       >
         <Icon as={Eye} />
-        <span className="whitespace-nowrap">正在关注 {watches.length}</span>
+        <span className="whitespace-nowrap">{watches.length}</span>
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="bottom" align="end" sideOffset={6} className="z-50">
