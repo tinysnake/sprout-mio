@@ -12,6 +12,7 @@ import type {
   TurnContextSubmissionReceipt,
 } from "../../contracts/turn-context";
 import type { InfoHubHint } from "../../contracts/info-hub-hint";
+import type { AssistantBrainUsage } from "../../contracts/assistant-brain";
 import { piHostEvent } from "./protocol";
 
 // 关闭请求发出后到强杀之间的宽限。宿主整体关机必须在 9 秒内给出结论，
@@ -25,6 +26,7 @@ export class PiHostFailure extends Error {
     message: string,
     readonly stopReason?: string,
     readonly text?: string,
+    readonly usage?: AssistantBrainUsage,
   ) {
     super(message);
     this.name = "PiHostFailure";
@@ -47,13 +49,20 @@ export class PiSessionProcess {
   private exiting = false;
   private awaitingSettled = false;
   private abortTimer?: ReturnType<typeof setTimeout>;
+  private frameTimer?: ReturnType<typeof setTimeout>;
   private closing: Promise<void> | undefined;
   private exit: Promise<{ code: number | null; signal: NodeJS.Signals | null }>;
   private disposed = false;
+  private brain = false;
+  private brainPhase: "new" | "opening" | "idle" | "prompting" | "closing" = "new";
+  private brainMessageIds = new Set<string>();
   private disposeCallbacks = new Set<() => void>();
   turnContext: TurnContextPromptInput | undefined;
   onTurnContextSubmitted: ((receipt: TurnContextSubmissionReceipt) => void) | undefined;
   onDelivered: ((messageId: string, assistantContextHash?: string) => void) | undefined;
+  onQueued: ((messageId: string) => void) | undefined;
+  onConsumed: ((messageId: string) => void) | undefined;
+  onUsageReceipt: ((receiptId: string, usage: AssistantBrainUsage) => void) | undefined;
   onRejected: ((messageId: string, reason: string) => void) | undefined;
   onProgress: ((event: PiHostProgress) => void) | undefined;
 
@@ -113,6 +122,8 @@ export class PiSessionProcess {
 
   private fail(error: Error): void {
     this.clearAbortTimer();
+    clearTimeout(this.frameTimer);
+    this.frameTimer = undefined;
     this.awaitingSettled = false;
     this.dispose();
     this.fatal ??= error;
@@ -124,23 +135,62 @@ export class PiSessionProcess {
   }
 
   private receive(chunk: string): void {
+    if (this.brain && this.fatal) return;
     this.buffer += chunk;
+    if (this.brain && this.buffer.length > 8 * 1024 * 1024) {
+      this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议帧超过大小限制"));
+      return;
+    }
     for (
       let newline = this.buffer.indexOf("\n");
-      newline >= 0;
+      newline >= 0 && (!this.brain || !this.fatal);
       newline = this.buffer.indexOf("\n")
     ) {
       const raw = this.buffer.slice(0, newline);
       this.buffer = this.buffer.slice(newline + 1);
+      clearTimeout(this.frameTimer);
+      this.frameTimer = undefined;
+      if (!raw.trim()) continue;
       let value: unknown;
       try {
         value = JSON.parse(raw);
       } catch {
+        if (this.brain) {
+          this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 输出无法解析的协议消息"));
+          return;
+        }
         continue;
       }
       const parsed = piHostEvent.safeParse(value);
-      if (!parsed.success || parsed.data.id !== this.id) continue;
+      if (!parsed.success || parsed.data.id !== this.id) {
+        if (this.brain) {
+          this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议消息不满足 schema"));
+          return;
+        }
+        continue;
+      }
       const event = parsed.data;
+      if (this.brain && event.type !== "failure") {
+        const expected =
+          event.type === "ready"
+            ? this.brainPhase === "opening"
+            : event.type === "settled"
+              ? this.brainPhase === "prompting"
+              : this.brainPhase === "prompting" || this.brainPhase === "closing";
+        if (
+          !expected ||
+          event.type === "turn_context_submitted" ||
+          ("messageId" in event &&
+            event.type !== "input_consumed" &&
+            !this.brainMessageIds.has(event.messageId))
+        ) {
+          this.fail(
+            new PiHostFailure("runner_protocol_error", "Pi runner 协议事件时序或输入身份错误"),
+          );
+          return;
+        }
+        if (event.type === "ready" || event.type === "settled") this.brainPhase = "idle";
+      }
       if (event.type === "settled") {
         this.awaitingSettled = false;
         this.clearAbortTimer();
@@ -155,7 +205,9 @@ export class PiSessionProcess {
         continue;
       }
       if (event.type === "failure") {
-        this.fail(new PiHostFailure(event.code, event.message, event.stopReason, event.text));
+        this.fail(
+          new PiHostFailure(event.code, event.message, event.stopReason, event.text, event.usage),
+        );
         continue;
       }
       if (event.type === "turn_context_submitted") {
@@ -164,6 +216,30 @@ export class PiSessionProcess {
           this.onTurnContextSubmitted?.(receipt);
         } catch (error) {
           this.fail(error instanceof Error ? error : new Error("Turn context receipt failed"));
+        }
+        continue;
+      }
+      if (event.type === "input_queued") {
+        try {
+          this.onQueued?.(event.messageId);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 输入排队状态保存失败"));
+        }
+        continue;
+      }
+      if (event.type === "input_consumed") {
+        try {
+          this.onConsumed?.(event.messageId);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 输入消费状态保存失败"));
+        }
+        continue;
+      }
+      if (event.type === "usage_receipt") {
+        try {
+          this.onUsageReceipt?.(event.receiptId, event.usage);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi usage 回执保存失败"));
         }
         continue;
       }
@@ -184,6 +260,12 @@ export class PiSessionProcess {
         this.waiters.delete(waiter);
         waiter.resolve(event);
       }
+    }
+    if (this.brain && !this.fatal && this.buffer && !this.frameTimer) {
+      this.frameTimer = setTimeout(
+        () => this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议帧未完整结束")),
+        5000,
+      );
     }
   }
 
@@ -217,6 +299,8 @@ export class PiSessionProcess {
   }
 
   async open(config: OpenSession): Promise<RunConfigSnapshot> {
+    this.brain = config.brain === true;
+    this.brainPhase = "opening";
     this.awaitingSettled = true;
     const ready = this.wait("ready", 30000);
     try {
@@ -233,16 +317,36 @@ export class PiSessionProcess {
     return event.snapshot;
   }
 
-  async prompt(prepared: PreparedPiMessage): Promise<{ text: string; stopReason: string }> {
+  async prompt(
+    prepared: PreparedPiMessage,
+    brainSteer = false,
+  ): Promise<{
+    text: string;
+    stopReason: string;
+    usage?: AssistantBrainUsage;
+  }> {
     assertPreparedPiMessage(prepared);
     const { messageId, text } = prepared;
     const turnContext = this.turnContext;
-    if (!turnContext || turnContext.runId !== this.id)
+    if (!this.brain && (!turnContext || turnContext.runId !== this.id))
       throw new PiHostFailure("turn_context_unavailable", "轮初上下文尚未准备");
     this.awaitingSettled = true;
-    const settled = this.wait("settled");
+    if (this.brain) {
+      if (this.brainPhase !== "idle")
+        throw new PiHostFailure("runner_protocol_error", "Pi runner 尚未准备接收 prompt");
+      this.brainPhase = "prompting";
+      this.brainMessageIds = new Set([messageId]);
+    }
+    const settled = this.wait("settled", this.brain ? 600_000 : undefined);
     try {
-      this.send({ type: "prompt", id: this.id, messageId, text, turnContext });
+      this.send({
+        type: "prompt",
+        id: this.id,
+        messageId,
+        text,
+        ...(brainSteer ? { brainSteer: true } : {}),
+        ...(this.brain || !turnContext ? {} : { turnContext }),
+      });
     } catch (error) {
       this.fail(error instanceof Error ? error : new Error("Pi runner 通信失败"));
     }
@@ -262,9 +366,14 @@ export class PiSessionProcess {
     this.send({ type: "info_hub_hint", id: this.id, hint });
   }
 
+  brainHeartbeat(): void {
+    if (this.brain) this.send({ type: "brain_heartbeat", id: this.id });
+  }
+
   steer(prepared: PreparedPiMessage): void {
     assertPreparedPiMessage(prepared);
     const { messageId, text } = prepared;
+    if (this.brain) this.brainMessageIds.add(messageId);
     this.send({
       type: "steer",
       id: this.id,
@@ -301,6 +410,7 @@ export class PiSessionProcess {
 
   private async closeProcess(): Promise<void> {
     this.exiting = true;
+    this.brainPhase = "closing";
     this.clearAbortTimer();
     this.fail(new PiHostFailure("runner_closed", "Pi runner 已关闭"));
     if (this.child.exitCode === null && this.child.signalCode === null) {
@@ -312,7 +422,7 @@ export class PiSessionProcess {
       forced = true;
       if (this.child.pid) {
         try {
-          process.kill(-this.child.pid, "SIGKILL");
+          process.kill(this.brain ? this.child.pid : -this.child.pid, "SIGKILL");
         } catch {
           this.child.kill("SIGKILL");
         }

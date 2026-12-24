@@ -42,6 +42,7 @@ import type {
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
 import { abortAgentRun } from "./agent-run";
+import { stopAssistantBrainTasksForChats } from "./assistant-brain";
 import {
   getChat,
   initializeCrewLead,
@@ -285,6 +286,8 @@ function toAgentProfile(row: typeof agentProfile.$inferSelect): AgentProfile {
     harness: row.harness,
     ...(row.model === null ? {} : { model: row.model }),
     ...(row.effort === null ? {} : { effort: row.effort }),
+    ...(row.brainModel === null ? {} : { brainModel: row.brainModel }),
+    ...(row.brainEffort === null ? {} : { brainEffort: row.brainEffort }),
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -323,8 +326,13 @@ function setProjectAgentDirectChatsArchived(
     .all()
     .map((row: { id: string }) => row.id);
   if (dmIds.length === 0) return;
+  const updatedAt = new Date();
   // 只动归档事实，不碰 owner/wake 等治理字段：归档不是治理写入，不推 governance_revision。
-  db.update(chat).set({ archivedAt, updatedAt: new Date() }).where(inArray(chat.id, dmIds)).run();
+  db.update(chat).set({ archivedAt, updatedAt }).where(inArray(chat.id, dmIds)).run();
+  // 归档/移除时在同一事务里停止该 DM 的活跃与排队大脑任务，保留大脑与历史；恢复时只取消归档。
+  if (archivedAt !== null) {
+    stopAssistantBrainTasksForChats(dmIds, "assistant_removed", archivedAt);
+  }
 }
 
 export function createAgentProfile(

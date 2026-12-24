@@ -465,7 +465,7 @@ export function ChatPane({
           runActivitiesError={runActivitiesError}
           archived={Boolean(chat.archivedAt) && chat.kind !== "thread"}
           onStartThread={
-            chat.kind === "dm" || chat.kind === "crew"
+            (chat.kind === "dm" && !assistantActive) || chat.kind === "crew"
               ? (message) => void startThread(message)
               : undefined
           }

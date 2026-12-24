@@ -2,9 +2,10 @@ import { projectRunAttentionPolicy, runAttentionFacts } from "./run-attention";
 import { crewResourcesReady, hasCrewResourceGate, freezeCrewResources } from "./crew-resource";
 import { markChannelReplyIncomplete } from "./channel-delivery";
 import { cancelInvalidAssistantInputs } from "./assistant";
+import { completeAssistantBrainResultDeliveryForRun } from "./assistant-brain";
 import { enrollChatWatches } from "./assistant-interest";
 import { automationSourceFor } from "./automation-source";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 import type {
   AgentRun,
   AgentRunInput,
@@ -23,6 +24,7 @@ import {
   agentRun,
   agentRunInput,
   approvalDelivery,
+  assistantBrainResult,
   chat,
   chatThread,
   diagnosticEvent,
@@ -199,7 +201,7 @@ export function listAgentRunInputs(id: string, ctx: ProjectContext): AgentRunInp
     .select({ input: agentRunInput })
     .from(agentRunInput)
     .innerJoin(message, eq(message.id, agentRunInput.messageId))
-    .where(eq(agentRunInput.runId, id))
+    .where(and(eq(agentRunInput.runId, id), ne(message.senderKind, "assistant_brain_wake")))
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
     .all()
     .map(({ input }: { input: typeof agentRunInput.$inferSelect }) => ({
@@ -343,6 +345,63 @@ export function attachMessageToRun(
   if (activeBefore && !options.skipInterrupt) {
     interruptApprovalCardsForRunInput(run.id, saved.id);
   }
+}
+
+/**
+ * 恢复路径专用：把一条已有输入从终态 run 迁到当前活跃或新排的 run。
+ * 因为 admitted 输入不能原地改回 pending（数据库触发器保护），这里只删除内部输入行再按首次投递插入；
+ * 同一 instance 已有活跃 run 持有该消息时直接复用，不重复创建输入/run。
+ */
+export function reattachMessageToRun(
+  messageId: string,
+  current: Chat,
+  instance: Pick<AgentInstance, "id">,
+  ctx: ProjectContext,
+  options: { skipInterrupt?: boolean } = {},
+): { runId: string; reusedActive: boolean } {
+  const existing = db
+    .select({
+      runId: agentRunInput.runId,
+      runStatus: agentRun.status,
+      instanceId: agentRun.instanceId,
+    })
+    .from(agentRunInput)
+    .innerJoin(agentRun, eq(agentRun.id, agentRunInput.runId))
+    .where(and(eq(agentRunInput.messageId, messageId), eq(agentRun.instanceId, instance.id)))
+    .all();
+  const activeExisting = existing.find(
+    (row: { runId: string; runStatus: string; instanceId: string }) =>
+      row.runStatus === "queued" || row.runStatus === "running",
+  );
+  if (activeExisting) {
+    return { runId: activeExisting.runId, reusedActive: true };
+  }
+  for (const row of existing) {
+    db.delete(agentRunInput)
+      .where(and(eq(agentRunInput.runId, row.runId), eq(agentRunInput.messageId, messageId)))
+      .run();
+  }
+  const activeBefore = db
+    .select({ id: agentRun.id })
+    .from(agentRun)
+    .where(
+      and(
+        eq(agentRun.instanceId, instance.id),
+        eq(agentRun.chatId, current.id),
+        eq(agentRun.projectId, current.projectId),
+        inArray(agentRun.status, ["queued", "running"]),
+      ),
+    )
+    .get();
+  const run = activeRunFor(
+    { instanceId: instance.id, chatId: current.id, projectId: current.projectId },
+    ctx.requestId,
+  );
+  db.insert(agentRunInput).values({ runId: run.id, messageId, disposition: "pending" }).run();
+  if (activeBefore && !options.skipInterrupt) {
+    interruptApprovalCardsForRunInput(run.id, messageId);
+  }
+  return { runId: run.id, reusedActive: Boolean(activeBefore) };
 }
 
 /**
@@ -843,6 +902,7 @@ export function pendingRunInputs(
   automationTriggerId: string | null;
   assistantProposalId: string | null;
   delegationPromptForChatId: string | null;
+  senderKind: typeof message.$inferSelect.senderKind;
 }[] {
   const row = runRow(id, ctx);
   cancelInvalidTaskStartInputs(id);
@@ -856,6 +916,7 @@ export function pendingRunInputs(
       automationTriggerId: message.automationTriggerId,
       assistantProposalId: message.assistantProposalId,
       delegationPromptForChatId: message.delegationPromptForChatId,
+      senderKind: message.senderKind,
     })
     .from(agentRunInput)
     .innerJoin(
@@ -902,13 +963,24 @@ export function completeAgentRun(
   ctx: ProjectContext,
 ): AgentRun {
   if (stopReason !== "stop") throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
-  return settleAgentRun(id, { status: "completed", stopReason, reply: body }, ctx);
+  // The final reply carries the exact result IDs being presented, outside its public body.
+  const declaration = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/.exec(body);
+  let resultIds: string[] = [];
+  if (declaration) {
+    const parsed: unknown = JSON.parse(declaration[1]!);
+    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
+      throw new AgentRunError("conflict", "大脑结果投递声明无效");
+    }
+    resultIds = parsed;
+    body = body.slice(0, declaration.index);
+  }
+  return settleAgentRun(id, { status: "completed", stopReason, reply: body, resultIds }, ctx);
 }
 
 export function settleAgentRun(
   id: string,
   outcome:
-    | { status: "completed"; stopReason: "stop"; reply: string }
+    | { status: "completed"; stopReason: "stop"; reply: string; resultIds?: string[] }
     | {
         status: "failed";
         errorCode: string;
@@ -923,10 +995,29 @@ export function settleAgentRun(
   const settled = sqlite
     .transaction(() => {
       const row = runRow(id, ctx);
-      if (row.status !== "running" && !(row.status === "queued" && outcome.status === "aborted"))
+      if (
+        row.status !== "running" &&
+        !(
+          row.status === "queued" &&
+          (outcome.status === "aborted" || outcome.status === "interrupted")
+        )
+      )
         throw new AgentRunError("conflict", `Run 不能从 ${row.status} 变为 ${outcome.status}`);
-      const { reply, status, ...data } = outcome;
-      const body = reply?.trim();
+      const { reply, status, ...outcomeData } = outcome;
+      const { resultIds = [], ...data } = {
+        resultIds: undefined as string[] | undefined,
+        ...outcomeData,
+      };
+      // An interrupted foreground run may have streamed a result without completing
+      // the declaration and freshness transaction. Never publish that partial reply.
+      const hasBrainClaim =
+        status !== "completed" &&
+        db
+          .select({ id: assistantBrainResult.id })
+          .from(assistantBrainResult)
+          .where(eq(assistantBrainResult.deliveryClaimRunId, id))
+          .get();
+      const body = hasBrainClaim ? undefined : reply?.trim();
       if (status === "completed" && (outcome.stopReason !== "stop" || !body))
         throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
       let assistantMessageId = row.assistantMessageId ?? undefined;
@@ -985,6 +1076,9 @@ export function settleAgentRun(
             `${uncertain.length} 条 Task 输入已尝试发送但未收到 ACK，保留原 run 且不重投`,
             "warn",
           );
+        if (assistantMessageId) {
+          completeAssistantBrainResultDeliveryForRun(id, assistantMessageId, resultIds, new Date());
+        }
       }
       const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
       if (status === "aborted") stopApprovalCardsForRun(id);
@@ -1125,14 +1219,12 @@ export function interruptActiveAgentRuns(replyOf?: (runId: string) => string | u
         const ctx = { userId: ownerId, requestId: row.requestId };
         settleAgentRun(
           row.id,
-          row.status === "queued"
-            ? { status: "aborted", stopReason: "aborted" }
-            : {
-                status: "interrupted",
-                errorCode: "host_stopping",
-                errorMessage: "宿主正在关闭",
-                reply: replyOf?.(row.id),
-              },
+          {
+            status: "interrupted",
+            errorCode: "host_stopping",
+            errorMessage: "宿主正在关闭",
+            reply: row.status === "running" ? replyOf?.(row.id) : undefined,
+          },
           ctx,
         );
         ids.push(row.id);

@@ -49,3 +49,17 @@ bash scripts/verify/assistant-core.sh
 ```
 
 Core 使用真实迁移的 SQLite、runtime grant 与生命周期，覆盖 purpose、权限矩阵、确认重放、final admission、Crew lead、carry、uncertain send、持久 watch、周期时钟、重复通知、多个 DM、撤销 suppression 和事务失败回滚；同时回归 webhook、cron、chat 与 runtime。新增回归覆盖归档后取消关注、100 条失权旧提案后的其他 DM 投递，以及每条 Human steer 的快照、错误 hash 拒收和未提交 carry。
+
+## 后台大脑（M1–M3、M6）
+
+小助手 DM 拥有自己的后台大脑：前台仍由小助手模型处理每条消息并保持唯一公开发言权，需要深入处理时通过受限动作把任务交给后台大脑；后台只返回结构化结果（`message` 或 `question`），由前台决定如何回复。大脑不直接向对话或 channel 发言。每份小助手 DM 只有一个稳定大脑会话，按需首次创建；大脑会话使用独立 Pi session 与模型配置，不重建公开历史，只在接近上下文上限时做 checkpoint。
+
+`agent_profile` 的 `model/effort` 继续服务前台；`brainModel/brainEffort` 是可选后台覆盖。解析规则：前台和后台都显式配置时各用其模型；只配置一个模型时前台保留该模型且关闭 thinking，后台使用该模型并采用配置的 thinking level；都未配置时使用宿主 Pi 默认模型与默认 thinking 档。宿主在首次领取任务时实际解析并固定模型/effort 快照；任务显式快照优先，重试复用同一快照。
+
+Human 明确取消（前台分类或固定取消句式）时取消当前大脑任务并静默作废结果；任务完成后若前台正忙则排队，前台正常结束后自动继续。新的普通消息默认排队，插话可 steer 到当前大脑任务；同一 DM 同时只有一个活跃大脑任务，不同 DM 互不阻塞。失败按有限次数自动重试，最终失败通知前台并由前台向 Human 说明；取消不产生结果或失败提示。
+
+共享权限面仍为观察、提案、watch；大脑执行不新增写权限，不能直接批准提案。提案、结果、消耗与生命周期写入现有审计/消息表；Human UI 不展示内部推理、工具细节或凭证。若运行中断，按持久化尝试状态恢复；扫描器重启后从数据库状态继续。
+
+大脑进度复用协作入口：每条小助手 DM 懒创建一条稳定的 `collabKind: "brain"` 协作记录，标题「大脑」，挂在小助手 DM 右栏「协作」列表中；它不写普通消息、不产生未读，也不进入默认列表/全局搜索。右栏卡片按大脑任务状态显示「空闲 / 处理中 / 排队 N」，打开后是只读任务页：以只读消息展示任务 brief、补充要求、结果/疑问与失败原因，并列出任务状态、尝试与取消入口（可取消当前或单条排队任务）。页面不提供输入框，也不展示 context、工具细节或推理过程。归档或移除小助手会停止其活跃与排队任务并保留历史；已归档后仍可只读回看，但不能取消。
+
+新表与迁移：`assistant_brain`、`assistant_brain_task`、`assistant_brain_steer`、`assistant_brain_attempt`、`assistant_brain_result`、`assistant_brain_usage_receipt`、`assistant_brain_event`、`assistant_brain_tool_grant`，以及 `collabKind = "brain"` 的 Chat/协作读模型。相关入口：`src/domain/assistant-brain.ts`、`src/domain/assistant-brain-collab.ts`、`src/server/assistant-brain-scheduler.ts`、`src/components/chat/brain-collab-page.tsx`。验证入口：相关 `tests/assistant-brain*.test.ts`、`tests/project-lead-collab.test.ts` 与 `pnpm typecheck`。

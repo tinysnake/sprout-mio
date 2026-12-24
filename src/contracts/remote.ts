@@ -22,6 +22,10 @@ import {
   collabWriteResultSchema,
   systemEventReportSchema,
 } from "./collab";
+import {
+  assistantBrainControlInputSchema,
+  assistantBrainSubmitInputSchema,
+} from "./assistant-brain";
 import { chatSessionSchema, messageCursorSchema, messageSchema } from "./chat";
 import { crewMutateInputSchema, delegationMutateInputSchema } from "./delegation";
 import {
@@ -784,6 +788,14 @@ export const remoteAgentRequestSchema = z.strictObject({
   version: z.literal(2),
   call: z.discriminatedUnion("type", [
     ...assistantCallSchema.options,
+    z.strictObject({
+      type: z.literal("assistant_brain_control"),
+      input: assistantBrainControlInputSchema,
+    }),
+    z.strictObject({
+      type: z.literal("assistant_brain_submit"),
+      input: assistantBrainSubmitInputSchema,
+    }),
     z.strictObject({ type: z.literal("lease_mutate"), input: agentMutationInputSchema }),
     z.strictObject({ type: z.literal("lease_get"), input: leaseReadInputSchema }),
     z.strictObject({ type: z.literal("execution_submit"), input: executionSubmitInputSchema }),

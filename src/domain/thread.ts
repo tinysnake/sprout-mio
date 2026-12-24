@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, ne, sql } from "drizzle-orm";
 import {
   CHAT_MESSAGE_PAGE_SIZE,
   type ChatDetail,
@@ -10,6 +10,7 @@ import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
 import {
   agentInstance,
+  agentProfile,
   agentRun,
   agentRunInput,
   chat,
@@ -31,14 +32,16 @@ import {
   toChat,
 } from "./chat";
 import { writeIdentity, type IdentityWriteHooks } from "./identity-write";
+import { isPublicMessageSenderKind, publicThreadAnchor } from "./message-visibility";
 
 export const THREAD_ARCHIVE_IDLE_DAYS = 7;
 const THREAD_ARCHIVE_IDLE_MS = THREAD_ARCHIVE_IDLE_DAYS * 24 * 60 * 60 * 1000;
 
 function toThread(row: typeof chatThread.$inferSelect): ChatThread {
+  const anchorMessageId = publicThreadAnchor(row.parentChatId, row.anchorMessageId);
   return {
     parentChatId: row.parentChatId,
-    ...(row.anchorMessageId ? { anchorMessageId: row.anchorMessageId } : {}),
+    ...(anchorMessageId ? { anchorMessageId } : {}),
     agentProfileId: row.agentProfileId,
     lastActivityAt: row.lastActivityAt.toISOString(),
   };
@@ -83,6 +86,12 @@ export function createThread(
   const actor = actorFromContext(ctx);
   if (!isEffectiveMember(actor, parent)) throw new ChatError("forbidden", "不是父会话成员");
   const agentProfileId = parentPrimaryAgent(parent.id);
+  const parentAgent = db
+    .select({ purpose: agentProfile.purpose })
+    .from(agentProfile)
+    .where(eq(agentProfile.id, agentProfileId))
+    .get();
+  if (parentAgent?.purpose === "assistant") throw new ChatError("conflict", "小助手不支持子话题");
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
     .from(projectMember)
@@ -98,10 +107,17 @@ export function createThread(
     ? db
         .select()
         .from(message)
-        .where(and(eq(message.id, input.anchorMessageId), eq(message.chatId, parent.id)))
+        .where(
+          and(
+            eq(message.id, input.anchorMessageId),
+            eq(message.chatId, parent.id),
+            ne(message.senderKind, "assistant_brain_wake"),
+          ),
+        )
         .get()
     : undefined;
-  if (input.anchorMessageId && !anchor) throw new ChatError("not_found", "锚点消息不存在");
+  if (input.anchorMessageId && (!anchor || !isPublicMessageSenderKind(anchor.senderKind)))
+    throw new ChatError("not_found", "锚点消息不存在");
   const chatId = newId(ID_PREFIXES.chat);
   const instanceId = newId(ID_PREFIXES.instance);
   const now = new Date();
@@ -267,7 +283,13 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
     const found = db
       .select({ createdAt: message.createdAt, rowId: sql<number>`${message}.rowid` })
       .from(message)
-      .where(and(eq(message.id, input.anchorMessageId), eq(message.chatId, row.id)))
+      .where(
+        and(
+          eq(message.id, input.anchorMessageId),
+          eq(message.chatId, row.id),
+          ne(message.senderKind, "assistant_brain_wake"),
+        ),
+      )
       .get();
     if (!found) throw new ChatError("not_found", "消息不存在");
     anchorCursor = `${Math.floor(found.createdAt.getTime() / 1000)}:${found.rowId}`;

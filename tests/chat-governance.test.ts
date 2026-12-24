@@ -78,6 +78,16 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     expect(dm.canRenameTitle).toBe(true);
   });
 
+  it("大脑协作标题固定，不能重命名", () => {
+    const facts = factsFor(
+      { kind: "collab", collabKind: "brain", ownerKind: "human", ownerId: "usr_owner" },
+      human("usr_owner"),
+    );
+    expect(facts.canChangeMembers).toBe(false);
+    expect(facts.canChangeLead).toBe(false);
+    expect(facts.canRenameTitle).toBe(false);
+  });
+
   it("判定值与能力表的档位同源：member 档对 Human 开，owner 档看归属", () => {
     expect(CHAT_CAPABILITIES.member_add.human).toBe("member");
     expect(CHAT_CAPABILITIES.lead_change.human).toBe("owner");

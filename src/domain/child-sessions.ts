@@ -1,4 +1,4 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import type { ChildSessionTopicCard, ChildSessionsRail } from "../contracts/child-sessions";
 import { emptyDelegationRail } from "../contracts/child-sessions";
 import { db } from "../db";
@@ -6,6 +6,7 @@ import { chat, chatThread, message } from "../db/schema";
 import type { ProjectContext } from "./access";
 import { getChat } from "./chat";
 import { listCollabEntries } from "./collab";
+import { isPublicMessageSenderKind } from "./message-visibility";
 import { listCrewDelegationRail } from "./crew-delegation-rail";
 import { DelegationError } from "./delegation";
 
@@ -27,10 +28,18 @@ export function listChildSessions(
             lastActivityAt: chatThread.lastActivityAt,
             anchorMessageId: chatThread.anchorMessageId,
             anchorBody: message.body,
+            anchorSenderKind: message.senderKind,
           })
           .from(chatThread)
           .innerJoin(chat, eq(chat.id, chatThread.chatId))
-          .leftJoin(message, eq(message.id, chatThread.anchorMessageId))
+          .leftJoin(
+            message,
+            and(
+              eq(message.id, chatThread.anchorMessageId),
+              eq(message.chatId, chatThread.parentChatId),
+              ne(message.senderKind, "assistant_brain_wake"),
+            ),
+          )
           .where(
             and(
               eq(chatThread.parentChatId, current.id),
@@ -48,16 +57,23 @@ export function listChildSessions(
               lastActivityAt: Date;
               anchorMessageId: string | null;
               anchorBody: string | null;
+              anchorSenderKind: (typeof message.$inferSelect)["senderKind"] | null;
             }) => ({
               chatId: row.chatId,
               title: row.title ?? "话题",
               updatedAt: row.updatedAt.toISOString(),
               lastActivityAt: row.lastActivityAt.toISOString(),
               archivedAt: row.archivedAt?.toISOString() ?? null,
-              anchorMessageId: row.anchorMessageId,
-              anchorPreview: row.anchorBody
-                ? row.anchorBody.replace(/\s+/g, " ").trim().slice(0, 120)
-                : null,
+              anchorMessageId:
+                row.anchorSenderKind && isPublicMessageSenderKind(row.anchorSenderKind)
+                  ? row.anchorMessageId
+                  : null,
+              anchorPreview:
+                row.anchorSenderKind &&
+                isPublicMessageSenderKind(row.anchorSenderKind) &&
+                row.anchorBody
+                  ? row.anchorBody.replace(/\s+/g, " ").trim().slice(0, 120)
+                  : null,
             }),
           )
       : [];

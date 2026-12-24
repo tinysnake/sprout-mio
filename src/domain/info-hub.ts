@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 import { db } from "../db";
 import { environmentTarget, environmentTargetForMachine } from "../server/environment-target";
 import {
@@ -712,7 +712,7 @@ export function getChatInfo(chatId: string, ctx: ProjectContext): ChatInfoView {
   const stats = db
     .select({ count: sql<number>`count(*)`, latest: sql<number | null>`max(${message.createdAt})` })
     .from(message)
-    .where(eq(message.chatId, chatId))
+    .where(and(eq(message.chatId, chatId), ne(message.senderKind, "assistant_brain_wake")))
     .get()!;
   return {
     chatId,

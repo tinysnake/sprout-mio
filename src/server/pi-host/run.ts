@@ -322,37 +322,43 @@ export function executeRun(
                 return undefined;
               }
               const prepared =
-                selected.message.assistantProposalId || profile.purpose === "assistant"
+                selected.message.senderKind === "assistant_brain_wake"
                   ? prepareSyntheticPiMessage({
-                      kind: selected.message.assistantProposalId
-                        ? "assistant_work"
-                        : "assistant_human",
+                      kind: "assistant_brain_wake",
                       messageId: selected.message.id,
-                      text: selected.message.assistantProposalId
-                        ? `[Human-confirmed assistant proposal ${selected.message.assistantProposalId}; source is program-generated work input]\n${selected.message.body}`
-                        : selected.message.body,
+                      text: selected.message.body,
                     })
-                  : selected.message.delegationPromptForChatId
+                  : selected.message.assistantProposalId || profile.purpose === "assistant"
                     ? prepareSyntheticPiMessage({
-                        kind: "delegation",
+                        kind: selected.message.assistantProposalId
+                          ? "assistant_work"
+                          : "assistant_human",
                         messageId: selected.message.id,
-                        text: selected.message.body,
+                        text: selected.message.assistantProposalId
+                          ? `[Human-confirmed assistant proposal ${selected.message.assistantProposalId}; source is program-generated work input]\n${selected.message.body}`
+                          : selected.message.body,
                       })
-                    : selected.message.taskRecordKind === "start"
+                    : selected.message.delegationPromptForChatId
                       ? prepareSyntheticPiMessage({
-                          kind: "task_start",
+                          kind: "delegation",
                           messageId: selected.message.id,
                           text: selected.message.body,
                         })
-                      : await preparePiMessage(
-                          {
-                            projectId: run.projectId,
-                            chatId: run.chatId,
+                      : selected.message.taskRecordKind === "start"
+                        ? prepareSyntheticPiMessage({
+                            kind: "task_start",
                             messageId: selected.message.id,
-                          },
-                          resources,
-                          ctx,
-                        );
+                            text: selected.message.body,
+                          })
+                        : await preparePiMessage(
+                            {
+                              projectId: run.projectId,
+                              chatId: run.chatId,
+                              messageId: selected.message.id,
+                            },
+                            resources,
+                            ctx,
+                          );
               if (signals.isStopping()) return undefined;
               if (firstPendingRunInput(run.id, ctx)?.message.id !== selected.message.id) continue;
               const delegationMessageId = selected.message.delegationPromptForChatId
@@ -417,47 +423,53 @@ export function executeRun(
                         if (sent.has(pending.messageId)) continue;
                         try {
                           const prepared =
-                            pending.assistantProposalId || profile.purpose === "assistant"
+                            pending.senderKind === "assistant_brain_wake"
                               ? prepareSyntheticPiMessage({
-                                  kind: pending.assistantProposalId
-                                    ? "assistant_work"
-                                    : "assistant_human",
+                                  kind: "assistant_brain_wake",
                                   messageId: pending.messageId,
-                                  text: pending.assistantProposalId
-                                    ? `[Human-confirmed assistant proposal ${pending.assistantProposalId}; source is program-generated work input]\n${pending.text}`
-                                    : pending.text,
-                                  ...(profile.purpose === "assistant"
-                                    ? {
-                                        assistantContext: prepareAssistantSteerContext(
-                                          run.id,
-                                          pending.messageId,
-                                          ctx,
-                                          new Date(now()),
-                                        ),
-                                      }
-                                    : {}),
+                                  text: pending.text,
                                 })
-                              : pending.delegationPromptForChatId
+                              : pending.assistantProposalId || profile.purpose === "assistant"
                                 ? prepareSyntheticPiMessage({
-                                    kind: "delegation",
+                                    kind: pending.assistantProposalId
+                                      ? "assistant_work"
+                                      : "assistant_human",
                                     messageId: pending.messageId,
-                                    text: pending.text,
+                                    text: pending.assistantProposalId
+                                      ? `[Human-confirmed assistant proposal ${pending.assistantProposalId}; source is program-generated work input]\n${pending.text}`
+                                      : pending.text,
+                                    ...(profile.purpose === "assistant"
+                                      ? {
+                                          assistantContext: prepareAssistantSteerContext(
+                                            run.id,
+                                            pending.messageId,
+                                            ctx,
+                                            new Date(now()),
+                                          ),
+                                        }
+                                      : {}),
                                   })
-                                : pending.taskRecordKind === "start"
+                                : pending.delegationPromptForChatId
                                   ? prepareSyntheticPiMessage({
-                                      kind: "task_start",
+                                      kind: "delegation",
                                       messageId: pending.messageId,
                                       text: pending.text,
                                     })
-                                  : await preparePiMessage(
-                                      {
-                                        projectId: run.projectId,
-                                        chatId: run.chatId,
+                                  : pending.taskRecordKind === "start"
+                                    ? prepareSyntheticPiMessage({
+                                        kind: "task_start",
                                         messageId: pending.messageId,
-                                      },
-                                      resources,
-                                      ctx,
-                                    );
+                                        text: pending.text,
+                                      })
+                                    : await preparePiMessage(
+                                        {
+                                          projectId: run.projectId,
+                                          chatId: run.chatId,
+                                          messageId: pending.messageId,
+                                        },
+                                        resources,
+                                        ctx,
+                                      );
                           if (signals.isStopping()) return true;
                           if (
                             !pendingRunInputs(run.id, ctx).some(

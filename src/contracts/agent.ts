@@ -22,6 +22,8 @@ export const createAgentProfileInput = z.object({
   harness: harness.default("pi"),
   model: option.optional(),
   effort: option.optional(),
+  brainModel: option.optional(),
+  brainEffort: option.optional(),
 });
 export type CreateAgentProfileInput = z.input<typeof createAgentProfileInput>;
 
@@ -33,6 +35,8 @@ export const updateAgentProfileInput = z.object({
   harness: harness.optional(),
   model: option.nullable().optional(),
   effort: option.nullable().optional(),
+  brainModel: option.nullable().optional(),
+  brainEffort: option.nullable().optional(),
 });
 export type UpdateAgentProfileInput = z.infer<typeof updateAgentProfileInput>;
 
