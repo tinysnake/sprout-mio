@@ -131,11 +131,7 @@ try {
     writeFileSync(join(directory, `${test.id}-run.json`), JSON.stringify(run, null, 2));
     assert.equal(run.status, "completed", run.error_message ?? "completed actual Pi run");
     const snapshot = JSON.parse(run.config_snapshot);
-    assert.equal(
-      snapshot.profile.purpose,
-      "assistant",
-      "DM alone does not prove assistant guide loading",
-    );
+    assert.equal(snapshot.side, "chat", "DM alone does not prove assistant guide loading");
     const transcript = readFileSync(snapshot.sessionFile, "utf8");
     const transcriptFile = join(directory, `${test.id}-transcript.jsonl`);
     writeFileSync(transcriptFile, transcript);

@@ -57,6 +57,27 @@ function runContext(
  * delegation 行三者对上才算数，对不上宁可失败也不降级。
  */
 describe("resolveRunSituation", () => {
+  it("按 run.side 解析开启对话侧的 worker DM", async () => {
+    const dual = createAgentProfile({ name: "Chat worker" }, human);
+    sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(dual.id);
+    addProjectMember(project.id, dual.id, human);
+    const direct = chats.createDirectChat(project.id, dual.id, human);
+    chats.sendMessage(
+      direct.chat.id,
+      { senderKind: "human", senderId: userId, body: "确认" },
+      human,
+    );
+    const run = queuedRun(direct.chat.id);
+    expect(run.side).toBe("chat");
+    expect(resolveRunSituation(run.id, runContext(dual.id, run), dual)).toEqual({
+      kind: "assistant",
+    });
+    const { createThread } = await import("../src/domain/thread");
+    expect(() => createThread({ parentChatId: direct.chat.id }, human)).toThrow(
+      "小助手不支持子话题",
+    );
+  });
+
   it("DM 里的 worker run 认定成 dm_worker", () => {
     const direct = chats.createDirectChat(project.id, worker.id, human);
     chats.sendMessage(
@@ -69,7 +90,6 @@ describe("resolveRunSituation", () => {
       resolveRunSituation(run.id, runContext(worker.id, run), {
         id: worker.id,
         name: worker.name,
-        purpose: "worker",
       }),
     ).toEqual({ kind: "dm_worker" });
   });
@@ -96,7 +116,6 @@ describe("resolveRunSituation", () => {
       resolveRunSituation(run.id, runContext(lead.id, run), {
         id: lead.id,
         name: lead.name,
-        purpose: "worker",
       }),
     ).toEqual({ kind: "crew_lead", crewName: "阿尔法小队" });
   });
@@ -126,7 +145,6 @@ describe("resolveRunSituation", () => {
       resolveRunSituation(run.id, runContext(lead.id, run), {
         id: other.id,
         name: other.name,
-        purpose: "worker",
       }),
     ).toThrow();
   });
@@ -160,7 +178,6 @@ describe("resolveRunSituation", () => {
       resolveRunSituation(run.id, runContext(worker.id, run), {
         id: worker.id,
         name: worker.name,
-        purpose: "worker",
       }),
     ).toEqual({
       kind: "delegation_worker",

@@ -85,12 +85,11 @@ const NOTICE_RETRY_MS = 1_000;
 export function resolveRunSituation(
   runId: string,
   ctx: ProjectContext,
-  profile: { id: string; name: string; purpose: "worker" | "assistant" },
+  profile: { id: string; name: string },
 ): Situation {
   const scope = readRunScope(runId);
   if (!scope) throw new Error("run 身份不存在，拒绝认定运行处境");
-  if (scope.side === AGENT_SIDE.chat && profile.purpose === "assistant")
-    return { kind: "assistant" };
+  if (scope.side === AGENT_SIDE.chat) return { kind: "assistant" };
   const chat = getChat(scope.chatId, ctx);
   if (chat.kind === "crew") {
     if (chat.leadProfileId !== profile.id)
@@ -143,7 +142,6 @@ export function executeRun(
   return Effect.gen(function* () {
     const { run, profile } = work;
     const isChatSide = run.side === AGENT_SIDE.chat;
-    const isAssistantChat = isChatSide && profile.purpose === "assistant";
     // 执行身份取自 run 自己的记录：`userId` 继续只是 Project 归属（agent_run 的 owner 语义不变），
     // 分身身份取 run 引用的 instance；因此人类消息开出的 run 也以 Agent 身份执行域代码，
     // 宿主不再靠 `userId` 分辨人与 Agent。
@@ -314,7 +312,7 @@ export function executeRun(
                       messageId: selected.message.id,
                       text: selected.message.body,
                     })
-                  : selected.message.assistantProposalId || isAssistantChat
+                  : selected.message.assistantProposalId || isChatSide
                     ? prepareSyntheticPiMessage({
                         kind: selected.message.assistantProposalId
                           ? "assistant_work"
@@ -415,7 +413,7 @@ export function executeRun(
                                   messageId: pending.messageId,
                                   text: pending.text,
                                 })
-                              : pending.assistantProposalId || isAssistantChat
+                              : pending.assistantProposalId || isChatSide
                                 ? prepareSyntheticPiMessage({
                                     kind: pending.assistantProposalId
                                       ? "assistant_work"
@@ -424,7 +422,7 @@ export function executeRun(
                                     text: pending.assistantProposalId
                                       ? `[Human-confirmed assistant proposal ${pending.assistantProposalId}; source is program-generated work input]\n${pending.text}`
                                       : pending.text,
-                                    ...(isAssistantChat
+                                    ...(isChatSide
                                       ? {
                                           assistantContext: prepareAssistantSteerContext(
                                             run.id,

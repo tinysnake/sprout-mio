@@ -2,7 +2,10 @@ import { z } from "zod";
 import { assistantTargetSchema } from "./assistant";
 
 const project = z.strictObject({ id: z.string(), name: z.string() });
-const agent = project.extend({ agentProfileId: z.string(), purpose: z.literal("worker") });
+const agent = project.extend({
+  agentProfileId: z.string(),
+  purpose: z.enum(["worker", "assistant"]),
+});
 const chat = z.strictObject({
   id: z.string(),
   kind: z.enum(["dm", "crew", "delegation", "thread", "collab"]),

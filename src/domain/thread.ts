@@ -87,11 +87,11 @@ export function createThread(
   if (!isEffectiveMember(actor, parent)) throw new ChatError("forbidden", "不是父会话成员");
   const agentProfileId = parentPrimaryAgent(parent.id);
   const parentAgent = db
-    .select({ purpose: agentProfile.purpose })
+    .select({ chatSideEnabled: agentProfile.chatSideEnabled })
     .from(agentProfile)
     .where(eq(agentProfile.id, agentProfileId))
     .get();
-  if (parentAgent?.purpose === "assistant") throw new ChatError("conflict", "小助手不支持子话题");
+  if (parentAgent?.chatSideEnabled) throw new ChatError("conflict", "小助手不支持子话题");
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
     .from(projectMember)

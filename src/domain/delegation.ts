@@ -179,7 +179,7 @@ export function dispatchDelegation(
         .from(agentProfile)
         .where(eq(agentProfile.id, input.workerProfileId))
         .get();
-      if (!worker || worker.purpose !== "worker")
+      if (!worker || worker.chatSideEnabled)
         throw new DelegationError("invalid", "只能委派给 worker Agent");
       if (input.workerProfileId === lead)
         throw new DelegationError("invalid", "lead 不能委派给自己");

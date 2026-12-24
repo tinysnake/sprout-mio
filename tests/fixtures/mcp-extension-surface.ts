@@ -337,7 +337,15 @@ const runnerAst = ts.createSourceFile(
   ts.ScriptKind.JS,
 );
 const runnerCalls: ts.CallExpression[] = [];
+const chatToolLists: ts.Expression[] = [];
 const visitRunner = (node: ts.Node): void => {
+  if (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    node.name.text === "chatSideToolNames" &&
+    node.initializer
+  )
+    chatToolLists.push(node.initializer);
   if (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
@@ -362,21 +370,26 @@ const runnerTools = runnerOptions.properties.filter(
     property.name.text === "tools",
 );
 assert.equal(runnerTools.length, 1, "runner session 必须有且仅有一个 tools 属性");
-const purposeAllowlist = runnerTools[0]!.initializer;
-assert(ts.isConditionalExpression(purposeAllowlist), "runner tools 必须按 purpose 选择工具集合");
+const sideAllowlist = runnerTools[0]!.initializer;
+assert(ts.isConditionalExpression(sideAllowlist), "runner tools 必须按 side 选择工具集合");
+assert(ts.isIdentifier(sideAllowlist.condition) && sideAllowlist.condition.text === "isChatSide");
 assert(
-  ts.isIdentifier(purposeAllowlist.condition) && purposeAllowlist.condition.text === "assistant",
-  "runner tools 必须使用已核验的 assistant purpose",
+  ts.isIdentifier(sideAllowlist.whenTrue) && sideAllowlist.whenTrue.text === "chatSideToolNames",
 );
-const assistantAllowlist = purposeAllowlist.whenTrue;
-assert(ts.isArrayLiteralExpression(assistantAllowlist), "assistant tools 必须为数组字面量");
+assert.equal(chatToolLists.length, 1);
+const chatTools = chatToolLists[0]!;
+assert(ts.isArrayLiteralExpression(chatTools));
 assert(
-  !assistantAllowlist.elements.some(
-    (element) => ts.isStringLiteral(element) && element.text === "mcp__*",
-  ),
-  "assistant 不得继承工作 Agent 的 MCP wildcard",
+  !chatTools.elements.some((element) => ts.isStringLiteral(element) && element.text === "mcp__*"),
+  "对话侧不得继承 MCP wildcard",
 );
-const runnerAllowlist = purposeAllowlist.whenFalse;
+const workingTools = sideAllowlist.whenFalse;
+assert(
+  ts.isConditionalExpression(workingTools) &&
+    ts.isIdentifier(workingTools.condition) &&
+    workingTools.condition.text === "brainMode",
+);
+const runnerAllowlist = workingTools.whenFalse;
 assert(ts.isArrayLiteralExpression(runnerAllowlist), "worker tools 必须为数组字面量");
 const runnerAllowlistHasMcpStar = runnerAllowlist.elements.some(
   (element) => ts.isStringLiteral(element) && element.text === "mcp__*",

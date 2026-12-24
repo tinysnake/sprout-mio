@@ -34,7 +34,7 @@ const project = createProject({ name: "Brain collab" }, ctx);
 const assistant = createAgentProfile(
   {
     name: "小助手",
-    purpose: "assistant",
+    purpose: "worker",
     model: "chat-side-model",
     effort: "medium",
     brainModel: "brain-model",
@@ -43,6 +43,7 @@ const assistant = createAgentProfile(
   ctx,
 );
 const leadWorker = createAgentProfile({ name: "Lead Worker", persona: "", harness: "pi" }, ctx);
+sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(assistant.id);
 addProjectMember(project.id, assistant.id, ctx);
 addProjectMember(project.id, leadWorker.id, ctx);
 const dm = chats.createDirectChat(project.id, assistant.id, ctx).chat;

@@ -361,7 +361,7 @@ function Editor({
     if (kind === "webhooks") void readSecret(selected.id);
   }, [selected?.id]);
   const eligible = agents.filter(
-    (a) => a.purpose === "worker" && members.some((m) => m.agentProfileId === a.id),
+    (a) => !a.chatSideEnabled && members.some((m) => m.agentProfileId === a.id),
   );
   const dirty = JSON.stringify(draft) !== JSON.stringify(selected ? edit(selected) : initial);
   const ready =

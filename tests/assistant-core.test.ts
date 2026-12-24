@@ -33,7 +33,8 @@ sqlite
   .run();
 const project = createProject({ name: "Assistant project" }, ctx);
 const worker = createAgentProfile({ name: "Worker" }, ctx);
-const helper = createAgentProfile({ name: "Helper", purpose: "assistant" }, ctx);
+const helper = createAgentProfile({ name: "Helper" }, ctx);
+sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(helper.id);
 addProjectMember(project.id, worker.id, ctx);
 addProjectMember(project.id, helper.id, ctx);
 const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
@@ -83,6 +84,9 @@ describe("native assistant authority and durable work", () => {
       },
       () => null,
     );
+    expect(observed).toMatchObject({
+      agents: expect.not.arrayContaining([expect.objectContaining({ id: helper.id })]),
+    });
     expect(observed).toMatchObject({
       agents: expect.arrayContaining([
         { id: fresh.id, agentProfileId: fresh.id, name: fresh.name, purpose: "worker" },
@@ -213,7 +217,10 @@ describe("native assistant authority and durable work", () => {
   });
   it("defaults purpose and freezes it at the database boundary", () => {
     expect(worker.purpose).toBe("worker");
-    expect(helper.purpose).toBe("assistant");
+    expect(helper.purpose).toBe("worker");
+    expect(createAgentProfile({ name: "Preset", purpose: "assistant" }, ctx).chatSideEnabled).toBe(
+      true,
+    );
     expect(() =>
       sqlite.prepare("UPDATE agent_profile SET purpose='assistant' WHERE id=?").run(worker.id),
     ).toThrow("immutable");

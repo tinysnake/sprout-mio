@@ -37,9 +37,10 @@ const project = createProject({ name: "Source" }, ctx);
 const authorized = createProject({ name: "Human other Project" }, ctx);
 const foreign = createProject({ name: "Other Human" }, { ...ctx, userId: "other-human" });
 const profiles = [
-  createAgentProfile({ name: "Assistant", purpose: "assistant" }, ctx),
+  createAgentProfile({ name: "Chat-capable worker" }, ctx),
   createAgentProfile({ name: "Worker" }, ctx),
 ];
+sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(profiles[0].id);
 const runnerPath = join(directory, "transport.mjs");
 writeFileSync(
   runnerPath,
