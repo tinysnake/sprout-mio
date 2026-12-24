@@ -1,15 +1,6 @@
 import { createHash } from "node:crypto";
 import { promptWithTurnContext } from "./pi-host-turn-context.mjs";
-import {
-  existsSync,
-  closeSync,
-  openSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, closeSync, openSync, mkdirSync } from "node:fs";
 import { spawn } from "node:child_process";
 import {
   readBrainSession,
@@ -17,7 +8,6 @@ import {
   persistBrainSessionSnapshot,
   brainSteerIds,
 } from "./pi-brain-session.mjs";
-import { tmpdir } from "node:os";
 import { createPiModelRuntime } from "./pi-model-runtime.mjs";
 import { jsonFile } from "./pi-host-skills.mjs";
 import { createRequire } from "node:module";
@@ -25,20 +15,8 @@ import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-let memoryConfigDir;
-function clearMemoryEnvironment() {
-  for (const name of Object.keys(process.env))
-    if (name.startsWith("HINDSIGHT_")) delete process.env[name];
-}
-function cleanupMemory() {
-  clearMemoryEnvironment();
-  if (memoryConfigDir) rmSync(memoryConfigDir, { recursive: true, force: true });
-  memoryConfigDir = undefined;
-}
-clearMemoryEnvironment();
 process.once("exit", () => {
   releaseBrainSessionLock();
-  cleanupMemory();
 });
 
 const input = createInterface({ input: process.stdin });
@@ -320,9 +298,6 @@ async function open(config) {
   ({ assistantInputContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
   ));
-  const { MEMORY_TOOL_NAMES, filterMemorySkillPaths, memoryExtensionConfig } = await jiti.import(
-    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/memory.ts"),
-  );
   const { delegationToolNames } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/delegation-surface.ts"),
   );
@@ -340,40 +315,9 @@ async function open(config) {
     config.projectContext === undefined
       ? undefined
       : projectContextSchema.parse(config.projectContext);
-  let memory = isChatSide ? { state: "disabled" } : (config.memory ?? { state: "disabled" });
-  let memoryFactory;
-  const downgradeMemory = () => {
-    memory = {
-      state: "unavailable",
-      reason: "extension_load_failed",
-      ...(memory.bank ? { bank: memory.bank } : {}),
-    };
-    memoryFactory = undefined;
-    cleanupMemory();
-  };
-  if (memory.state === "ready") {
-    try {
-      memoryConfigDir = mkdtempSync(join(tmpdir(), "sprout-memory-"));
-      const configPath = join(memoryConfigDir, "config.json");
-      writeFileSync(configPath, JSON.stringify(memoryExtensionConfig(memory)), { mode: 0o600 });
-      process.env.HINDSIGHT_CONFIG = configPath;
-      if (memory.apiToken) process.env.HINDSIGHT_API_TOKEN = memory.apiToken;
-      process.env.HINDSIGHT_BANK_ID = memory.bank;
-      process.env.HINDSIGHT_API_URL = memory.apiUrl;
-      process.env.HINDSIGHT_AUTO_UPDATE = "false";
-      const module = await import(pathToFileURL(memory.bundlePath).href);
-      if (typeof module.default !== "function") throw new Error("Invalid memory factory");
-      memoryFactory = { name: "hindsight-memory", factory: module.default };
-    } catch {
-      downgradeMemory();
-    }
-  }
   const inheritHostResources = !isChatSide && config.resources.kind === "enabled";
   const inheritedPaths = inheritHostResources
-    ? {
-        skills: filterMemorySkillPaths(config.resources.skillPaths, memory.state),
-        prompts: config.resources.promptPaths,
-      }
+    ? { skills: config.resources.skillPaths, prompts: config.resources.promptPaths }
     : { skills: [], prompts: [] };
   // 受控目录是分身自己的 loader/session 根。证据里报的 agentDir 就是这个对象里的值：
   // 不让「声明的目录」和「喂给 loader 的目录」变成两个可以互相飘的常量。
@@ -407,19 +351,6 @@ async function open(config) {
     // 开关只搬 skills 与 prompt templates。extensions / themes / context files 仍然关闭：
     // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
-    skillsOverride: (base) => {
-      if (memory.state === "ready") return base;
-      const excluded = new Set(
-        base.skills
-          .filter((skill) => skill.name === "hindsight-coding-agent")
-          .map((skill) => skill.filePath),
-      );
-      inheritedPaths.skills = inheritedPaths.skills.filter((path) => !excluded.has(path));
-      return {
-        ...base,
-        skills: base.skills.filter((skill) => !excluded.has(skill.filePath)),
-      };
-    },
     additionalPromptTemplatePaths: inheritedPaths.prompts,
     extensionFactories:
       isChatSide || brainMode
@@ -551,23 +482,9 @@ async function open(config) {
           ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}${HTML_ARTIFACT_GUIDE}`
           : `${config.profile.persona}${isChatSide ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
-  const baseFactories = loaderOptions.extensionFactories;
-  if (memoryFactory) loaderOptions.extensionFactories = [...baseFactories, memoryFactory];
-  let resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
+  const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
-  let extensions = resourceLoader.getExtensions();
-  const reloadWithoutMemory = async () => {
-    downgradeMemory();
-    loaderOptions.extensionFactories = baseFactories;
-    inheritedPaths.skills = filterMemorySkillPaths(inheritedPaths.skills, memory.state);
-    loaderOptions.additionalSkillPaths = inheritedPaths.skills;
-    resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
-    await resourceLoader.reload();
-    extensions = resourceLoader.getExtensions();
-    if (extensions.errors.length) throw new Error("Sprout extension 加载失败");
-  };
-  if (extensions.errors.some((error) => error.path === "<inline:hindsight-memory>"))
-    await reloadWithoutMemory();
+  const extensions = resourceLoader.getExtensions();
   if (extensions.errors.length) throw new Error("Sprout extension 加载失败");
   if (brainMode) await acquireBrainSessionLock(config);
   const existing = sdk.SessionManager.findById(
@@ -671,14 +588,9 @@ async function open(config) {
       tools: isChatSide
         ? chatSideToolNames
         : brainMode
-          ? [
-              ...brainToolNames,
-              ...hostToolNames(webAccessEntry),
-              ...(memoryFactory ? MEMORY_TOOL_NAMES : []),
-            ]
+          ? [...brainToolNames, ...hostToolNames(webAccessEntry)]
           : [
               "sprout_status",
-              ...(memoryFactory ? MEMORY_TOOL_NAMES : []),
               ...hostToolNames(webAccessEntry),
               "mcp__*",
               ...Object.keys(remoteToolInputSchemas).filter(
@@ -715,23 +627,7 @@ async function open(config) {
       settingsManager,
       sessionManager: manager,
     });
-  try {
-    ({ session } = await createSession());
-  } catch (error) {
-    if (!memoryFactory) throw error;
-    await reloadWithoutMemory();
-    ({ session } = await createSession());
-  }
-  const memoryToolsReady = () => {
-    const registered = new Set(session.getAllTools().map((tool) => tool.name));
-    const active = new Set(session.getActiveToolNames());
-    return MEMORY_TOOL_NAMES.every((name) => registered.has(name) && active.has(name));
-  };
-  if (memoryFactory && !memoryToolsReady()) {
-    session.dispose();
-    await reloadWithoutMemory();
-    ({ session } = await createSession());
-  }
+  ({ session } = await createSession());
   const subscribeSession = () =>
     session.subscribe((event) => {
       if (brainMode && event.type === "message_end" && event.message?.role === "assistant") {
@@ -786,18 +682,6 @@ async function open(config) {
   subscribeSession();
   const extensionErrors = [];
   await session.bindExtensions({ onError: (error) => extensionErrors.push(error) });
-  if (
-    memoryFactory &&
-    (!memoryToolsReady() ||
-      extensionErrors.some((error) => error.extensionPath === "<inline:hindsight-memory>"))
-  ) {
-    session.dispose();
-    await reloadWithoutMemory();
-    ({ session } = await createSession());
-    subscribeSession();
-    extensionErrors.length = 0;
-    await session.bindExtensions({ onError: (error) => extensionErrors.push(error) });
-  }
   if (extensionErrors.length)
     throw new Error(
       `Sprout extension 初始化失败：${extensionErrors
@@ -815,16 +699,6 @@ async function open(config) {
     );
   if (session.model?.provider !== model.provider || session.model?.id !== model.id)
     throw new Error("Pi 实际模型与显式配置不匹配");
-  const memorySnapshot =
-    memory.state === "disabled"
-      ? { state: "disabled" }
-      : memory.state === "ready"
-        ? { state: "ready", bank: memory.bank }
-        : {
-            state: "unavailable",
-            reason: memory.reason,
-            ...(memory.bank ? { bank: memory.bank } : {}),
-          };
   const pkg = jsonFile(join(root, "package.json"), {});
   // 宿主实况在 ready 之前写进 `sprout_status` 的槽：模型调它的时候读到的是这一轮会话的
   // 真实事实（装载了哪些 extension、继承开关、真实模型、真正声明出去的工具有几个），
@@ -836,7 +710,6 @@ async function open(config) {
       // 不是 extension 里写死的常量（那份常量在 `src/extension/status.ts` 只作为降级值）。
       loader: basename(fileURLToPath(import.meta.url)).replace(/\.mjs$/, ""),
       runtime: { node: process.versions.node, pi: pkg.version ?? "unknown" },
-      memory: memorySnapshot,
       host: {
         inheritHostResources,
         extensions: extensions.extensions.map((extension) =>
@@ -897,7 +770,6 @@ async function open(config) {
     type: "ready",
     id: config.id,
     snapshot: {
-      memory: memorySnapshot,
       provider: session.model.provider,
       model: session.model.id,
       thinking: session.thinkingLevel,
@@ -1123,7 +995,6 @@ async function close() {
   } finally {
     session?.dispose();
     releaseBrainSessionLock();
-    cleanupMemory();
     input.close();
     process.exit(0);
   }

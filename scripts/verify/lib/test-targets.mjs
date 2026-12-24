@@ -14,8 +14,6 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/feishu-risk.test.ts",
     "tests/channel-delivery.test.ts",
     "tests/channel-actions.test.ts",
-    "tests/memory-config.test.ts",
-    "tests/memory-install.test.ts",
     "tests/feishu-ingress.test.ts",
     "tests/feishu-lease.test.ts",
     "tests/feishu-server-boundary.test.ts",
@@ -110,7 +108,6 @@ export const UNIT_TARGETS = Object.freeze({
   ],
   local: [
     "tests/agent-prompt-runner.test.ts",
-    "tests/memory-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
     "tests/assistant-brain-m2.test.ts",
     "tests/assistant-brain-m3.test.ts",

@@ -20,7 +20,6 @@
 
 | 在 Project 配置 webhook，通过外部事件唤醒 Agent 并查看结果 | [自动化](automation.md) | Project settings、外部 webhook POST、触发历史与 Chat |
 | 配置 MCP server，通过原生 extension 使用远程工具 | [MCP](mcp.md) | Machine 配置、Pi extension 的工具发现与调用 |
-| 为 Project 开关记忆、测试连接、管理 bank 并验证跨 session 读写 | [Project 记忆](memory.md) | Project settings 的记忆页、worker runner 与 Hindsight |
 
 ## 选择路径
 

@@ -1,5 +1,4 @@
 import { z } from "zod";
-import type { MemorySnapshot } from "./memory";
 import type { RunAttentionFacts } from "./run-attention";
 import { chatIdInput } from "./chat";
 import { appIdPattern, ID_PREFIXES } from "./ids";
@@ -64,7 +63,6 @@ export type RunResourceSnapshot = {
 };
 
 export type RunConfigSnapshot = {
-  memory?: MemorySnapshot;
   model: string;
   provider: string;
   thinking: string;
