@@ -10,7 +10,7 @@ Agent profile 默认只有工作侧。小助手预设（`purpose = "assistant"`�
 
 Gateway grant 冻结 run 的 `side`，并在每次调用时核对 active grant、run、instance、Chat 和 Human 当前权限。工具输入不含 `projectId` / `targetProjectId`，Project 与 Human 来自当前已授权 run；从对象 ID 或游标解析出的目标必须属于当前 Project，每次查询按 Human 当前读取权限过滤对象、正文和关联引用，越权与对象不存在返回同一结果。Crew 中按 Human 可见范围可查询其他可见 Chat（包括私聊）。用户明确交办时由 working-side 执行或协调；需要扩大范围或已有流程要求 Human 确认时进入既有 `approval`（Approval Cards），不走新提案流程。
 
-chat-side 会话建立时把当前 Project 的 ID、名称与配置简介，以及 Agent 的身份与配置职责写入固定 system prompt；已有会话沿用建立时的值，不把成员名单、Chat 树、任务进度或待办写入。HTTP 与动态授权事实每次由 Gateway 重新校验。每条 `sprout_observe` 结果在携带它的前两次模型请求中完整发送（按模型请求计数，含同一 Human 回合内连续请求）；从第三次起只在发给模型的上下文把结果正文替换为「此观察结果已过时。如仍需该信息，请重新调用 `sprout_observe`。」，原始会话记录保留；新查询重新计数并带新的 `observedAt`。
+chat-side 会话建立时把当前 Project 的 ID、名称与配置简介，以及 Agent 的身份与配置职责写入固定 system prompt；已有会话沿用建立时的值，不把成员名单、Chat 树、任务进度或待办写入。HTTP 与动态授权事实每次由 Gateway 重新校验。每条 `sprout_observe` 结果在携带它的前两次模型请求中完整发送（按模型请求计数，含同一 Human 回合内连续请求）；从第三次起只在发给模型的上下文把结果正文替换为「此观察结果已过时。如仍需该信息，请重新调用 `sprout_observe`。」，原始会话记录保留；新查询重新计数并带新的 `observedAt`。每次携带观察结果的模型请求在当前会话分支持久记录曝光，重启后按该分支的曝光记录恢复计数，中断且未落盘回复的请求也计入；旧会话没有曝光记录时回退按结果之后的 assistant 记录估算。
 
 ## 确认与交办
 
@@ -44,7 +44,7 @@ proposal interest 继续使用既有即时完成/介入通知及默认 300 秒�
 bash scripts/verify/assistant-core.sh
 ```
 
-Core 使用真实迁移的 SQLite、runtime grant 与生命周期，覆盖 side 与权限矩阵、四视图结果/分页/权限过滤、共享协作 chatId、watch 直接生效与停止、旧提案与旧工具下线、观察结果过期、system prompt 稳定性和真实 Pi 请求行为；同时回归 webhook、cron、chat 与 runtime。历史提案仍保留作只读记录，旧入口与跨 Project watch 由 Stage 2 迁移清理。
+Core 使用真实迁移的 SQLite、runtime grant 与生命周期，覆盖 side 与权限矩阵、四视图结果/分页/权限过滤、共享协作 chatId、watch 直接生效与停止、旧提案与旧工具下线、观察结果过期、system prompt 稳定性和真实 Pi 请求行为；同时回归 webhook、cron、chat 与 runtime。历史提案仍保留作只读记录，旧入口与跨 Project watch 由 Stage 2 迁移清理。旧助理 Server Function（`assistantActionFn`）复用同一来源/目标校验：仅小助理的 chat-side DM 可操作，且来源与目标属于同一 Project；采集、摘要与投递各阶段对历史记录同样复查来源能力、可见性与项目边界，越界内容被抑制。
 
 ## 工作侧与「大脑」
 

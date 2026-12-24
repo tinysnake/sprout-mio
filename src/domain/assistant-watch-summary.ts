@@ -3,8 +3,8 @@ import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { db, sqlite } from "../db";
 import { assistantEvent, assistantWatch, assistantWatchSummary } from "../db/schema";
-import { assistantSource, AssistantError } from "./assistant";
-import { getChat, ChatError } from "./chat";
+import { assistantSource, assistantTargetForSource, AssistantError } from "./assistant";
+import { ChatError } from "./chat";
 import { ProjectAccessError } from "./access";
 
 export const SUMMARY_MAX_ATTEMPTS = 3;
@@ -32,9 +32,8 @@ export function watchSummaryAccess(event: typeof assistantEvent.$inferSelect) {
   if (!watch) throw new AssistantError("forbidden");
   const ctx = { userId: watch.consentedBy, requestId: "assistant-watch-summary" };
   const source = assistantSource(event.assistantChatId, ctx);
-  const target = getChat(watch.targetChatId, ctx);
-  if (target.archivedAt || target.projectId !== watch.targetProjectId)
-    throw new AssistantError("forbidden");
+  if (watch.targetProjectId !== source.current.projectId) throw new AssistantError("forbidden");
+  assistantTargetForSource(source, watch.targetProjectId, watch.targetChatId, ctx);
   return source.profile;
 }
 function suppress(eventId: string, now: Date) {

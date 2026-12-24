@@ -2,8 +2,13 @@ import { and, eq, isNull, lte } from "drizzle-orm";
 import { db, sqlite } from "../db";
 import { agentRun, assistantWatch, assistantWatchCursor } from "../db/schema";
 import type { RunActivity } from "../contracts/agent-run";
-import { assistantSource, AssistantError, captureAssistantFact } from "./assistant";
-import { getChat, ChatError } from "./chat";
+import {
+  assistantSource,
+  assistantTargetForSource,
+  AssistantError,
+  captureAssistantFact,
+} from "./assistant";
+import { ChatError } from "./chat";
 import { ProjectAccessError } from "./access";
 
 const READ_LIMIT = 50;
@@ -38,10 +43,10 @@ export function sampleAssistantWatchWindows(
       for (const { watch, cursor } of due) {
         const ctx = { userId: watch.consentedBy, requestId: "assistant-watch-digest" };
         try {
-          assistantSource(watch.assistantChatId, ctx);
-          const target = getChat(watch.targetChatId, ctx);
-          if (target.projectId !== watch.targetProjectId || target.archivedAt)
+          const source = assistantSource(watch.assistantChatId, ctx);
+          if (watch.targetProjectId !== source.current.projectId)
             throw new AssistantError("forbidden");
+          assistantTargetForSource(source, watch.targetProjectId, watch.targetChatId, ctx);
           const boundary = sqlite
             .prepare(
               "SELECT coalesce(max(rowid),0) n FROM message WHERE chat_id=? AND created_at<=?",

@@ -65,6 +65,7 @@ export function assistantSource(chatId: string, ctx: ProjectContext) {
         eq(chatEffectiveMember.chatId, chatId),
         eq(chatEffectiveMember.memberKind, "agent"),
         eq(agentProfile.chatSideEnabled, true),
+        eq(agentProfile.chatSideAssistant, true),
         eq(agentProfile.createdBy, ctx.userId),
       ),
     )
@@ -191,6 +192,33 @@ function visibleTarget(projectId: string, chatId: string, ctx: ProjectContext) {
   const target = getChat(chatId, ctx);
   if (target.projectId !== projectId || target.archivedAt) throw new AssistantError("not_found");
   return target;
+}
+/** 小助理关注目标必须与来源 DM 属于同一 Project，复用当前 Human 的读取可见性。 */
+export function assistantTargetForSource(
+  source: ReturnType<typeof assistantSource>,
+  targetProjectId: string,
+  targetChatId: string,
+  ctx: ProjectContext,
+) {
+  if (targetProjectId !== source.current.projectId) throw new AssistantError("not_found");
+  const target = visibleTarget(targetProjectId, targetChatId, ctx);
+  if (target.projectId !== source.current.projectId) throw new AssistantError("not_found");
+  return target;
+}
+/** 旧关注入口在停止时也拒绝伪造的跨 Project 目标关系。 */
+export function assertAssistantWatchRelation(
+  source: ReturnType<typeof assistantSource>,
+  targetProjectId: string,
+  targetChatId: string,
+) {
+  if (targetProjectId !== source.current.projectId) throw new AssistantError("not_found");
+  const target = db
+    .select({ projectId: chat.projectId })
+    .from(chat)
+    .where(eq(chat.id, targetChatId))
+    .get();
+  if (!target || target.projectId !== source.current.projectId)
+    throw new AssistantError("not_found");
 }
 function resolveLeadProfileId(target: AssistantTarget, ctx: ProjectContext): string {
   if (target.kind !== "project_lead")
@@ -752,10 +780,15 @@ export function deliverAssistantEvents(now: Date) {
         try {
           if (!owner) throw new AssistantError("not_found");
           const ctx = { userId: owner.userId, requestId: "assistant-delivery" };
-          assistantSource(event.assistantChatId, ctx);
+          const source = assistantSource(event.assistantChatId, ctx);
           if (event.fact.watchIntent && event.decisionResolvedAt)
             throw new AssistantError("not_found");
-          visibleTarget(event.fact.targetProjectId, event.fact.targetChatId, ctx);
+          assistantTargetForSource(
+            source,
+            event.fact.targetProjectId,
+            event.fact.targetChatId,
+            ctx,
+          );
           if (
             event.fact.runId &&
             !hasCurrentAssistantInterest(event.assistantChatId, event.fact.runId)
@@ -770,6 +803,8 @@ export function deliverAssistantEvents(now: Date) {
                 and(
                   eq(assistantWatch.id, event.fact.watchId),
                   eq(assistantWatch.assistantChatId, event.assistantChatId),
+                  eq(assistantWatch.targetProjectId, event.fact.targetProjectId),
+                  eq(assistantWatch.targetChatId, event.fact.targetChatId),
                   eq(assistantWatch.consentedBy, ctx.userId),
                   isNull(assistantWatch.revokedAt),
                 ),
@@ -882,10 +917,10 @@ export function assistantPanel(
   })[];
   intervalSeconds: number;
 } {
-  assistantSource(assistantChatId, ctx);
+  const source = assistantSource(assistantChatId, ctx);
   const visible = (row: { targetProjectId: string; targetChatId: string }) => {
     try {
-      visibleTarget(row.targetProjectId, row.targetChatId, ctx);
+      assistantTargetForSource(source, row.targetProjectId, row.targetChatId, ctx);
       return true;
     } catch (error) {
       if (

@@ -9,6 +9,8 @@ const chatRef = z.strictObject({
   kind: chatKind,
   title: z.string().nullable(),
 });
+const relationSchema = z.enum(["collab", "thread", "delegation"]);
+const parentChat = chatRef.extend({ relation: relationSchema });
 const listMeta = {
   nextCursor: z.string().nullable(),
   hasMore: z.boolean(),
@@ -30,8 +32,8 @@ const agentItem = z.strictObject({
 });
 const childChat = chatRef.extend({
   name: z.string(),
-  relation: z.enum(["collab", "thread", "delegation"]),
-  parentKind: z.enum(["collab", "thread", "delegation"]).nullable(),
+  relation: relationSchema,
+  parentKind: relationSchema.nullable(),
   hasChildren: z.boolean(),
   archived: z.boolean(),
 });
@@ -187,7 +189,7 @@ export const observeResponseSchema = z.strictObject({
       collabParticipants: z.array(chatRef).max(8).optional(),
     })
     .optional(),
-  parents: z.array(chatRef).max(8).optional(),
+  parents: z.array(parentChat).max(8).optional(),
   children: page(childChat, 50).optional(),
   messages: page(messageItem, 50).optional(),
   runs: page(runSummary, 20).optional(),

@@ -13,6 +13,7 @@ process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
+const { allocateRunFor } = await import("../src/domain/agent-run");
 const { observeProject } = await import("../src/domain/assistant-observe");
 const { createProject } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
@@ -46,10 +47,16 @@ const otherProject = createProject(
 const worker = createAgentProfile({ name: "Worker", description: "Does work" }, ctx);
 const helper = createAgentProfile({ name: "Helper", description: "Assists" }, ctx);
 const fresh = createAgentProfile({ name: "Fresh" }, ctx);
-for (const profile of [worker, helper, fresh]) addProjectMember(project.id, profile.id, ctx);
+const archivedAgent = createAgentProfile({ name: "Archived Agent" }, ctx);
+for (const profile of [worker, helper, fresh, archivedAgent])
+  addProjectMember(project.id, profile.id, ctx);
 const helperDmDetail = chats.createDirectChat(project.id, helper.id, ctx);
 const helperDm = helperDmDetail.chat;
 const workerDm = chats.createDirectChat(project.id, worker.id, ctx).chat;
+const archivedAgentDm = chats.createDirectChat(project.id, archivedAgent.id, ctx).chat;
+sqlite
+  .prepare("UPDATE chat SET archived_at=? WHERE id=?")
+  .run(Math.floor(now.getTime() / 1000), archivedAgentDm.id);
 
 function insertChat(
   id: string,
@@ -109,6 +116,12 @@ sqlite
     "Waiting for resource",
     Math.floor(now.getTime() / 1000),
   );
+const delegationInstance = chats.ensureInstance(delegationId, worker.id, ctx);
+const delegationRun = allocateRunFor(
+  { instanceId: delegationInstance.id, chatId: delegationId, projectId: project.id },
+  "req_delegation_run",
+  now,
+);
 const grandchildId = "cnv_observedel00002";
 insertChat(grandchildId, {
   kind: "delegation",
@@ -153,6 +166,30 @@ sqlite
     "Blocked work",
     "blocked",
     "Blocked reason",
+    Math.floor(now.getTime() / 1000),
+  );
+const archivedCrewId = "cnv_observecrew0099";
+insertChat(archivedCrewId, { kind: "crew", title: "Archived Crew", archived: true });
+const orphanDelegationId = "cnv_observedel00999";
+insertChat(orphanDelegationId, {
+  kind: "delegation",
+  parentCrewChatId: archivedCrewId,
+  title: "Visible orphan",
+});
+sqlite
+  .prepare(
+    `INSERT INTO delegation(id,project_id,parent_crew_chat_id,child_chat_id,dispatch_lead_profile_id,crew_epoch,worker_profile_id,request_summary,status,client_request_id,updated_at)
+     VALUES (?,?,?,?,?,0,?,?,?,'legacy-req-orphan',?)`,
+  )
+  .run(
+    "dlg_observe000009",
+    project.id,
+    archivedCrewId,
+    orphanDelegationId,
+    worker.id,
+    worker.id,
+    "Orphan work",
+    "queued",
     Math.floor(now.getTime() / 1000),
   );
 const threadId = "cnv_observethr00001";
@@ -299,6 +336,11 @@ describe("chat-side stage 2 observe", () => {
     });
     expect(first.agents.items.length).toBeLessThanOrEqual(20);
     expect(first.agents.items.map((a: any) => a.agentProfileId)).toContain(fresh.id);
+    const agentById = Object.fromEntries(first.agents.items.map((a: any) => [a.agentProfileId, a]));
+    expect(agentById[helper.id].dmChatId).toBe(helperDm.id);
+    expect(agentById[worker.id].dmChatId).toBe(workerDm.id);
+    expect(agentById[fresh.id].dmChatId).toBeNull();
+    expect(agentById[archivedAgent.id].dmChatId).toBeNull();
     expect(first.chats.items.length).toBeLessThanOrEqual(20);
     expect(first.chats.hasMore).toBe(true);
     expect(first.chats.nextCursor).toBeTruthy();
@@ -379,6 +421,30 @@ describe("chat-side stage 2 observe", () => {
     expect(delegationView.parents).toEqual([
       expect.objectContaining({ chatId: crewId, relation: "delegation" }),
     ]);
+    checkSchema(delegationView);
+    const delegationRunView = observeProject(
+      project.id,
+      ctx,
+      { view: "chat", chatId: delegationId, runId: delegationRun.id },
+      now,
+      () => null,
+    ) as any;
+    checkSchema(delegationRunView);
+    expect(delegationRunView.run.runId).toBe(delegationRun.id);
+    expect(delegationRunView.parents).toEqual([
+      expect.objectContaining({ chatId: crewId, relation: "delegation" }),
+    ]);
+    const orphanView = observeProject(
+      project.id,
+      ctx,
+      { view: "chat", chatId: orphanDelegationId },
+      now,
+      () => null,
+    ) as any;
+    checkSchema(orphanView);
+    expect(orphanView.parents).toEqual([]);
+    expect(orphanView.delegations.items).toEqual([]);
+    expect(JSON.stringify(orphanView)).not.toContain(archivedCrewId);
 
     // Cursors are bound to project, view, object and list.
     assertNotFound(() =>
@@ -449,6 +515,7 @@ describe("chat-side stage 2 observe", () => {
       now,
       () => null,
     ) as any;
+    checkSchema(collabView);
     expect(collabView.chat.collabParticipants.map((c: any) => c.chatId).sort()).toEqual(
       [helperDm.id, workerDm.id].sort(),
     );
@@ -702,6 +769,68 @@ describe("chat-side stage 2 observe", () => {
       watchInputSchema.safeParse({ chatId: workerDm.id, active: false, intervalSeconds: 60 })
         .success,
     ).toBe(false);
+  });
+});
+
+describe("Chat-side observation recovery counting", () => {
+  it("counts a persisted exposure once when the first carrying request was interrupted before any assistant reply", async () => {
+    const {
+      applyObserveStaleness,
+      initialObserveExposureCounts,
+      OBSERVE_EXPOSURE_ENTRY_TYPE,
+      OBSERVE_STALE_TEXT,
+    } = await import("../src/extension/chat-side-observation");
+    const result = {
+      type: "message",
+      message: {
+        role: "toolResult",
+        toolName: "sprout_observe",
+        toolCallId: "obs_once",
+        content: [{ type: "text", text: "FULL_OBSERVE_ONCE" }],
+      },
+    };
+    const exposure = {
+      type: "custom",
+      customType: OBSERVE_EXPOSURE_ENTRY_TYPE,
+      data: { version: 1, toolCallIds: ["obs_once"] },
+    };
+    const counts = initialObserveExposureCounts([result, exposure]);
+    expect(counts.get("obs_once")).toBe(1);
+    const message = result.message;
+    const second = applyObserveStaleness([message], counts)[0] as typeof message;
+    expect(second.content).toEqual([{ type: "text", text: "FULL_OBSERVE_ONCE" }]);
+    const third = applyObserveStaleness([message], counts)[0] as typeof message;
+    expect(third.content).toEqual([{ type: "text", text: OBSERVE_STALE_TEXT }]);
+  });
+  it("counts legacy assistant requests only before the first exposure record and ignores other results", async () => {
+    const { initialObserveExposureCounts, OBSERVE_EXPOSURE_ENTRY_TYPE } =
+      await import("../src/extension/chat-side-observation");
+    const result = (id: string) => ({
+      type: "message",
+      message: {
+        role: "toolResult",
+        toolName: "sprout_observe",
+        toolCallId: id,
+        content: [{ type: "text", text: `FULL_${id}` }],
+      },
+    });
+    const assistant = { type: "message", message: { role: "assistant", content: [] } };
+    const exposure = (ids: string[]) => ({
+      type: "custom",
+      customType: OBSERVE_EXPOSURE_ENTRY_TYPE,
+      data: { version: 1, toolCallIds: ids },
+    });
+    const counts = initialObserveExposureCounts([
+      result("obs_legacy"),
+      assistant, // legacy model request before exposure records existed
+      exposure(["obs_legacy"]),
+      assistant,
+      exposure(["obs_legacy", "obs_other"]),
+      result("obs_other"),
+      exposure(["obs_other"]),
+    ]);
+    expect(counts.get("obs_legacy")).toBe(3);
+    expect(counts.get("obs_other")).toBe(1);
   });
 });
 

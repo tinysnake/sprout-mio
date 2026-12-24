@@ -297,7 +297,12 @@ async function open(config) {
   const { composeChatSidePrompt, CHAT_SIDE_PROMPT_ENTRY_TYPE } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-prompt.ts"),
   );
-  const { applyObserveStaleness, initialObserveExposureCounts } = await jiti.import(
+  const {
+    applyObserveStaleness,
+    initialObserveExposureCounts,
+    observeResultIds,
+    OBSERVE_EXPOSURE_ENTRY_TYPE,
+  } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-observation.ts"),
   );
   const chatSide =
@@ -399,6 +404,12 @@ async function open(config) {
                     include: new Set(chatSideToolNames),
                   });
                   pi.on("context", (event) => {
+                    const exposedIds = observeResultIds(event.messages);
+                    if (exposedIds.length > 0)
+                      manager.appendCustomEntry(OBSERVE_EXPOSURE_ENTRY_TYPE, {
+                        version: 1,
+                        toolCallIds: exposedIds,
+                      });
                     const messages = applyObserveStaleness(event.messages, observeExposureCounts);
                     if (messages !== event.messages) return { messages };
                   });

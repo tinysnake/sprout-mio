@@ -813,4 +813,165 @@ describe("Chat watch digest windows", () => {
     );
     expect(summaries.claimAssistantWatchSummaries(at(63), 99)).toHaveLength(1);
   });
+  it("rejects legacy Server Function cross-Project and ordinary chat-side sources and suppresses forged watch paths", async () => {
+    const { runAssistantAction } = await import("../src/domain/assistant-actions");
+    const { assistantActionSchema } = await import("../src/contracts/assistant-action");
+    const { rescheduleWatch } = await import("../src/domain/assistant-interest");
+    const f = fixture();
+    const projectB = createProject({ name: "Window project B" }, ctx);
+    const helperB = createAgentProfile(
+      { name: `Helper B ${++sequence}`, purpose: "assistant" },
+      ctx,
+    );
+    const workerB = createAgentProfile({ name: `Worker B ${++sequence}` }, ctx);
+    addProjectMember(projectB.id, helperB.id, ctx);
+    addProjectMember(projectB.id, workerB.id, ctx);
+    const targetB = chats.createDirectChat(projectB.id, workerB.id, ctx).chat;
+    const action = (value: unknown) =>
+      runAssistantAction(assistantActionSchema.parse(value), ctx, at(1));
+
+    // Human owns both projects: the legacy action must still reject a target from another Project.
+    expect(
+      action({
+        action: "watch",
+        chatId: f.dm.id,
+        targetProjectId: projectB.id,
+        targetChatId: targetB.id,
+        active: true,
+        intervalSeconds: 60,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+
+    // An ordinary chat-side DM (worker, not assistant) cannot use the legacy watch entry.
+    const ordinary = createAgentProfile({ name: `Ordinary chat ${sequence} worker` }, ctx);
+    addProjectMember(project.id, ordinary.id, ctx);
+    sqlite
+      .prepare("UPDATE agent_profile SET chat_side_enabled=1, chat_side_assistant=0 WHERE id=?")
+      .run(ordinary.id);
+    const ordinaryDm = chats.createDirectChat(project.id, ordinary.id, ctx).chat;
+    expect(
+      action({
+        action: "watch",
+        chatId: ordinaryDm.id,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        active: true,
+        intervalSeconds: 60,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "not_found" } });
+    expect(
+      sqlite
+        .prepare("SELECT count(*) n FROM assistant_watch WHERE assistant_chat_id IN (?,?)")
+        .get(f.dm.id, ordinaryDm.id),
+    ).toEqual({ n: 0 });
+
+    // A forged/migrated cross-Project watch row must not capture, summarize, or deliver.
+    const crossWatchId = "watch_cross_project_legacy";
+    const forgedWatch = {
+      id: crossWatchId,
+      assistantChatId: f.dm.id,
+      targetProjectId: projectB.id,
+      targetChatId: targetB.id,
+      consentedBy: ctx.userId,
+      consentedAt: instant,
+      intervalSeconds: 60,
+      revokedAt: null,
+    };
+    sqlite
+      .prepare(
+        `INSERT INTO assistant_watch(id,assistant_chat_id,target_project_id,target_chat_id,consented_by,interval_seconds,consented_at,revoked_at)
+         VALUES (?,?,?,?,?,?,?,NULL)`,
+      )
+      .run(
+        forgedWatch.id,
+        forgedWatch.assistantChatId,
+        forgedWatch.targetProjectId,
+        forgedWatch.targetChatId,
+        forgedWatch.consentedBy,
+        forgedWatch.intervalSeconds,
+        forgedWatch.consentedAt.getTime(),
+      );
+    rescheduleWatch(forgedWatch as any, at(0));
+    const secret = chats.sendMessage(
+      targetB.id,
+      { senderKind: "human", senderId: ctx.userId, body: "Cross project legacy secret" },
+      ctx,
+    );
+    sqlite
+      .prepare("UPDATE message SET created_at=? WHERE id=?")
+      .run(Math.floor(at(5).getTime() / 1000), secret.id);
+    observer.sampleAssistantRuns(at(60));
+    const crossEvents = () =>
+      sqlite
+        .prepare(
+          "SELECT id,message_id,suppressed_at FROM assistant_event WHERE assistant_chat_id=? AND json_extract(fact,'$.watchId')=?",
+        )
+        .all(f.dm.id, crossWatchId);
+    expect(crossEvents()).toEqual([]);
+    const cursorAfter = sqlite
+      .prepare("SELECT message_rowid FROM assistant_watch_cursor WHERE watch_id=?")
+      .get(crossWatchId) as { message_rowid: number };
+    expect(cursorAfter.message_rowid).toBeGreaterThan(0);
+
+    const fact = {
+      kind: "periodic",
+      watchId: crossWatchId,
+      targetProjectId: projectB.id,
+      targetChatId: targetB.id,
+      body: "cross-project window should stay hidden",
+      sampledAt: at(60).toISOString(),
+      watchWindow: {
+        messages: [{ id: secret.id, senderKind: "human", body: "Cross project legacy secret" }],
+        runs: [],
+      },
+    };
+    const insertEvent = (eventId: string, eventKey: string) =>
+      sqlite
+        .prepare(
+          "INSERT INTO assistant_event(id,assistant_chat_id,event_key,fact,created_at,delivery_mode) VALUES (?,?,?,?,?,'public')",
+        )
+        .run(eventId, f.dm.id, eventKey, JSON.stringify(fact), at(60).getTime());
+    insertEvent("evt_cross_watch_summary", "cross:summary");
+    sqlite
+      .prepare(
+        "INSERT INTO assistant_watch_summary(event_id,status,attempts,next_attempt_at) VALUES (?, 'pending', 0, ?)",
+      )
+      .run("evt_cross_watch_summary", at(60).getTime());
+    expect(summaries.claimAssistantWatchSummaries(at(61))).toEqual([]);
+    expect(
+      sqlite
+        .prepare("SELECT status FROM assistant_watch_summary WHERE event_id=?")
+        .get("evt_cross_watch_summary"),
+    ).toEqual({ status: "suppressed" });
+    expect(
+      sqlite
+        .prepare("SELECT suppressed_at,message_id FROM assistant_event WHERE id=?")
+        .get("evt_cross_watch_summary"),
+    ).toMatchObject({ message_id: null });
+    expect(
+      (
+        sqlite
+          .prepare("SELECT suppressed_at FROM assistant_event WHERE id=?")
+          .get("evt_cross_watch_summary") as { suppressed_at: number | null }
+      ).suppressed_at,
+    ).not.toBeNull();
+
+    insertEvent("evt_cross_watch_delivery", "cross:delivery");
+    sqlite
+      .prepare(
+        "INSERT INTO assistant_watch_summary(event_id,status,attempts,next_attempt_at) VALUES (?, 'completed', 0, ?)",
+      )
+      .run("evt_cross_watch_delivery", at(60).getTime());
+    assistant.deliverAssistantEvents(at(62));
+    expect(
+      sqlite
+        .prepare("SELECT suppressed_at,message_id FROM assistant_event WHERE id=?")
+        .get("evt_cross_watch_delivery"),
+    ).toMatchObject({ message_id: null });
+    expect(
+      sqlite
+        .prepare("SELECT count(*) n FROM message WHERE chat_id=? AND sender_kind='assistant_event'")
+        .get(f.dm.id),
+    ).toEqual({ n: 0 });
+  });
 });

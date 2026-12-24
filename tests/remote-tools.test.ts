@@ -1039,6 +1039,89 @@ describe("真实 HTTP transport", () => {
       http.close();
     }
   });
+  it("assistant observe accepts parent relation in chat and runId detail through the real remote client", async () => {
+    const observedAt = "2026-11-08T12:00:00.000Z";
+    const emptyPage = { items: [], nextCursor: null, hasMore: false, truncated: false };
+    const childId = "cnv_child000001";
+    const parentId = "cnv_parent000001";
+    const chat = {
+      chatId: childId,
+      kind: "delegation",
+      name: "Child",
+      title: "Child",
+      parentChatIds: [parentId],
+      primaryAgentProfileId: null,
+      leadProfileId: null,
+      workerProfileId: null,
+      archived: false,
+      hasChildren: false,
+      children: [],
+      childrenNextCursor: null,
+      updatedAt: observedAt,
+    };
+    const base = {
+      view: "chat",
+      projectId,
+      observedAt,
+      chat,
+      parents: [{ chatId: parentId, kind: "crew", title: "Parent", relation: "delegation" }],
+      children: emptyPage,
+      messages: emptyPage,
+      runs: emptyPage,
+      delegations: emptyPage,
+    };
+    let data: unknown = base;
+    const http = await service((_req, res) =>
+      res.end(JSON.stringify({ ok: true, data, requestId })),
+    );
+    try {
+      const client = createRemoteClient(grant(http.endpoint));
+      expect(
+        await client.request({
+          version: 2,
+          call: { type: "observe", input: { view: "chat", chatId: childId } },
+        }),
+      ).toMatchObject({ outcome: "response", result: { ok: true, data: base } });
+      const runData = {
+        ...base,
+        run: {
+          runId: "run_child00001",
+          instanceId: "ins_child00001",
+          agentProfileId: null,
+          side: "working",
+          status: "completed",
+          queuedAt: observedAt,
+          startedAt: null,
+          settledAt: null,
+          errorCode: null,
+          errorMessage: null,
+          assistantMessageId: null,
+        },
+      };
+      data = runData;
+      expect(
+        await client.request({
+          version: 2,
+          call: {
+            type: "observe",
+            input: { view: "chat", chatId: childId, runId: "run_child00001" },
+          },
+        }),
+      ).toMatchObject({ outcome: "response", result: { ok: true, data: runData } });
+      data = {
+        ...base,
+        parents: [{ chatId: parentId, kind: "crew", title: "Parent" }],
+      };
+      expect(
+        await client.request({
+          version: 2,
+          call: { type: "observe", input: { view: "chat", chatId: childId } },
+        }),
+      ).toEqual({ outcome: "unknown", reason: "invalid_response" });
+    } finally {
+      http.close();
+    }
+  });
   it("HTTP 200 的领域失败与 HTTP 401 的撤销都不会包装成成功", async () => {
     let status = 200;
     const http = await service((_req, res) => {

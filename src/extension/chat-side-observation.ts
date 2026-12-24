@@ -18,24 +18,64 @@ function isObserveResult(message: ObserveResultMessage): boolean {
   );
 }
 
+export const OBSERVE_EXPOSURE_ENTRY_TYPE = "sprout_observe_exposure";
+
+/** Tool call ids of every successful observe result currently carried by a request. */
+export function observeResultIds(messages: unknown[]): string[] {
+  const ids: string[] = [];
+  for (const raw of messages) {
+    if (!raw || typeof raw !== "object") continue;
+    const message = raw as ObserveResultMessage;
+    if (isObserveResult(message)) ids.push(message.toolCallId!);
+  }
+  return ids;
+}
+
 /**
- * Seed per-result exposure counters from persisted session entries. For every
- * successful sprout_observe tool result, count assistant entries after it: each
- * prior model request that carried the result produced one assistant entry.
+ * Seed per-result exposure counters from persisted session entries on the
+ * current branch. New sessions persist one custom exposure entry per model
+ * request before the model call, so an interrupted request still counts. Older
+ * sessions only have assistant replies: count those after the result until the
+ * first per-request exposure record for that result, then use exposure records.
  */
 export function initialObserveExposureCounts(entries: unknown[]): Map<string, number> {
-  const counts = new Map<string, number>();
+  const counts = new Map<
+    string,
+    { exposures: number; legacyAssistants: number; sawExposure: boolean }
+  >();
   for (const raw of entries) {
     if (!raw || typeof raw !== "object") continue;
-    const entry = raw as { type?: string; message?: ObserveResultMessage };
+    const entry = raw as {
+      type?: string;
+      customType?: string;
+      data?: { toolCallIds?: unknown };
+      message?: ObserveResultMessage;
+    };
+    if (entry.type === "custom" && entry.customType === OBSERVE_EXPOSURE_ENTRY_TYPE) {
+      const ids = entry.data?.toolCallIds;
+      if (!Array.isArray(ids)) continue;
+      for (const id of ids) {
+        if (typeof id !== "string") continue;
+        const state = counts.get(id);
+        if (!state) continue;
+        state.exposures += 1;
+        state.sawExposure = true;
+      }
+      continue;
+    }
     if (entry.type !== "message" || !entry.message) continue;
     if (isObserveResult(entry.message)) {
-      counts.set(entry.message.toolCallId!, counts.get(entry.message.toolCallId!) ?? 0);
+      const id = entry.message.toolCallId!;
+      counts.set(id, { exposures: 0, legacyAssistants: 0, sawExposure: false });
     } else if (entry.message.role === "assistant") {
-      for (const [id, count] of counts) counts.set(id, count + 1);
+      for (const state of counts.values()) {
+        if (!state.sawExposure) state.legacyAssistants += 1;
+      }
     }
   }
-  return counts;
+  return new Map(
+    Array.from(counts, ([id, state]) => [id, state.exposures + state.legacyAssistants]),
+  );
 }
 
 /**
