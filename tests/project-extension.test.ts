@@ -8,7 +8,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { homedir, tmpdir } from "node:os";
 
 const directory = mkdtempSync(join(tmpdir(), "project-extension-"));
@@ -32,7 +32,17 @@ const args = process.argv.slice(2);
 const agentDir = args[args.indexOf("--agent-dir") + 1];
 const source = args[args.length - 1];
 const settingsPath = path.join(agentDir, "settings.json");
+if (process.env.FAKE_PI_LOG) {
+  fs.appendFileSync(
+    process.env.FAKE_PI_LOG,
+    (args.includes("remove") ? "remove " : "install ") + source + "\\n",
+  );
+}
 if (args.includes("remove")) {
+  if (process.env.FAKE_PI_REMOVE_RESULT === "fail") {
+    console.error("Error: fake remove failed");
+    process.exit(1);
+  }
   let settings = {};
   try { settings = JSON.parse(fs.readFileSync(settingsPath, "utf8")); } catch {}
   settings.packages = (Array.isArray(settings.packages) ? settings.packages : []).filter(
@@ -114,9 +124,9 @@ async function waitFor<T>(check: () => T | undefined | false, timeoutMs = 8000):
   throw new Error("waitFor timeout");
 }
 
-function failureOf(fn: () => unknown): InstanceType<typeof ProjectExtensionError> {
+async function failureOf(fn: () => unknown): Promise<InstanceType<typeof ProjectExtensionError>> {
   try {
-    fn();
+    await fn();
   } catch (error) {
     expect(error).toBeInstanceOf(ProjectExtensionError);
     return error as InstanceType<typeof ProjectExtensionError>;
@@ -124,13 +134,22 @@ function failureOf(fn: () => unknown): InstanceType<typeof ProjectExtensionError
   throw new Error("expected ProjectExtensionError");
 }
 
+function failInstalledInsertFor(source: string, trigger: string): void {
+  const escaped = source.replaceAll("'", "''");
+  sqlite.exec(
+    `CREATE TRIGGER ${trigger} BEFORE INSERT ON project_extension WHEN NEW.source = '${escaped}' AND NEW.status = 'installed' BEGIN SELECT RAISE(ABORT, 'forced persistence failure'); END;`,
+  );
+}
+
 afterAll(() => {
   delete process.env.FAKE_PI_RESULT;
+  delete process.env.FAKE_PI_REMOVE_RESULT;
+  delete process.env.FAKE_PI_LOG;
   sqlite.close();
   rmSync(directory, { recursive: true, force: true });
 });
 
-it("warns before installing local extensions, especially for container and Machine Projects", () => {
+it("warns before installing local extensions, especially for container and Machine Projects", async () => {
   expect(classifyProjectExtensionSource("npm:pi-web-access")).toBe("package");
   expect(classifyProjectExtensionSource("git:github.com/example/plugin")).toBe("package");
   expect(classifyProjectExtensionSource("./local-plugin")).toBe("local");
@@ -139,7 +158,7 @@ it("warns before installing local extensions, especially for container and Machi
 
   const project = createProject({ name: "Local extension warning" }, ctx);
   expect(getProjectProfile(project.id, ctx).environmentKind).toBe("remote_machine");
-  const machineError = failureOf(() =>
+  const machineError = await failureOf(() =>
     addProjectExtension({ projectId: project.id, source: extensionDir }, ctx),
   );
   expect(machineError.code).toBe("validation_failed");
@@ -148,7 +167,7 @@ it("warns before installing local extensions, especially for container and Machi
   expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(0);
 
   updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
-  const containerError = failureOf(() =>
+  const containerError = await failureOf(() =>
     addProjectExtension({ projectId: project.id, source: extensionDir }, ctx),
   );
   expect(containerError.message).toContain("容器");
@@ -156,17 +175,181 @@ it("warns before installing local extensions, especially for container and Machi
   expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(0);
 });
 
+it("rejects version and path aliases that Pi treats as the same package", async () => {
+  process.env.FAKE_PI_RESULT = "ok";
+  const project = createProject({ name: "Pi package identity" }, ctx);
+  updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
+  const npmStarted = await addProjectExtension(
+    { projectId: project.id, source: "npm:identity-demo@1" },
+    ctx,
+  );
+  await waitFor(() => {
+    const row = listProjectExtensions({ projectId: project.id }, ctx).items.find(
+      (item) => item.id === npmStarted.id,
+    );
+    return row?.status === "installed" ? row : undefined;
+  });
+  const npmConflict = await failureOf(() =>
+    addProjectExtension({ projectId: project.id, source: "npm:identity-demo@2" }, ctx),
+  );
+  expect(npmConflict.code).toBe("conflict");
+  expect(npmConflict.message).toBe("该扩展已安装。");
+  expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(1);
+
+  const localProject = createProject({ name: "Pi local path identity" }, ctx);
+  updateProjectProfile(localProject.id, { environmentKind: "container" }, ctx);
+  const localStarted = await addProjectExtension(
+    { projectId: localProject.id, source: extensionDir, confirmedLocalExtension: true },
+    ctx,
+  );
+  await waitFor(() => {
+    const row = listProjectExtensions({ projectId: localProject.id }, ctx).items.find(
+      (item) => item.id === localStarted.id,
+    );
+    return row?.status === "installed" ? row : undefined;
+  });
+  const relativeSource = relative(projectPiProfileDirectory(localProject.id), extensionDir);
+  const pathConflict = await failureOf(() =>
+    addProjectExtension(
+      { projectId: localProject.id, source: relativeSource, confirmedLocalExtension: true },
+      ctx,
+    ),
+  );
+  expect(pathConflict.code).toBe("conflict");
+  expect(pathConflict.message).toBe("该扩展已安装。");
+  expect(listProjectExtensions({ projectId: localProject.id }, ctx).items).toHaveLength(1);
+});
+
+it("rolls back the Pi profile when saving the installed record fails", async () => {
+  process.env.FAKE_PI_RESULT = "ok";
+  delete process.env.FAKE_PI_REMOVE_RESULT;
+  const project = createProject({ name: "Persist rollback" }, ctx);
+  updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
+  failInstalledInsertFor("npm:persist-rollback", "fail_persist_rollback");
+  try {
+    const started = await addProjectExtension(
+      { projectId: project.id, source: "npm:persist-rollback" },
+      ctx,
+    );
+    const failed = await waitFor(() => {
+      const row = listProjectExtensions(
+        { projectId: project.id, transientJobIds: [started.id] },
+        ctx,
+      ).items.find((item) => item.id === started.id);
+      return row?.status === "failed" ? row : undefined;
+    });
+    expect(failed.message).toBe("保存扩展记录失败，已回滚安装，请重试。");
+    const settings = JSON.parse(
+      readFileSync(join(projectPiProfileDirectory(project.id), "settings.json"), "utf8"),
+    );
+    expect(settings.packages ?? []).not.toContain("npm:persist-rollback");
+    expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(0);
+    expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([]);
+  } finally {
+    sqlite.exec("DROP TRIGGER IF EXISTS fail_persist_rollback");
+  }
+});
+
+it("keeps unconfirmed extensions unloaded after rollback failure and recovers on retry", async () => {
+  process.env.FAKE_PI_RESULT = "ok";
+  process.env.FAKE_PI_REMOVE_RESULT = "fail";
+  const project = createProject({ name: "Rollback failure recovery" }, ctx);
+  updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
+  failInstalledInsertFor(extensionDir, "fail_rollback_retry");
+  try {
+    const started = await addProjectExtension(
+      { projectId: project.id, source: extensionDir, confirmedLocalExtension: true },
+      ctx,
+    );
+    const failed = await waitFor(() => {
+      const row = listProjectExtensions(
+        { projectId: project.id, transientJobIds: [started.id] },
+        ctx,
+      ).items.find((item) => item.id === started.id);
+      return row?.status === "failed" ? row : undefined;
+    });
+    expect(failed.message).toContain("无法自动回滚");
+    expect(failed.message).toContain("不会加载");
+    const settingsPath = join(projectPiProfileDirectory(project.id), "settings.json");
+    expect(JSON.parse(readFileSync(settingsPath, "utf8")).packages).toContain(extensionDir);
+    expect(listProjectExtensions({ projectId: project.id }, ctx).items).toHaveLength(0);
+    expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([]);
+
+    sqlite.exec("DROP TRIGGER IF EXISTS fail_rollback_retry");
+    delete process.env.FAKE_PI_REMOVE_RESULT;
+    const logPath = join(directory, "rollback-recovery.log");
+    process.env.FAKE_PI_LOG = logPath;
+    const retried = await addProjectExtension(
+      { projectId: project.id, source: extensionDir, confirmedLocalExtension: true },
+      ctx,
+    );
+    await waitFor(() => {
+      const row = listProjectExtensions({ projectId: project.id }, ctx).items.find(
+        (item) => item.id === retried.id,
+      );
+      return row?.status === "installed" ? row : undefined;
+    });
+    expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual([
+      `remove ${extensionDir}`,
+      `install ${extensionDir}`,
+    ]);
+    expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([extensionDir]);
+  } finally {
+    delete process.env.FAKE_PI_LOG;
+    sqlite.exec("DROP TRIGGER IF EXISTS fail_rollback_retry");
+  }
+});
+
+it("does not load a package left in the profile after interruption and cleans it before retry", async () => {
+  process.env.FAKE_PI_RESULT = "ok";
+  delete process.env.FAKE_PI_REMOVE_RESULT;
+  const project = createProject({ name: "Interrupted profile install" }, ctx);
+  updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
+  const profileDir = projectPiProfileDirectory(project.id);
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(join(profileDir, "settings.json"), JSON.stringify({ packages: [extensionDir] }));
+  expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([]);
+
+  const logPath = join(directory, "interrupted-recovery.log");
+  process.env.FAKE_PI_LOG = logPath;
+  try {
+    const started = await addProjectExtension(
+      { projectId: project.id, source: extensionDir, confirmedLocalExtension: true },
+      ctx,
+    );
+    await waitFor(() => {
+      const row = listProjectExtensions({ projectId: project.id }, ctx).items.find(
+        (item) => item.id === started.id,
+      );
+      return row?.status === "installed" ? row : undefined;
+    });
+    expect(readFileSync(logPath, "utf8").trim().split("\n")).toEqual([
+      `remove ${extensionDir}`,
+      `install ${extensionDir}`,
+    ]);
+    expect(await resolveProjectExtensionPaths(project.id, hostDir)).toEqual([extensionDir]);
+  } finally {
+    delete process.env.FAKE_PI_LOG;
+  }
+});
+
 it("installs in background with progress, conflicts, retry, recovery and real SDK path resolution", async () => {
   const project = createProject({ name: "Background extension install" }, ctx);
   updateProjectProfile(project.id, { environmentKind: "container" }, ctx);
 
   process.env.FAKE_PI_RESULT = "slow";
-  const started = addProjectExtension({ projectId: project.id, source: "npm:slow-demo" }, ctx);
+  const started = await addProjectExtension(
+    { projectId: project.id, source: "npm:slow-demo" },
+    ctx,
+  );
   expect(started.status).toBe("installing");
   expect(started.sourceKind).toBe("package");
   expect(
-    failureOf(() => addProjectExtension({ projectId: project.id, source: "npm:other-demo" }, ctx))
-      .code,
+    (
+      await failureOf(() =>
+        addProjectExtension({ projectId: project.id, source: "npm:other-demo" }, ctx),
+      )
+    ).code,
   ).toBe("conflict");
 
   expect(
@@ -197,12 +380,18 @@ it("installs in background with progress, conflicts, retry, recovery and real SD
     packages: ["npm:slow-demo"],
   });
   expect(
-    failureOf(() => addProjectExtension({ projectId: project.id, source: "npm:slow-demo" }, ctx))
-      .message,
+    (
+      await failureOf(() =>
+        addProjectExtension({ projectId: project.id, source: "npm:slow-demo" }, ctx),
+      )
+    ).message,
   ).toBe("该扩展已安装。");
 
   process.env.FAKE_PI_RESULT = "fail";
-  const failedStart = addProjectExtension({ projectId: project.id, source: "npm:retry-demo" }, ctx);
+  const failedStart = await addProjectExtension(
+    { projectId: project.id, source: "npm:retry-demo" },
+    ctx,
+  );
   const failed = await waitFor(() => {
     const row = listProjectExtensions(
       { projectId: project.id, transientJobIds: [failedStart.id] },
@@ -220,7 +409,10 @@ it("installs in background with progress, conflicts, retry, recovery and real SD
   ).toBeUndefined();
 
   process.env.FAKE_PI_RESULT = "ok";
-  const freshStart = addProjectExtension({ projectId: project.id, source: "npm:fresh-demo" }, ctx);
+  const freshStart = await addProjectExtension(
+    { projectId: project.id, source: "npm:fresh-demo" },
+    ctx,
+  );
   expect(
     listProjectExtensions(
       { projectId: project.id, transientJobIds: [failedStart.id, freshStart.id] },
@@ -236,7 +428,7 @@ it("installs in background with progress, conflicts, retry, recovery and real SD
   });
 
   process.env.FAKE_PI_RESULT = "fail";
-  const secondFailedStart = addProjectExtension(
+  const secondFailedStart = await addProjectExtension(
     { projectId: project.id, source: "npm:retry-demo" },
     ctx,
   );
@@ -248,7 +440,10 @@ it("installs in background with progress, conflicts, retry, recovery and real SD
     return row?.status === "failed" ? row : undefined;
   });
   process.env.FAKE_PI_RESULT = "ok";
-  const retried = addProjectExtension({ projectId: project.id, source: "npm:retry-demo" }, ctx);
+  const retried = await addProjectExtension(
+    { projectId: project.id, source: "npm:retry-demo" },
+    ctx,
+  );
   expect(retried.id).toBe(secondFailedStart.id);
   expect(retried.status).toBe("installing");
   await waitFor(() => {
@@ -278,7 +473,7 @@ it("installs in background with progress, conflicts, retry, recovery and real SD
   expect(listProjectExtensions({ projectId: recoverProject.id }, ctx).items).toHaveLength(0);
 
   const localProject = createProject({ name: "Local SDK resolver" }, ctx);
-  const localStarted = addProjectExtension(
+  const localStarted = await addProjectExtension(
     { projectId: localProject.id, source: extensionDir, confirmedLocalExtension: true },
     ctx,
   );

@@ -39,6 +39,10 @@ const INSTALL_TIMEOUT_MS = 30 * 60_000;
 
 type ProjectExtensionRow = typeof projectExtension.$inferSelect;
 
+const resolvedSchema = z.object({ extensions: z.array(z.string()) });
+const matchSchema = z.object({ matches: z.array(z.string()) });
+const unconfirmedSchema = z.object({ unconfirmedSources: z.array(z.string()) });
+
 const FAILED_JOB_TTL_MS = 10 * 60_000;
 const transientJobs = new Map<string, ProjectExtensionRow>();
 
@@ -52,6 +56,15 @@ function pruneTransientJobs(now = Date.now()): void {
       transientJobs.delete(id);
     }
   }
+}
+
+function installedSourcesForProject(projectId: string): string[] {
+  return db
+    .select({ source: projectExtension.source })
+    .from(projectExtension)
+    .where(and(eq(projectExtension.projectId, projectId), eq(projectExtension.status, "installed")))
+    .all()
+    .map((row: { source: string }) => row.source);
 }
 
 function toProjectExtension(row: ProjectExtensionRow): ProjectExtension {
@@ -111,10 +124,10 @@ export function listProjectExtensions(
   };
 }
 
-export function addProjectExtension(
+export async function addProjectExtension(
   input: AddProjectExtensionData,
   ctx: ProjectContext,
-): ProjectExtension {
+): Promise<ProjectExtension> {
   const profile = getProjectProfile(input.projectId, ctx);
   const sourceKind = classifyProjectExtensionSource(input.source);
   if (sourceKind === "local" && input.confirmedLocalExtension !== true) {
@@ -123,6 +136,32 @@ export function addProjectExtension(
       projectExtensionPortabilityWarning(input.source, profile.environmentKind) ??
         "安装本地扩展前需要确认。",
     );
+  }
+
+  const profileDir = projectPiProfileDirectory(input.projectId);
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+  const installedSources = installedSourcesForProject(input.projectId);
+  if (installedSources.length > 0) {
+    let matches: string[];
+    try {
+      matches = (
+        await runExtensionHelper(
+          {
+            action: "match",
+            agentDir: profileDir,
+            hostAgentDir: hostPiAgentDir(),
+            sources: installedSources,
+            candidate: input.source,
+          },
+          matchSchema,
+        )
+      ).matches;
+    } catch {
+      throw new ProjectExtensionError("internal", "无法检查已安装扩展，请稍后重试。");
+    }
+    if (matches.length > 0) {
+      throw new ProjectExtensionError("conflict", "该扩展已安装。");
+    }
   }
 
   const now = new Date();
@@ -239,6 +278,63 @@ function updateProgress(row: ProjectExtensionRow, message: string, output: strin
   publishProjectChange(row.projectId);
 }
 
+async function runExtensionHelper<T>(
+  input: Record<string, unknown>,
+  schema: z.ZodType<T>,
+  timeout = 10_000,
+): Promise<T> {
+  return new Promise<T>((accept, reject) => {
+    const child = execFile(
+      process.execPath,
+      [resolve("scripts/pi-project-extension-paths.mjs")],
+      { timeout, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" },
+      (error, stdout) => {
+        if (error)
+          return reject(new Error("project_extension_catalog_unavailable", { cause: error }));
+        try {
+          accept(schema.parse(JSON.parse(stdout)));
+        } catch (cause) {
+          reject(new Error("project_extension_catalog_unavailable", { cause }));
+        }
+      },
+    );
+    child.stdin?.end(JSON.stringify(input) + "\n");
+  });
+}
+
+async function removePiPackage(profileDir: string, cwd: string, source: string): Promise<void> {
+  const executable = join(hostPiAgentDir(), "bin", "pi");
+  if (!existsSync(executable)) {
+    throw new ProjectExtensionError("internal", "无法删除：找不到宿主的 Pi 命令。");
+  }
+  await new Promise<void>((accept, reject) => {
+    execFile(
+      executable,
+      ["--agent-dir", profileDir, "remove", "--no-approve", source],
+      {
+        cwd,
+        env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
+        timeout: 60_000,
+        maxBuffer: 1024 * 1024,
+        killSignal: "SIGKILL",
+      },
+      (error, _stdout, stderr) => {
+        if (error) {
+          const detail = cleanLine(stderr || error.message);
+          reject(
+            new ProjectExtensionError(
+              "internal",
+              detail ? `无法从 Pi profile 移除扩展：${detail}` : "无法从 Pi profile 移除扩展。",
+            ),
+          );
+          return;
+        }
+        accept();
+      },
+    );
+  });
+}
+
 async function installProjectExtension(
   row: ProjectExtensionRow,
   profile: InstallProfile,
@@ -255,6 +351,82 @@ async function installProjectExtension(
   let timeoutTimer: NodeJS.Timeout | undefined;
   let killTimer: NodeJS.Timeout | undefined;
 
+  const settleFailed = (message: string, data?: Record<string, unknown>) => {
+    const now = new Date();
+    row.status = "failed";
+    row.message = message;
+    row.output = output;
+    row.updatedAt = now;
+    row.finishedAt = now;
+    transientJobs.set(row.id, row);
+    publishProjectChange(row.projectId);
+    recordDiagnostic({
+      level: "error",
+      event: "project_extension.install_failed",
+      requestId,
+      message: "Project 扩展安装失败",
+      projectId: row.projectId,
+      data: {
+        extensionId: row.id,
+        sourceKind: classifyProjectExtensionSource(row.source),
+        ...data,
+      },
+    });
+  };
+
+  const finishInstalled = async (message: string) => {
+    const now = new Date();
+    const installed: ProjectExtensionRow = {
+      ...row,
+      status: "installed",
+      message,
+      output,
+      updatedAt: now,
+      finishedAt: now,
+    };
+    try {
+      db.transaction(() => {
+        db.delete(projectExtension)
+          .where(
+            and(
+              eq(projectExtension.projectId, row.projectId),
+              eq(projectExtension.source, row.source),
+              ne(projectExtension.status, "installed"),
+            ),
+          )
+          .run();
+        db.insert(projectExtension).values(installed).run();
+      });
+    } catch {
+      updateProgress(row, "安装完成，但保存扩展记录失败，正在回滚…", output);
+      let rollbackError: string | undefined;
+      try {
+        const profileDir = projectPiProfileDirectory(row.projectId);
+        const cwd = installCwd(row.projectId, profile, ctx);
+        await removePiPackage(profileDir, cwd, row.source);
+      } catch (error) {
+        rollbackError = error instanceof Error ? error.message : "未知错误";
+      }
+      settleFailed(
+        rollbackError
+          ? `保存扩展记录失败，且无法自动回滚：${rollbackError}。该扩展未登记，不会加载。`
+          : "保存扩展记录失败，已回滚安装，请重试。",
+        { reason: "persist_failed", rolledBack: !rollbackError },
+      );
+      return;
+    }
+    if (transientJobs.get(row.id) === row) transientJobs.delete(row.id);
+    publishProjectChange(row.projectId);
+    recordDiagnostic({
+      level: "info",
+      event: "project_extension.install_installed",
+      requestId,
+      message: "Project 扩展安装完成",
+      projectId: row.projectId,
+      data: { extensionId: row.id, sourceKind: classifyProjectExtensionSource(row.source) },
+    });
+  };
+
   const finish = (status: "installed" | "failed", message: string) => {
     if (settled) return;
     settled = true;
@@ -262,53 +434,11 @@ async function installProjectExtension(
     if (timeoutTimer) clearTimeout(timeoutTimer);
     if (killTimer) clearTimeout(killTimer);
     activeInstalls.delete(row.id);
-    const now = new Date();
-    let saved = false;
     if (status === "installed") {
-      const installed: ProjectExtensionRow = {
-        ...row,
-        status: "installed",
-        message,
-        output,
-        updatedAt: now,
-        finishedAt: now,
-      };
-      try {
-        db.transaction(() => {
-          db.delete(projectExtension)
-            .where(
-              and(
-                eq(projectExtension.projectId, row.projectId),
-                eq(projectExtension.source, row.source),
-                ne(projectExtension.status, "installed"),
-              ),
-            )
-            .run();
-          db.insert(projectExtension).values(installed).run();
-        });
-        saved = true;
-        if (transientJobs.get(row.id) === row) transientJobs.delete(row.id);
-        publishProjectChange(row.projectId);
-      } catch {}
+      void finishInstalled(message);
+      return;
     }
-    if (!saved) {
-      row.status = "failed";
-      row.message = status === "installed" ? "安装完成，但保存扩展记录失败，请重试。" : message;
-      row.output = output;
-      row.updatedAt = now;
-      row.finishedAt = now;
-      transientJobs.set(row.id, row);
-      publishProjectChange(row.projectId);
-    }
-    const succeeded = status === "installed" && saved;
-    recordDiagnostic({
-      level: succeeded ? "info" : "error",
-      event: succeeded ? "project_extension.install_installed" : "project_extension.install_failed",
-      requestId,
-      message: succeeded ? "Project 扩展安装完成" : "Project 扩展安装失败",
-      projectId: row.projectId,
-      data: { extensionId: row.id, sourceKind: classifyProjectExtensionSource(row.source) },
-    });
+    settleFailed(message);
   };
 
   const flushProgress = () => {
@@ -325,6 +455,27 @@ async function installProjectExtension(
       finish("failed", "无法安装：找不到宿主的 Pi 命令。");
       return;
     }
+    try {
+      const confirmed = installedSourcesForProject(row.projectId);
+      const unconfirmed = (
+        await runExtensionHelper(
+          {
+            action: "unconfirmed",
+            agentDir: profileDir,
+            hostAgentDir: hostPiAgentDir(),
+            confirmedSources: confirmed,
+          },
+          unconfirmedSchema,
+        )
+      ).unconfirmedSources;
+      for (const source of unconfirmed) {
+        if (settled) return;
+        updateProgress(row, `正在清理未确认的扩展 ${source}…`, output);
+        try {
+          await removePiPackage(profileDir, cwd, source);
+        } catch {}
+      }
+    } catch {}
 
     child = spawn(executable, ["--agent-dir", profileDir, "install", "--no-approve", row.source], {
       cwd,
@@ -420,36 +571,7 @@ export async function removeProjectExtension(
   try {
     const profileDir = projectPiProfileDirectory(input.projectId);
     const cwd = installCwd(input.projectId, profile, ctx);
-    const executable = join(hostPiAgentDir(), "bin", "pi");
-    if (!existsSync(executable)) {
-      throw new ProjectExtensionError("internal", "无法删除：找不到宿主的 Pi 命令。");
-    }
-    await new Promise<void>((accept, reject) => {
-      execFile(
-        executable,
-        ["--agent-dir", profileDir, "remove", "--no-approve", row.source],
-        {
-          cwd,
-          env: { ...process.env, NO_COLOR: "1", FORCE_COLOR: "0" },
-          timeout: 60_000,
-          maxBuffer: 1024 * 1024,
-          killSignal: "SIGKILL",
-        },
-        (error, _stdout, stderr) => {
-          if (error) {
-            const detail = cleanLine(stderr || error.message);
-            reject(
-              new ProjectExtensionError(
-                "internal",
-                detail ? `无法从 Pi profile 移除扩展：${detail}` : "无法从 Pi profile 移除扩展。",
-              ),
-            );
-            return;
-          }
-          accept();
-        },
-      );
-    });
+    await removePiPackage(profileDir, cwd, row.source);
     return writeIdentity(
       ctx,
       {
@@ -506,8 +628,7 @@ export function discardIncompleteProjectExtensions(): number {
   return rows.length;
 }
 
-const resolvedSchema = z.object({ extensions: z.array(z.string()) });
-const resolutionCache = new Map<string, { stamp: string; paths: string[] }>();
+const resolutionCache = new Map<string, { stamp: string; sourcesKey: string; paths: string[] }>();
 
 function settingsStamp(path: string): string | undefined {
   try {
@@ -522,6 +643,11 @@ export async function resolveProjectExtensionPaths(
   projectId: string,
   hostAgentDir: string = hostPiAgentDir(),
 ): Promise<string[]> {
+  const confirmedSources = installedSourcesForProject(projectId);
+  if (confirmedSources.length === 0) {
+    resolutionCache.delete(projectId);
+    return [];
+  }
   const profileDir = projectPiProfileDirectory(projectId);
   const settingsPath = join(profileDir, "settings.json");
   const stamp = settingsStamp(settingsPath);
@@ -529,26 +655,21 @@ export async function resolveProjectExtensionPaths(
     resolutionCache.delete(projectId);
     return [];
   }
+  const sourcesKey = [...confirmedSources].sort().join("\u0000");
   const cached = resolutionCache.get(projectId);
-  if (cached?.stamp === stamp) return cached.paths;
+  if (cached?.stamp === stamp && cached.sourcesKey === sourcesKey) return cached.paths;
 
-  const paths = await new Promise<string[]>((accept, reject) => {
-    const child = execFile(
-      process.execPath,
-      [resolve("scripts/pi-project-extension-paths.mjs")],
-      { timeout: 10_000, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" },
-      (error, stdout) => {
-        if (error)
-          return reject(new Error("project_extension_catalog_unavailable", { cause: error }));
-        try {
-          accept(resolvedSchema.parse(JSON.parse(stdout)).extensions);
-        } catch (cause) {
-          reject(new Error("project_extension_catalog_unavailable", { cause }));
-        }
+  const paths = (
+    await runExtensionHelper(
+      {
+        action: "resolve",
+        agentDir: profileDir,
+        hostAgentDir,
+        confirmedSources,
       },
-    );
-    child.stdin?.end(JSON.stringify({ agentDir: profileDir, hostAgentDir }) + "\n");
-  });
-  resolutionCache.set(projectId, { stamp, paths });
+      resolvedSchema,
+    )
+  ).extensions;
+  resolutionCache.set(projectId, { stamp, sourcesKey, paths });
   return paths;
 }

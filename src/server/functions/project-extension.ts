@@ -69,10 +69,10 @@ export async function addProjectExtensionBoundary(
   headers: Headers,
   requestId: string,
 ): Promise<ProjectResult<ProjectExtension>> {
-  return projectExtensionBoundary<ProjectExtension>(headers, requestId, (deps, context) => {
+  return projectExtensionBoundary<ProjectExtension>(headers, requestId, async (deps, context) => {
     const parsed = addProjectExtensionInput.safeParse(raw);
     if (!parsed.success) return invalidInput(parsed.error, requestId);
-    return ok(deps.addProjectExtension(parsed.data, context), requestId);
+    return ok(await deps.addProjectExtension(parsed.data, context), requestId);
   });
 }
 

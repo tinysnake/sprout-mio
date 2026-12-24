@@ -201,18 +201,16 @@ export function ProjectExtensionsPanel({
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0 flex-1">
             <p className="font-mono text-xs leading-6 break-all">{item.source}</p>
-            {(item.status !== "installed" || item.sourceKind === "local") && (
+            {item.status !== "installed" && (
               <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-                {item.status !== "installed" && (
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${statusClass(item.status)}`}
-                  >
-                    {item.status === "installing" && (
-                      <Icon as={LoaderCircle} className="size-3 animate-spin" />
-                    )}
-                    {statusLabel(item.status)}
-                  </span>
-                )}
+                <span
+                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] ${statusClass(item.status)}`}
+                >
+                  {item.status === "installing" && (
+                    <Icon as={LoaderCircle} className="size-3 animate-spin" />
+                  )}
+                  {statusLabel(item.status)}
+                </span>
                 {item.status === "installing" && (
                   <span>{formatElapsed(item.startedAt, item.finishedAt, clock)}</span>
                 )}
@@ -229,7 +227,7 @@ export function ProjectExtensionsPanel({
                 {item.message}
               </p>
             )}
-            {portabilityWarning && (
+            {item.status !== "installed" && portabilityWarning && (
               <p className="mt-1 text-xs leading-6 text-status-warning">{portabilityWarning}</p>
             )}
           </div>

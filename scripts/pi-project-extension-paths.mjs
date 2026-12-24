@@ -19,11 +19,37 @@ try {
     agentDir: config.agentDir,
     settingsManager,
   });
-  const resolved = await packageManager.resolve(async () => "skip");
-  const extensions = resolved.extensions
-    .filter((extension) => extension.enabled)
-    .map((extension) => extension.path);
-  process.stdout.write(JSON.stringify({ extensions }) + "\n");
+  const matchesConfirmed = (existing, confirmed) =>
+    confirmed.some((source) => {
+      try {
+        return packageManager.packageSourcesMatch(existing, source, "user");
+      } catch {
+        return existing === source;
+      }
+    });
+  const action = config.action ?? "resolve";
+  if (action === "match") {
+    const matches = (config.sources ?? []).filter((source) =>
+      matchesConfirmed(source, [config.candidate]),
+    );
+    process.stdout.write(JSON.stringify({ matches }) + "\n");
+  } else if (action === "unconfirmed") {
+    const confirmed = config.confirmedSources ?? [];
+    const unconfirmedSources = packageManager
+      .listConfiguredPackages()
+      .filter((item) => item.scope === "user" && !matchesConfirmed(item.source, confirmed))
+      .map((item) => item.source);
+    process.stdout.write(JSON.stringify({ unconfirmedSources }) + "\n");
+  } else {
+    const confirmed = config.confirmedSources ?? [];
+    const resolved = await packageManager.resolve(async () => "skip");
+    const extensions = resolved.extensions
+      .filter(
+        (extension) => extension.enabled && matchesConfirmed(extension.metadata?.source, confirmed),
+      )
+      .map((extension) => extension.path);
+    process.stdout.write(JSON.stringify({ extensions }) + "\n");
+  }
 } catch (error) {
   process.stderr.write(String(error) + "\n");
   process.exitCode = 1;
