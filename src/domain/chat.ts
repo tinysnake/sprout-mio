@@ -49,7 +49,7 @@ import {
   ProjectMemberRemovalBlockedError,
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
-import { applyAssistantBrainHumanIntent } from "./assistant-brain-foreground";
+import { applyAssistantBrainHumanIntent } from "./assistant-brain-chat-side";
 import { publicThreadAnchor } from "./message-visibility";
 import { approvalMessageRef } from "./approval-message";
 import { readChatEffectiveMembers } from "./chat-members";

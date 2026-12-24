@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { AgentProfile } from "./agent";
+import { AGENT_SIDE } from "./agent-execution";
 import { appIdPattern, ID_PREFIXES } from "./ids";
 
 export const ASSISTANT_BRAIN_RETRY_DELAYS_MS = [5_000, 30_000] as const;
@@ -174,6 +174,7 @@ export const assistantBrainAttemptSchema = z
     id: assistantBrainAttemptIdSchema,
     taskId: assistantBrainTaskIdSchema,
     attemptNumber: z.number().int().min(1).max(ASSISTANT_BRAIN_MAX_ATTEMPTS),
+    side: z.literal(AGENT_SIDE.working),
     status: z.enum(ASSISTANT_BRAIN_ATTEMPT_STATUSES),
     phase: z.enum(["preflight", "execution"]).default("execution"),
     model: z.string().trim().min(1).max(200).nullable(),
@@ -329,90 +330,6 @@ export const assistantBrainEventSchema = z.strictObject({
 });
 export type AssistantBrainEvent = z.infer<typeof assistantBrainEventSchema>;
 
-export const assistantThinkingTargetSchema = z.discriminatedUnion("mode", [
-  z.strictObject({ mode: z.literal("model_default") }),
-  z.strictObject({ mode: z.literal("off") }),
-  z.strictObject({ mode: z.literal("effort"), effort: z.string().trim().min(1).max(200) }),
-]);
-export type AssistantThinkingTarget = z.infer<typeof assistantThinkingTargetSchema>;
-
-export const assistantModelTargetSchema = z.strictObject({
-  model: z.string().trim().min(1).max(200).nullable(),
-  thinking: assistantThinkingTargetSchema,
-});
-export type AssistantModelTarget = z.infer<typeof assistantModelTargetSchema>;
-
-export const assistantProfileModelResolutionSchema = z.discriminatedUnion("enabled", [
-  z.strictObject({ enabled: z.literal(false) }),
-  z.strictObject({
-    enabled: z.literal(true),
-    front: assistantModelTargetSchema,
-    brain: assistantModelTargetSchema,
-  }),
-]);
-export type AssistantProfileModelResolution = z.infer<typeof assistantProfileModelResolutionSchema>;
-
-export type AssistantBrainProfileModels = {
-  purpose: AgentProfile["purpose"];
-  model?: string | null;
-  effort?: string | null;
-  brainModel?: string | null;
-  brainEffort?: string | null;
-};
-
-function configuredOption(value: string | null | undefined): string | null {
-  if (value == null) return null;
-  const trimmed = value.trim();
-  return trimmed.length > 0 ? trimmed : null;
-}
-
-function effortThinking(effort: string | null): AssistantThinkingTarget {
-  return effort === null ? { mode: "model_default" } : { mode: "effort", effort };
-}
-
-/**
- * Q9 配置解析：只返回宿主可执行的模型与思考目标，不猜测某个模型自己的默认思考等级。
- * `model: null` / `mode: "model_default"` 都表示交给 Pi 宿主取默认值。
- */
-export function resolveAssistantBrainProfile(
-  input: AssistantBrainProfileModels,
-): AssistantProfileModelResolution {
-  if (input.purpose !== "assistant") return { enabled: false };
-  const frontModel = configuredOption(input.model);
-  const brainModel = configuredOption(input.brainModel);
-  const frontEffort = configuredOption(input.effort);
-  const brainEffort = configuredOption(input.brainEffort);
-
-  if (frontModel === null && brainModel === null) {
-    return {
-      enabled: true,
-      front: { model: null, thinking: { mode: "model_default" } },
-      brain: { model: null, thinking: { mode: "model_default" } },
-    };
-  }
-  if (frontModel === null || brainModel === null) {
-    const sharedModel = frontModel ?? brainModel;
-    const brainTargetEffort =
-      frontModel !== null && brainModel === null ? frontEffort : brainEffort;
-    return {
-      enabled: true,
-      front: { model: sharedModel, thinking: { mode: "off" } },
-      brain: { model: sharedModel, thinking: effortThinking(brainTargetEffort) },
-    };
-  }
-  return {
-    enabled: true,
-    front: { model: frontModel, thinking: effortThinking(frontEffort) },
-    brain: { model: brainModel, thinking: effortThinking(brainEffort) },
-  };
-}
-
-export function assistantThinkingSnapshotEffort(target: AssistantThinkingTarget): string | null {
-  if (target.mode === "effort") return target.effort;
-  if (target.mode === "off") return "off";
-  return null;
-}
-
 export function assistantBrainRetryDelayMs(attemptNumber: number): number | null {
   if (!Number.isInteger(attemptNumber) || attemptNumber < 1) return null;
   return ASSISTANT_BRAIN_RETRY_DELAYS_MS[attemptNumber - 1] ?? null;
@@ -440,10 +357,10 @@ export const ASSISTANT_BRAIN_SUBMIT_TOOL = "sprout_brain_submit";
 export const ASSISTANT_BRAIN_SUBMIT_TOOL_SPEC = {
   name: ASSISTANT_BRAIN_SUBMIT_TOOL,
   description:
-    "Submit the final structured result of this brain task. Call once after your analysis: use kind='message' with the final deliverable for the foreground assistant, or kind='question' when Human input is required. The tool is private; the Human does not see this process or tool output.",
+    "Submit the final structured result of this brain task. Call once after your analysis: use kind='message' with the final deliverable for the chat-side assistant, or kind='question' when Human input is required. The tool is private; the Human does not see this process or tool output.",
 } as const;
 
-/** 前台助理的内部大脑控制入口；只有前台 assistant run 本人可用，大脑与 worker 不可见。 */
+/** 小助手对话侧的内部大脑控制入口。 */
 export const ASSISTANT_BRAIN_CONTROL_TOOL = "sprout_assistant_brain";
 export const assistantBrainControlInputSchema = z
   .strictObject({
@@ -508,28 +425,28 @@ export const ASSISTANT_BRAIN_CONTROL_TOOL_SPEC = {
   [ASSISTANT_BRAIN_CONTROL_TOOL]: {
     call: "assistant_brain_control",
     description:
-      "Internal foreground-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing a publicly presented unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body; optional taskId must match active). cancel: provide sourceMessageId from status.humanSources and the intended taskId (omit taskId only when no task exists or reusing an already recorded cancellation); silent and idempotent per source Human message. dispatch: use sourceMessageId from humanSources to reuse an explicit dispatch intent; set independentRequest=true only for a separate request in the same message. claim: reserve a pending result for this run before presenting it (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). Delivery is committed automatically only when your normal public assistant reply is saved; a failed/crashed run leaves it recoverable. acknowledge: idempotent no-op/status check for the result reserved by this run (it never shortens delivery before public reply). supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
+      "Internal chat-side-only control for your asynchronous brain in this assistant DM. status: read activeTask, queuedTasks, pendingResults (with stale flags), waitingQuestions and recentFailures. dispatch: enqueue a background task (queue, never replaces active); give brief and, when continuing a publicly presented unanswered question shown by status, replyToResultId. steer: append a correction to the current active task (body; optional taskId must match active). cancel: provide sourceMessageId from status.humanSources and the intended taskId (omit taskId only when no task exists or reusing an already recorded cancellation); silent and idempotent per source Human message. dispatch: use sourceMessageId from humanSources to reuse an explicit dispatch intent; set independentRequest=true only for a separate request in the same message. claim: reserve a pending result for this run before presenting it (mode='deliver' default; if stale=true you MUST use mode='summarize' or leave/supersede it — never present an outdated result as the answer to newer input). Delivery is committed automatically only when your normal public assistant reply is saved; a failed/crashed run leaves it recoverable. acknowledge: idempotent no-op/status check for the result reserved by this run (it never shortens delivery before public reply). supersede: discard an unanswered pending result deliberately with reason. Tool content is private planning context; only your normal public reply reaches the Human.",
     input: assistantBrainControlInputSchema,
   },
 } as const;
 
-export const assistantBrainForegroundResultViewSchema = z.strictObject({
+export const assistantBrainChatSideResultViewSchema = z.strictObject({
   result: assistantBrainResultRecordSchema,
   stale: z.boolean(),
   staleReasons: z.array(z.enum(["newer_human_message", "newer_task"])),
   staleSinceMessageId: z.string().nullable(),
 });
-export type AssistantBrainForegroundResultView = z.infer<
-  typeof assistantBrainForegroundResultViewSchema
+export type AssistantBrainChatSideResultView = z.infer<
+  typeof assistantBrainChatSideResultViewSchema
 >;
-export const assistantBrainForegroundFailureSchema = z.strictObject({
+export const assistantBrainChatSideFailureSchema = z.strictObject({
   taskId: assistantBrainTaskIdSchema,
   sequence: z.number().int().min(1),
   errorCode: z.string().trim().min(1).max(100),
   errorMessage: z.string().trim().min(1).max(4000).nullable(),
   finishedAt: assistantBrainTimestampSchema,
 });
-export type AssistantBrainForegroundFailure = z.infer<typeof assistantBrainForegroundFailureSchema>;
+export type AssistantBrainChatSideFailure = z.infer<typeof assistantBrainChatSideFailureSchema>;
 
 export const assistantBrainControlResponseSchema = z.discriminatedUnion("action", [
   z.strictObject({
@@ -537,9 +454,9 @@ export const assistantBrainControlResponseSchema = z.discriminatedUnion("action"
     action: z.literal("status"),
     activeTask: assistantBrainTaskSchema.nullable(),
     queuedTasks: z.array(assistantBrainTaskSchema),
-    pendingResults: z.array(assistantBrainForegroundResultViewSchema),
+    pendingResults: z.array(assistantBrainChatSideResultViewSchema),
     waitingQuestions: z.array(assistantBrainResultRecordSchema),
-    recentFailures: z.array(assistantBrainForegroundFailureSchema),
+    recentFailures: z.array(assistantBrainChatSideFailureSchema),
     humanSources: z.array(
       z.strictObject({
         messageId: z.string(),
@@ -571,7 +488,7 @@ export const assistantBrainControlResponseSchema = z.discriminatedUnion("action"
     projectId: z.string(),
     action: z.literal("claim"),
     claimed: z.boolean(),
-    result: assistantBrainForegroundResultViewSchema,
+    result: assistantBrainChatSideResultViewSchema,
   }),
   z.strictObject({
     projectId: z.string(),

@@ -42,6 +42,7 @@ export type UpdateAgentProfileInput = z.infer<typeof updateAgentProfileInput>;
 
 export const agentProfileSchema = createAgentProfileInput.extend({
   id: agentProfileIdSchema,
+  chatSideEnabled: z.boolean(),
   createdBy: z.string().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),

@@ -112,6 +112,7 @@ async function request(
   try {
     send({
       type: "open",
+      side: "working",
       id: "run_00000000",
       instanceId: "ins_00000000",
       sessionId,

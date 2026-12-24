@@ -199,6 +199,7 @@ it("卡死 session 取消在 5 秒内收口，同一 instance 下一条排队 ru
 function open(transport: PiSessionProcess) {
   return transport.open({
     type: "open",
+    side: "working",
     id: transport.id,
     instanceId: "ain_probe",
     sessionId: "session-probe",

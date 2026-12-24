@@ -62,7 +62,9 @@ for (const profile of profiles) {
     "running",
     {
       configSnapshot: {
-        purpose: profile.purpose,
+        // Preset metadata does not decide tool authorization.
+        purpose: "worker",
+        side: run.side,
         provider: "transport",
         model: "none",
         thinking: "off",
@@ -103,7 +105,22 @@ afterAll(async () => {
   sqlite.close();
   rmSync(directory, { recursive: true, force: true });
 });
-describe("assistant/worker gateway purpose and Human authority matrix", () => {
+describe("Agent gateway side and Human authority matrix", () => {
+  it("persists each run and grant side and rejects a grant when the run side changes", async () => {
+    expect(active.map((run) => run.side)).toEqual(["chat", "working"]);
+    expect(active.map((run) => run.configSnapshot?.side)).toEqual(["chat", "working"]);
+    expect(
+      sqlite.prepare("SELECT side FROM remote_tool_grant WHERE run_id = ?").get(active[1].id),
+    ).toEqual({ side: "working" });
+    const setSide = sqlite.prepare("UPDATE agent_run SET side = ? WHERE id = ?");
+    setSide.run("chat", active[1].id);
+    try {
+      expect((await invoke(1, "chat_get", { projectId: project.id })).body.ok).toBe(false);
+    } finally {
+      setSide.run("working", active[1].id);
+    }
+    expect((await invoke(1, "chat_get", { projectId: project.id })).body.ok).toBe(true);
+  });
   it("stops via the registered tool, real HTTP grant and gateway without creating a confirmation or cancelling work", async () => {
     const observer = await import("../src/domain/assistant-observer");
     const assistant = await import("../src/domain/assistant");
@@ -214,7 +231,7 @@ describe("assistant/worker gateway purpose and Human authority matrix", () => {
       (await invoke(0, "assistant_observe", { projectId: project.id }, "wrong-secret")).status,
     ).toBe(401);
   });
-  it("denies every ordinary gateway call with assistant grants and assistant calls with worker grants", async () => {
+  it("denies every worker call with chat-side grants and assistant calls with working-side grants", async () => {
     const projectScope = { projectId: project.id };
     const leaseScope = { ...projectScope, environmentId: "env_1111111111111111" };
     const executionScope = { ...leaseScope, executionId: "exe_11111111" };

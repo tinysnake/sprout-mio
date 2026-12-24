@@ -63,6 +63,7 @@ function openRunner(id, sessionFile, seeded) {
   runners.push(runner);
   send({
     type: "open",
+    side: "working",
     purpose: "assistant",
     brain: true,
     brainTaskId: taskId,

@@ -165,6 +165,7 @@ export default function(pi) {
       const runId = "run_00000000";
       send({
         type: "open",
+        side: mode === "assistant" ? "chat" : "working",
         id: runId,
         instanceId: "ins_00000000",
         sessionId: randomUUID(),
@@ -178,6 +179,7 @@ export default function(pi) {
         profile: {
           id: "cfg_00000000-0000-4000-8000-000000000000",
           name: "Memory fixture",
+          purpose: mode === "assistant" ? "assistant" : "worker",
           persona: "Fixture only.",
           harness: "pi",
           model: fixture.model("status"),
@@ -191,6 +193,15 @@ export default function(pi) {
         },
       });
       const { snapshot } = await waitFor((event) => event.type === "ready");
+      assert.equal(snapshot.side, mode === "assistant" ? "chat" : "working");
+      if (mode === "assistant")
+        assert.deepEqual(snapshot.registeredTools.sort(), [
+          "sprout_assistant_brain",
+          "sprout_assistant_observe",
+          "sprout_assistant_propose",
+          "sprout_assistant_watch",
+          "sprout_status",
+        ]);
       const ready = mode === "ready";
       assert.deepEqual(
         snapshot.memory,

@@ -16,10 +16,12 @@ import {
   type ProjectContext,
 } from "../../contracts/prompt";
 import type { RemoteToolGrant } from "../../contracts/remote";
+import { agentSideSchema, type AgentSide } from "../../contracts/agent-execution";
 import { assistantBrainUsageSchema } from "../../contracts/assistant-brain";
 
 export type OpenSession = {
   type: "open";
+  side: AgentSide;
   id: string;
   instanceId: string;
   sessionId: string;
@@ -108,6 +110,7 @@ const snapshotSchema = z.object({
   cwd: z.string().min(1),
   sdkVersion: z.string().min(1),
   brainHistorySeeded: z.boolean().optional(),
+  side: agentSideSchema.optional(),
   profile: z.object({
     purpose: z.enum(["worker", "assistant"]).optional(),
     id: z.string(),

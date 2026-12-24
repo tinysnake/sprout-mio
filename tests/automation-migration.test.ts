@@ -97,7 +97,11 @@ describe("0037 webhook migration: populated upgrade and SQL counterexamples", ()
           })),
         );
         expect(rows(after, "agent_run")).toEqual(
-          runs.map((row) => ({ ...(row as object), ...runAttentionMigrationDefaults })),
+          runs.map((row) => ({
+            ...(row as object),
+            ...runAttentionMigrationDefaults,
+            side: "working",
+          })),
         );
         expect(
           after.sqlite.prepare("SELECT purpose FROM agent_profile WHERE id='agent'").get(),

@@ -2,7 +2,8 @@ import { readAssistantNativeFacts } from "./assistant-native-facts";
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
-import { agentRun, agentProfile, leaseMutation, turnContext } from "../db/schema";
+import { agentRun, leaseMutation, turnContext } from "../db/schema";
+import { AGENT_SIDE } from "../contracts/agent-execution";
 import { INFO_HUB_LIMITS } from "../contracts/info-hub";
 import {
   turnContextReadInputSchema,
@@ -92,12 +93,10 @@ export function captureTurnContext(
       );
       const run = hub.agents.runs.active.find((run) => run.runId === input.runId);
       if (!agent || !run) throw new InfoHubError("turn_context_unavailable");
-      const isAssistant =
-        db.select().from(agentProfile).where(eq(agentProfile.id, scope.agentProfileId)).get()
-          ?.purpose === "assistant";
-      const basis = isAssistant ? undefined : getRunRepoBasis(input.runId, ctx);
+      const isChatSide = scope.side === AGENT_SIDE.chat;
+      const basis = isChatSide ? undefined : getRunRepoBasis(input.runId, ctx);
       const checkout =
-        isAssistant || basis ? null : getProjectRepoState(input.projectId, ctx).checkout;
+        isChatSide || basis ? null : getProjectRepoState(input.projectId, ctx).checkout;
       const workspace = basis
         ? {
             basis: "run_provenance" as const,
@@ -151,7 +150,7 @@ export function captureTurnContext(
       const record: TurnContextRecord = {
         ...(projectPrompt ? { projectAgentPrompt: promptCharacters.join("") } : {}),
         schemaVersion: 1,
-        ...(isAssistant
+        ...(isChatSide
           ? {
               assistantNativeContext: readAssistantNativeFacts(scope.chatId, ctx),
             }

@@ -1,3 +1,4 @@
+import { AGENT_SIDE } from "../contracts/agent-execution";
 import { captureFeishuMessage } from "./feishu-delivery";
 import { assistantTextPreview } from "../lib/assistant-display";
 import { createHash } from "node:crypto";
@@ -73,6 +74,7 @@ export function assistantSource(chatId: string, ctx: ProjectContext) {
         eq(chatEffectiveMember.chatId, chatId),
         eq(chatEffectiveMember.memberKind, "agent"),
         eq(agentProfile.purpose, "assistant"),
+        eq(agentProfile.chatSideEnabled, true),
         eq(agentProfile.createdBy, ctx.userId),
       ),
     )
@@ -87,6 +89,7 @@ export function assistantPrincipal(runId: string, userId: string, requestId: str
   if (
     !run ||
     !instance ||
+    run.side !== AGENT_SIDE.chat ||
     run.status !== "running" ||
     instance.chatId !== run.chatId ||
     instance.projectId !== run.projectId
@@ -98,7 +101,7 @@ export function assistantPrincipal(runId: string, userId: string, requestId: str
     throw new AssistantError("not_found");
   return { ...source, run, ctx };
 }
-/** 大脑调用只按 attempt/task/brain 与 DM 的实时有效状态授权，不伪造前台 run。 */
+/** 大脑调用只按 attempt/task/brain 与 DM 的实时有效状态授权。 */
 export function assistantBrainPrincipal(input: {
   userId: string;
   projectId: string;
@@ -126,6 +129,7 @@ export function assistantBrainPrincipal(input: {
     !task ||
     !brain ||
     attempt.taskId !== task.id ||
+    attempt.side !== AGENT_SIDE.working ||
     attempt.status !== "running" ||
     task.status !== "running" ||
     brain.id !== task.brainId ||

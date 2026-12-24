@@ -1,3 +1,4 @@
+import { AGENT_SIDE, type AgentSide } from "../contracts/agent-execution";
 import type { AssistantInputContext } from "../contracts/assistant";
 import {
   ASSISTANT_BRAIN_ATTEMPT_STATUSES,
@@ -287,8 +288,9 @@ export const agentProfile = sqliteTable(
       .default("pi"),
     model: text("model"),
     effort: text("effort"),
-    brainModel: text("brain_model"),
-    brainEffort: text("brain_effort"),
+    chatSideEnabled: integer("chat_side_enabled", { mode: "boolean" }).notNull().default(false),
+    chatSideModel: text("chat_side_model"),
+    chatSideEffort: text("chat_side_effort"),
     createdBy: text("created_by")
       .notNull()
       .references(() => user.id),
@@ -303,6 +305,7 @@ export const agentProfile = sqliteTable(
   // 不同用户各自的默认 Agent 都叫 Amenda 才不会互相撞车。
   (table) => [
     uniqueIndex("agent_profile_owner_name_unique").on(table.createdBy, table.name),
+    check("agent_profile_chat_side_enabled_check", sql`${table.chatSideEnabled} IN (0, 1)`),
     check(
       "agent_profile_description_check",
       sql`${table.description} IS NULL OR length(${table.description}) <= 500`,
@@ -529,7 +532,7 @@ export const assistantBrain = sqliteTable(
  * usage 为任务全部已结束尝试的累计值（含失败尝试），失败/重试不会丢失已消耗口径。
  */
 /**
- * 大脑自己的持久 Pi 会话身份与公开历史同步水位。独立于任何前台 DM 实例；
+ * 大脑自己的持久 Pi 会话身份与公开历史同步水位。独立于任何对话侧 DM 实例；
  * sessionId/directory 固定后跨 attempt、task 和重启复用，seededAt 保证首次 seed 只成功一次。
  */
 export const assistantBrainSession = sqliteTable(
@@ -738,6 +741,10 @@ export const assistantBrainAttempt = sqliteTable(
       .notNull()
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
     attemptNumber: integer("attempt_number").notNull(),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<typeof AGENT_SIDE.working>()
+      .notNull()
+      .default(AGENT_SIDE.working),
     status: text("status", { enum: ASSISTANT_BRAIN_ATTEMPT_STATUSES }).notNull(),
     phase: text("phase", { enum: ["preflight", "execution"] })
       .notNull()
@@ -770,6 +777,7 @@ export const assistantBrainAttempt = sqliteTable(
     uniqueIndex("assistant_brain_attempt_running_task_unique")
       .on(table.taskId)
       .where(sql`${table.status} = 'running'`),
+    check("assistant_brain_attempt_side_check", sql`"side" = 'working'`),
     check(
       "assistant_brain_attempt_number_check",
       sql`typeof(${table.attemptNumber}) = 'integer' and ${table.attemptNumber} between 1 and 3`,
@@ -842,7 +850,7 @@ export const assistantBrainUsageReceipt = sqliteTable(
   ],
 );
 
-/** 大脑 attempt 专用的受限控制面授权；与前台 agent_run 的 remote_tool_grant 完全分离。 */
+/** 大脑 attempt 专用的受限控制面授权；与对话侧 agent_run 的 remote_tool_grant 完全分离。 */
 export const assistantBrainToolGrant = sqliteTable(
   "assistant_brain_tool_grant",
   {
@@ -886,7 +894,7 @@ export const assistantBrainToolGrant = sqliteTable(
 
 /**
  * 大脑任务的唯一最终结构化结果；只在任务正常完成时原子落库，半成品没有行。
- * 结果不写入 message 表：前台后续决定总结/原样 relay、过期作废与确认。
+ * 结果不写入 message 表：对话侧后续决定总结/原样 relay、过期作废与确认。
  */
 export const assistantBrainResult = sqliteTable(
   "assistant_brain_result",
@@ -2122,6 +2130,10 @@ export const agentRun = sqliteTable(
   "agent_run",
   {
     id: text("id").primaryKey(),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull()
+      .default(AGENT_SIDE.working),
     instanceId: text("instance_id")
       .notNull()
       .references(() => agentInstance.id),
@@ -2177,6 +2189,7 @@ export const agentRun = sqliteTable(
       table.projectId,
       table.chatId,
     ),
+    check("agent_run_side_check", sql`"side" IN ('working', 'chat')`),
     check(
       "agent_run_status_check",
       sql`${table.status} in ('queued', 'running', 'completed', 'failed', 'aborted', 'interrupted')`,
@@ -4047,9 +4060,10 @@ export const remoteToolGrant = sqliteTable(
   {
     id: text("id").primaryKey().notNull(),
     secretHash: text("secret_hash").notNull(),
-    purpose: text("purpose", { enum: ["worker", "assistant"] })
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
       .notNull()
-      .default("worker"),
+      .default(AGENT_SIDE.working),
     userId: text("user_id").notNull(),
     projectId: text("project_id").notNull(),
     chatId: text("chat_id").notNull(),
@@ -4060,6 +4074,7 @@ export const remoteToolGrant = sqliteTable(
     revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
   },
   (t) => [
+    check("remote_tool_grant_side_check", sql`${t.side} IN ('working', 'chat')`),
     uniqueIndex("remote_tool_grant_secret_hash_unique").on(t.secretHash),
     uniqueIndex("remote_tool_grant_mcp_session_unique").on(
       t.id,

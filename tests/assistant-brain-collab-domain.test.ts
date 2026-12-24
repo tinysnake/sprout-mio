@@ -35,7 +35,7 @@ const assistant = createAgentProfile(
   {
     name: "小助手",
     purpose: "assistant",
-    model: "foreground-model",
+    model: "chat-side-model",
     effort: "medium",
     brainModel: "brain-model",
     brainEffort: "high",

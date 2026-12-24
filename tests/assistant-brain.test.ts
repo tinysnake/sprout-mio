@@ -1,3 +1,4 @@
+import { resolveSideModel, sideForChatRun } from "../src/contracts/agent-execution";
 import { afterAll, describe, expect, it, vi } from "vite-plus/test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
@@ -10,8 +11,6 @@ import {
   EMPTY_ASSISTANT_BRAIN_USAGE,
   addAssistantBrainUsage,
   assistantBrainRetryDelayMs,
-  assistantThinkingSnapshotEffort,
-  resolveAssistantBrainProfile,
 } from "../src/contracts/assistant-brain";
 import { ID_PREFIXES, newId } from "../src/contracts/ids";
 
@@ -49,7 +48,7 @@ function setupAssistant(profileInput: Record<string, string | null> = {}) {
   fixtureCounter += 1;
   const project = createProject({ name: `Brain project ${fixtureCounter}` }, ctx);
   const {
-    model = "foreground-model",
+    model = "chat-side-model",
     effort = "medium",
     brainModel = "brain-model",
     brainEffort = "high",
@@ -154,110 +153,7 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe("assistant brain profile model resolution (Q9)", () => {
-  it("uses host defaults when neither model is configured", () => {
-    const resolved = resolveAssistantBrainProfile({ purpose: "assistant" });
-    expect(resolved).toEqual({
-      enabled: true,
-      front: { model: null, thinking: { mode: "model_default" } },
-      brain: { model: null, thinking: { mode: "model_default" } },
-    });
-    expect(assistantThinkingSnapshotEffort({ mode: "model_default" })).toBeNull();
-    expect(assistantThinkingSnapshotEffort({ mode: "off" })).toBe("off");
-    expect(assistantThinkingSnapshotEffort({ mode: "effort", effort: "high" })).toBe("high");
-  });
-
-  it("shares the single configured model, turns foreground thinking off, and uses the paired effort for the brain", () => {
-    expect(
-      resolveAssistantBrainProfile({
-        purpose: "assistant",
-        model: "shared-model",
-        effort: "medium",
-      }),
-    ).toEqual({
-      enabled: true,
-      front: { model: "shared-model", thinking: { mode: "off" } },
-      brain: { model: "shared-model", thinking: { mode: "effort", effort: "medium" } },
-    });
-
-    expect(
-      resolveAssistantBrainProfile({
-        purpose: "assistant",
-        brainModel: "brain-only",
-        brainEffort: "high",
-      }),
-    ).toEqual({
-      enabled: true,
-      front: { model: "brain-only", thinking: { mode: "off" } },
-      brain: { model: "brain-only", thinking: { mode: "effort", effort: "high" } },
-    });
-  });
-
-  it("leaves an unspecified single-model effort to the host default instead of inventing a level", () => {
-    expect(resolveAssistantBrainProfile({ purpose: "assistant", model: "solo" })).toEqual({
-      enabled: true,
-      front: { model: "solo", thinking: { mode: "off" } },
-      brain: { model: "solo", thinking: { mode: "model_default" } },
-    });
-    expect(
-      resolveAssistantBrainProfile({ purpose: "assistant", brainModel: "solo-brain" }),
-    ).toEqual({
-      enabled: true,
-      front: { model: "solo-brain", thinking: { mode: "off" } },
-      brain: { model: "solo-brain", thinking: { mode: "model_default" } },
-    });
-  });
-
-  it("uses independent foreground and brain model/effort pairs when both models are configured", () => {
-    expect(
-      resolveAssistantBrainProfile({
-        purpose: "assistant",
-        model: "foreground-model",
-        effort: "low",
-        brainModel: "brain-model",
-        brainEffort: "high",
-      }),
-    ).toEqual({
-      enabled: true,
-      front: { model: "foreground-model", thinking: { mode: "effort", effort: "low" } },
-      brain: { model: "brain-model", thinking: { mode: "effort", effort: "high" } },
-    });
-
-    expect(
-      resolveAssistantBrainProfile({
-        purpose: "assistant",
-        model: "foreground-model",
-        brainModel: "brain-model",
-      }),
-    ).toEqual({
-      enabled: true,
-      front: { model: "foreground-model", thinking: { mode: "model_default" } },
-      brain: { model: "brain-model", thinking: { mode: "model_default" } },
-    });
-  });
-
-  it("does not enable brain routing for non-assistant profiles or blank optional fields", () => {
-    expect(
-      resolveAssistantBrainProfile({
-        purpose: "worker",
-        model: "worker-model",
-        brainModel: "ignored-brain",
-      }),
-    ).toEqual({ enabled: false });
-    expect(
-      resolveAssistantBrainProfile({
-        purpose: "assistant",
-        model: "   ",
-        brainModel: " brain-model ",
-        brainEffort: " high ",
-      }),
-    ).toEqual({
-      enabled: true,
-      front: { model: "brain-model", thinking: { mode: "off" } },
-      brain: { model: "brain-model", thinking: { mode: "effort", effort: "high" } },
-    });
-  });
-
+describe("assistant brain retry and usage", () => {
   it("exposes bounded retry and usage helpers", () => {
     expect(ASSISTANT_BRAIN_RETRY_DELAYS_MS).toEqual([5_000, 30_000]);
     expect(ASSISTANT_BRAIN_MAX_RETRIES).toBe(2);
@@ -283,6 +179,37 @@ describe("assistant brain profile model resolution (Q9)", () => {
   });
 });
 
+it("resolves model and effort for each configured side", () => {
+  const worker = {
+    model: "work-model",
+    effort: "high",
+    chatSideEnabled: false,
+    chatSideModel: null,
+    chatSideEffort: null,
+  };
+  expect(sideForChatRun(worker)).toBe("working");
+  expect(resolveSideModel(worker, "working")).toEqual({ model: "work-model", effort: "high" });
+  expect(() => resolveSideModel(worker, "chat")).toThrow();
+
+  const assistant = {
+    ...worker,
+    chatSideEnabled: true,
+    chatSideModel: "chat-model",
+    chatSideEffort: "low",
+  };
+  expect(sideForChatRun(assistant)).toBe("chat");
+  expect(resolveSideModel(assistant, "chat")).toEqual({ model: "chat-model", effort: "low" });
+  expect(resolveSideModel(assistant, "working")).toEqual({ model: "work-model", effort: "high" });
+  expect(resolveSideModel({ ...assistant, model: null }, "working")).toEqual({
+    model: "chat-model",
+    effort: "low",
+  });
+  expect(resolveSideModel({ ...assistant, model: null, chatSideModel: null }, "working")).toEqual({
+    model: null,
+    effort: null,
+  });
+});
+
 describe("assistant profile brain fields persistence", () => {
   it("persists, reads and clears brainModel/brainEffort without changing worker profile semantics", () => {
     const assistant = createAgentProfile(
@@ -298,60 +225,52 @@ describe("assistant profile brain fields persistence", () => {
     );
     expect(getAgentProfile(assistant.id, ctx)).toMatchObject({
       purpose: "assistant",
+      chatSideEnabled: true,
       model: "front",
       effort: "medium",
       brainModel: "brain",
       brainEffort: "high",
     });
     const raw = sqlite
-      .prepare("SELECT model, effort, brain_model, brain_effort FROM agent_profile WHERE id = ?")
+      .prepare("SELECT * FROM agent_profile WHERE id = ?")
       .get(assistant.id) as Record<string, unknown>;
-    expect(raw).toEqual({
-      model: "front",
-      effort: "medium",
-      brain_model: "brain",
-      brain_effort: "high",
+    expect(raw).toMatchObject({
+      chat_side_enabled: 1,
+      chat_side_model: "front",
+      chat_side_effort: "medium",
+      model: "brain",
+      effort: "high",
     });
 
     const cleared = updateAgentProfile(assistant.id, { brainModel: null, brainEffort: null }, ctx);
     expect(cleared).not.toHaveProperty("brainModel");
     expect(cleared).not.toHaveProperty("brainEffort");
     const rawCleared = sqlite
-      .prepare("SELECT model, effort, brain_model, brain_effort FROM agent_profile WHERE id = ?")
+      .prepare("SELECT * FROM agent_profile WHERE id = ?")
       .get(assistant.id) as Record<string, unknown>;
-    expect(rawCleared).toEqual({
-      model: "front",
-      effort: "medium",
-      brain_model: null,
-      brain_effort: null,
+    expect(rawCleared).toMatchObject({
+      chat_side_enabled: 1,
+      chat_side_model: "front",
+      chat_side_effort: "medium",
+      model: null,
+      effort: null,
     });
 
     const worker = createAgentProfile(
       { name: "Plain worker", purpose: "worker", model: "worker-model", effort: "low" },
       ctx,
     );
+    expect(worker.chatSideEnabled).toBe(false);
     expect(worker).not.toHaveProperty("brainModel");
     expect(worker).not.toHaveProperty("brainEffort");
-    const rawWorker = sqlite
-      .prepare(
-        "SELECT model, effort, brain_model, brain_effort, purpose FROM agent_profile WHERE id = ?",
-      )
-      .get(worker.id) as Record<string, unknown>;
-    expect(rawWorker).toEqual({
+    const rawWorker = sqlite.prepare("SELECT * FROM agent_profile WHERE id = ?").get(worker.id);
+    expect(rawWorker).toMatchObject({
       model: "worker-model",
       effort: "low",
-      brain_model: null,
-      brain_effort: null,
+      chat_side_enabled: 0,
+      chat_side_model: null,
+      chat_side_effort: null,
       purpose: "worker",
-    });
-  });
-
-  it("resolves the current profile for an active assistant DM", () => {
-    const { dm } = setupAssistant({ model: "front", brainModel: "brain", brainEffort: "high" });
-    expect(brain.resolveAssistantBrainModelForChat(dm.id)).toEqual({
-      enabled: true,
-      front: { model: "front", thinking: { mode: "effort", effort: "medium" } },
-      brain: { model: "brain", thinking: { mode: "effort", effort: "high" } },
     });
   });
 });

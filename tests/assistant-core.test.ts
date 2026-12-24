@@ -582,8 +582,9 @@ describe("native assistant authority and durable work", () => {
         .get(receipt.messageId),
     ).toHaveProperty("admitted_at", expect.any(Number));
   });
-  it("does not replay pre-purpose worker session snapshots into an assistant", () => {
+  it("isolates chat-side sessions and reuses historical assistant sessions", () => {
     const source = activeHelper();
+    expect(source.run.side).toBe("chat");
     sqlite
       .prepare("UPDATE agent_run SET config_snapshot=? WHERE id=?")
       .run(JSON.stringify({ sessionFile: "/tmp/worker-history.jsonl" }), source.run.id);
@@ -595,6 +596,15 @@ describe("native assistant authority and durable work", () => {
         source.run.id,
       );
     expect(runs.previousSessionFile(source.run.id, ctx)).toBe("/tmp/assistant-history.jsonl");
+    sqlite.prepare("UPDATE agent_run SET config_snapshot=? WHERE id=?").run(
+      JSON.stringify({
+        side: "working",
+        purpose: "assistant",
+        sessionFile: "/tmp/working-history.jsonl",
+      }),
+      source.run.id,
+    );
+    expect(runs.previousSessionFile(source.run.id, ctx)).toBeUndefined();
   });
   it("pins Project Lead work to one ordinary collaboration without fanout or system-channel reuse", () => {
     const source = activeHelper();

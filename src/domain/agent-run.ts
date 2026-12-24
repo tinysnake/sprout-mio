@@ -15,6 +15,7 @@ import type {
   RunConfigSnapshot,
 } from "../contracts/agent-run";
 import type { AgentInstance, Chat, Message } from "../contracts/chat";
+import { AGENT_SIDE, sideForChatRun } from "../contracts/agent-execution";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
 import { publishProjectChange } from "./change-feed";
@@ -70,6 +71,7 @@ function toRun(row: typeof agentRun.$inferSelect): AgentRun {
   return {
     ...(attention ? { attention } : {}),
     id: row.id,
+    side: row.side,
     instanceId: row.instanceId,
     chatId: row.chatId,
     projectId: row.projectId,
@@ -255,11 +257,9 @@ function activeRunFor(
   const profile =
     instance &&
     db.select().from(agentProfile).where(eq(agentProfile.id, instance.agentProfileId)).get();
+  const side = profile ? sideForChatRun(profile) : AGENT_SIDE.working;
   const currentChat = db.select().from(chat).where(eq(chat.id, scope.chatId)).get();
-  if (
-    profile?.purpose === "assistant" &&
-    (currentChat?.kind !== "dm" || currentChat.ownerKind !== "human")
-  )
+  if (side === AGENT_SIDE.chat && (currentChat?.kind !== "dm" || currentChat.ownerKind !== "human"))
     throw new AgentRunError("conflict", "Assistant 只能在 Human DM 中运行");
   const active = db
     .select()
@@ -277,6 +277,15 @@ function activeRunFor(
     }
     return active;
   }
+  const previous = db
+    .select({ sessionId: agentRun.sessionId })
+    .from(agentRun)
+    .where(and(eq(agentRun.instanceId, scope.instanceId), eq(agentRun.side, side)))
+    .orderBy(sql`${agentRun}.rowid desc`)
+    .get();
+  const sessionId =
+    previous?.sessionId ??
+    (side === AGENT_SIDE.chat ? `${scope.instanceId}-${side}` : scope.instanceId);
   const created = db
     .insert(agentRun)
     .values({
@@ -286,7 +295,8 @@ function activeRunFor(
       projectId: scope.projectId,
       requestId,
       status: "queued",
-      sessionId: scope.instanceId,
+      side,
+      sessionId,
       ...(now ? { queuedAt: now } : {}),
     })
     .returning()
@@ -1008,7 +1018,7 @@ export function settleAgentRun(
         resultIds: undefined as string[] | undefined,
         ...outcomeData,
       };
-      // An interrupted foreground run may have streamed a result without completing
+      // An interrupted chat-side run may have streamed a result without completing
       // the declaration and freshness transaction. Never publish that partial reply.
       const hasBrainClaim =
         status !== "completed" &&
@@ -1149,7 +1159,7 @@ export function firstPendingRunInput(id: string, ctx: ProjectContext) {
 
 export function previousSessionFile(runId: string, ctx: ProjectContext): string | undefined {
   const current = runRow(runId, ctx);
-  const snapshots: { snapshot: RunConfigSnapshot | null }[] = db
+  return db
     .select({ snapshot: agentRun.configSnapshot })
     .from(agentRun)
     .where(
@@ -1157,19 +1167,18 @@ export function previousSessionFile(runId: string, ctx: ProjectContext): string 
         eq(agentRun.instanceId, current.instanceId),
         eq(agentRun.chatId, current.chatId),
         eq(agentRun.projectId, current.projectId),
+        eq(agentRun.side, current.side),
+        eq(agentRun.sessionId, current.sessionId),
+        sql`coalesce(
+          json_extract(${agentRun.configSnapshot}, '$.side'),
+          case when json_extract(${agentRun.configSnapshot}, '$.purpose') = 'assistant'
+            then ${AGENT_SIDE.chat} else ${AGENT_SIDE.working} end
+        ) = ${current.side}`,
+        isNotNull(agentRun.configSnapshot),
       ),
     )
     .orderBy(sql`${agentRun}.rowid desc`)
-    .all();
-  const profile = db
-    .select({ purpose: agentProfile.purpose })
-    .from(agentInstance)
-    .innerJoin(agentProfile, eq(agentProfile.id, agentInstance.agentProfileId))
-    .where(eq(agentInstance.id, current.instanceId))
-    .get();
-  return snapshots.find(
-    ({ snapshot }) => snapshot !== null && (snapshot.purpose ?? "worker") === profile?.purpose,
-  )?.snapshot?.sessionFile;
+    .get()?.snapshot?.sessionFile;
 }
 
 /** 在 runtime 的恢复事务里执行，诊断失败必须回滚恢复。 */

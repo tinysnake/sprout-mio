@@ -1,3 +1,4 @@
+import { AGENT_SIDE, resolveSideModel } from "../contracts/agent-execution";
 import { randomUUID } from "node:crypto";
 import { and, eq, isNull } from "drizzle-orm";
 import { db, sqlite } from "../db";
@@ -92,6 +93,7 @@ export function claimAssistantWatchSummaries(now: Date, limit = 2) {
         }
         const profile = permitted(event, now);
         if (!profile) continue;
+        const model = resolveSideModel(profile, AGENT_SIDE.chat);
         if (job.attempts >= SUMMARY_MAX_ATTEMPTS) {
           db.update(assistantWatchSummary)
             .set({
@@ -111,12 +113,11 @@ export function claimAssistantWatchSummaries(now: Date, limit = 2) {
             attempts: job.attempts + 1,
             leaseToken: token,
             leaseExpiresAt: new Date(now.getTime() + SUMMARY_LEASE_MS),
-            model: profile.model,
-            effort: profile.effort,
+            ...model,
           })
           .where(eq(assistantWatchSummary.eventId, event.id))
           .run();
-        claims.push({ event, token, profile: { model: profile.model, effort: profile.effort } });
+        claims.push({ event, token, profile: model });
       }
       return claims;
     })

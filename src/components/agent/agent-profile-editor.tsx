@@ -191,7 +191,7 @@ export function AgentProfileEditor({
         </Field>
         <div className="grid gap-5 desktop:grid-cols-2">
           <AgentOptionField
-            label="model"
+            label={profile.chatSideEnabled ? "对话侧模型" : "model"}
             hint="留空即沿用宿主 Pi 的默认模型；可用模型由宿主决定，这里不预设候选。"
             id="agent-edit-model"
             testId="agent-edit-model"
@@ -202,7 +202,7 @@ export function AgentProfileEditor({
             onValueChange={(value) => change("model", value)}
           />
           <AgentOptionField
-            label="effort"
+            label={profile.chatSideEnabled ? "对话侧思考强度" : "effort"}
             hint="留空即沿用宿主的默认思考强度；取值由宿主解释。"
             id="agent-edit-effort"
             testId="agent-edit-effort"

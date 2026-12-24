@@ -233,6 +233,7 @@ const messages: Message[] = [
 
 const scenarioRun: AgentRun = {
   id: "run_99999999",
+  side: "working",
   instanceId: "ins_demo",
   chatId: chats[0]!.id,
   projectId: PROJECT_ID,

@@ -25,6 +25,7 @@ export type RunScope = {
   readonly chatId: string;
   readonly instanceId: string;
   readonly agentProfileId: string;
+  readonly side: import("../contracts/agent-execution").AgentSide;
   /** `queued` 与 `running` 是活跃执行；结束后的 run 只剩历史，不能再读写对话。 */
   readonly active: boolean;
 };
@@ -41,6 +42,7 @@ export function readRunScope(runId: string): RunScope | undefined {
       instanceId: agentRun.instanceId,
       agentProfileId: agentInstance.agentProfileId,
       status: agentRun.status,
+      side: agentRun.side,
     })
     .from(agentRun)
     .innerJoin(
@@ -59,6 +61,7 @@ export function readRunScope(runId: string): RunScope | undefined {
     chatId: row.chatId,
     instanceId: row.instanceId,
     agentProfileId: row.agentProfileId,
+    side: row.side,
     active: row.status === "queued" || row.status === "running",
   };
 }

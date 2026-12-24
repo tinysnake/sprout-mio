@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { AGENT_SIDE, resolveSideModel } from "../contracts/agent-execution";
 import { and, asc, eq, inArray, isNull, max, sql } from "drizzle-orm";
 import {
   ASSISTANT_BRAIN_CANCEL_REASONS,
@@ -9,7 +10,7 @@ import {
   assistantBrainBriefSchema,
   assistantBrainEventPayloadSchema,
   assistantBrainEventSchema,
-  assistantBrainForegroundResultViewSchema,
+  assistantBrainChatSideResultViewSchema,
   assistantBrainOverviewSchema,
   assistantBrainResultRecordSchema,
   assistantBrainResultSchema,
@@ -21,17 +22,15 @@ import {
   assistantBrainTaskSchema,
   assistantBrainTextSchema,
   assistantBrainUsageSchema,
-  assistantThinkingSnapshotEffort,
   EMPTY_ASSISTANT_BRAIN_USAGE,
   enqueueAssistantBrainTaskInputSchema,
-  resolveAssistantBrainProfile,
   type AssistantBrain,
   type AssistantBrainAttempt,
   type AssistantBrainCancelReason,
   type AssistantBrainEvent,
   type AssistantBrainEventPayload,
   type AssistantBrainFailure,
-  type AssistantBrainForegroundResultView,
+  type AssistantBrainChatSideResultView,
   type AssistantBrainOverview,
   type AssistantBrainResolvedModel,
   type AssistantBrainResult,
@@ -41,7 +40,6 @@ import {
   type AssistantBrainStopReason,
   type AssistantBrainTask,
   type AssistantBrainUsage,
-  type AssistantProfileModelResolution,
 } from "../contracts/assistant-brain";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
@@ -187,6 +185,7 @@ function toAttempt(row: typeof assistantBrainAttempt.$inferSelect): AssistantBra
     id: row.id,
     taskId: row.taskId,
     attemptNumber: row.attemptNumber,
+    side: row.side,
     status: row.status,
     phase: row.phase,
     model: row.model,
@@ -504,7 +503,7 @@ function requireValidStoredResult(row: StoredResultRow): AssistantBrainResultRec
 export function assistantBrainResultFreshnessView(
   assistantChatId: string,
   result: AssistantBrainResultRecord,
-): AssistantBrainForegroundResultView {
+): AssistantBrainChatSideResultView {
   const task = db
     .select({
       sequence: assistantBrainTask.sequence,
@@ -585,7 +584,7 @@ export function assistantBrainResultFreshnessView(
     .limit(1)
     .get();
   if (newerTask) staleReasons.push("newer_task");
-  return assistantBrainForegroundResultViewSchema.parse({
+  return assistantBrainChatSideResultViewSchema.parse({
     result,
     stale: staleReasons.length > 0,
     staleReasons,
@@ -719,7 +718,7 @@ export function requireActiveAssistantDm(assistantChatId: string) {
       and(
         eq(chatEffectiveMember.chatId, assistantChatId),
         eq(chatEffectiveMember.memberKind, "agent"),
-        eq(agentProfile.purpose, "assistant"),
+        eq(agentProfile.chatSideEnabled, true),
         eq(agentProfile.createdBy, current.createdBy),
       ),
     )
@@ -912,13 +911,6 @@ export function ensureAssistantBrain(assistantChatId: string, now = new Date()):
   });
 }
 
-export function resolveAssistantBrainModelForChat(
-  assistantChatId: string,
-): AssistantProfileModelResolution {
-  const { profile } = requireActiveAssistantDm(assistantChatId);
-  return resolveAssistantBrainProfile(profile);
-}
-
 export function assistantBrainTaskDedupKey(
   rawInput: Parameters<typeof enqueueAssistantBrainTaskInputSchema.parse>[0],
 ): string {
@@ -1009,10 +1001,7 @@ export function enqueueAssistantBrainTask(
         }
       }
     }
-    const resolution = resolveAssistantBrainProfile(profile);
-    if (!resolution.enabled) {
-      throw new AssistantBrainError("conflict", "当前 profile 不是 assistant，不能启用大脑");
-    }
+    const { model, effort } = resolveSideModel(profile, AGENT_SIDE.working);
     // 所有可失败前置校验都在首次写入（含懒创建大脑）之前完成。
     let question: StoredResultRow | null = null;
     if (input.replyToResultId) {
@@ -1076,8 +1065,6 @@ export function enqueueAssistantBrainTask(
         .returning()
         .get();
     ensureBrainCollabChat(assistantChatId, current, profile.id, now);
-    const model = resolution.brain.model;
-    const effort = assistantThinkingSnapshotEffort(resolution.brain.thinking);
     const last = db
       .select({ value: max(assistantBrainTask.sequence) })
       .from(assistantBrainTask)
@@ -2020,16 +2007,21 @@ export function listPendingAssistantBrainResults(
   return results;
 }
 
-function requireRunningForegroundRun(assistantChatId: string, runId: string) {
+function requireRunningChatSideRun(assistantChatId: string, runId: string) {
   const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
-  if (!run || run.chatId !== assistantChatId || run.status !== "running") {
-    throw new AssistantBrainError("conflict", "只有当前运行中的前台 run 可以操作大脑结果");
+  if (
+    !run ||
+    run.side !== AGENT_SIDE.chat ||
+    run.chatId !== assistantChatId ||
+    run.status !== "running"
+  ) {
+    throw new AssistantBrainError("conflict", "只有当前运行中的对话侧 run 可以操作大脑结果");
   }
   return run;
 }
 
 /**
- * M3 前台领取：只把结果预留给当前 run，不提前标记已公开投递。
+ * M3 对话侧领取：只把结果预留给当前 run，不提前标记已公开投递。
  * 真正公开 assistant 消息落库时由 `completeAssistantBrainResultDeliveryForRun` 在同一事务提交。
  */
 export function claimAssistantBrainResultForRun(
@@ -2043,7 +2035,7 @@ export function claimAssistantBrainResultForRun(
     const brainRow = rawBrainById(row.brain_id);
     if (!brainRow) throw new AssistantBrainError("not_found", "大脑记录不存在");
     requireActiveAssistantDm(brainRow.assistantChatId);
-    requireRunningForegroundRun(brainRow.assistantChatId, runId);
+    requireRunningChatSideRun(brainRow.assistantChatId, runId);
     const current = requireValidStoredResult(row);
     if (row.kind === "question" && row.answered_by_task_id !== null) {
       throw new AssistantBrainError("conflict", "已回答的问题不能作为待投递结果领取");
@@ -2104,7 +2096,7 @@ export function acknowledgeAssistantBrainResultForRun(
     if (!row) throw new AssistantBrainError("not_found", "大脑结果不存在");
     const brainRow = rawBrainById(row.brain_id);
     if (!brainRow) throw new AssistantBrainError("not_found", "大脑记录不存在");
-    requireRunningForegroundRun(brainRow.assistantChatId, runId);
+    requireRunningChatSideRun(brainRow.assistantChatId, runId);
     const current = requireValidStoredResult(row);
     if (row.delivery_status === "acknowledged") return current;
     if (row.delivery_status === "pending" && row.delivery_claim_run_id === runId) {
@@ -2126,7 +2118,7 @@ export function completeAssistantBrainResultDeliveryForRun(
 ): void {
   immediate(() => {
     const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
-    if (!run) throw new AssistantBrainError("conflict", "前台 run 不存在");
+    if (!run) throw new AssistantBrainError("conflict", "对话侧 run 不存在");
     const claimedRows = db
       .select()
       .from(assistantBrainResult)
@@ -2226,7 +2218,7 @@ export function completeAssistantBrainResultDeliveryForRun(
 }
 
 /**
- * 将已经公开呈现的结果标记为 delivered。前台 run 使用其专属的原子投递接口。
+ * 将已经公开呈现的结果标记为 delivered。对话侧 run 使用其专属的原子投递接口。
  */
 export function claimAssistantBrainResultForDelivery(
   resultId: string,
