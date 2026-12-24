@@ -5,7 +5,7 @@ const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
   z.string().regex(new RegExp(`^${prefix}_[0-9a-f]{8,16}$`));
 const collabId = z.string().regex(appIdRefPattern(ID_PREFIXES.collab));
 
-export const collabKindSchema = z.enum(["agent", "system"]);
+export const collabKindSchema = z.enum(["agent", "system", "brain"]);
 export type CollabKind = z.infer<typeof collabKindSchema>;
 
 export const collabSideSchema = z.enum(["initiator", "target"]);

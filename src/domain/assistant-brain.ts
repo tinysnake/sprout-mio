@@ -57,6 +57,7 @@ import {
   assistantBrainUsageReceipt,
   chat,
   chatEffectiveMember,
+  collabParticipant,
   message,
   projectMember,
 } from "../db/schema";
@@ -821,7 +822,74 @@ export function getAssistantBrain(assistantChatId: string): AssistantBrain | nul
   return row ? toBrain(row) : null;
 }
 
-/** 首次任务时懒创建；同一 DM 永远复用同一大脑记录，不新增 Chat/成员/角色。 */
+function rawBrainCollabChat(
+  assistantChatId: string,
+  projectId: string,
+  agentProfileId: string,
+): typeof chat.$inferSelect | undefined {
+  return db
+    .select({ chat })
+    .from(chat)
+    .innerJoin(collabParticipant, eq(collabParticipant.collabChatId, chat.id))
+    .where(
+      and(
+        eq(chat.projectId, projectId),
+        eq(chat.kind, "collab"),
+        eq(chat.collabKind, "brain"),
+        eq(collabParticipant.projectId, projectId),
+        eq(collabParticipant.entryChatId, assistantChatId),
+        eq(collabParticipant.endpointKind, "agent"),
+        eq(collabParticipant.endpointProfileId, agentProfileId),
+      ),
+    )
+    .get()?.chat;
+}
+
+/**
+ * 每份助理大脑只挂一条稳定的 brain 协作记录，供助理 DM 右栏「协作」进入只读页。
+ * 记录本身不写普通消息、不产生未读；任务状态由大脑任务表现算。
+ */
+function ensureBrainCollabChat(
+  assistantChatId: string,
+  current: typeof chat.$inferSelect,
+  agentProfileId: string,
+  now: Date,
+): typeof chat.$inferSelect {
+  const existing = rawBrainCollabChat(assistantChatId, current.projectId, agentProfileId);
+  if (existing) return existing;
+  const collabChatId = newId(ID_PREFIXES.collab);
+  const created = db
+    .insert(chat)
+    .values({
+      id: collabChatId,
+      projectId: current.projectId,
+      kind: "collab",
+      collabKind: "brain",
+      title: "大脑",
+      ownerKind: "human",
+      ownerId: current.createdBy,
+      createdBy: current.createdBy,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning()
+    .get();
+  db.insert(collabParticipant)
+    .values({
+      id: newId(ID_PREFIXES.collabParticipant),
+      collabChatId,
+      projectId: current.projectId,
+      side: "initiator",
+      endpointKind: "agent",
+      endpointProfileId: agentProfileId,
+      entryChatId: assistantChatId,
+      createdAt: now,
+    })
+    .run();
+  return created;
+}
+
+/** 首次任务时懒创建；同一 DM 永远复用同一大脑记录，并挂一条稳定的 brain 协作记录。 */
 export function ensureAssistantBrain(assistantChatId: string, now = new Date()): AssistantBrain {
   return immediate(() => {
     const { current, profile } = requireActiveAssistantDm(assistantChatId);
@@ -830,6 +898,7 @@ export function ensureAssistantBrain(assistantChatId: string, now = new Date()):
       if (existing.projectId !== current.projectId || existing.agentProfileId !== profile.id) {
         throw new AssistantBrainError("conflict", "大脑记录与助理身份不一致");
       }
+      ensureBrainCollabChat(assistantChatId, current, profile.id, now);
       return toBrain(existing);
     }
     const row = db
@@ -843,6 +912,7 @@ export function ensureAssistantBrain(assistantChatId: string, now = new Date()):
       })
       .returning()
       .get();
+    ensureBrainCollabChat(assistantChatId, current, profile.id, now);
     return toBrain(row);
   });
 }
@@ -1003,6 +1073,7 @@ export function enqueueAssistantBrainTask(
         })
         .returning()
         .get();
+    ensureBrainCollabChat(assistantChatId, current, profile.id, now);
     const model = resolution.brain.model;
     const effort = assistantThinkingSnapshotEffort(resolution.brain.thinking);
     const last = db

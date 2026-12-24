@@ -31,6 +31,7 @@ import type {
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
 import { ChatError, createDirectChat, ensureInstance, getChat, readCrewLeadId } from "./chat";
 import { attachMessageToRun } from "./agent-run";
+import { listAssistantBrainCollabCards } from "./assistant-brain-collab";
 import { appendSystemFact, pendingWakeBackoff, setWakeDeliveryHandler } from "./fault-store";
 
 export class CollabError extends Error {
@@ -864,7 +865,11 @@ export function listCollabEntries(
       }
     }
   }
-  return [...systemRows, ...ordinary];
+  return [
+    ...systemRows,
+    ...listAssistantBrainCollabCards(projectId, entryChatId, ctx),
+    ...ordinary,
+  ];
 }
 
 /**

@@ -7,6 +7,7 @@
 - **Project Lead** 是 Human 授予现有 Agent 的项目职责。首位加入项目的普通 Agent 自动担任 Project Lead。项目已有普通 Agent 后始终有一位负责人，Human 可以换任。同一个 Agent 可以同时担任 Crew Lead。Crew Lead 处理 Crew 内部的问题，Project Lead 负责项目级、跨 Agent 和跨 Project 的协调，以及项目级需要大模型介入的判断。小助手与项目内 Agent 的主动沟通由 Project Lead 接口承接。
 - **协作**是 Chat 类型 `collab`，与话题 `thread`、委托 `delegation` 并列。Agent 协作用 `collabKind: "agent"`，支持 Agent ↔ Agent、Agent ↔ Crew。普通协作挂在双方原 Chat 的右栏「子会话」中，两个入口打开同一条 Chat。协作拥有独立的消息历史与运行上下文，对 Human 可见。
 - Agent 使用两个工具来开启和继续协作。工具说明和提示词统一引导 Agent：对方需要采取行动、回答具体问题或补充关键信息时才请求唤醒。确认收到、致谢和最终结论只写入协作记录。得到结论或明确阻塞后结束本轮。首版采用提示词治理往返次数。
+- **小助手大脑**使用 `collabKind: "brain"`，是每个小助手 DM 的稳定只读任务记录，不参与 Agent 协作或系统事件；右栏「协作」中显示「大脑」卡片与任务状态，详情见[原生助理契约](../assistant-core.md)。
 - **系统事件**使用 `collabKind: "system"`。一个 Project 有一条固定的「系统事件」协作，挂在当前 Project Lead 的 Chat 中。系统写入事实和唤醒请求，Project Lead 在其中记录判断与处置。同一条会话可容纳多起事件，事件状态按各自 ID 跟踪。更换 Project Lead 时保留会话和事件历史。
 
 ## 首版实现默认

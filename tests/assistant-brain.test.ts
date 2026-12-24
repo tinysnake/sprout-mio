@@ -1932,6 +1932,16 @@ describe("assistant brain review regressions", () => {
     ).map((row) => row.id);
     expect(taskIds.length).toBeGreaterThanOrEqual(3);
 
+    // 大脑只读协作挂在助理 DM 上；物理删除测试先移除协作记录与参与者，再验证大脑级联。
+    const brainCollabIds = (
+      sqlite
+        .prepare("SELECT collab_chat_id AS id FROM collab_participant WHERE entry_chat_id = ?")
+        .all(dm.id) as { id: string }[]
+    ).map((row) => row.id);
+    for (const collabChatId of brainCollabIds) {
+      sqlite.prepare("DELETE FROM collab_participant WHERE collab_chat_id = ?").run(collabChatId);
+      sqlite.prepare("DELETE FROM chat WHERE id = ?").run(collabChatId);
+    }
     sqlite.prepare("DELETE FROM agent_instance WHERE chat_id = ?").run(dm.id);
     sqlite.prepare("DELETE FROM chat_member WHERE chat_id = ?").run(dm.id);
     sqlite.prepare("PRAGMA defer_foreign_keys = ON").run();

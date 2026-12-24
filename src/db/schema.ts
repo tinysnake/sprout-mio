@@ -374,7 +374,7 @@ export const chat = sqliteTable(
       .notNull()
       .references(() => project.id),
     kind: text("kind", { enum: ["dm", "crew", "delegation", "thread", "collab"] }).notNull(),
-    collabKind: text("collab_kind", { enum: ["agent", "system"] }),
+    collabKind: text("collab_kind", { enum: ["agent", "system", "brain"] }),
     title: text("title"),
     // 委派对话只有一个父 Crew；普通 DM/Crew 必须为空。复合外键保证父对话属于同一 Project。
     parentCrewChatId: text("parent_crew_chat_id"),
