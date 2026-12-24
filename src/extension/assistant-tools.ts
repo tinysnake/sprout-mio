@@ -19,27 +19,25 @@ export function registerAssistantTools(
     if (options.include && !options.include.has(name)) continue;
     const rawSchema = spec.input as z.ZodTypeAny;
     const isAssistantSurface = name === "sprout_observe" || name === "sprout_watch";
-    let inputSchema: z.ZodTypeAny;
-    if (isAssistantSurface) {
-      inputSchema = rawSchema;
-    } else {
-      const shaped = rawSchema as z.ZodObject<z.ZodRawShape>;
-      const { projectId: _projectId, ...shape } = shaped.shape;
-      inputSchema = z.strictObject(shape);
-    }
+    // 绑定到当前 Project 的工具不把 projectId 暴露给模型，但校验完整输入时必须补回。
+    const bindsProject = !isAssistantSurface;
+    const shape = bindsProject ? (rawSchema as z.ZodObject<z.ZodRawShape>).shape : undefined;
+    const { projectId: _projectId, ...modelShape } = shape ?? {};
+    const parametersSchema = bindsProject ? z.strictObject(modelShape) : rawSchema;
     pi.registerTool({
       name,
       label: name,
       description: spec.description,
-      parameters: objectToolParameters(inputSchema),
+      parameters: objectToolParameters(parametersSchema),
       async execute(_id, parameters, signal) {
         const raw =
           parameters && typeof parameters === "object" && !Array.isArray(parameters)
             ? (parameters as Record<string, unknown>)
             : {};
-        const parsed = inputSchema.safeParse(
-          isAssistantSurface ? raw : { ...raw, projectId: client.projectId },
-        );
+        const candidate = bindsProject
+          ? { ...raw, projectId: client.projectId }
+          : raw;
+        const parsed = rawSchema.safeParse(candidate);
         if (!parsed.success)
           return {
             content: [{ type: "text", text: "Invalid assistant input" }],
