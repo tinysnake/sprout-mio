@@ -125,7 +125,6 @@ async function request(
       situation,
       projectContext: { kind: projectKind },
       resources: { kind: "disabled" },
-      memory: { state: "disabled" },
       profile: {
         id: "cfg_00000000-0000-4000-8000-000000000000",
         name: "Prompt fixture",

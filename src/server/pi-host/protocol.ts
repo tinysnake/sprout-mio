@@ -1,5 +1,4 @@
 import { z } from "zod";
-import { memorySnapshotSchema, type MemoryRuntime } from "../../contracts/memory";
 import type { AssistantInputContext } from "../../contracts/assistant";
 import type { InheritedResources } from "../../contracts/skill";
 import {
@@ -35,7 +34,6 @@ export type OpenSession = {
    * 默认（缺省或 false）与 P3 相同：只加载 Sprout extension 与四个基础工具。
    */
   resources: InheritedResources;
-  memory?: MemoryRuntime;
   purpose: "worker" | "assistant";
   profile: RunConfigSnapshot["profile"];
   /** 与 `profile` 平级：应由服务端认定的运行处境，旧宿主可能缺省。 */
@@ -77,7 +75,6 @@ export type PiHostCommand =
   | { type: "abort" | "close"; id: string };
 
 const snapshotSchema = z.object({
-  memory: memorySnapshotSchema.optional(),
   purpose: z.enum(["worker", "assistant"]).optional(),
   // 与 `profile` 平级。与 OpenSession 共用同一个 schema，抄一份形状会让字段在
   // ready 事件校验时被静默剥掉。旧快照没有，所以可选。

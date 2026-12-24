@@ -1041,7 +1041,6 @@ describe("assistant brain M3 chat-side coordination", () => {
     )?.config;
     expect(chatSide).toMatchObject({
       side: "chat",
-      memory: { state: "disabled" },
       resources: { kind: "disabled" },
     });
     expect(workingSide).toMatchObject({ side: "working" });

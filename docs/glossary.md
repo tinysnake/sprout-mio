@@ -7,7 +7,7 @@
 ## 原生助理
 
 - 对话侧（chat-side）：Agent 可选的运行侧，用于即时对话、判断、确认及向工作侧交接。run 记录为 `side = "chat"`。
-- 工作侧（working-side）：Agent 默认的运行侧，用于持续执行工作，按工作授权取得工具、资源、记忆与会话。run 记录为 `side = "working"`。
+- 工作侧（working-side）：Agent 默认的运行侧，用于持续执行工作，按工作授权取得工具、资源与会话。run 记录为 `side = "working"`。
 - 助理（assistant）：启用两种运行侧的 Agent 预设，在 Human 所有的 Project DM 中观察、提出工作与关注建议，并通过「大脑」在工作侧持续处理任务。详见[原生助理契约](assistant-core.md)。
 - 关注（watch）：Human 在某个助理 DM 激活的持续 Chat 观察关系，代码为 `assistant_watch`；不等于工作 Agent 的运行生命周期。
 - 工作提案（proposal）：固定目标与正文、经 Human 单次确认后产生原生 `assistant_work` input 的记录，代码为 `assistant_proposal`。

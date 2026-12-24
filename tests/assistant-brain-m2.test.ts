@@ -382,8 +382,7 @@ const server = createServer(async (req, res) => {
 });
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
-const { db, sqlite } = await import("../src/db");
-const { saveMemoryConfig } = await import("../src/domain/memory-config");
+const { sqlite } = await import("../src/db");
 const { resolveSkillScope } = await import("../src/server/pi-host/skills");
 const { resolveSideRuntime } = await import("../src/server/pi-host/side-runtime");
 const { createProject, setProjectLead } = await import("../src/domain/project");
@@ -499,12 +498,6 @@ afterAll(async () => {
 describe("assistant brain M2 host execution", () => {
   it("seeds public history once, appends new public messages, reuses persistent session, and never writes public messages", async () => {
     const { dm, profile, project } = setupAssistant();
-    saveMemoryConfig(
-      db,
-      { projectId: project.id, provider: "hindsight", enabled: true, revision: 0, settings: {} },
-      ctx.userId,
-      Date.now(),
-    );
     const { resourceCwd } = resolveSkillScope(project.id, ctx);
     const skillDir = join(resourceCwd, ".pi/skills/working-proof");
     mkdirSync(join(resourceCwd, ".git"), { recursive: true });
@@ -515,7 +508,6 @@ describe("assistant brain M2 host execution", () => {
       "---\nname: working-proof\ndescription: Sprout test fixture\n---\nWorking-side context.\n",
     );
     expect(await resolveSideRuntime("chat", project.id, ctx)).toEqual({
-      memory: { state: "disabled" },
       resources: { kind: "disabled" },
     });
     // public conversation history; assistant sender id must match profile id
@@ -570,7 +562,6 @@ describe("assistant brain M2 host execution", () => {
     const open = opens[0]!.config;
     expect(open.side).toBe("working");
     expect(open.profile).toMatchObject({ model: done.model, effort: done.effort });
-    expect(open.memory).toEqual({ state: "unavailable", reason: "not_installed" });
     expect(open.resources).toMatchObject({
       kind: "enabled",
       skillPaths: expect.arrayContaining([skillPath]),

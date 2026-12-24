@@ -6,7 +6,7 @@
 
 Agent profile 默认只有工作侧。小助手预设（`purpose = "assistant"`）同时启用对话侧和工作侧。两侧共享 Agent 身份与人设，各自解析模型、工具与会话。小助手的公开入口是 Human 所有的 Project DM。现阶段 Crew、webhook、cron 和 Task 继续使用已有的目标资格规则。
 
-对话侧使用私有 Pi 工作目录和会话。宿主关闭工作仓库、继承资源和项目记忆，并只允许 `sprout_status`、`sprout_assistant_observe`、`sprout_assistant_propose`、`sprout_assistant_watch` 和内部 `sprout_assistant_brain`。对话侧无法取得工作侧工具、租约或远程执行授权。运行历史按 side 和会话 ID 复用，迁移保留已有会话 ID。
+对话侧使用私有 Pi 工作目录和会话。宿主关闭工作仓库和继承资源，并只允许 `sprout_status`、`sprout_assistant_observe`、`sprout_assistant_propose`、`sprout_assistant_watch` 和内部 `sprout_assistant_brain`。对话侧无法取得工作侧工具、租约或远程执行授权。运行历史按 side 和会话 ID 复用，迁移保留已有会话 ID。
 
 Gateway grant 冻结 run 的 `side`，并在每次调用时核对 active grant、run、instance、Chat 和 Human 当前权限。助理工具沿助理 DM 边界授权，普通工作工具沿 Project、Chat 与 instance 边界授权。观察接口分页有界，只返回当前 Human 可见的 Project、Chat、run 与活动事实。Remote client 按严格的助理响应契约解析 observe/propose/watch。
 
@@ -58,7 +58,7 @@ Profile 持久化用 `model/effort` 存工作侧配置，用 `chat_side_model/ch
 
 Human 明确取消时，系统取消大脑任务并静默作废结果。新的普通消息默认排队，插话可 steer 到当前任务。每个 DM 同时只有一个活跃大脑任务。任务完成时若对话侧正忙，结果等当前回复结束后继续投递。失败经过有限次重试后由对话侧向 Human 说明。
 
-大脑 attempt 持久化为 `side = "working"`。宿主按工作侧解析项目资源与记忆，使用既有独立大脑会话。大脑的远程 grant 绑定任务和 attempt，允许观察、提案、关注和提交结果。修改受保护状态需走提案与 Human 确认。普通工作 run 继续按实例租约和对应的 gateway grant 授权。重启后调度器从持久化尝试状态恢复。
+大脑 attempt 持久化为 `side = "working"`。宿主按工作侧解析项目资源，使用既有独立大脑会话。大脑的远程 grant 绑定任务和 attempt，允许观察、提案、关注和提交结果。修改受保护状态需走提案与 Human 确认。普通工作 run 继续按实例租约和对应的 gateway grant 授权。重启后调度器从持久化尝试状态恢复。
 
 大脑进度复用协作入口：每条小助手 DM 懒创建一条稳定的 `collabKind: "brain"` 协作记录，标题「大脑」，挂在小助手 DM 右栏「协作」列表中；它不写普通消息、不产生未读，也不进入默认列表/全局搜索。右栏卡片按大脑任务状态显示「空闲 / 处理中 / 排队 N」，打开后是只读任务页：以只读消息展示任务 brief、补充要求、结果/疑问与失败原因，并列出任务状态、尝试与取消入口（可取消当前或单条排队任务）。页面不提供输入框，也不展示 context、工具细节或推理过程。归档或移除小助手会停止其活跃与排队任务并保留历史；已归档后仍可只读回看，但不能取消。
 
