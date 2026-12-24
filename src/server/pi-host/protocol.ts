@@ -35,6 +35,8 @@ export type OpenSession = {
    * 默认（缺省或 false）与 P3 相同：只加载 Sprout extension 与四个基础工具。
    */
   resources: InheritedResources;
+  /** Absolute extension entry paths materialized into this Project profile; working sessions only. */
+  projectExtensions?: string[];
   purpose: "worker" | "assistant";
   profile: RunConfigSnapshot["profile"];
   /** 与 `profile` 平级：应由服务端认定的运行处境，旧宿主可能缺省。 */
