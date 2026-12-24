@@ -2,6 +2,17 @@ import { readFileSync } from "node:fs";
 import { readDraft } from "./ui-navigation.mjs";
 import { runProduction, pass, assert } from "./p7-client-harness.mjs";
 await runProduction(async ({ page, context, base, directory, seeded: s }) => {
+  const crossWorldWarnings = [];
+  page.on("console", (message) => {
+    if (/cross-world service worker resource mismatch/i.test(message.text()))
+      crossWorldWarnings.push(message.text());
+  });
+  let trackAssets = false;
+  const assetFromServiceWorker = [];
+  page.on("response", (response) => {
+    if (trackAssets && new URL(response.url()).pathname.startsWith("/assets/"))
+      assetFromServiceWorker.push(response.fromServiceWorker());
+  });
   const manifest = await (await fetch(base + "/manifest.webmanifest")).json();
   assert.equal(manifest.display, "standalone");
   for (const field of [
@@ -35,6 +46,20 @@ await runProduction(async ({ page, context, base, directory, seeded: s }) => {
   await page.waitForFunction(
     () => document.querySelector('[data-testid="service-version"]')?.textContent !== "读取中…",
   );
+  trackAssets = true;
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.getByTestId("management-page").waitFor();
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="service-version"]')?.textContent !== "读取中…",
+  );
+  trackAssets = false;
+  assert.ok(assetFromServiceWorker.length > 0, "controlled reload must request assets");
+  assert.equal(
+    assetFromServiceWorker.includes(true),
+    false,
+    "online assets must bypass the service worker",
+  );
+  assert.equal(crossWorldWarnings.length, 0, crossWorldWarnings.join("\n"));
   const assets = await (await fetch(base + "/pwa-assets.json")).json();
   assert.ok(assets.some((name) => name.endsWith(".js")));
   assert.ok(assets.some((name) => name.endsWith(".css")));

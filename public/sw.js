@@ -98,9 +98,10 @@ self.addEventListener("fetch", (event) => {
       ),
     );
   } else if (
-    url.pathname.startsWith("/assets/") ||
-    url.pathname.startsWith("/icons/") ||
-    ["/manifest.webmanifest", "/pwa-reads.json"].includes(url.pathname)
+    !self.navigator.onLine &&
+    (url.pathname.startsWith("/assets/") ||
+      url.pathname.startsWith("/icons/") ||
+      ["/manifest.webmanifest", "/pwa-reads.json"].includes(url.pathname))
   ) {
     event.respondWith(caches.match(request).then((saved) => saved || fetch(request)));
   } else if (
