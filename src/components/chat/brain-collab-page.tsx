@@ -294,7 +294,7 @@ export function BrainCollabPage({
             )}
           </span>
           <p className="mt-1 flex items-center gap-1.5 text-[10px] whitespace-nowrap text-muted-foreground">
-            <span>{view ? `小助手 ${view.assistantName} · 大脑任务记录` : "大脑任务记录"}</span>
+            <span>{view ? `${view.assistantName} · 大脑任务记录` : "大脑任务记录"}</span>
           </p>
         </div>
         <div className="flex shrink-0 items-center gap-1">

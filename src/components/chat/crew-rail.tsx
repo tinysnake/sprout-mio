@@ -5,8 +5,14 @@ import { cn } from "cn";
 import type { CrewDelegationCard, CrewDelegationRail } from "../../contracts/delegation";
 import type { ChildSessionTopicCard, ChildSessionsRail } from "../../contracts/child-sessions";
 import type { Chat, ChatSession } from "../../contracts/chat";
-import { crewRailExpanded, crewRailStorageKey, crewVisibleInactiveCount } from "./crew-rail-state";
-import { CHATS_ROUTE_ID, type ChatsSearch } from "./chat-search";
+import {
+  crewRailActiveTab,
+  crewRailExpanded,
+  crewRailStorageKey,
+  crewVisibleInactiveCount,
+  type CrewRailTab,
+} from "./crew-rail-state";
+import { CHATS_ROUTE_ID } from "./chat-search";
 import { chatTimeLabel } from "./format";
 import { rememberCrewReturn } from "./crew-return-anchor";
 
@@ -175,7 +181,7 @@ function TopicCard({
   );
 }
 
-type RailTab = NonNullable<ChatsSearch["railTab"]>;
+type RailTab = CrewRailTab;
 
 const COLLAB_RAIL_STATUS: Record<string, string> = {
   recorded: "仅记录",
@@ -205,7 +211,11 @@ export function CrewRail({
   const hasCollabs = collabs.length > 0;
   const railTab = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.railTab });
   const navigate = useNavigate();
-  const activeTab = railTab ?? (hasDelegations ? "delegation" : hasTopics ? "topic" : "collab");
+  const activeTab = crewRailActiveTab(railTab, {
+    topic: hasTopics,
+    delegation: hasDelegations,
+    collab: hasCollabs,
+  });
   function setTab(tab: RailTab) {
     void navigate({
       to: "/projects/$projectId/chats/$chatId",
@@ -237,7 +247,7 @@ export function CrewRail({
     window.addEventListener("resize", update);
     return () => window.removeEventListener("resize", update);
   }, [projectId]);
-  if (session.chat.kind === "thread" || (!hasTopics && !hasDelegations && !hasCollabs)) return null;
+  if (session.chat.kind === "thread" || activeTab === null) return null;
   const activeTopics = data.topics.filter((card) => card.archivedAt === null);
   const archivedTopics = data.topics.filter((card) => card.archivedAt !== null);
   const delegationData: CrewDelegationRail = data.delegations;
@@ -285,45 +295,51 @@ export function CrewRail({
       <div id={contentId} hidden={!expanded} className="max-h-[min(30rem,50dvh)] overflow-y-auto">
         <div className="px-5">
           <div role="tablist" aria-label="子会话类型" className="flex items-center gap-1">
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "topic"}
-              data-testid="child-sessions-tab-topic"
-              className={cn(
-                "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
-                activeTab === "topic" && "bg-selected font-medium text-foreground",
-              )}
-              onClick={() => setTab("topic")}
-            >
-              话题 {data.topics.length}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "delegation"}
-              data-testid="child-sessions-tab-delegation"
-              className={cn(
-                "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
-                activeTab === "delegation" && "bg-selected font-medium text-foreground",
-              )}
-              onClick={() => setTab("delegation")}
-            >
-              委派 {delegationData.active.length + delegationData.inactive.length}
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={activeTab === "collab"}
-              data-testid="child-sessions-tab-collab"
-              className={cn(
-                "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
-                activeTab === "collab" && "bg-selected font-medium text-foreground",
-              )}
-              onClick={() => setTab("collab")}
-            >
-              协作 {collabs.length}
-            </button>
+            {hasTopics && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "topic"}
+                data-testid="child-sessions-tab-topic"
+                className={cn(
+                  "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
+                  activeTab === "topic" && "bg-selected font-medium text-foreground",
+                )}
+                onClick={() => setTab("topic")}
+              >
+                话题 {data.topics.length}
+              </button>
+            )}
+            {hasDelegations && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "delegation"}
+                data-testid="child-sessions-tab-delegation"
+                className={cn(
+                  "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
+                  activeTab === "delegation" && "bg-selected font-medium text-foreground",
+                )}
+                onClick={() => setTab("delegation")}
+              >
+                委派 {delegationData.active.length + delegationData.inactive.length}
+              </button>
+            )}
+            {hasCollabs && (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={activeTab === "collab"}
+                data-testid="child-sessions-tab-collab"
+                className={cn(
+                  "rounded-[var(--control-radius)] px-2 py-1 text-[12px] text-muted-foreground hover:bg-hover hover:text-foreground",
+                  activeTab === "collab" && "bg-selected font-medium text-foreground",
+                )}
+                onClick={() => setTab("collab")}
+              >
+                协作 {collabs.length}
+              </button>
+            )}
           </div>
         </div>
         {activeTab === "collab" ? (
