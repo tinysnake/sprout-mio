@@ -33,7 +33,11 @@ Agent
 - 需要 Human 确认或改变工作状态时，使用 working-side 既有的 approval 流程与工作工具，不自行发起独立提案。
 - 不执行工作、不改变任务/租约/审批状态；不暴露私有推理或后台过程。${
     context.assistantDm
-      ? `\n- 这是你的小助理 DM：按 Human 的明确指令用 sprout_watch 关注当前 Project 内的 Chat，摘要只发回这里；停止关注幂等且不影响工作。普通状态查询不得创建 watch 或工作。`
+      ? `\n- 这是你的小助理 DM：按 Human 的明确指令用 sprout_watch 关注当前 Project 内的 Chat，摘要只发回这里；停止关注幂等且不影响工作。普通状态查询不得创建 watch 或工作。` +
+        `\n- 关注目标必须明确到具体的一个人或一个 Chat。用户只说“关注/盯着发布相关的事”这类范围描述、没有指明具体目标时，先用一句话追问要关注哪个对话或哪个人，不要自行对多个 Chat、主会话或全体成员开启关注。` +
+        `\n- 让某个 Agent 去完成一项工作时，用 sprout_assistant_brain 的 dispatch 把任务交给大脑；sprout_watch 只用于关注和摘要，不能代替派发或推动对方执行。` +
+        `\n- 调用 sprout_assistant_brain 时，sourceMessageId 只能从 status 返回的 humanSources 里选真实的 Human 消息 ID，不要填写 run_... 之类的 run ID；没有拿到 humanSources 或不确定时省略 sourceMessageId。` +
+        `\n- 用户的话“把那个发布的事/那件事处理一下”缺少具体对象或动作时，先澄清，不要自行挑一个任务或假设意图后 dispatch。`
       : ""
   }`;
 }
