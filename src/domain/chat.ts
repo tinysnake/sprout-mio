@@ -50,7 +50,13 @@ import {
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
 import { applyAssistantBrainHumanIntent } from "./assistant-brain-chat-side";
-import { publicThreadAnchor } from "./message-visibility";
+import { publicThreadAnchor, visibleMessageCondition } from "./message-visibility";
+export {
+  isVisibleChatRow,
+  optionalVisibleChatRow,
+  visibleDelegationIdsForChat,
+  visibleMessageCondition,
+} from "./message-visibility";
 import { approvalMessageRef } from "./approval-message";
 import { readChatEffectiveMembers } from "./chat-members";
 import { assertChatCapability } from "./chat-capabilities";
@@ -88,7 +94,7 @@ export class ChatError extends Error {
   }
 }
 
-export function toChat(row: typeof chat.$inferSelect): Chat {
+export function toChat(row: typeof chat.$inferSelect, ctx?: ProjectContext): Chat {
   const control =
     row.kind === "crew"
       ? db
@@ -117,7 +123,7 @@ export function toChat(row: typeof chat.$inferSelect): Chat {
     ...(row.kind === "thread"
       ? (() => {
           const t = db.select().from(chatThread).where(eq(chatThread.chatId, row.id)).get();
-          const anchorMessageId = t && publicThreadAnchor(t.parentChatId, t.anchorMessageId);
+          const anchorMessageId = t && publicThreadAnchor(t.parentChatId, t.anchorMessageId, ctx);
           return t
             ? {
                 thread: {
@@ -558,7 +564,7 @@ export function createDirectChat(
         .get();
       if (existing)
         return {
-          chat: toChat(existing.chat),
+          chat: toChat(existing.chat, ctx),
           instance: toInstance(existing.instance),
         };
       const chatId = newId(ID_PREFIXES.chat);
@@ -597,7 +603,7 @@ export function createDirectChat(
             .values({ id: instanceId, agentProfileId, chatId, projectId })
             .returning()
             .get();
-          return { chat: toChat(created), instance: toInstance(instance) };
+          return { chat: toChat(created, ctx), instance: toInstance(instance) };
         },
         hooks,
       );
@@ -613,80 +619,16 @@ export function listChats(projectId: string, ctx: ProjectContext): Chat[] {
     .where(eq(chat.projectId, projectId))
     .orderBy(desc(chat.updatedAt), desc(sql`rowid`))
     .all()
-    .map(toChat);
+    .map((row: typeof chat.$inferSelect) => toChat(row, ctx));
 }
 
 export function getChat(chatId: string, ctx: ProjectContext): Chat {
   const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
   if (!row) throw new ProjectAccessError();
   assertProjectAccess(ctx, row.projectId);
-  const current = toChat(row);
+  const current = toChat(row, ctx);
   assertChatScope(current, ctx);
   return current;
-}
-
-/** Shared visibility test used for delegated message filtering across read paths. */
-export function isVisibleChatRow(
-  row: typeof chat.$inferSelect,
-  projectId: string,
-  ctx: ProjectContext,
-): boolean {
-  if (row.projectId !== projectId || row.archivedAt) return false;
-  try {
-    const readable = getChat(row.id, ctx);
-    return readable.projectId === projectId && !readable.archivedAt;
-  } catch {
-    return false;
-  }
-}
-
-function optionalVisibleChatRow(chatId: string, projectId: string, ctx: ProjectContext) {
-  const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
-  return row && isVisibleChatRow(row, projectId, ctx) ? row : null;
-}
-
-/**
- * Delegation completion messages are visible only when the delegation belongs to the
- * current Project, is attached to this Chat, and both ends are readable by the caller.
- * A positive allow-list keeps corrupt or cross-Project references from leaking.
- */
-export function visibleDelegationIdsForChat(
-  chatId: string,
-  projectId: string,
-  ctx: ProjectContext,
-): string[] {
-  const rows = db
-    .select()
-    .from(delegation)
-    .where(and(eq(delegation.projectId, projectId), eq(delegation.parentCrewChatId, chatId)))
-    .all() as (typeof delegation.$inferSelect)[];
-  const cache = new Map<string, boolean>();
-  const visible = (id: string) => {
-    let value = cache.get(id);
-    if (value === undefined) {
-      value = optionalVisibleChatRow(id, projectId, ctx) !== null;
-      cache.set(id, value);
-    }
-    return value;
-  };
-  return rows
-    .filter(
-      (row) =>
-        row.projectId === projectId &&
-        row.parentCrewChatId === chatId &&
-        visible(row.parentCrewChatId) &&
-        visible(row.childChatId),
-    )
-    .map((row) => row.id);
-}
-
-function visibleMessageCondition(chatId: string, projectId: string, ctx: ProjectContext) {
-  const ids = visibleDelegationIdsForChat(chatId, projectId, ctx);
-  if (ids.length === 0) return ne(message.senderKind, "delegation_event");
-  return or(
-    ne(message.senderKind, "delegation_event"),
-    and(eq(message.delegationId, message.senderId), inArray(message.senderId, ids)),
-  )!;
 }
 
 /** 话题发回父会话是已校验的跨 Chat 写入；仍保留 Project 访问检查，跳过当前 run 的 Chat 作用域。 */
@@ -694,7 +636,7 @@ function getChatForCrossChatWrite(chatId: string, ctx: ProjectContext): Chat {
   const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
   if (!row) throw new ProjectAccessError();
   assertProjectAccess(ctx, row.projectId);
-  return toChat(row);
+  return toChat(row, ctx);
 }
 
 /**
@@ -735,7 +677,7 @@ export function updateChatTitle(
             .returning()
             .get();
           if (!row) throw new ChatError("not_found", "对话不存在");
-          return toChat(row);
+          return toChat(row, actor.ctx);
         },
         hooks,
       );
@@ -771,7 +713,7 @@ export function clearChatTitle(
             .returning()
             .get();
           if (!row) throw new ChatError("not_found", "对话不存在");
-          return toChat(row);
+          return toChat(row, actor.ctx);
         },
         hooks,
       );
@@ -1629,7 +1571,7 @@ export function setCrewLead(
             .returning()
             .get();
           if (!updated) throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
-          return toChat(updated);
+          return toChat(updated, actor.ctx);
         },
         hooks,
       );

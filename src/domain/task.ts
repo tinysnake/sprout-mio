@@ -19,6 +19,7 @@ import {
 } from "../db/schema";
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
 import { getChat, isEffectiveMember } from "./chat";
+import { isHiddenMessageSenderKind, visibleMessageCondition } from "./message-visibility";
 import { actorFromContext } from "./chat-actor";
 import { appendTaskStartRecord, cancelTaskStartInputs } from "./task-input";
 import {
@@ -139,11 +140,27 @@ function appendRecord(
       .from(message)
       .where(eq(message.id, input.referenceMessageId))
       .get();
-    if (!reference || reference.chatId !== row.chatId)
+    if (
+      !reference ||
+      reference.chatId !== row.chatId ||
+      isHiddenMessageSenderKind(reference.senderKind)
+    )
       throw new TaskError("task_reference_forbidden", "只能引用当前承接对话中可读取的消息");
     try {
       getChat(reference.chatId, ctx);
+      const readable = db
+        .select({ id: message.id })
+        .from(message)
+        .where(
+          and(
+            eq(message.id, reference.id),
+            visibleMessageCondition(row.chatId, row.projectId, ctx),
+          ),
+        )
+        .get();
+      if (!readable) throw new TaskError("task_reference_forbidden", "引用消息不可读取");
     } catch (error) {
+      if (error instanceof TaskError) throw error;
       if (!isTaskScopeError(error)) throw error;
       throw new TaskError("task_reference_forbidden", "引用消息不可读取");
     }

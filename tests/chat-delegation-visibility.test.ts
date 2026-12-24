@@ -19,6 +19,8 @@ const { addProjectMember, createAgentProfile } = await import("../src/domain/age
 const chats = await import("../src/domain/chat");
 const { completeDelegation, dispatchDelegation } = await import("../src/domain/delegation");
 const { listChatUnread, markChatRead } = await import("../src/domain/chat-read");
+const { listChildSessions } = await import("../src/domain/child-sessions");
+const { getThread, readChat, createThread } = await import("../src/domain/thread");
 import type { ProjectContext } from "../src/domain/access";
 
 afterAll(() => {
@@ -242,5 +244,90 @@ describe("delegation completion visibility across chat reads", () => {
     const afterRead = listChatUnread(project.id, human).find((item) => item.chatId === crew.id);
     expect(afterRead).toBeUndefined();
     expect(() => markChatRead(crew.id, hiddenEvent.id, human)).toThrow();
+  });
+});
+
+describe("hidden delegation completion anchors", () => {
+  it("hides archived delegation anchors from topic rails, thread detail, readChat, and createThread", () => {
+    const crew = makeCrew(project.id, "Topic crew");
+    const delegation = dispatchDelegation(
+      {
+        chatId: crew.id,
+        workerProfileId: worker.id,
+        request: "Topic work",
+        clientRequestId: "topic-work-1",
+      },
+      human,
+    );
+    completeDelegation(
+      delegation.delegationId,
+      { summary: "Topic completion secret" },
+      workerContext(delegation.delegationId),
+    );
+    const completion = sqlite
+      .prepare(
+        "SELECT id, body FROM message WHERE delegation_id=? AND sender_kind='delegation_event'",
+      )
+      .get(delegation.delegationId) as { id: string; body: string };
+    const topic = createThread(
+      { parentChatId: crew.id, anchorMessageId: completion.id, body: "整理完成消息" },
+      human,
+    );
+
+    // Visible while the delegation child Chat is active.
+    const visibleRail = listChildSessions({ projectId: project.id, chatId: crew.id }, human);
+    expect(visibleRail.topics.find((card) => card.chatId === topic.chat.id)).toMatchObject({
+      anchorMessageId: completion.id,
+      anchorPreview: "Topic completion secret",
+    });
+    expect(getThread(topic.chat.id, human).anchorMessageId).toBe(completion.id);
+    expect(
+      readChat({ chatId: crew.id, anchorMessageId: completion.id, limit: 10 }, human).messages.map(
+        (row) => row.id,
+      ),
+    ).toContain(completion.id);
+
+    sqlite
+      .prepare("UPDATE chat SET archived_at=unixepoch() WHERE id=?")
+      .run(delegation.childChatId);
+
+    const assertNoLeak = (value: unknown) => {
+      const serialized = JSON.stringify(value);
+      expect(serialized).not.toContain(completion.id);
+      expect(serialized).not.toContain("Topic completion secret");
+    };
+    const hiddenRail = listChildSessions({ projectId: project.id, chatId: crew.id }, human);
+    const hiddenTopic = hiddenRail.topics.find((card) => card.chatId === topic.chat.id);
+    expect(hiddenTopic).toBeDefined();
+    expect(hiddenTopic).toMatchObject({ anchorMessageId: null, anchorPreview: null });
+    assertNoLeak(hiddenRail.topics);
+
+    const hiddenThread = getThread(topic.chat.id, human);
+    expect(hiddenThread.anchorMessageId).toBeUndefined();
+    assertNoLeak(hiddenThread);
+    const hiddenDetail = chats.getChat(topic.chat.id, human);
+    expect(hiddenDetail.thread?.anchorMessageId).toBeUndefined();
+    assertNoLeak(hiddenDetail);
+
+    expect(() =>
+      readChat({ chatId: crew.id, anchorMessageId: completion.id, limit: 10 }, human),
+    ).toThrow(/消息不存在/);
+    expect(() =>
+      readChat({ chatId: crew.id, anchorMessageId: "msg_missing_anchor", limit: 10 }, human),
+    ).toThrow(/消息不存在/);
+    expect(() =>
+      createThread(
+        { parentChatId: crew.id, anchorMessageId: completion.id, body: "伪造话题" },
+        human,
+      ),
+    ).toThrow(/锚点消息不存在/);
+    expect(() =>
+      createThread(
+        { parentChatId: crew.id, anchorMessageId: "msg_missing_anchor", body: "不存在锚点" },
+        human,
+      ),
+    ).toThrow(/锚点消息不存在/);
+    // The hidden message still is not in ordinary history after the failed anchor attempts.
+    assertNoLeak(readChat({ chatId: crew.id, limit: 20 }, human));
   });
 });
