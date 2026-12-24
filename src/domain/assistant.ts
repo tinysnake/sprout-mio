@@ -669,12 +669,7 @@ export function dispatchAssistantBrainCall(
   call: AssistantCall,
   liveActivity: (runId: string) => unknown,
 ) {
-  return dispatchAssistantOperation(
-    assistantBrainPrincipal(input),
-    call,
-    liveActivity,
-    "internal",
-  );
+  return dispatchAssistantOperation(assistantBrainPrincipal(input), call, liveActivity, "internal");
 }
 
 function dispatchAssistantOperation(
@@ -686,7 +681,13 @@ function dispatchAssistantOperation(
   const userId = source.ctx.userId;
   switch (call.type) {
     case "assistant_propose":
-      return createAssistantProposal(source, call.input.target, call.input.body, new Date(), deliveryMode);
+      return createAssistantProposal(
+        source,
+        call.input.target,
+        call.input.body,
+        new Date(),
+        deliveryMode,
+      );
     case "assistant_watch": {
       const now = new Date();
       if (call.input.active === false)
@@ -799,12 +800,7 @@ function dispatchAssistantOperation(
               createdAt: message.createdAt,
             })
             .from(message)
-            .where(
-              and(
-                eq(message.chatId, chatId),
-                ne(message.senderKind, "assistant_brain_wake"),
-              ),
-            )
+            .where(and(eq(message.chatId, chatId), ne(message.senderKind, "assistant_brain_wake")))
             .orderBy(desc(message.createdAt), desc(message.id))
             .limit(limit)
             .offset(offset)

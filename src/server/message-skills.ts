@@ -189,7 +189,13 @@ export async function preparePiMessage(
 
 export function prepareSyntheticPiMessage(
   input: Readonly<{
-    kind: "task_start" | "resource_notice" | "assistant_work" | "assistant_human" | "assistant_brain_wake" | "delegation";
+    kind:
+      | "task_start"
+      | "resource_notice"
+      | "assistant_work"
+      | "assistant_human"
+      | "assistant_brain_wake"
+      | "delegation";
     messageId: string;
     text: string;
     assistantContext?: AssistantInputContext;

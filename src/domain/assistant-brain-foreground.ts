@@ -70,7 +70,8 @@ function currentRunHumanMessageId(
     .orderBy(desc(sql`${message}.rowid`))
     .limit(1)
     .get();
-  if (sourceMessageId && !row) throw new AssistantBrainError("conflict", "来源消息未投递给当前 run");
+  if (sourceMessageId && !row)
+    throw new AssistantBrainError("conflict", "来源消息未投递给当前 run");
   return row?.messageId ?? null;
 }
 
@@ -93,10 +94,7 @@ function taskInScope(assistantChatId: string, taskId: string) {
     .from(assistantBrainTask)
     .innerJoin(assistantBrain, eq(assistantBrain.id, assistantBrainTask.brainId))
     .where(
-      and(
-        eq(assistantBrainTask.id, taskId),
-        eq(assistantBrain.assistantChatId, assistantChatId),
-      ),
+      and(eq(assistantBrainTask.id, taskId), eq(assistantBrain.assistantChatId, assistantChatId)),
     )
     .get();
   if (!row) throw new AssistantBrainError("not_found", "大脑任务不存在");
@@ -115,14 +113,24 @@ function viewFor(chatId: string, result: AssistantBrainResultRecord) {
   return inspectAssistantBrainResultFreshness(chatId, result);
 }
 
-function responseStatus(chatId: string, projectId: string, runId: string, userId: string): AssistantBrainControlResponse {
-  const humanSources = sqlite.prepare(`select m.id as messageId, m.body, h.action, h.target_task_id as targetTaskId
+function responseStatus(
+  chatId: string,
+  projectId: string,
+  runId: string,
+  userId: string,
+): AssistantBrainControlResponse {
+  const humanSources = sqlite
+    .prepare(`select m.id as messageId, m.body, h.action, h.target_task_id as targetTaskId
     from agent_run_input i join message m on m.id = i.message_id
     left join assistant_brain_human_intent h on h.source_message_id = m.id
     where i.run_id = ? and i.disposition = 'delivered' and m.chat_id = ? and m.sender_kind = 'human' and m.sender_id = ?
-    order by m.rowid desc`).all(runId, chatId, userId) as Array<{
-      messageId: string; body: string; action: "dispatch" | "cancel_active" | null; targetTaskId: string | null;
-    }>;
+    order by m.rowid desc`)
+    .all(runId, chatId, userId) as Array<{
+    messageId: string;
+    body: string;
+    action: "dispatch" | "cancel_active" | null;
+    targetTaskId: string | null;
+  }>;
   const activeTask = getActiveAssistantBrainTask(chatId);
   const tasks = listAssistantBrainTasks(chatId);
   const queuedTasks = tasks.filter((task) => task.status === "queued");
@@ -174,17 +182,15 @@ export function dispatchAssistantBrainControl(
   now = new Date(),
 ): AssistantBrainControlResponse {
   if (!sqlite.inTransaction) {
-    return sqlite.transaction(() => dispatchAssistantBrainControl(source, rawInput, now)).immediate();
+    return sqlite
+      .transaction(() => dispatchAssistantBrainControl(source, rawInput, now))
+      .immediate();
   }
   const input = rawInput;
   if (input.projectId !== source.projectId) {
     throw new AssistantBrainError("not_found", "项目或助理会话不匹配");
   }
-  const activeDm = db
-    .select()
-    .from(chat)
-    .where(eq(chat.id, source.chatId))
-    .get();
+  const activeDm = db.select().from(chat).where(eq(chat.id, source.chatId)).get();
   if (
     !activeDm ||
     activeDm.projectId !== source.projectId ||
@@ -202,19 +208,38 @@ export function dispatchAssistantBrainControl(
       return responseStatus(chatId, projectId, source.runId, source.userId);
     case "dispatch": {
       const brain = rawBrainByChat(chatId);
-      const sourceMessageId = currentRunHumanMessageId(source.runId, chatId, source.userId, input.sourceMessageId);
-      const intent = sourceMessageId && db.select().from(assistantBrainHumanIntent)
-        .where(eq(assistantBrainHumanIntent.sourceMessageId, sourceMessageId)).get();
-      if (intent && intent.action === "dispatch" && intent.targetTaskId && !input.independentRequest && !input.replyToResultId) {
+      const sourceMessageId = currentRunHumanMessageId(
+        source.runId,
+        chatId,
+        source.userId,
+        input.sourceMessageId,
+      );
+      const intent =
+        sourceMessageId &&
+        db
+          .select()
+          .from(assistantBrainHumanIntent)
+          .where(eq(assistantBrainHumanIntent.sourceMessageId, sourceMessageId))
+          .get();
+      if (
+        intent &&
+        intent.action === "dispatch" &&
+        intent.targetTaskId &&
+        !input.independentRequest &&
+        !input.replyToResultId
+      ) {
         taskInScope(chatId, intent.targetTaskId);
-        return { projectId, action: "dispatch", task: getAssistantBrainTask(intent.targetTaskId), deduplicated: true };
+        return {
+          projectId,
+          action: "dispatch",
+          task: getAssistantBrainTask(intent.targetTaskId),
+          deduplicated: true,
+        };
       }
       const dispatchInput = {
         brief: input.brief!,
         ...(input.context !== undefined ? { context: input.context } : {}),
-        ...(input.replyToResultId !== undefined
-          ? { replyToResultId: input.replyToResultId }
-          : {}),
+        ...(input.replyToResultId !== undefined ? { replyToResultId: input.replyToResultId } : {}),
       };
       const dedupKey = assistantBrainTaskDedupKey(dispatchInput);
       const existing =
@@ -250,36 +275,79 @@ export function dispatchAssistantBrainControl(
       if (input.taskId && input.taskId !== active.id) {
         throw new AssistantBrainError("conflict", "当前活跃大脑任务与调用方预期不一致");
       }
-      const sourceMessageId = currentRunHumanMessageId(source.runId, chatId, source.userId, input.sourceMessageId);
-      const steer = appendAssistantBrainSteer(active.id, input.body!, now, {
-        ...(sourceMessageId ? { sourceMessageId } : {}),
-      });
+      const sourceMessageId = currentRunHumanMessageId(
+        source.runId,
+        chatId,
+        source.userId,
+        input.sourceMessageId,
+      );
+      const steer = appendAssistantBrainSteer(
+        active.id,
+        input.body!,
+        now,
+        sourceMessageId ? { sourceMessageId } : {},
+      );
       return { projectId, action: "steer", taskId: active.id, steer };
     }
     case "cancel": {
-      if (!input.sourceMessageId) throw new AssistantBrainError("conflict", "取消必须提供 sourceMessageId");
-      const sourceMessageId = currentRunHumanMessageId(source.runId, chatId, source.userId, input.sourceMessageId);
-      if (!sourceMessageId) throw new AssistantBrainError("conflict", "取消必须绑定当前 run 的 Human 来源消息");
-      const intent = db.select().from(assistantBrainHumanIntent)
-        .where(eq(assistantBrainHumanIntent.sourceMessageId, sourceMessageId)).get();
+      if (!input.sourceMessageId)
+        throw new AssistantBrainError("conflict", "取消必须提供 sourceMessageId");
+      const sourceMessageId = currentRunHumanMessageId(
+        source.runId,
+        chatId,
+        source.userId,
+        input.sourceMessageId,
+      );
+      if (!sourceMessageId)
+        throw new AssistantBrainError("conflict", "取消必须绑定当前 run 的 Human 来源消息");
+      const intent = db
+        .select()
+        .from(assistantBrainHumanIntent)
+        .where(eq(assistantBrainHumanIntent.sourceMessageId, sourceMessageId))
+        .get();
       if (intent) {
-        if (intent.action !== "cancel_active" || (input.taskId && input.taskId !== intent.targetTaskId)) {
+        if (
+          intent.action !== "cancel_active" ||
+          (input.taskId && input.taskId !== intent.targetTaskId)
+        ) {
           throw new AssistantBrainError("conflict", "该消息已经绑定其他大脑意图");
         }
-        return { projectId, action: "cancel", changed: false, task: intent.targetTaskId ? getAssistantBrainTask(intent.targetTaskId) : null };
+        return {
+          projectId,
+          action: "cancel",
+          changed: false,
+          task: intent.targetTaskId ? getAssistantBrainTask(intent.targetTaskId) : null,
+        };
       }
       if (!input.taskId) {
-        if (getActiveAssistantBrainTask(chatId)) throw new AssistantBrainError("conflict", "首次取消需要明确 taskId");
-        db.insert(assistantBrainHumanIntent).values({ sourceMessageId, brainId: rawBrainByChat(chatId)?.id ?? null, action: "cancel_active", createdAt: now }).run();
+        if (getActiveAssistantBrainTask(chatId))
+          throw new AssistantBrainError("conflict", "首次取消需要明确 taskId");
+        db.insert(assistantBrainHumanIntent)
+          .values({
+            sourceMessageId,
+            brainId: rawBrainByChat(chatId)?.id ?? null,
+            action: "cancel_active",
+            createdAt: now,
+          })
+          .run();
         return { projectId, action: "cancel", changed: false, task: null };
       }
       const row = taskInScope(chatId, input.taskId);
-      const task = row.status === "queued" || row.status === "running" || row.status === "retrying"
-        ? cancelAssistantBrainTask(row.id, "user", now) : getAssistantBrainTask(row.id);
+      const task =
+        row.status === "queued" || row.status === "running" || row.status === "retrying"
+          ? cancelAssistantBrainTask(row.id, "user", now)
+          : getAssistantBrainTask(row.id);
       const changed = row.status !== task.status;
-      db.insert(assistantBrainHumanIntent).values({
-        sourceMessageId, brainId: row.brainId, action: "cancel_active", targetTaskId: row.id, changed, createdAt: now,
-      }).run();
+      db.insert(assistantBrainHumanIntent)
+        .values({
+          sourceMessageId,
+          brainId: row.brainId,
+          action: "cancel_active",
+          targetTaskId: row.id,
+          changed,
+          createdAt: now,
+        })
+        .run();
       return { projectId, action: "cancel", changed, task };
     }
     case "claim": {
@@ -288,8 +356,20 @@ export function dispatchAssistantBrainControl(
       const mode = input.mode ?? "deliver";
       if (mode === "summarize") {
         if (view.stale && result.deliveryStatus === "pending") {
-          db.insert(assistantBrainWake).values({ taskId: result.taskId, state: "retained", attempts: 1, createdAt: now, updatedAt: now })
-            .onConflictDoUpdate({ target: assistantBrainWake.taskId, set: { state: "retained", updatedAt: now }, setWhere: eq(assistantBrainWake.state, "active") }).run();
+          db.insert(assistantBrainWake)
+            .values({
+              taskId: result.taskId,
+              state: "retained",
+              attempts: 1,
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: assistantBrainWake.taskId,
+              set: { state: "retained", updatedAt: now },
+              setWhere: eq(assistantBrainWake.state, "active"),
+            })
+            .run();
         }
         return { projectId, action: "claim", claimed: false, result: view };
       }
@@ -342,7 +422,8 @@ const EXPLICIT_BRAIN_CANCEL_PATTERNS = [
   /^(?:please\s+)?(?:cancel|stop)\s+(?:(?:the|current|this)\s+)*(?:brain(?:\s+task)?|background\s+task)(?:\s+please)?[.!！。\s]*$/i,
 ];
 
-const QUOTED_OR_META = /[「」『』“”"`]|解释一下|什么意思|举例|例如|比如|测试句子|反例|论文|文章|标题|meaning\s+of|what\s+does|example\s+of|for\s+example/i;
+const QUOTED_OR_META =
+  /[「」『』“”"`]|解释一下|什么意思|举例|例如|比如|测试句子|反例|论文|文章|标题|meaning\s+of|what\s+does|example\s+of|for\s+example/i;
 const QUESTION_OR_HYPOTHETICAL =
   /[?？]|是否|是不是|会不会|怎么|如何|为什么|为何|什么|哪|谁|吗|呢|如果|假如|假设|要是|万一|讨论|聊一下|提到|\b(?:what\s+does|what\s+is|what's|why|how\s+(?:do|does|to|would)|if|suppose|explain|discuss|whether|meaning)\b/i;
 const NEGATED_BRAIN =
@@ -382,7 +463,11 @@ export function applyAssistantBrainHumanIntent(
   now = new Date(),
 ): void {
   if (!sqlite.inTransaction) {
-    return sqlite.transaction(() => applyAssistantBrainHumanIntent(assistantChatId, sourceMessageId, body, now)).immediate();
+    return sqlite
+      .transaction(() =>
+        applyAssistantBrainHumanIntent(assistantChatId, sourceMessageId, body, now),
+      )
+      .immediate();
   }
   const intent = classifyAssistantBrainHumanIntent(body);
   if (!intent) return;
@@ -424,16 +509,20 @@ export function applyAssistantBrainHumanIntent(
     return sqlite.transaction(applyCancel).immediate();
   }
   try {
-    const task = enqueueAssistantBrainTask(
-      assistantChatId,
-      { brief: intent.brief },
-      now,
-      { sourceMessageId },
-    );
+    const task = enqueueAssistantBrainTask(assistantChatId, { brief: intent.brief }, now, {
+      sourceMessageId,
+    });
     const brain = rawBrainByChat(assistantChatId)!;
-    db.insert(assistantBrainHumanIntent).values({
-      sourceMessageId, brainId: brain.id, action: "dispatch", targetTaskId: task.id, createdAt: now,
-    }).onConflictDoNothing().run();
+    db.insert(assistantBrainHumanIntent)
+      .values({
+        sourceMessageId,
+        brainId: brain.id,
+        action: "dispatch",
+        targetTaskId: task.id,
+        createdAt: now,
+      })
+      .onConflictDoNothing()
+      .run();
   } catch (error) {
     if (
       !(error instanceof AssistantBrainError) &&

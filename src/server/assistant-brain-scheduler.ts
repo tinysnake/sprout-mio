@@ -213,10 +213,7 @@ function buildTaskPrompt(task: AssistantBrainTask, question: string | null): str
 }
 
 function buildSteerPrompt(steer: AssistantBrainSteer): string {
-  return [
-    "调用方追加了新的任务输入（按顺序处理，并据此更新最终结果）：",
-    steer.body,
-  ].join("\n");
+  return ["调用方追加了新的任务输入（按顺序处理，并据此更新最终结果）：", steer.body].join("\n");
 }
 
 function buildFinalizePrompt(): string {
@@ -231,9 +228,19 @@ function persistedBrainSteerIds(rows: any[], taskId: string): Set<string> {
   const inputs = new Set<string>();
   const consumed = new Set<string>();
   for (const row of rows) {
-    if (row.type === "custom_message" && row.customType === "sprout_brain_steer" && row.details?.taskId === taskId && typeof row.details.messageId === "string")
+    if (
+      row.type === "custom_message" &&
+      row.customType === "sprout_brain_steer" &&
+      row.details?.taskId === taskId &&
+      typeof row.details.messageId === "string"
+    )
       inputs.add(row.details.messageId);
-    if (row.type === "custom" && row.customType === "sprout_brain_context" && row.data?.taskId === taskId && Array.isArray(row.data.messageIds)) {
+    if (
+      row.type === "custom" &&
+      row.customType === "sprout_brain_context" &&
+      row.data?.taskId === taskId &&
+      Array.isArray(row.data.messageIds)
+    ) {
       for (const id of row.data.messageIds) if (inputs.has(id)) consumed.add(id);
     }
   }
@@ -242,18 +249,33 @@ function persistedBrainSteerIds(rows: any[], taskId: string): Set<string> {
 
 function recoverSessionUsage(brainId: string, sessionId: string, rows: any[], at: Date): void {
   for (const row of rows) {
-    if (row.type !== "message" || row.message?.role !== "assistant" || typeof row.sproutBrainAttemptId !== "string") continue;
+    if (
+      row.type !== "message" ||
+      row.message?.role !== "assistant" ||
+      typeof row.sproutBrainAttemptId !== "string"
+    )
+      continue;
     const runtime = getAssistantBrainAttemptRuntime(row.sproutBrainAttemptId);
     if (runtime.brain.id !== brainId) throw new Error("Pi session usage 回执归属错误");
     const usage = row.message.usage;
     if (!usage) continue;
-    const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
+    const count = (value: unknown) =>
+      typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
     const inputTokens = count(usage.input ?? usage.inputTokens);
     const outputTokens = count(usage.output ?? usage.outputTokens);
     const cacheReadTokens = count(usage.cacheRead ?? usage.cacheReadTokens);
     const cacheWriteTokens = count(usage.cacheWrite ?? usage.cacheWriteTokens);
-    const totalTokens = count(usage.totalTokens ?? usage.total ?? inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens);
-    recordAssistantBrainUsageReceipt(runtime.attempt.id, `${sessionId}:${row.id}`, { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalTokens }, at);
+    const totalTokens = count(
+      usage.totalTokens ??
+        usage.total ??
+        inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
+    );
+    recordAssistantBrainUsageReceipt(
+      runtime.attempt.id,
+      `${sessionId}:${row.id}`,
+      { inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, totalTokens },
+      at,
+    );
   }
 }
 
@@ -341,9 +363,7 @@ function classifyFailure(error: unknown): {
   if (error instanceof Error) {
     const rawCode = (error as { code?: unknown }).code;
     const code =
-      typeof rawCode === "string"
-        ? rawCode.slice(0, 100) || "internal_error"
-        : "internal_error";
+      typeof rawCode === "string" ? rawCode.slice(0, 100) || "internal_error" : "internal_error";
     const message = error.message.trim().slice(0, 4000) || "大脑执行失败";
     return { code, message, transient: true };
   }
@@ -430,14 +450,13 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         continue;
       }
       try {
-        const usage =
-          assistantBrainAttemptUsage(attempt.id) ?? {
-            inputTokens: attempt.inputTokens,
-            outputTokens: attempt.outputTokens,
-            cacheReadTokens: attempt.cacheReadTokens,
-            cacheWriteTokens: attempt.cacheWriteTokens,
-            totalTokens: attempt.totalTokens,
-          };
+        const usage = assistantBrainAttemptUsage(attempt.id) ?? {
+          inputTokens: attempt.inputTokens,
+          outputTokens: attempt.outputTokens,
+          cacheReadTokens: attempt.cacheReadTokens,
+          cacheWriteTokens: attempt.cacheWriteTokens,
+          totalTokens: attempt.totalTokens,
+        };
         recoverStaleAssistantBrainAttempt(
           attempt.taskId,
           {
@@ -475,10 +494,7 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       .where(
         or(
           inArray(assistantBrainTask.status, ["queued", "running"]),
-          and(
-            eq(assistantBrainTask.status, "retrying"),
-            lte(assistantBrainTask.nextAttemptAt, at),
-          ),
+          and(eq(assistantBrainTask.status, "retrying"), lte(assistantBrainTask.nextAttemptAt, at)),
         ),
       )
       .all() as { chatId: string }[];
@@ -535,11 +551,7 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
     if (activeTask) {
       if (activeTask.status === "running") return;
       if (activeTask.status !== "retrying") return;
-      if (
-        !activeTask.nextAttemptAt ||
-        Date.parse(activeTask.nextAttemptAt) > at.getTime()
-      )
-        return;
+      if (!activeTask.nextAttemptAt || Date.parse(activeTask.nextAttemptAt) > at.getTime()) return;
       try {
         const startedAttempt = startAssistantBrainAttempt(activeTask.id, at);
         launchAttempt(startedAttempt.task, startedAttempt.attempt, active);
@@ -610,7 +622,10 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         if (scannedSessions.get(session.sessionFile) === version) continue;
         const raw = readFileSync(session.sessionFile, "utf8");
         if (!raw.endsWith("\n")) throw new Error("Pi session JSONL 不完整");
-        const [header, ...rows] = raw.trimEnd().split("\n").map(line => JSON.parse(line));
+        const [header, ...rows] = raw
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line));
         if (header.id !== session.sessionId) throw new Error("Pi session usage 身份不匹配");
         recoverSessionUsage(session.brainId, session.sessionId, rows, at);
         scannedSessions.set(session.sessionFile, version);
@@ -731,7 +746,16 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       brain: true,
       brainTaskId: task.id,
       brainLeaseMs: Math.max(1000, Math.min(leaseStaleMs, heartbeatMs * 3)),
-      brainHistory: { seed, entries, confirmed: previousCursor === null ? [] : listAssistantBrainPublicHistory(entry.brainId, null).filter(item => item.rowId <= previousCursor) },
+      brainHistory: {
+        seed,
+        entries,
+        confirmed:
+          previousCursor === null
+            ? []
+            : listAssistantBrainPublicHistory(entry.brainId, null).filter(
+                (item) => item.rowId <= previousCursor,
+              ),
+      },
     };
     let snapshot;
     try {
@@ -751,12 +775,14 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
           .split("\n")
           .filter((line) => line.trim())
           .map((line) => JSON.parse(line) as Record<string, unknown>);
-        if (rows[0]?.id !== session.sessionId)
-          throw new Error("Pi session file header 身份不匹配");
+        if (rows[0]?.id !== session.sessionId) throw new Error("Pi session file header 身份不匹配");
         let seedSeen = false;
         const historyIds = new Set<string>();
         for (const row of rows.slice(1)) {
-          if ((row.type === "custom" || row.type === "custom_entry") && row.customType === "sprout_brain_seed")
+          if (
+            (row.type === "custom" || row.type === "custom_entry") &&
+            row.customType === "sprout_brain_seed"
+          )
             seedSeen = true;
           if (
             row.type === "custom_message" &&
@@ -784,8 +810,15 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         lastRowId: entries.length > 0 ? entries[entries.length - 1]!.rowId : null,
         now: now(),
       });
-      const rows = persisted.trimEnd().split("\n").map(line => JSON.parse(line));
-      reconcileAssistantBrainSteerDelivery(attempt.id, persistedBrainSteerIds(rows, task.id), now());
+      const rows = persisted
+        .trimEnd()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      reconcileAssistantBrainSteerDelivery(
+        attempt.id,
+        persistedBrainSteerIds(rows, task.id),
+        now(),
+      );
       recoverSessionUsage(entry.brainId, session.sessionId, rows, now());
     } catch (error) {
       try {
@@ -802,7 +835,14 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
     }
     const applied = getAssistantBrainAttemptRuntime(attempt.id).attempt.appliedSteerSequence;
     const latestDelivered = applied;
-    return { process: proc, ctx, applied, latestDelivered, sessionFile: snapshot.sessionFile, sessionId: session.sessionId };
+    return {
+      process: proc,
+      ctx,
+      applied,
+      latestDelivered,
+      sessionFile: snapshot.sessionFile,
+      sessionId: session.sessionId,
+    };
   }
 
   async function runAttempt(
@@ -847,7 +887,8 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
           requestStop(entry);
           return;
         }
-        if (!heartbeatAssistantBrainAttempt(entry.attemptId, entry.executorId, now())) requestStop(entry);
+        if (!heartbeatAssistantBrainAttempt(entry.attemptId, entry.executorId, now()))
+          requestStop(entry);
         else entry.process?.brainHeartbeat();
       } catch {
         requestStop(entry);
@@ -960,9 +1001,7 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       refreshApplied();
       // 轮次结束时仍未消费的排队 steer 允许在下一轮重新投递。
       for (const messageId of [...queuedSteers]) {
-        if (
-          listDeliverableAssistantBrainSteers(task.id).some((steer) => steer.id === messageId)
-        )
+        if (listDeliverableAssistantBrainSteers(task.id).some((steer) => steer.id === messageId))
           queuedSteers.delete(messageId);
       }
       return outcome.result;
@@ -1032,12 +1071,28 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         const steer = listAssistantBrainSteersForTask(task.id).find(
           (item: { id: string; sequence: number }) => item.id === messageId,
         );
-        if (!steer) throw new PiHostFailure("runner_protocol_error", "Pi runner 消费了不属于当前任务的 steer");
+        if (!steer)
+          throw new PiHostFailure(
+            "runner_protocol_error",
+            "Pi runner 消费了不属于当前任务的 steer",
+          );
         if (!isTaskActive(entry.taskId, entry.attemptId)) return;
-        const [header, ...rows] = readFileSync(opened.sessionFile, "utf8").trimEnd().split("\n").map(line => JSON.parse(line));
+        const [header, ...rows] = readFileSync(opened.sessionFile, "utf8")
+          .trimEnd()
+          .split("\n")
+          .map((line) => JSON.parse(line));
         if (header.id !== opened.sessionId || !persistedBrainSteerIds(rows, task.id).has(messageId))
-          throw new PiHostFailure("runner_protocol_error", "Pi runner 缺少持久化 steer 上下文消费证据");
-        applied = markAssistantBrainSteerConsumed(steer.id, task.id, attempt.id, steer.sequence, now());
+          throw new PiHostFailure(
+            "runner_protocol_error",
+            "Pi runner 缺少持久化 steer 上下文消费证据",
+          );
+        applied = markAssistantBrainSteerConsumed(
+          steer.id,
+          task.id,
+          attempt.id,
+          steer.sequence,
+          now(),
+        );
         const waiter = steerWaiters.get(messageId);
         if (waiter) waiter.resolve("delivered");
       };
@@ -1046,7 +1101,10 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       };
       proc.onDelivered = (messageId) => {
         if (steerWaiters.has(messageId) || activePromptSteer?.id === messageId) {
-          throw new PiHostFailure("runner_protocol_error", "旧协议 steer 投递回执不能证明上下文消费");
+          throw new PiHostFailure(
+            "runner_protocol_error",
+            "旧协议 steer 投递回执不能证明上下文消费",
+          );
         }
       };
       proc.onRejected = (messageId) => {

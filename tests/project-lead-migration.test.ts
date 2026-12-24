@@ -29,7 +29,10 @@ describe("Project Lead 迁移回填", () => {
     };
     const before = {
       ...journal,
-      entries: journal.entries.slice(0, journal.entries.findIndex((entry) => entry.tag === "0077_grey_plazm")),
+      entries: journal.entries.slice(
+        0,
+        journal.entries.findIndex((entry) => entry.tag === "0077_grey_plazm"),
+      ),
     };
     writeFileSync(join(migrations, "meta", "_journal.json"), JSON.stringify(before));
 

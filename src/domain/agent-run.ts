@@ -201,12 +201,7 @@ export function listAgentRunInputs(id: string, ctx: ProjectContext): AgentRunInp
     .select({ input: agentRunInput })
     .from(agentRunInput)
     .innerJoin(message, eq(message.id, agentRunInput.messageId))
-    .where(
-      and(
-        eq(agentRunInput.runId, id),
-        ne(message.senderKind, "assistant_brain_wake"),
-      ),
-    )
+    .where(and(eq(agentRunInput.runId, id), ne(message.senderKind, "assistant_brain_wake")))
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
     .all()
     .map(({ input }: { input: typeof agentRunInput.$inferSelect }) => ({
@@ -383,9 +378,7 @@ export function reattachMessageToRun(
   }
   for (const row of existing) {
     db.delete(agentRunInput)
-      .where(
-        and(eq(agentRunInput.runId, row.runId), eq(agentRunInput.messageId, messageId)),
-      )
+      .where(and(eq(agentRunInput.runId, row.runId), eq(agentRunInput.messageId, messageId)))
       .run();
   }
   const activeBefore = db
@@ -404,9 +397,7 @@ export function reattachMessageToRun(
     { instanceId: instance.id, chatId: current.id, projectId: current.projectId },
     ctx.requestId,
   );
-  db.insert(agentRunInput)
-    .values({ runId: run.id, messageId, disposition: "pending" })
-    .run();
+  db.insert(agentRunInput).values({ runId: run.id, messageId, disposition: "pending" }).run();
   if (activeBefore && !options.skipInterrupt) {
     interruptApprovalCardsForRunInput(run.id, messageId);
   }
@@ -1004,14 +995,28 @@ export function settleAgentRun(
   const settled = sqlite
     .transaction(() => {
       const row = runRow(id, ctx);
-      if (row.status !== "running" && !(row.status === "queued" && (outcome.status === "aborted" || outcome.status === "interrupted")))
+      if (
+        row.status !== "running" &&
+        !(
+          row.status === "queued" &&
+          (outcome.status === "aborted" || outcome.status === "interrupted")
+        )
+      )
         throw new AgentRunError("conflict", `Run 不能从 ${row.status} 变为 ${outcome.status}`);
       const { reply, status, ...outcomeData } = outcome;
-      const { resultIds = [], ...data } = { resultIds: undefined as string[] | undefined, ...outcomeData };
+      const { resultIds = [], ...data } = {
+        resultIds: undefined as string[] | undefined,
+        ...outcomeData,
+      };
       // An interrupted foreground run may have streamed a result without completing
       // the declaration and freshness transaction. Never publish that partial reply.
-      const hasBrainClaim = status !== "completed" && db.select({ id: assistantBrainResult.id })
-        .from(assistantBrainResult).where(eq(assistantBrainResult.deliveryClaimRunId, id)).get();
+      const hasBrainClaim =
+        status !== "completed" &&
+        db
+          .select({ id: assistantBrainResult.id })
+          .from(assistantBrainResult)
+          .where(eq(assistantBrainResult.deliveryClaimRunId, id))
+          .get();
       const body = hasBrainClaim ? undefined : reply?.trim();
       if (status === "completed" && (outcome.stopReason !== "stop" || !body))
         throw new AgentRunError("conflict", "Run 未返回有效的正常回复");

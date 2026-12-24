@@ -34,9 +34,12 @@ function withoutBrainResultMarker(value: string, streaming = false): string {
   const complete = BRAIN_RESULT_DECLARATION.exec(value);
   if (complete) return value.slice(0, complete.index);
   if (!streaming) return value;
-  for (let length = Math.min(BRAIN_RESULT_MARKER_PREFIX.length, value.length); length > 0; length--) {
-    if (value.endsWith(BRAIN_RESULT_MARKER_PREFIX.slice(0, length)))
-      return value.slice(0, -length);
+  for (
+    let length = Math.min(BRAIN_RESULT_MARKER_PREFIX.length, value.length);
+    length > 0;
+    length--
+  ) {
+    if (value.endsWith(BRAIN_RESULT_MARKER_PREFIX.slice(0, length))) return value.slice(0, -length);
   }
   const markerStart = value.lastIndexOf(BRAIN_RESULT_MARKER_PREFIX);
   if (markerStart >= 0) {

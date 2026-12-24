@@ -252,7 +252,8 @@ export function issueAssistantBrainToolGrant(
         .from(assistantBrainAttempt)
         .where(eq(assistantBrainAttempt.id, attemptId))
         .get();
-      const task = attempt &&
+      const task =
+        attempt &&
         db.select().from(assistantBrainTask).where(eq(assistantBrainTask.id, taskId)).get();
       const brain = task
         ? db.select().from(assistantBrain).where(eq(assistantBrain.id, task.brainId)).get()
@@ -280,7 +281,13 @@ export function issueAssistantBrainToolGrant(
         attemptId: attempt.id,
         requestId: ctx.requestId,
       });
-      if (db.select().from(assistantBrainToolGrant).where(eq(assistantBrainToolGrant.attemptId, attemptId)).get())
+      if (
+        db
+          .select()
+          .from(assistantBrainToolGrant)
+          .where(eq(assistantBrainToolGrant.attemptId, attemptId))
+          .get()
+      )
         throw new RemoteError("remote_request_conflict");
       const id = newId(ID_PREFIXES.remoteToolGrant);
       const expiresAt = new Date(ctx.now.getTime() + BRAIN_GRANT_TTL_MS);
@@ -348,10 +355,7 @@ type BrainRemoteContext = {
   now: Date;
 };
 
-function authenticateBrain(
-  request: Request,
-  ctx: RuntimeContext,
-): BrainRemoteContext | null {
+function authenticateBrain(request: Request, ctx: RuntimeContext): BrainRemoteContext | null {
   const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
   if (!bearer) return null;
   const grant = db
@@ -360,8 +364,7 @@ function authenticateBrain(
     .where(eq(assistantBrainToolGrant.secretHash, hashCredential(bearer[1])))
     .get();
   if (!grant) return null;
-  if (grant.revokedAt || grant.expiresAt <= ctx.now)
-    throw new RemoteError("remote_grant_invalid");
+  if (grant.revokedAt || grant.expiresAt <= ctx.now) throw new RemoteError("remote_grant_invalid");
   const live = brainRegistry.get(grant.id);
   if (
     !live ||
@@ -417,8 +420,7 @@ function authenticateRequest(
       .from(remoteToolGrant)
       .where(eq(remoteToolGrant.secretHash, hashCredential(bearer[1])))
       .get();
-    if (runGrant)
-      return { kind: "run", ...authenticate(request, ctx) };
+    if (runGrant) return { kind: "run", ...authenticate(request, ctx) };
   }
   const brain = authenticateBrain(request, ctx);
   if (brain) return brain;
@@ -556,7 +558,10 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           if (parsed.call.type === "assistant_brain_submit") {
             const input = assistantBrainSubmitInputSchema.parse(parsed.call.input);
             if (input.contextSteerMessageIds === undefined) throw new RemoteError("conflict");
-            const steerSequence = resolveAssistantBrainContextSteerSequence(actorContext.attemptId, input.contextSteerMessageIds);
+            const steerSequence = resolveAssistantBrainContextSteerSequence(
+              actorContext.attemptId,
+              input.contextSteerMessageIds,
+            );
             recordAssistantBrainSubmission(
               actorContext.attemptId,
               { kind: input.kind, text: input.text },

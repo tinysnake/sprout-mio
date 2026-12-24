@@ -15,9 +15,15 @@ export function isHiddenMessageSenderKind(kind: MessageSenderKind): boolean {
   return HIDDEN_MESSAGE_SENDER_KINDS.has(kind);
 }
 
-export function publicThreadAnchor(parentChatId: string, anchorMessageId: string | null): string | undefined {
+export function publicThreadAnchor(
+  parentChatId: string,
+  anchorMessageId: string | null,
+): string | undefined {
   if (!anchorMessageId) return undefined;
-  const anchor = db.select({ senderKind: message.senderKind }).from(message)
-    .where(and(eq(message.id, anchorMessageId), eq(message.chatId, parentChatId))).get();
+  const anchor = db
+    .select({ senderKind: message.senderKind })
+    .from(message)
+    .where(and(eq(message.id, anchorMessageId), eq(message.chatId, parentChatId)))
+    .get();
   return anchor && isPublicMessageSenderKind(anchor.senderKind) ? anchorMessageId : undefined;
 }

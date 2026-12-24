@@ -30,8 +30,11 @@ export type AssistantBrainSessionRecord = typeof assistantBrainSession.$inferSel
 
 export function getAssistantBrainSession(brainId: string): AssistantBrainSessionRecord | null {
   return (
-    db.select().from(assistantBrainSession).where(eq(assistantBrainSession.brainId, brainId)).get() ??
-    null
+    db
+      .select()
+      .from(assistantBrainSession)
+      .where(eq(assistantBrainSession.brainId, brainId))
+      .get() ?? null
   );
 }
 
@@ -161,12 +164,14 @@ export function listAssistantBrainPublicHistory(
     )
     .orderBy(asc(sql`${message}.rowid`))
     .all();
-  return rows.map((row: { rowId: number; messageId: string; senderKind: string; text: string }) => ({
-    rowId: Number(row.rowId),
-    messageId: row.messageId,
-    role: row.senderKind === "human" ? "human" : "assistant",
-    text: row.text,
-  }));
+  return rows.map(
+    (row: { rowId: number; messageId: string; senderKind: string; text: string }) => ({
+      rowId: Number(row.rowId),
+      messageId: row.messageId,
+      role: row.senderKind === "human" ? "human" : "assistant",
+      text: row.text,
+    }),
+  );
 }
 
 export function getAssistantBrainAttemptRuntime(attemptId: string) {
@@ -217,12 +222,7 @@ export function listDeliverableAssistantBrainSteers(
   return db
     .select()
     .from(assistantBrainSteer)
-    .where(
-      and(
-        eq(assistantBrainSteer.taskId, taskId),
-        isNull(assistantBrainSteer.deliveredAt),
-      ),
-    )
+    .where(and(eq(assistantBrainSteer.taskId, taskId), isNull(assistantBrainSteer.deliveredAt)))
     .orderBy(asc(assistantBrainSteer.sequence))
     .all();
 }
@@ -372,10 +372,7 @@ export function listRunningAssistantBrainAttempts() {
     .from(assistantBrainAttempt)
     .innerJoin(assistantBrainTask, eq(assistantBrainTask.id, assistantBrainAttempt.taskId))
     .where(
-      and(
-        eq(assistantBrainAttempt.status, "running"),
-        eq(assistantBrainTask.status, "running"),
-      ),
+      and(eq(assistantBrainAttempt.status, "running"), eq(assistantBrainTask.status, "running")),
     )
     .all();
 }
@@ -406,10 +403,7 @@ export function recordAssistantBrainSubmission(
   return sqlite
     .transaction(() => {
       const runtime = getAssistantBrainAttemptRuntime(attemptId);
-      if (
-        runtime.attempt.status !== "running" ||
-        runtime.task.status !== "running"
-      )
+      if (runtime.attempt.status !== "running" || runtime.task.status !== "running")
         throw new AssistantBrainRuntimeError("inactive", "大脑任务已不在运行");
       // appliedSteerSequence 是服务端已确认消费的可信上界；旧工具调用可以携带更早的
       // 上下文水位（<= applied）迟到提交，但不能用最新 steer 序号越级提交。
@@ -440,10 +434,7 @@ export function recordAssistantBrainSubmission(
           submittedAt: now,
         })
         .where(
-          and(
-            eq(assistantBrainAttempt.id, attemptId),
-            eq(assistantBrainAttempt.status, "running"),
-          ),
+          and(eq(assistantBrainAttempt.id, attemptId), eq(assistantBrainAttempt.status, "running")),
         )
         .run();
       if (updated.changes !== 1)
@@ -519,26 +510,49 @@ export function markAssistantBrainSteerConsumed(
 }
 
 /** Reconcile the current attempt against durable, host-authored SDK context records. */
-export function reconcileAssistantBrainSteerDelivery(attemptId: string, ids: ReadonlySet<string>, now: Date): number {
-  return sqlite.transaction(() => {
-    const { task, attempt } = getAssistantBrainAttemptRuntime(attemptId);
-    if (task.status !== "running" || attempt.status !== "running") throw new AssistantBrainRuntimeError("inactive", "大脑尝试已结束");
-    let applied = 0;
-    let continuous = true;
-    for (const steer of listAssistantBrainSteersForTask(task.id)) {
-      if (!ids.has(steer.id)) {
-        continuous = false;
-        if (steer.deliveredAt !== null) db.update(assistantBrainSteer).set({ deliveredAt: null, deliveredAttemptId: null }).where(eq(assistantBrainSteer.id, steer.id)).run();
-      } else {
-        if (steer.deliveredAt === null) db.update(assistantBrainSteer).set({ deliveredAt: now, deliveredAttemptId: attemptId }).where(eq(assistantBrainSteer.id, steer.id)).run();
-        if (continuous) applied = steer.sequence;
+export function reconcileAssistantBrainSteerDelivery(
+  attemptId: string,
+  ids: ReadonlySet<string>,
+  now: Date,
+): number {
+  return sqlite
+    .transaction(() => {
+      const { task, attempt } = getAssistantBrainAttemptRuntime(attemptId);
+      if (task.status !== "running" || attempt.status !== "running")
+        throw new AssistantBrainRuntimeError("inactive", "大脑尝试已结束");
+      let applied = 0;
+      let continuous = true;
+      for (const steer of listAssistantBrainSteersForTask(task.id)) {
+        if (!ids.has(steer.id)) {
+          continuous = false;
+          if (steer.deliveredAt !== null)
+            db.update(assistantBrainSteer)
+              .set({ deliveredAt: null, deliveredAttemptId: null })
+              .where(eq(assistantBrainSteer.id, steer.id))
+              .run();
+        } else {
+          if (steer.deliveredAt === null)
+            db.update(assistantBrainSteer)
+              .set({ deliveredAt: now, deliveredAttemptId: attemptId })
+              .where(eq(assistantBrainSteer.id, steer.id))
+              .run();
+          if (continuous) applied = steer.sequence;
+        }
       }
-    }
-    db.update(assistantBrainAttempt).set({ dispatchedSteerSequence: applied, appliedSteerSequence: applied,
-      submittedKind: null, submittedText: null, submittedAt: null, submittedSteerSequence: 0,
-    }).where(eq(assistantBrainAttempt.id, attemptId)).run();
-    return applied;
-  }).immediate();
+      db.update(assistantBrainAttempt)
+        .set({
+          dispatchedSteerSequence: applied,
+          appliedSteerSequence: applied,
+          submittedKind: null,
+          submittedText: null,
+          submittedAt: null,
+          submittedSteerSequence: 0,
+        })
+        .where(eq(assistantBrainAttempt.id, attemptId))
+        .run();
+      return applied;
+    })
+    .immediate();
 }
 
 /** 将工具调用所在模型上下文实际已消费的 steer IDs 映射为可信连续水位（只接受本任务 steer）。 */
@@ -549,8 +563,10 @@ export function resolveAssistantBrainContextSteerSequence(
   const runtime = getAssistantBrainAttemptRuntime(attemptId);
   const ids = new Set(messageIds);
   const steers = listAssistantBrainSteersForTask(runtime.task.id);
-  const deliveredIds = new Set(steers.filter(steer => steer.deliveredAt !== null).map(steer => steer.id));
-  if (ids.size !== messageIds.length || messageIds.some(id => !deliveredIds.has(id))) {
+  const deliveredIds = new Set(
+    steers.filter((steer) => steer.deliveredAt !== null).map((steer) => steer.id),
+  );
+  if (ids.size !== messageIds.length || messageIds.some((id) => !deliveredIds.has(id))) {
     throw new AssistantBrainRuntimeError("conflict", "提交包含未确认消费或不属于当前任务的 steer");
   }
   let sequence = 0;
@@ -580,16 +596,30 @@ export function recordAssistantBrainUsageReceipt(
         .where(eq(assistantBrainAttempt.id, attemptId))
         .get();
       if (!attempt) return null;
-      if (attempt.phase !== "execution") throw new AssistantBrainRuntimeError("conflict", "预检尝试不能记录模型 usage");
+      if (attempt.phase !== "execution")
+        throw new AssistantBrainRuntimeError("conflict", "预检尝试不能记录模型 usage");
       const inserted = db
         .insert(assistantBrainUsageReceipt)
         .values({ attemptId, receiptId: id, ...usage, createdAt: now })
         .onConflictDoNothing()
         .run();
       if (inserted.changes !== 1) {
-        const prior = db.select().from(assistantBrainUsageReceipt)
-          .where(and(eq(assistantBrainUsageReceipt.attemptId, attemptId), eq(assistantBrainUsageReceipt.receiptId, id))).get();
-        if (!prior || Object.entries(usage).some(([key, count]) => prior[key as keyof AssistantBrainUsage] !== count))
+        const prior = db
+          .select()
+          .from(assistantBrainUsageReceipt)
+          .where(
+            and(
+              eq(assistantBrainUsageReceipt.attemptId, attemptId),
+              eq(assistantBrainUsageReceipt.receiptId, id),
+            ),
+          )
+          .get();
+        if (
+          !prior ||
+          Object.entries(usage).some(
+            ([key, count]) => prior[key as keyof AssistantBrainUsage] !== count,
+          )
+        )
           throw new AssistantBrainRuntimeError("conflict", "同一 usage 回执 ID 的数据不一致");
         return {
           inputTokens: attempt.inputTokens,
@@ -606,19 +636,22 @@ export function recordAssistantBrainUsageReceipt(
         cacheWriteTokens: attempt.cacheWriteTokens + usage.cacheWriteTokens,
         totalTokens: attempt.totalTokens + usage.totalTokens,
       };
-      if (Object.values(usage).every(count => count === 0)) return next;
+      if (Object.values(usage).every((count) => count === 0)) return next;
       db.update(assistantBrainAttempt)
         .set(next)
         .where(eq(assistantBrainAttempt.id, attemptId))
         .run();
       if (attempt.status !== "running") {
-        db.update(assistantBrainTask).set({
-          inputTokens: sql`${assistantBrainTask.inputTokens} + ${usage.inputTokens}`,
-          outputTokens: sql`${assistantBrainTask.outputTokens} + ${usage.outputTokens}`,
-          cacheReadTokens: sql`${assistantBrainTask.cacheReadTokens} + ${usage.cacheReadTokens}`,
-          cacheWriteTokens: sql`${assistantBrainTask.cacheWriteTokens} + ${usage.cacheWriteTokens}`,
-          totalTokens: sql`${assistantBrainTask.totalTokens} + ${usage.totalTokens}`,
-        }).where(eq(assistantBrainTask.id, attempt.taskId)).run();
+        db.update(assistantBrainTask)
+          .set({
+            inputTokens: sql`${assistantBrainTask.inputTokens} + ${usage.inputTokens}`,
+            outputTokens: sql`${assistantBrainTask.outputTokens} + ${usage.outputTokens}`,
+            cacheReadTokens: sql`${assistantBrainTask.cacheReadTokens} + ${usage.cacheReadTokens}`,
+            cacheWriteTokens: sql`${assistantBrainTask.cacheWriteTokens} + ${usage.cacheWriteTokens}`,
+            totalTokens: sql`${assistantBrainTask.totalTokens} + ${usage.totalTokens}`,
+          })
+          .where(eq(assistantBrainTask.id, attempt.taskId))
+          .run();
       }
       return next;
     })
@@ -646,7 +679,12 @@ export function latestDeliveredAssistantBrainSteerSequence(taskId: string): numb
     db
       .select({ value: sql<number>`coalesce(max(${assistantBrainSteer.sequence}), 0)` })
       .from(assistantBrainSteer)
-      .where(and(eq(assistantBrainSteer.taskId, taskId), sql`${assistantBrainSteer.deliveredAt} is not null`))
+      .where(
+        and(
+          eq(assistantBrainSteer.taskId, taskId),
+          sql`${assistantBrainSteer.deliveredAt} is not null`,
+        ),
+      )
       .get()?.value ?? 0
   );
 }

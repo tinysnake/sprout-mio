@@ -171,11 +171,22 @@ export class PiSessionProcess {
       }
       const event = parsed.data;
       if (this.brain && event.type !== "failure") {
-        const expected = event.type === "ready" ? this.brainPhase === "opening"
-          : event.type === "settled" ? this.brainPhase === "prompting"
-          : this.brainPhase === "prompting" || this.brainPhase === "closing";
-        if (!expected || event.type === "turn_context_submitted" || ("messageId" in event && event.type !== "input_consumed" && !this.brainMessageIds.has(event.messageId))) {
-          this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议事件时序或输入身份错误"));
+        const expected =
+          event.type === "ready"
+            ? this.brainPhase === "opening"
+            : event.type === "settled"
+              ? this.brainPhase === "prompting"
+              : this.brainPhase === "prompting" || this.brainPhase === "closing";
+        if (
+          !expected ||
+          event.type === "turn_context_submitted" ||
+          ("messageId" in event &&
+            event.type !== "input_consumed" &&
+            !this.brainMessageIds.has(event.messageId))
+        ) {
+          this.fail(
+            new PiHostFailure("runner_protocol_error", "Pi runner 协议事件时序或输入身份错误"),
+          );
           return;
         }
         if (event.type === "ready" || event.type === "settled") this.brainPhase = "idle";
@@ -194,7 +205,9 @@ export class PiSessionProcess {
         continue;
       }
       if (event.type === "failure") {
-        this.fail(new PiHostFailure(event.code, event.message, event.stopReason, event.text, event.usage));
+        this.fail(
+          new PiHostFailure(event.code, event.message, event.stopReason, event.text, event.usage),
+        );
         continue;
       }
       if (event.type === "turn_context_submitted") {
@@ -249,7 +262,10 @@ export class PiSessionProcess {
       }
     }
     if (this.brain && !this.fatal && this.buffer && !this.frameTimer) {
-      this.frameTimer = setTimeout(() => this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议帧未完整结束")), 5000);
+      this.frameTimer = setTimeout(
+        () => this.fail(new PiHostFailure("runner_protocol_error", "Pi runner 协议帧未完整结束")),
+        5000,
+      );
     }
   }
 
@@ -301,7 +317,10 @@ export class PiSessionProcess {
     return event.snapshot;
   }
 
-  async prompt(prepared: PreparedPiMessage, brainSteer = false): Promise<{
+  async prompt(
+    prepared: PreparedPiMessage,
+    brainSteer = false,
+  ): Promise<{
     text: string;
     stopReason: string;
     usage?: AssistantBrainUsage;
@@ -313,7 +332,8 @@ export class PiSessionProcess {
       throw new PiHostFailure("turn_context_unavailable", "轮初上下文尚未准备");
     this.awaitingSettled = true;
     if (this.brain) {
-      if (this.brainPhase !== "idle") throw new PiHostFailure("runner_protocol_error", "Pi runner 尚未准备接收 prompt");
+      if (this.brainPhase !== "idle")
+        throw new PiHostFailure("runner_protocol_error", "Pi runner 尚未准备接收 prompt");
       this.brainPhase = "prompting";
       this.brainMessageIds = new Set([messageId]);
     }

@@ -70,7 +70,8 @@ export function chatGovernanceFacts(scope: ChatGovernanceScope, actor: ChatActor
   const canChangeMembers = can("member_add") && can("member_remove");
   const canChangeLead = can("lead_change");
   // 标题是会话自身的名字，DM 也该能改名；大脑协作标题固定，不属于可编辑治理。
-  const canRenameTitle = scope.collabKind !== "brain" && decide("title_change", scope, actor.kind, actorId);
+  const canRenameTitle =
+    scope.collabKind !== "brain" && decide("title_change", scope, actor.kind, actorId);
   const reason = crew && !canChangeMembers ? denialReason(scope, actor.kind) : undefined;
   return {
     ownerKind: scope.ownerKind,

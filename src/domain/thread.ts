@@ -91,8 +91,7 @@ export function createThread(
     .from(agentProfile)
     .where(eq(agentProfile.id, agentProfileId))
     .get();
-  if (parentAgent?.purpose === "assistant")
-    throw new ChatError("conflict", "小助手不支持子话题");
+  if (parentAgent?.purpose === "assistant") throw new ChatError("conflict", "小助手不支持子话题");
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
     .from(projectMember)
@@ -117,10 +116,7 @@ export function createThread(
         )
         .get()
     : undefined;
-  if (
-    input.anchorMessageId &&
-    (!anchor || !isPublicMessageSenderKind(anchor.senderKind))
-  )
+  if (input.anchorMessageId && (!anchor || !isPublicMessageSenderKind(anchor.senderKind)))
     throw new ChatError("not_found", "锚点消息不存在");
   const chatId = newId(ID_PREFIXES.chat);
   const instanceId = newId(ID_PREFIXES.instance);

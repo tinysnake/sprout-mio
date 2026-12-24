@@ -37,9 +37,11 @@ function wakeBody(
   ].join("\n");
 }
 
-function resultNeedsWake(
-  task: typeof assistantBrainTask.$inferSelect,
-): { needed: boolean; held?: boolean; resultId?: string } {
+function resultNeedsWake(task: typeof assistantBrainTask.$inferSelect): {
+  needed: boolean;
+  held?: boolean;
+  resultId?: string;
+} {
   if (task.status === "failed") return { needed: true };
   if (task.status !== "completed") return { needed: false };
   const result = db
@@ -65,11 +67,7 @@ function resultNeedsWake(
 }
 
 function wakeTracking(taskId: string) {
-  return db
-    .select()
-    .from(assistantBrainWake)
-    .where(eq(assistantBrainWake.taskId, taskId))
-    .get();
+  return db.select().from(assistantBrainWake).where(eq(assistantBrainWake.taskId, taskId)).get();
 }
 
 function setWakeTracking(
@@ -103,7 +101,9 @@ export function wakeAssistantBrainForegroundForChat(
   now = new Date(),
 ): string[] {
   if (!sqlite.inTransaction) {
-    return sqlite.transaction(() => wakeAssistantBrainForegroundForChat(assistantChatId, now)).immediate();
+    return sqlite
+      .transaction(() => wakeAssistantBrainForegroundForChat(assistantChatId, now))
+      .immediate();
   }
   let current: ReturnType<typeof requireActiveAssistantDm>["current"];
   let profileId: string;
@@ -120,11 +120,7 @@ export function wakeAssistantBrainForegroundForChat(
     .from(assistantBrain)
     .where(eq(assistantBrain.assistantChatId, assistantChatId))
     .get();
-  if (
-    !brain ||
-    brain.projectId !== current.projectId ||
-    brain.agentProfileId !== profileId
-  ) {
+  if (!brain || brain.projectId !== current.projectId || brain.agentProfileId !== profileId) {
     return [];
   }
   const instance = db
@@ -244,7 +240,11 @@ export function wakeAssistantBrainForegroundForChat(
     }
     // A failure notification has no result to claim. A successful result remains
     // eligible for wake until its public delivery or explicit retirement.
-    if (task.status === "failed" && linked.runStatus === "completed" && linked.disposition === "delivered") {
+    if (
+      task.status === "failed" &&
+      linked.runStatus === "completed" &&
+      linked.disposition === "delivered"
+    ) {
       setWakeTracking(task.id, "consumed", Math.max(1, tracking?.attempts ?? 1), now);
       continue;
     }

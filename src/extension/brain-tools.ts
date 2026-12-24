@@ -36,9 +36,12 @@ export function registerBrainTools(
           isError: true,
         };
       const contextSteerMessageIds = getContextSteerMessageIds?.(id);
-      if (contextSteerMessageIds === undefined) return {
-        content: [{ type: "text", text: "Unverified model turn context" }], details: {}, isError: true,
-      };
+      if (contextSteerMessageIds === undefined)
+        return {
+          content: [{ type: "text", text: "Unverified model turn context" }],
+          details: {},
+          isError: true,
+        };
       const request = remoteAgentRequestSchema.parse({
         version: 2,
         call: {

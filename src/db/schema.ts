@@ -89,51 +89,55 @@ export const project = sqliteTable(
   ],
 );
 
-export const assistantProposal = sqliteTable("assistant_proposal", {
-  id: text("id").primaryKey(),
-  assistantChatId: text("assistant_chat_id")
-    .notNull()
-    .references((): AnySQLiteColumn => chat.id),
-  sourceRunId: text("source_run_id").references((): AnySQLiteColumn => agentRun.id),
-  sourceBrainTaskId: text("source_brain_task_id").references(
-    (): AnySQLiteColumn => assistantBrainTask.id,
-  ),
-  sourceBrainAttemptId: text("source_brain_attempt_id").references(
-    (): AnySQLiteColumn => assistantBrainAttempt.id,
-  ),
-  humanId: text("human_id")
-    .notNull()
-    .references(() => user.id),
-  target: text("target", { mode: "json" })
-    .$type<import("../contracts/assistant").AssistantTarget>()
-    .notNull(),
-  targetProjectId: text("target_project_id")
-    .notNull()
-    .references((): AnySQLiteColumn => project.id),
-  targetChatId: text("target_chat_id")
-    .notNull()
-    .references((): AnySQLiteColumn => chat.id),
-  agentProfileId: text("agent_profile_id").notNull(),
-  instanceId: text("instance_id")
-    .notNull()
-    .references((): AnySQLiteColumn => agentInstance.id),
-  body: text("body").notNull(),
-  operationHash: text("operation_hash").notNull(),
-  version: integer("version").notNull().default(1),
-  status: text("status", { enum: ["pending", "submitted", "rejected", "revoked"] })
-    .notNull()
-    .default("pending"),
-  createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
-  expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
-  confirmedBy: text("confirmed_by"),
-  confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
-  workMessageId: text("work_message_id").unique(),
-}, (table) => [
-  check(
-    "assistant_proposal_source_check",
-    sql`(${table.sourceRunId} is not null and ${table.sourceBrainTaskId} is null and ${table.sourceBrainAttemptId} is null) or (${table.sourceRunId} is null and ${table.sourceBrainTaskId} is not null and ${table.sourceBrainAttemptId} is not null)`,
-  ),
-]);
+export const assistantProposal = sqliteTable(
+  "assistant_proposal",
+  {
+    id: text("id").primaryKey(),
+    assistantChatId: text("assistant_chat_id")
+      .notNull()
+      .references((): AnySQLiteColumn => chat.id),
+    sourceRunId: text("source_run_id").references((): AnySQLiteColumn => agentRun.id),
+    sourceBrainTaskId: text("source_brain_task_id").references(
+      (): AnySQLiteColumn => assistantBrainTask.id,
+    ),
+    sourceBrainAttemptId: text("source_brain_attempt_id").references(
+      (): AnySQLiteColumn => assistantBrainAttempt.id,
+    ),
+    humanId: text("human_id")
+      .notNull()
+      .references(() => user.id),
+    target: text("target", { mode: "json" })
+      .$type<import("../contracts/assistant").AssistantTarget>()
+      .notNull(),
+    targetProjectId: text("target_project_id")
+      .notNull()
+      .references((): AnySQLiteColumn => project.id),
+    targetChatId: text("target_chat_id")
+      .notNull()
+      .references((): AnySQLiteColumn => chat.id),
+    agentProfileId: text("agent_profile_id").notNull(),
+    instanceId: text("instance_id")
+      .notNull()
+      .references((): AnySQLiteColumn => agentInstance.id),
+    body: text("body").notNull(),
+    operationHash: text("operation_hash").notNull(),
+    version: integer("version").notNull().default(1),
+    status: text("status", { enum: ["pending", "submitted", "rejected", "revoked"] })
+      .notNull()
+      .default("pending"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    confirmedBy: text("confirmed_by"),
+    confirmedAt: integer("confirmed_at", { mode: "timestamp_ms" }),
+    workMessageId: text("work_message_id").unique(),
+  },
+  (table) => [
+    check(
+      "assistant_proposal_source_check",
+      sql`(${table.sourceRunId} is not null and ${table.sourceBrainTaskId} is null and ${table.sourceBrainAttemptId} is null) or (${table.sourceRunId} is null and ${table.sourceBrainTaskId} is not null and ${table.sourceBrainAttemptId} is not null)`,
+    ),
+  ],
+);
 export const assistantWatch = sqliteTable(
   "assistant_watch",
   {
@@ -572,7 +576,9 @@ export const assistantBrainTask = sqliteTable(
     status: text("status", { enum: ASSISTANT_BRAIN_TASK_STATUSES }).notNull(),
     brief: text("brief").notNull(),
     context: text("context", { mode: "json" }).$type<AssistantBrainContextFact[]>().notNull(),
-    sourceMessageId: text("source_message_id").references(() => message.id, { onDelete: "restrict" }),
+    sourceMessageId: text("source_message_id").references(() => message.id, {
+      onDelete: "restrict",
+    }),
     dedupKey: text("dedup_key"),
     sourceMessageRowid: integer("source_message_rowid").notNull().default(0),
     model: text("model"),
@@ -608,7 +614,10 @@ export const assistantBrainTask = sqliteTable(
       "assistant_brain_task_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
-    check("assistant_brain_task_brief_check", sql`length(trim(${table.brief}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`),
+    check(
+      "assistant_brain_task_brief_check",
+      sql`length(trim(${table.brief}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`,
+    ),
     check(
       "assistant_brain_task_dedup_key_check",
       sql`(${table.sourceMessageId} is null or ${table.dedupKey} is not null) and (${table.dedupKey} is null or (length(${table.dedupKey}) = 64 and ${table.dedupKey} not glob '*[^0-9a-f]*'))`,
@@ -663,7 +672,9 @@ export const assistantBrainWake = sqliteTable(
     taskId: text("task_id")
       .primaryKey()
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
-    state: text("state", { enum: ["active", "consumed", "retained", "stopped", "exhausted"] }).notNull(),
+    state: text("state", {
+      enum: ["active", "consumed", "retained", "stopped", "exhausted"],
+    }).notNull(),
     attempts: integer("attempts").notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
@@ -690,19 +701,27 @@ export const assistantBrainSteer = sqliteTable(
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
     sequence: integer("sequence").notNull(),
     body: text("body").notNull(),
-    sourceMessageId: text("source_message_id").references(() => message.id, { onDelete: "restrict" }),
+    sourceMessageId: text("source_message_id").references(() => message.id, {
+      onDelete: "restrict",
+    }),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
     deliveredAt: integer("delivered_at", { mode: "timestamp_ms" }),
     deliveredAttemptId: text("delivered_attempt_id"),
   },
   (table) => [
     uniqueIndex("assistant_brain_steer_task_sequence_unique").on(table.taskId, table.sequence),
-    foreignKey({ columns: [table.deliveredAttemptId, table.taskId], foreignColumns: [assistantBrainAttempt.id, assistantBrainAttempt.taskId] }),
+    foreignKey({
+      columns: [table.deliveredAttemptId, table.taskId],
+      foreignColumns: [assistantBrainAttempt.id, assistantBrainAttempt.taskId],
+    }),
     check(
       "assistant_brain_steer_sequence_check",
       sql`typeof(${table.sequence}) = 'integer' and ${table.sequence} >= 1`,
     ),
-    check("assistant_brain_steer_body_check", sql`length(trim(${table.body}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`),
+    check(
+      "assistant_brain_steer_body_check",
+      sql`length(trim(${table.body}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 8000`,
+    ),
     check(
       "assistant_brain_steer_delivery_check",
       sql`(${table.deliveredAt} is null and ${table.deliveredAttemptId} is null) or (${table.deliveredAt} is not null and ${table.deliveredAttemptId} is not null and length(trim(${table.deliveredAttemptId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100)`,
@@ -720,7 +739,9 @@ export const assistantBrainAttempt = sqliteTable(
       .references(() => assistantBrainTask.id, { onDelete: "cascade" }),
     attemptNumber: integer("attempt_number").notNull(),
     status: text("status", { enum: ASSISTANT_BRAIN_ATTEMPT_STATUSES }).notNull(),
-    phase: text("phase", { enum: ["preflight", "execution"] }).notNull().default("execution"),
+    phase: text("phase", { enum: ["preflight", "execution"] })
+      .notNull()
+      .default("execution"),
     model: text("model"),
     effort: text("effort"),
     consumedSteerSequence: integer("consumed_steer_sequence").notNull().default(0),
@@ -810,7 +831,10 @@ export const assistantBrainUsageReceipt = sqliteTable(
   },
   (table) => [
     primaryKey({ columns: [table.attemptId, table.receiptId] }),
-    check("assistant_brain_usage_receipt_id_check", sql`length(trim(${table.receiptId})) between 1 and 200`),
+    check(
+      "assistant_brain_usage_receipt_id_check",
+      sql`length(trim(${table.receiptId})) between 1 and 200`,
+    ),
     check(
       "assistant_brain_usage_receipt_usage_check",
       sql`typeof(${table.inputTokens}) = 'integer' and ${table.inputTokens} >= 0 and typeof(${table.outputTokens}) = 'integer' and ${table.outputTokens} >= 0 and typeof(${table.cacheReadTokens}) = 'integer' and ${table.cacheReadTokens} >= 0 and typeof(${table.cacheWriteTokens}) = 'integer' and ${table.cacheWriteTokens} >= 0 and typeof(${table.totalTokens}) = 'integer' and ${table.totalTokens} >= 0`,
@@ -886,9 +910,13 @@ export const assistantBrainResult = sqliteTable(
     supersededAt: integer("superseded_at", { mode: "timestamp_ms" }),
     supersededReason: text("superseded_reason"),
     answeredByTaskId: text("answered_by_task_id"),
-    deliveryClaimRunId: text("delivery_claim_run_id").references(() => agentRun.id, { onDelete: "restrict" }),
+    deliveryClaimRunId: text("delivery_claim_run_id").references(() => agentRun.id, {
+      onDelete: "restrict",
+    }),
     claimedAt: integer("claimed_at", { mode: "timestamp_ms" }),
-    deliveredMessageId: text("delivered_message_id").references(() => message.id, { onDelete: "restrict" }),
+    deliveredMessageId: text("delivered_message_id").references(() => message.id, {
+      onDelete: "restrict",
+    }),
     legacyDelivery: integer("legacy_delivery").notNull().default(0),
   },
   (table) => [
@@ -975,8 +1003,14 @@ export const assistantBrainHumanIntent = sqliteTable(
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (table) => [
-    foreignKey({ columns: [table.targetTaskId, table.brainId], foreignColumns: [assistantBrainTask.id, assistantBrainTask.brainId] }),
-    check("assistant_brain_human_intent_action_check", sql`${table.action} in ('cancel_active', 'dispatch') and (${table.action} <> 'dispatch' or ${table.targetTaskId} is not null) and (${table.targetTaskId} is null or ${table.brainId} is not null) and (${table.changed} = 0 or (${table.changed} = 1 and ${table.action} = 'cancel_active' and ${table.targetTaskId} is not null))`),
+    foreignKey({
+      columns: [table.targetTaskId, table.brainId],
+      foreignColumns: [assistantBrainTask.id, assistantBrainTask.brainId],
+    }),
+    check(
+      "assistant_brain_human_intent_action_check",
+      sql`${table.action} in ('cancel_active', 'dispatch') and (${table.action} <> 'dispatch' or ${table.targetTaskId} is not null) and (${table.targetTaskId} is null or ${table.brainId} is not null) and (${table.changed} = 0 or (${table.changed} = 1 and ${table.action} = 'cancel_active' and ${table.targetTaskId} is not null))`,
+    ),
     check(
       "assistant_brain_human_intent_target_check",
       sql`${table.targetTaskId} is null or length(trim(${table.targetTaskId}, char(9) || char(10) || char(11) || char(12) || char(13) || ' ')) between 1 and 100`,

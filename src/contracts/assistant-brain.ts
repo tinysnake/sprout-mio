@@ -189,8 +189,19 @@ export const assistantBrainAttemptSchema = z
     // 仅预检阶段（模型尚未解析）的 failed 终态允许缺失 model/effort；
     // 真正启动过的尝试以及所有非失败状态仍必须有完整快照。
     if (attempt.phase === "preflight") {
-      if (attempt.status !== "failed" || attempt.attemptNumber !== 1 || attempt.consumedSteerSequence !== 0 || Object.values(attempt.usage).some(count => count !== 0) || !attempt.errorCode || !attempt.finishedAt)
-        ctx.addIssue({ code: "custom", path: ["phase"], message: "预检尝试必须是首次失败且未执行模型" });
+      if (
+        attempt.status !== "failed" ||
+        attempt.attemptNumber !== 1 ||
+        attempt.consumedSteerSequence !== 0 ||
+        Object.values(attempt.usage).some((count) => count !== 0) ||
+        !attempt.errorCode ||
+        !attempt.finishedAt
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["phase"],
+          message: "预检尝试必须是首次失败且未执行模型",
+        });
       return;
     }
     if (attempt.model === null)
@@ -437,15 +448,7 @@ export const ASSISTANT_BRAIN_CONTROL_TOOL = "sprout_assistant_brain";
 export const assistantBrainControlInputSchema = z
   .strictObject({
     projectId: z.string().trim().min(1).max(100),
-    action: z.enum([
-      "status",
-      "dispatch",
-      "steer",
-      "cancel",
-      "claim",
-      "acknowledge",
-      "supersede",
-    ]),
+    action: z.enum(["status", "dispatch", "steer", "cancel", "claim", "acknowledge", "supersede"]),
     brief: assistantBrainTextSchema.optional(),
     context: assistantBrainContextSchema.optional(),
     replyToResultId: assistantBrainResultIdSchema.optional(),
@@ -460,7 +463,10 @@ export const assistantBrainControlInputSchema = z
   .superRefine((value, ctx) => {
     const issue = (path: string, message: string) =>
       ctx.addIssue({ code: "custom", path: [path], message });
-    if (value.sourceMessageId !== undefined && !["dispatch", "cancel", "steer"].includes(value.action))
+    if (
+      value.sourceMessageId !== undefined &&
+      !["dispatch", "cancel", "steer"].includes(value.action)
+    )
       issue("sourceMessageId", "只有 dispatch/cancel/steer 可以携带来源消息");
     if (value.independentRequest !== undefined && value.action !== "dispatch")
       issue("independentRequest", "只有 dispatch 可以声明独立请求");
@@ -468,7 +474,11 @@ export const assistantBrainControlInputSchema = z
       if (!value.brief) issue("brief", "dispatch 需要 brief");
       if (value.replyToResultId !== undefined && value.context?.length)
         issue("context", "回答澄清问题时不能附带新 context");
-    } else if (value.brief !== undefined || value.replyToResultId !== undefined || value.context !== undefined)
+    } else if (
+      value.brief !== undefined ||
+      value.replyToResultId !== undefined ||
+      value.context !== undefined
+    )
       issue("action", "只有 dispatch 可以携带 brief/context/replyToResultId");
     if (value.action === "steer") {
       if (!value.body) issue("body", "steer 需要 body");
@@ -477,7 +487,11 @@ export const assistantBrainControlInputSchema = z
       // taskId 可省略（当前活跃任务）；保留显式取消排队项。
     } else if (value.action !== "steer" && value.taskId !== undefined)
       issue("taskId", "只有 steer/cancel 可以携带 taskId");
-    if (value.action === "claim" || value.action === "acknowledge" || value.action === "supersede") {
+    if (
+      value.action === "claim" ||
+      value.action === "acknowledge" ||
+      value.action === "supersede"
+    ) {
       if (!value.resultId) issue("resultId", `${value.action} 需要 resultId`);
     } else if (value.resultId !== undefined || value.mode !== undefined)
       issue("resultId", "只有 claim/acknowledge/supersede 可以携带 resultId/mode");
@@ -526,10 +540,14 @@ export const assistantBrainControlResponseSchema = z.discriminatedUnion("action"
     pendingResults: z.array(assistantBrainForegroundResultViewSchema),
     waitingQuestions: z.array(assistantBrainResultRecordSchema),
     recentFailures: z.array(assistantBrainForegroundFailureSchema),
-    humanSources: z.array(z.strictObject({
-      messageId: z.string(), body: z.string(), action: z.enum(["dispatch", "cancel_active"]).nullable(),
-      targetTaskId: assistantBrainTaskIdSchema.nullable(),
-    })),
+    humanSources: z.array(
+      z.strictObject({
+        messageId: z.string(),
+        body: z.string(),
+        action: z.enum(["dispatch", "cancel_active"]).nullable(),
+        targetTaskId: assistantBrainTaskIdSchema.nullable(),
+      }),
+    ),
   }),
   z.strictObject({
     projectId: z.string(),
