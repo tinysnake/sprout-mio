@@ -50,7 +50,11 @@ import {
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
 import { applyAssistantBrainHumanIntent } from "./assistant-brain-chat-side";
-import { publicThreadAnchor, visibleMessageCondition } from "./message-visibility";
+import {
+  publicThreadAnchor,
+  visibleMessageCondition,
+  visibleTaskReferenceIds,
+} from "./message-visibility";
 export {
   isVisibleChatRow,
   optionalVisibleChatRow,
@@ -158,6 +162,7 @@ function toMessage(
   ctx: ProjectContext,
   attachmentSpans: readonly MessageAttachmentSpan[] = [],
   attachments: readonly Attachment[] = [],
+  visibleReferences?: ReadonlySet<string>,
 ): Message {
   const identity = {
     id: row.id,
@@ -312,7 +317,8 @@ function toMessage(
             taskId: row.taskId,
             seq: row.taskRecordSeq,
             kind: row.taskRecordKind,
-            ...(row.taskReferenceMessageId === null
+            ...(row.taskReferenceMessageId === null ||
+            !visibleReferences?.has(row.taskReferenceMessageId)
               ? {}
               : { referenceMessageId: row.taskReferenceMessageId }),
             ...(row.taskAuthorRunId === null ? {} : { authorRunId: row.taskAuthorRunId }),
@@ -939,6 +945,11 @@ export function readMessagesInChat(
     chatId,
     ordered.map((row) => row.entry.id),
   );
+  const visibleReferences = visibleTaskReferenceIds(
+    ordered.map((row) => row.entry),
+    current.projectId,
+    ctx,
+  );
   return {
     messages: ordered.map((row) =>
       toMessage(
@@ -948,6 +959,7 @@ export function readMessagesInChat(
         ctx,
         attachmentSpans.get(row.entry.id) ?? [],
         attachments.get(row.entry.id) ?? [],
+        visibleReferences,
       ),
     ),
     head: first === undefined ? null : rowCursor(first),

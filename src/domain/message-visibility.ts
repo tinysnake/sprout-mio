@@ -60,6 +60,39 @@ export function optionalVisibleChatRow(chatId: string, projectId: string, ctx: P
   return row && isVisibleChatRow(row, projectId, ctx) ? row : null;
 }
 
+export function visibleTaskReferenceIds(
+  records: readonly Pick<typeof message.$inferSelect, "chatId" | "taskReferenceMessageId">[],
+  projectId: string,
+  ctx: ProjectContext,
+): Set<string> {
+  const byChat = new Map<string, Set<string>>();
+  for (const { chatId, taskReferenceMessageId } of records) {
+    if (!taskReferenceMessageId) continue;
+    const ids = byChat.get(chatId) ?? new Set<string>();
+    ids.add(taskReferenceMessageId);
+    byChat.set(chatId, ids);
+  }
+  const visible = new Set<string>();
+  for (const [chatId, ids] of byChat) {
+    if (!optionalVisibleChatRow(chatId, projectId, ctx)) continue;
+    const references = db
+      .select({ id: message.id, senderKind: message.senderKind })
+      .from(message)
+      .where(
+        and(
+          eq(message.chatId, chatId),
+          inArray(message.id, [...ids]),
+          visibleMessageCondition(chatId, projectId, ctx),
+        ),
+      )
+      .all();
+    for (const reference of references) {
+      if (isPublicMessageSenderKind(reference.senderKind)) visible.add(reference.id);
+    }
+  }
+  return visible;
+}
+
 /**
  * Delegation completion messages are visible only when the delegation belongs to the
  * current Project, is attached to this Chat, and both ends are readable by the caller.
