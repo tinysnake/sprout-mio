@@ -309,12 +309,16 @@ export class PiSessionProcess {
       this.fail(error instanceof Error ? error : new Error("Pi runner 通信失败"));
     }
     const event = await ready;
-    if (event.type !== "ready" || event.snapshot.sessionId !== config.sessionId) {
+    if (
+      event.type !== "ready" ||
+      event.snapshot.sessionId !== config.sessionId ||
+      (event.snapshot.side !== undefined && event.snapshot.side !== config.side)
+    ) {
       const error = new PiHostFailure("session_mismatch", "Pi session 身份不匹配");
       this.fail(error);
       throw error;
     }
-    return event.snapshot;
+    return { ...event.snapshot, side: config.side };
   }
 
   async prompt(

@@ -54,15 +54,14 @@ import { machineRuntimeContext } from "../runtime";
 import { PiHostFailure, ensurePiSessionDirectory } from "./process";
 import type { PiSessionProcess } from "./process";
 import { clearRunActivity, recordRunActivity } from "./run-activity";
-import { prepareInheritedResources } from "./skills";
-import { filterMemorySkillPaths } from "../../contracts/memory";
+import { resolveSideRuntime } from "./side-runtime";
+import { AGENT_SIDE, resolveSideModel } from "../../contracts/agent-execution";
 import { chatDisplayTitle } from "../../contracts/chat";
 import type { Situation } from "../../contracts/prompt";
 import { getChat } from "../../domain/chat";
 import { db } from "../../db";
 import { agentProfile, chatEffectiveMember, delegation, project } from "../../db/schema";
-import { config } from "../../lib/config";
-import { resolveMemoryRuntime } from "../memory-runtime";
+import { piInstanceWorkspacePath } from "../../lib/pi-instance-path";
 
 export type Work = ReturnType<typeof queuedRunWork>[number];
 export type PiHostSignals = { readonly isStopping: () => boolean };
@@ -90,7 +89,8 @@ export function resolveRunSituation(
 ): Situation {
   const scope = readRunScope(runId);
   if (!scope) throw new Error("run 身份不存在，拒绝认定运行处境");
-  if (profile.purpose === "assistant") return { kind: "assistant" };
+  if (scope.side === AGENT_SIDE.chat && profile.purpose === "assistant")
+    return { kind: "assistant" };
   const chat = getChat(scope.chatId, ctx);
   if (chat.kind === "crew") {
     if (chat.leadProfileId !== profile.id)
@@ -142,6 +142,8 @@ export function executeRun(
 ): Effect.Effect<void> {
   return Effect.gen(function* () {
     const { run, profile } = work;
+    const isChatSide = run.side === AGENT_SIDE.chat;
+    const isAssistantChat = isChatSide && profile.purpose === "assistant";
     // 执行身份取自 run 自己的记录：`userId` 继续只是 Project 归属（agent_run 的 owner 语义不变），
     // 分身身份取 run 引用的 instance；因此人类消息开出的 run 也以 Agent 身份执行域代码，
     // 宿主不再靠 `userId` 分辨人与 Agent。
@@ -168,7 +170,7 @@ export function executeRun(
         const projectProfile = yield* Effect.sync(() => getProjectProfile(run.projectId, ctx));
         const prepared = yield* Effect.tryPromise({
           try: () =>
-            usesTargetRepository(projectProfile)
+            isChatSide || usesTargetRepository(projectProfile)
               ? Promise.resolve(undefined)
               : prepareRunRepo(run.id, ctx),
           catch: (error) => error,
@@ -178,7 +180,9 @@ export function executeRun(
         );
         const cwd = yield* Effect.try({
           try: () => {
-            const path = prepared?.path ?? projectHostWorkspace(projectProfile);
+            const path = isChatSide
+              ? piInstanceWorkspacePath(run.instanceId)
+              : (prepared?.path ?? projectHostWorkspace(projectProfile));
             mkdirSync(path, { recursive: true, mode: 0o700 });
             return path;
           },
@@ -198,27 +202,16 @@ export function executeRun(
           );
           return grant;
         });
-        const memory = yield* Effect.sync(() =>
-          profile.purpose === "assistant"
-            ? { state: "disabled" as const }
-            : resolveMemoryRuntime({
-                db,
-                projectId: run.projectId,
-                dataDir: config.SPROUT_PI_DATA_DIR,
-                env: globalThis.process.env,
-              }),
-        );
-        const resources = yield* Effect.tryPromise({
-          try: () =>
-            profile.purpose === "assistant"
-              ? Promise.resolve({ kind: "disabled" as const })
-              : prepareInheritedResources(run.projectId, ctx),
+        const { model, effort } = yield* Effect.sync(() => resolveSideModel(profile, run.side));
+        const sideRuntime = yield* Effect.tryPromise({
+          try: () => resolveSideRuntime(run.side, run.projectId, ctx),
           catch: (error) => error,
         });
         const snapshot = yield* Effect.tryPromise({
           try: () =>
             process.open({
               type: "open",
+              side: run.side,
               purpose: profile.purpose,
               id: run.id,
               instanceId: run.instanceId,
@@ -230,14 +223,7 @@ export function executeRun(
                 globalThis.process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
               ),
               extensionPath: resolve("pi/sprout-extension.ts"),
-              resources:
-                resources.kind === "enabled"
-                  ? {
-                      ...resources,
-                      skillPaths: filterMemorySkillPaths(resources.skillPaths, memory.state),
-                    }
-                  : resources,
-              memory,
+              ...sideRuntime,
               remote,
               situation: resolveRunSituation(run.id, ctx, profile),
               projectContext: { kind: assertProjectAccess(ctx, run.projectId).kind },
@@ -254,8 +240,8 @@ export function executeRun(
                 persona: profile.persona,
                 ...(profile.description ? { description: profile.description } : {}),
                 harness: profile.harness,
-                ...(profile.model ? { model: profile.model } : {}),
-                ...(profile.effort ? { effort: profile.effort } : {}),
+                ...(model ? { model } : {}),
+                ...(effort ? { effort } : {}),
                 updatedAt: profile.updatedAt.toISOString(),
               },
             }),
@@ -328,7 +314,7 @@ export function executeRun(
                       messageId: selected.message.id,
                       text: selected.message.body,
                     })
-                  : selected.message.assistantProposalId || profile.purpose === "assistant"
+                  : selected.message.assistantProposalId || isAssistantChat
                     ? prepareSyntheticPiMessage({
                         kind: selected.message.assistantProposalId
                           ? "assistant_work"
@@ -356,7 +342,7 @@ export function executeRun(
                               chatId: run.chatId,
                               messageId: selected.message.id,
                             },
-                            resources,
+                            sideRuntime.resources,
                             ctx,
                           );
               if (signals.isStopping()) return undefined;
@@ -415,7 +401,7 @@ export function executeRun(
                   try: async () => {
                     try {
                       if (signals.isStopping()) return true;
-                      if (profile.purpose !== "assistant" && now() - hintSampleAt >= 1000) {
+                      if (!isChatSide && now() - hintSampleAt >= 1000) {
                         hintSampleAt = now();
                         void hints.tick(now()).catch(() => {});
                       }
@@ -429,7 +415,7 @@ export function executeRun(
                                   messageId: pending.messageId,
                                   text: pending.text,
                                 })
-                              : pending.assistantProposalId || profile.purpose === "assistant"
+                              : pending.assistantProposalId || isAssistantChat
                                 ? prepareSyntheticPiMessage({
                                     kind: pending.assistantProposalId
                                       ? "assistant_work"
@@ -438,7 +424,7 @@ export function executeRun(
                                     text: pending.assistantProposalId
                                       ? `[Human-confirmed assistant proposal ${pending.assistantProposalId}; source is program-generated work input]\n${pending.text}`
                                       : pending.text,
-                                    ...(profile.purpose === "assistant"
+                                    ...(isAssistantChat
                                       ? {
                                           assistantContext: prepareAssistantSteerContext(
                                             run.id,
@@ -467,7 +453,7 @@ export function executeRun(
                                           chatId: run.chatId,
                                           messageId: pending.messageId,
                                         },
-                                        resources,
+                                        sideRuntime.resources,
                                         ctx,
                                       );
                           if (signals.isStopping()) return true;

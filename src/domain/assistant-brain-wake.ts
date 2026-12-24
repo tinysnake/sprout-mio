@@ -96,13 +96,13 @@ function setWakeTracking(
  * 为一个仍有效的助理 DM 补发/恢复内部唤醒：已完成的 pending 结果与最终失败任务可唤醒。
  * 唤醒按实际 agent_run_input/run 终态判断恢复，隐藏消息不属于公开历史。
  */
-export function wakeAssistantBrainForegroundForChat(
+export function wakeAssistantBrainChatSideForChat(
   assistantChatId: string,
   now = new Date(),
 ): string[] {
   if (!sqlite.inTransaction) {
     return sqlite
-      .transaction(() => wakeAssistantBrainForegroundForChat(assistantChatId, now))
+      .transaction(() => wakeAssistantBrainChatSideForChat(assistantChatId, now))
       .immediate();
   }
   let current: ReturnType<typeof requireActiveAssistantDm>["current"];
@@ -269,8 +269,8 @@ export function wakeAssistantBrainForegroundForChat(
   return created;
 }
 
-/** 调度器 tick 的补偿入口：恢复失败/中断的前台唤醒，并补齐缺失的唤醒。 */
-export function reconcileAssistantBrainForegroundWakes(now = new Date()): string[] {
+/** 调度器 tick 的补偿入口：恢复失败/中断的对话侧唤醒，并补齐缺失的唤醒。 */
+export function reconcileAssistantBrainChatSideWakes(now = new Date()): string[] {
   const rows = sqlite
     .prepare(
       `select distinct b.assistant_chat_id as chatId
@@ -283,7 +283,7 @@ export function reconcileAssistantBrainForegroundWakes(now = new Date()): string
     .all() as { chatId: string }[];
   const created: string[] = [];
   for (const row of rows) {
-    created.push(...wakeAssistantBrainForegroundForChat(row.chatId, now));
+    created.push(...wakeAssistantBrainChatSideForChat(row.chatId, now));
   }
   return created;
 }

@@ -14,7 +14,8 @@ import {
   assistantBrainSubmitInputSchema,
   assistantBrainSubmitResponseSchema,
 } from "../contracts/assistant-brain";
-import { dispatchAssistantBrainControl } from "../domain/assistant-brain-foreground";
+import { AGENT_SIDE, type AgentSide } from "../contracts/agent-execution";
+import { dispatchAssistantBrainControl } from "../domain/assistant-brain-chat-side";
 import {
   getAssistantBrainAttemptRuntime,
   resolveAssistantBrainContextSteerSequence,
@@ -40,7 +41,6 @@ import { toAppError } from "../contracts/result";
 import { db, sqlite } from "../db";
 import {
   agentInstance,
-  agentProfile,
   agentRun,
   assistantBrain,
   assistantBrainAttempt,
@@ -177,14 +177,7 @@ export function issueRemoteToolGrant(
   const secret = randomBytes(32).toString("base64url");
   const grant = sqlite
     .transaction(() => {
-      const { run, instance, owner } = actor(runId);
-      const purpose =
-        db.select().from(agentProfile).where(eq(agentProfile.id, instance.agentProfileId)).get()
-          ?.purpose ?? "worker";
-      if (purpose === "assistant") {
-        const was = run.status;
-        if (was === "running") assistantPrincipal(run.id, owner.createdBy, ctx.requestId);
-      }
+      const { run, owner } = actor(runId);
       if (run.status !== "queued" && run.status !== "running")
         throw new RemoteError("remote_run_inactive");
       if (db.select().from(remoteToolGrant).where(eq(remoteToolGrant.runId, runId)).get())
@@ -194,7 +187,7 @@ export function issueRemoteToolGrant(
       db.insert(remoteToolGrant)
         .values({
           id,
-          purpose,
+          side: run.side,
           secretHash: hashCredential(secret),
           userId: owner.createdBy,
           projectId: run.projectId,
@@ -412,7 +405,7 @@ function authenticateBrain(request: Request, ctx: RuntimeContext): BrainRemoteCo
 function authenticateRequest(
   request: Request,
   ctx: RuntimeContext,
-): (AgentRemoteContext & { kind: "run"; purpose: "worker" | "assistant" }) | BrainRemoteContext {
+): (AgentRemoteContext & { kind: "run"; side: AgentSide }) | BrainRemoteContext {
   const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
   if (bearer) {
     const runGrant = db
@@ -445,7 +438,7 @@ function renewApprovalWaitGrant(grantId: string, now: Date): void {
 function authenticate(
   request: Request,
   ctx: RuntimeContext,
-): AgentRemoteContext & { purpose: "worker" | "assistant" } {
+): AgentRemoteContext & { side: AgentSide } {
   const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
   const grant =
     bearer &&
@@ -459,13 +452,9 @@ function authenticate(
   const live = registry.get(grant.id);
   if (!live || live.runId !== grant.runId || live.bootId !== ctx.bootId || !live.process.pid)
     throw new RemoteError("remote_run_inactive");
-  const { run, instance, owner } = actor(grant.runId);
-  const purpose =
-    db.select().from(agentProfile).where(eq(agentProfile.id, instance.agentProfileId)).get()
-      ?.purpose ?? "worker";
-  if (purpose !== grant.purpose || (run.configSnapshot?.purpose ?? "worker") !== grant.purpose)
+  const { run, owner } = actor(grant.runId);
+  if (run.side !== grant.side || (run.configSnapshot?.side ?? run.side) !== run.side)
     throw new RemoteError("remote_run_inactive");
-  if (purpose === "assistant") assistantPrincipal(run.id, owner.createdBy, ctx.requestId);
   if (
     run.status !== "running" ||
     run.instanceId !== grant.instanceId ||
@@ -482,7 +471,7 @@ function authenticate(
     instanceId: grant.instanceId,
     runId: grant.runId,
     grantId: grant.id,
-    purpose,
+    side: run.side,
   };
 }
 async function body(request: Request) {
@@ -572,7 +561,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           }
           throw new RemoteError("not_found");
         }
-        if (actorContext.purpose === "assistant") {
+        if (actorContext.side === AGENT_SIDE.chat) {
           if (parsed.call.type === "assistant_brain_control") {
             const input = assistantBrainControlInputSchema.parse(parsed.call.input);
             const principal = assistantPrincipal(

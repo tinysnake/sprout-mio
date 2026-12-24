@@ -1,5 +1,7 @@
 import Database from "better-sqlite3";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { drizzle } from "drizzle-orm/better-sqlite3";
+import { migrate } from "drizzle-orm/better-sqlite3/migrator";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vite-plus/test";
@@ -19,6 +21,108 @@ const directories: string[] = [];
 afterEach(() => {
   for (const directory of directories.splice(0))
     rmSync(directory, { recursive: true, force: true });
+});
+
+it("upgrades legacy Agent settings, run history, brain attempts and grants to explicit sides", () => {
+  const directory = mkdtempSync(join(tmpdir(), "sprout-agent-side-migration-"));
+  directories.push(directory);
+  const before = join(directory, "before");
+  mkdirSync(join(before, "meta"), { recursive: true });
+  const entries = journal.entries.slice(
+    0,
+    journal.entries.findIndex(({ tag }) => tag === "0082_agent_execution_sides"),
+  );
+  for (const { tag } of entries) cpSync(join("drizzle", `${tag}.sql`), join(before, `${tag}.sql`));
+  writeFileSync(join(before, "meta", "_journal.json"), JSON.stringify({ ...journal, entries }));
+  const sqlite = new Database(join(directory, "agent.sqlite"));
+  try {
+    sqlite.pragma("foreign_keys = OFF");
+    migrate(drizzle(sqlite), { migrationsFolder: before });
+    sqlite.pragma("foreign_keys = ON");
+    sqlite.exec(`
+      INSERT INTO user(id,name,email,email_verified,created_at,updated_at)
+      VALUES ('human','Human','sides@test.example',0,1,1);
+      INSERT INTO project(id,name,created_by,created_at,updated_at) VALUES ('p','P','human',1,1);
+      INSERT INTO agent_profile(id,name,purpose,model,effort,brain_model,brain_effort,created_by,created_at,updated_at) VALUES
+        ('assistant','Assistant','assistant','chat-model','low','work-model','high','human',1,1),
+        ('worker','Worker','worker','worker-model','medium',NULL,NULL,'human',1,1);
+      INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,created_at,updated_at) VALUES
+        ('assistant-dm','p','dm','human','human','human',1,1),
+        ('worker-dm','p','dm','human','human','human',1,1);
+      INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES
+        ('assistant-instance','assistant','assistant-dm','p'), ('worker-instance','worker','worker-dm','p');
+      INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,session_id,settled_at,config_snapshot) VALUES
+        ('chat-run','assistant-instance','assistant-dm','p','req','interrupted','assistant-session',10,'{"purpose":"assistant"}'),
+        ('queued-chat-run','assistant-instance','assistant-dm','p','req','queued','assistant-session',NULL,NULL),
+        ('worker-run','worker-instance','worker-dm','p','req','interrupted','worker-session',10,NULL);
+      INSERT INTO assistant_brain(id,assistant_chat_id,project_id,agent_profile_id,created_at)
+      VALUES ('abn_00000001','assistant-dm','p','assistant',1000);
+      INSERT INTO assistant_brain_task(id,brain_id,sequence,status,brief,context,model,effort,attempt_count,queued_at,updated_at,started_at)
+      VALUES ('abt_00000001','abn_00000001',1,'running','brief','[]','work-model','high',1,1000,1000,1000);
+      INSERT INTO assistant_brain_attempt(id,task_id,attempt_number,status,model,effort,started_at)
+      VALUES ('aba_00000001','abt_00000001',1,'running','work-model','high',1000);
+      INSERT INTO remote_tool_grant(id,secret_hash,purpose,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES
+        ('chat-grant',printf('%064d',1),'assistant','human','p','assistant-dm','assistant-instance','chat-run',1,2),
+        ('worker-grant',printf('%064d',2),'worker','human','p','worker-dm','worker-instance','worker-run',1,2);
+    `);
+    migrate(drizzle(sqlite), { migrationsFolder: "drizzle" });
+    expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+    const profiles = sqlite
+      .prepare(
+        "SELECT id, model, effort, chat_side_enabled, chat_side_model, chat_side_effort FROM agent_profile ORDER BY id",
+      )
+      .all();
+    expect(profiles).toEqual([
+      {
+        id: "assistant",
+        model: "work-model",
+        effort: "high",
+        chat_side_enabled: 1,
+        chat_side_model: "chat-model",
+        chat_side_effort: "low",
+      },
+      {
+        id: "worker",
+        model: "worker-model",
+        effort: "medium",
+        chat_side_enabled: 0,
+        chat_side_model: null,
+        chat_side_effort: null,
+      },
+    ]);
+    expect(sqlite.prepare("SELECT id, side, session_id FROM agent_run ORDER BY id").all()).toEqual([
+      { id: "chat-run", side: "chat", session_id: "assistant-session" },
+      { id: "queued-chat-run", side: "chat", session_id: "assistant-session" },
+      { id: "worker-run", side: "working", session_id: "worker-session" },
+    ]);
+    expect(sqlite.prepare("SELECT side FROM assistant_brain_attempt").get()).toEqual({
+      side: "working",
+    });
+    expect(sqlite.prepare("SELECT id, side FROM remote_tool_grant ORDER BY id").all()).toEqual([
+      { id: "chat-grant", side: "chat" },
+      { id: "worker-grant", side: "working" },
+    ]);
+    sqlite.exec(`
+      INSERT INTO agent_profile(id,name,created_by,created_at,updated_at) VALUES ('new-worker','New Worker','human',1,1);
+      INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,session_id)
+      VALUES ('default-run','worker-instance','worker-dm','p','req','queued','worker-session');
+    `);
+    expect(
+      sqlite.prepare("SELECT chat_side_enabled FROM agent_profile WHERE id='new-worker'").get(),
+    ).toEqual({ chat_side_enabled: 0 });
+    expect(sqlite.prepare("SELECT side FROM agent_run WHERE id='default-run'").get()).toEqual({
+      side: "working",
+    });
+    for (const statement of [
+      "UPDATE agent_profile SET chat_side_enabled=2",
+      "UPDATE agent_run SET side='unknown'",
+      "UPDATE assistant_brain_attempt SET side='chat'",
+      "UPDATE remote_tool_grant SET side='unknown'",
+    ])
+      expect(() => sqlite.exec(statement)).toThrow(/CHECK constraint failed/);
+  } finally {
+    sqlite.close();
+  }
 });
 
 describe("assistant brain 0081 data migration", () => {
@@ -210,6 +314,9 @@ describe("assistant brain 0081 data migration", () => {
           .prepare("SELECT source_message_id FROM assistant_brain_steer WHERE id='abs_00000001'")
           .get(),
       ).toEqual({ source_message_id: "msg_h3" });
+
+      for (const later of migrations.filter((m) => m.tag > migration!.tag))
+        for (const statement of later.statements) sqlite.exec(statement);
 
       process.env.DATABASE_URL = join(directory, "brain.sqlite");
       process.env.BETTER_AUTH_SECRET = "m".repeat(64);

@@ -275,19 +275,31 @@ export function collectProjectMemberRemovalBlockers(
     : [];
 }
 
+function profileModelFields(
+  { model, effort, brainModel, brainEffort }: UpdateAgentProfileInput,
+  chatSideEnabled: boolean,
+) {
+  return chatSideEnabled
+    ? { model: brainModel, effort: brainEffort, chatSideModel: model, chatSideEffort: effort }
+    : { model, effort };
+}
+
 function toAgentProfile(row: typeof agentProfile.$inferSelect): AgentProfile {
+  const model = row.chatSideEnabled ? row.chatSideModel : row.model;
+  const effort = row.chatSideEnabled ? row.chatSideEffort : row.effort;
   return {
     id: row.id,
     name: row.name,
     purpose: row.purpose,
+    chatSideEnabled: row.chatSideEnabled,
     ...(row.jobTitle === null ? {} : { jobTitle: row.jobTitle }),
     ...(row.description === null ? {} : { description: row.description }),
     persona: row.persona,
     harness: row.harness,
-    ...(row.model === null ? {} : { model: row.model }),
-    ...(row.effort === null ? {} : { effort: row.effort }),
-    ...(row.brainModel === null ? {} : { brainModel: row.brainModel }),
-    ...(row.brainEffort === null ? {} : { brainEffort: row.brainEffort }),
+    ...(model === null ? {} : { model }),
+    ...(effort === null ? {} : { effort }),
+    ...(row.chatSideEnabled && row.model !== null ? { brainModel: row.model } : {}),
+    ...(row.chatSideEnabled && row.effort !== null ? { brainEffort: row.effort } : {}),
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -344,9 +356,16 @@ export function createAgentProfile(
     ctx,
     { event: "agent_profile.created", message: "Agent profile 已创建" },
     () => {
+      const chatSideEnabled = input.purpose === "assistant";
       const row = db
         .insert(agentProfile)
-        .values({ id: newId(ID_PREFIXES.agentProfile), ...input, createdBy: ctx.userId })
+        .values({
+          id: newId(ID_PREFIXES.agentProfile),
+          ...input,
+          ...profileModelFields(input, chatSideEnabled),
+          chatSideEnabled,
+          createdBy: ctx.userId,
+        })
         .returning()
         .get();
       return toAgentProfile(row);
@@ -385,11 +404,17 @@ export function updateAgentProfile(
     ctx,
     { event: "agent_profile.updated", message: "Agent profile 已更新" },
     () => {
-      getAgentProfile(id, ctx);
+      const ownsProfile = and(eq(agentProfile.id, id), eq(agentProfile.createdBy, ctx.userId));
+      const current = db.select().from(agentProfile).where(ownsProfile).get();
+      if (!current) throw new AgentError("not_found", "Agent profile 不存在");
       const row = db
         .update(agentProfile)
-        .set({ ...input, updatedAt: new Date() })
-        .where(and(eq(agentProfile.id, id), eq(agentProfile.createdBy, ctx.userId)))
+        .set({
+          ...input,
+          ...profileModelFields(input, current.chatSideEnabled),
+          updatedAt: new Date(),
+        })
+        .where(ownsProfile)
         .returning()
         .get();
       if (!row) throw new AgentError("not_found", "Agent profile 不存在");

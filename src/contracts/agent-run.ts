@@ -86,6 +86,7 @@ export type RunConfigSnapshot = {
   /** 本轮实际使用的仓库工作副本与 commit；Project 未配置仓库时缺省。 */
   repo?: RunRepoSnapshot;
   purpose?: "worker" | "assistant";
+  side?: import("./agent-execution").AgentSide;
   /** 与 `profile` 平级，随配置快照落库；旧快照没有，读取侧可选。 */
   situation?: Situation;
   projectContext?: ProjectContext;
@@ -118,6 +119,7 @@ export type ChatRunActivity = {
 
 export type AgentRun = {
   id: string;
+  side: import("./agent-execution").AgentSide;
   instanceId: string;
   chatId: string;
   projectId: string;

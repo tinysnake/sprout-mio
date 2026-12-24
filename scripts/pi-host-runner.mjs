@@ -50,7 +50,7 @@ let closing = false;
 let openId = "unknown";
 let turnContextPromptInputSchema;
 let assistantInputContextSchema;
-let assistantMode = false;
+let assistantChatMode = false;
 let brainMode = false;
 let brainHistorySeeded = false;
 let infoHubHintSchema;
@@ -111,11 +111,11 @@ function steerMessage(command) {
   };
 }
 
-/** 个人助理的表达约定，只有 assistant 职责挂。 */
+/** 小助手对话侧的表达约定。 */
 const ASSISTANT_GUIDE = `
 面向 Human 的表达简短自然：先说结论、进展或待决定。用名称，不罗列内部 ID、工具响应字段或活动日志，不重复提案或转发原始数据。确实需要排查时再提供细节。提案 body 只写具体工作要求，不附传话背景、成员 ID。区分已提交/处理中/已回复/结果未经验证，不把运行结束当业务成功。
 
-你是这个助理 DM 中唯一对用户发言的人。大脑是你的异步后台 subagent，只产出结果给你，不会直接给用户发消息；只有你的正常公开回复进入对话。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是把大脑输出生硬贴出或声称“大脑说”。
+你是这个助理的对话侧，负责这个 DM 的公开回复。「大脑」是你的工作侧，会异步完成任务并把结果交给你。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是把大脑输出生硬贴出或声称“大脑说”。
 
 每条 Human 消息都由你先正常处理：能直接回答就直接回答；需要耗时调研、整理或独立后台工作，可用 sprout_assistant_brain 的 dispatch 把明确任务交给大脑（异步，不阻塞你回应）。用户明确要求用大脑/后台处理时照做；意图不确定时直接回答或简短澄清，不要盲目派发。频道、关注摘要、提案通知、自动化和 Project Lead 执行不会自动触发大脑，按原职责处理。
 
@@ -125,10 +125,10 @@ const ASSISTANT_GUIDE = `
 
 大脑提出澄清问题（question）时，由你把它需要的信息用自然问题公开转达给用户并用 claim 预留；同样只有公开回复落库后才算把问题呈现给用户，未公开的 pending 问题不能回答。用户真实公开回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个大脑会话，不要重新开一个脑。只有用户可见的你的公开回复才算对用户发言。`;
 
-/** 大脑后台工作的固定背景指令；任务细节只放在每轮输入尾部，不污染这段前缀。 */
+/** 大脑工作侧的固定指令。任务细节放在每轮输入尾部。 */
 const BRAIN_GUIDE = `
 
-你是这个助理的大脑，在后台持续工作并把成品交给前台助理；你不是直接面向 Human 的前台，不要假设用户能看到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作仍通过 sprout_assistant_propose 提交待确认提案，不能直接向频道发消息；权限和 Human 确认规则不因后台身份改变。完成后调用 sprout_brain_submit 提交最终结果：给前台的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
+你是这个助理的工作侧，在「大脑」会话中持续工作，把成品交给对话侧。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作仍通过 sprout_assistant_propose 提交待确认提案，不能直接向频道发消息；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给对话侧的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
 
 /** 消息里的 HTML 代码块会进沙箱，这段说清沙箱里有什么、没什么。 */
 const HTML_ARTIFACT_GUIDE = `
@@ -183,6 +183,7 @@ async function open(config) {
   // 否则第一次读到它只是个 TypeError，还会被下面 safe 列表外的通用文案折叠掉。
   const required = [
     "id",
+    "side",
     "instanceId",
     "sessionId",
     "sessionDirectory",
@@ -203,7 +204,7 @@ async function open(config) {
   const settingsManager = sdk.SettingsManager.inMemory({
     retry: { enabled: false },
     // 大脑持久会话必须 append-only；压缩会重写旧历史，超出 M2 契约。
-    compaction: { enabled: !(config.purpose === "assistant" && config.brain === true) },
+    compaction: { enabled: config.brain !== true },
   });
   const controlledDir = join(config.cwd, ".sprout-pi");
   mkdirSync(controlledDir, { recursive: true, mode: 0o700 });
@@ -277,9 +278,15 @@ async function open(config) {
   const { registerSproutStatus, setSproutHostFacts } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/status.ts"),
   );
-  const assistant = config.purpose === "assistant";
-  assistantMode = assistant;
-  brainMode = assistant && config.brain === true;
+  const { AGENT_SIDE, agentSideSchema } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/agent-execution.ts"),
+  );
+  const side = agentSideSchema.parse(config.side);
+  const isChatSide = side === AGENT_SIDE.chat;
+  const isAssistantChat = isChatSide && config.profile.purpose === "assistant";
+  assistantChatMode = isAssistantChat;
+  brainMode = config.brain === true;
+  if (isChatSide && brainMode) throw new Error("对话侧不能打开大脑会话");
   brainHistorySeeded = false;
   queuedBrainSteerMessageIds.clear();
   consumedBrainSteerMessageIds.clear();
@@ -302,10 +309,17 @@ async function open(config) {
   const { ASSISTANT_BRAIN_CONTROL_TOOL_SPEC } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant-brain.ts"),
   );
-  const foregroundAssistantToolNames = Object.keys({
-    ...ASSISTANT_TOOL_SPEC,
-    ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC,
-  });
+  const chatSideToolNames = [
+    "sprout_status",
+    ...(isAssistantChat
+      ? Object.keys({ ...ASSISTANT_TOOL_SPEC, ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC })
+      : []),
+  ];
+  const brainToolNames = [
+    "sprout_status",
+    ...Object.keys(ASSISTANT_TOOL_SPEC).filter((name) => name !== "sprout_assistant_brain"),
+    ASSISTANT_BRAIN_SUBMIT_TOOL,
+  ];
   ({ assistantInputContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
   ));
@@ -329,7 +343,7 @@ async function open(config) {
     config.projectContext === undefined
       ? undefined
       : projectContextSchema.parse(config.projectContext);
-  let memory = assistant ? { state: "disabled" } : (config.memory ?? { state: "disabled" });
+  let memory = isChatSide ? { state: "disabled" } : (config.memory ?? { state: "disabled" });
   let memoryFactory;
   const downgradeMemory = () => {
     memory = {
@@ -357,7 +371,7 @@ async function open(config) {
       downgradeMemory();
     }
   }
-  const inheritHostResources = !assistant && config.resources.kind === "enabled";
+  const inheritHostResources = !isChatSide && config.resources.kind === "enabled";
   const inheritedPaths = inheritHostResources
     ? {
         skills: filterMemorySkillPaths(config.resources.skillPaths, memory.state),
@@ -366,7 +380,22 @@ async function open(config) {
     : { skills: [], prompts: [] };
   // 受控目录是分身自己的 loader/session 根。证据里报的 agentDir 就是这个对象里的值：
   // 不让「声明的目录」和「喂给 loader 的目录」变成两个可以互相飘的常量。
-  const webAccessEntry = assistant ? undefined : resolveWebAccessExtension(config.agentDir);
+  const webAccessEntry = isChatSide ? undefined : resolveWebAccessExtension(config.agentDir);
+  const workingFactories = [
+    {
+      name: "codemode",
+      factory: async (pi) =>
+        sdk.createCodemodeExtension()({
+          ...pi,
+          registerTool(tool) {
+            pi.registerTool(
+              isCrewDeferredTool(situation, tool.name) ? { ...tool, exposure: "deferred" } : tool,
+            );
+          },
+        }),
+    },
+    { name: "tool-search", factory: sdk.createToolSearchExtension() },
+  ];
   const loaderOptions = {
     cwd: config.cwd,
     agentDir: controlledDir,
@@ -395,128 +424,122 @@ async function open(config) {
       };
     },
     additionalPromptTemplatePaths: inheritedPaths.prompts,
-    extensionFactories: assistant
-      ? [
-          {
-            name: "sprout-assistant",
-            factory: async (pi) => {
-              registerAssistantTools(
-                pi,
-                remoteClient,
-                brainMode ? { exclude: new Set(["sprout_assistant_brain"]) } : {},
-              );
-              if (brainMode)
-                registerBrainTools(pi, remoteClient, (toolCallId) => toolSteerIds.get(toolCallId));
-              registerSproutStatus(pi);
-            },
-          },
-        ]
-      : [
-          // `noExtensions: true` 会连内建扩展一起关掉；codemode 与 tool_search 必须显式加回。
-          {
-            name: "codemode",
-            factory: async (pi) =>
-              sdk.createCodemodeExtension()({
-                ...pi,
-                registerTool(tool) {
-                  pi.registerTool(
-                    isCrewDeferredTool(situation, tool.name)
-                      ? { ...tool, exposure: "deferred" }
-                      : tool,
+    extensionFactories:
+      isChatSide || brainMode
+        ? [
+            ...(brainMode ? workingFactories : []),
+            {
+              name: "sprout-assistant",
+              factory: async (pi) => {
+                if (isAssistantChat || brainMode)
+                  registerAssistantTools(
+                    pi,
+                    remoteClient,
+                    brainMode ? { exclude: new Set(["sprout_assistant_brain"]) } : {},
                   );
-                },
-              }),
-          },
-          { name: "tool-search", factory: sdk.createToolSearchExtension() },
-          {
-            name: "sprout-extension",
-            factory: async (pi) => {
-              sproutExtension(pi);
-              let target = null;
-              let mcp;
-              const remote = {
-                projectId: remoteClient.projectId,
-                async request(request, signal) {
-                  const response = await remoteClient.request(request, signal);
-                  if (response.outcome === "response" && response.result.ok) {
-                    const { call } = request;
-                    const data = response.result.data;
-                    let next;
-                    if (call.type === "lease_get")
-                      next =
-                        data.lease.state === "held"
-                          ? {
-                              environmentId: call.input.environmentId,
-                              generation: data.lease.generation,
-                            }
-                          : null;
-                    if (call.type === "lease_mutate")
-                      next =
-                        call.input.action === "acquire" && data.state === "completed"
-                          ? {
-                              environmentId: call.input.environmentId,
-                              generation: data.completedGeneration,
-                            }
-                          : null;
-                    if (next !== undefined && JSON.stringify(next) !== JSON.stringify(target)) {
-                      target = next;
-                      const refreshed = await mcp.refresh();
-                      // 不假装成功：目录已变但工具面没跟进时，把失败推到 stderr 的 runner 协议行外，
-                      // 由 `sprout_status` 的诊断槽与验收脚本读取。
-                      if (refreshed.outcome === "failed")
-                        line({
-                          type: "progress",
-                          id: config.id,
-                          kind: "mcp_surface_failed",
-                          message: refreshed.error.message.slice(0, 500),
-                        });
+                if (brainMode) {
+                  registerBrainTools(pi, remoteClient, (toolCallId) =>
+                    toolSteerIds.get(toolCallId),
+                  );
+                  registerCurrentTimeTool(pi);
+                  registerSleepTool(pi);
+                  registerGitReadTool(pi);
+                }
+                registerSproutStatus(pi);
+              },
+            },
+          ]
+        : [
+            ...workingFactories,
+            {
+              name: "sprout-extension",
+              factory: async (pi) => {
+                sproutExtension(pi);
+                let target = null;
+                let mcp;
+                const remote = {
+                  projectId: remoteClient.projectId,
+                  async request(request, signal) {
+                    const response = await remoteClient.request(request, signal);
+                    if (response.outcome === "response" && response.result.ok) {
+                      const { call } = request;
+                      const data = response.result.data;
+                      let next;
+                      if (call.type === "lease_get")
+                        next =
+                          data.lease.state === "held"
+                            ? {
+                                environmentId: call.input.environmentId,
+                                generation: data.lease.generation,
+                              }
+                            : null;
+                      if (call.type === "lease_mutate")
+                        next =
+                          call.input.action === "acquire" && data.state === "completed"
+                            ? {
+                                environmentId: call.input.environmentId,
+                                generation: data.completedGeneration,
+                              }
+                            : null;
+                      if (next !== undefined && JSON.stringify(next) !== JSON.stringify(target)) {
+                        target = next;
+                        const refreshed = await mcp.refresh();
+                        // 不假装成功：目录已变但工具面没跟进时，把失败推到 stderr 的 runner 协议行外，
+                        // 由 `sprout_status` 的诊断槽与验收脚本读取。
+                        if (refreshed.outcome === "failed")
+                          line({
+                            type: "progress",
+                            id: config.id,
+                            kind: "mcp_surface_failed",
+                            message: refreshed.error.message.slice(0, 500),
+                          });
+                      }
                     }
-                  }
-                  return response;
-                },
-              };
-              mcp = await registerSproutMcp(pi, {
-                remote,
-                environmentId: () => target?.environmentId ?? null,
-                authorizationGeneration: () => target?.generation ?? null,
-              });
-              const rolePi = {
-                ...pi,
-                registerTool(tool) {
-                  const isCrew =
-                    situation?.kind === "crew_lead" || situation?.kind === "delegation_worker";
-                  if (isCrew && tool.name.startsWith("sprout_lease_")) return;
-                  if (
-                    situation?.kind === "delegation_worker" &&
-                    (tool.name.startsWith("sprout_task_") ||
-                      tool.name.startsWith("sprout_approval_") ||
-                      [
-                        "sprout_resource_takeover",
-                        "sprout_resource_approve",
-                        "sprout_resource_revoke",
-                      ].includes(tool.name))
-                  )
-                    return;
-                  pi.registerTool(
-                    isCrewDeferredTool(situation, tool.name)
-                      ? { ...tool, exposure: "deferred" }
-                      : tool,
-                  );
-                },
-              };
-              registerRemoteTools(rolePi, remote);
-              registerTaskTools(rolePi, remote);
-              registerDelegationTools(pi, remote);
-              registerCrewDelegationTools(pi, remote);
-              registerInfoHubTools(pi, remote);
-              registerApprovalTools(rolePi, remote);
-              registerCurrentTimeTool(pi);
-              registerSleepTool(pi);
-              registerGitReadTool(pi);
-              registerSproutStatus(pi);
+                    return response;
+                  },
+                };
+                mcp = await registerSproutMcp(pi, {
+                  remote,
+                  environmentId: () => target?.environmentId ?? null,
+                  authorizationGeneration: () => target?.generation ?? null,
+                });
+                const rolePi = {
+                  ...pi,
+                  registerTool(tool) {
+                    const isCrew =
+                      situation?.kind === "crew_lead" || situation?.kind === "delegation_worker";
+                    if (isCrew && tool.name.startsWith("sprout_lease_")) return;
+                    if (
+                      situation?.kind === "delegation_worker" &&
+                      (tool.name.startsWith("sprout_task_") ||
+                        tool.name.startsWith("sprout_approval_") ||
+                        [
+                          "sprout_resource_takeover",
+                          "sprout_resource_approve",
+                          "sprout_resource_revoke",
+                        ].includes(tool.name))
+                    )
+                      return;
+                    pi.registerTool(
+                      isCrewDeferredTool(situation, tool.name)
+                        ? { ...tool, exposure: "deferred" }
+                        : tool,
+                    );
+                  },
+                };
+                registerRemoteTools(rolePi, remote);
+                registerTaskTools(rolePi, remote);
+                registerDelegationTools(pi, remote);
+                registerCrewDelegationTools(pi, remote);
+                registerInfoHubTools(pi, remote);
+                registerApprovalTools(rolePi, remote);
+                registerCurrentTimeTool(pi);
+                registerSleepTool(pi);
+                registerGitReadTool(pi);
+                registerSproutStatus(pi);
+              },
             },
-          },
-        ],
+          ],
     systemPrompt:
       situation?.kind === "crew_lead" || situation?.kind === "delegation_worker"
         ? composeSystemPrompt({
@@ -530,7 +553,7 @@ async function open(config) {
           (config.projectLead ? `\n\n${projectLeadSection()}` : "")
         : brainMode
           ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}${HTML_ARTIFACT_GUIDE}`
-          : `${config.profile.persona}${assistant ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${assistant ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+          : `${config.profile.persona}${isAssistantChat ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const baseFactories = loaderOptions.extensionFactories;
   if (memoryFactory) loaderOptions.extensionFactories = [...baseFactories, memoryFactory];
@@ -649,14 +672,14 @@ async function open(config) {
       // 不声明给模型（`_isActivatable` 对 `direct` exposure 恒为 false，`setActiveTools` 也救不回来）。
       // 这是 `list_changed` 后新工具到不了模型工具面的根因，详见
       // `orchestrate/sprout-mio-r1/reports/remediation-extension.md`。
-      tools: brainMode
-        ? [
-            "sprout_status",
-            ...Object.keys(ASSISTANT_TOOL_SPEC).filter((name) => name !== "sprout_assistant_brain"),
-            ASSISTANT_BRAIN_SUBMIT_TOOL,
-          ]
-        : assistant
-          ? ["sprout_status", ...foregroundAssistantToolNames]
+      tools: isChatSide
+        ? chatSideToolNames
+        : brainMode
+          ? [
+              ...brainToolNames,
+              ...hostToolNames(webAccessEntry),
+              ...(memoryFactory ? MEMORY_TOOL_NAMES : []),
+            ]
           : [
               "sprout_status",
               ...(memoryFactory ? MEMORY_TOOL_NAMES : []),
@@ -843,22 +866,13 @@ async function open(config) {
       throw new Error("sprout_status 未进入 Pi 工具面，拒绝把诊断入口缺失的会话交给模型");
     setSproutHostFacts(facts);
   }
-  if (assistant) {
-    const allowed = (
-      brainMode
-        ? [
-            "sprout_status",
-            ...Object.keys(ASSISTANT_TOOL_SPEC).filter((name) => name !== "sprout_assistant_brain"),
-            ASSISTANT_BRAIN_SUBMIT_TOOL,
-          ]
-        : ["sprout_status", ...foregroundAssistantToolNames]
-    ).sort();
+  if (isChatSide) {
     const registered = session
       .getAllTools()
       .map((tool) => tool.name)
       .sort();
-    if (JSON.stringify(registered) !== JSON.stringify(allowed))
-      throw new Error("Assistant tool registry violates purpose boundary");
+    if (JSON.stringify(registered) !== JSON.stringify([...chatSideToolNames].sort()))
+      throw new Error("对话侧工具超出授权范围");
   }
   if (brainMode) {
     const convert = session.agent.convertToLlm;
@@ -931,6 +945,7 @@ async function open(config) {
       sessionFile: session.sessionFile,
       cwd: config.cwd,
       sdkVersion: pkg.version,
+      side,
       purpose: config.purpose ?? "worker",
       ...(brainMode ? { brainHistorySeeded } : {}),
       ...(situation ? { situation } : {}),
@@ -1051,7 +1066,7 @@ async function deliverSteer(command) {
         : assistantInputContextSchema.parse(command.assistantContext);
     if (
       context &&
-      (!assistantMode ||
+      (!assistantChatMode ||
         context.runId !== command.id ||
         context.messageId !== command.messageId ||
         Buffer.byteLength(context.serializedText, "utf8") > 8192 ||

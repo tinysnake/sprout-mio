@@ -6,8 +6,6 @@ import { pathToFileURL } from "node:url";
 import { and, eq, inArray, lte, or } from "drizzle-orm";
 import {
   assistantBrainResolvedModelSchema,
-  assistantThinkingSnapshotEffort,
-  resolveAssistantBrainProfile,
   type AssistantBrainAttempt,
   type AssistantBrainResolvedModel,
   type AssistantBrainTask,
@@ -59,8 +57,10 @@ import {
   startAssistantBrainAttempt,
   stopAssistantBrainTasksForChats,
 } from "../domain/assistant-brain";
-import { reconcileAssistantBrainForegroundWakes } from "../domain/assistant-brain-wake";
+import { reconcileAssistantBrainChatSideWakes } from "../domain/assistant-brain-wake";
 import { ensurePiSessionDirectory, PiHostFailure, PiSessionProcess } from "./pi-host/process";
+import { AGENT_SIDE, resolveSideModel } from "../contracts/agent-execution";
+import { resolveSideRuntime } from "./pi-host/side-runtime";
 import type { OpenSession } from "./pi-host/protocol";
 import { piInstanceWorkspacePath } from "../lib/pi-instance-path";
 import { prepareSyntheticPiMessage } from "./message-skills";
@@ -155,7 +155,7 @@ function readActiveAssistantDm(assistantChatId: string): ActiveAssistantDm | nul
       and(
         eq(chatEffectiveMember.chatId, assistantChatId),
         eq(chatEffectiveMember.memberKind, "agent"),
-        eq(agentProfile.purpose, "assistant"),
+        eq(agentProfile.chatSideEnabled, true),
         eq(agentProfile.createdBy, current.createdBy),
       ),
     )
@@ -183,7 +183,7 @@ function stopInvalidDm(chatId: string, at: Date): void {
 
 function buildTaskPrompt(task: AssistantBrainTask, question: string | null): string {
   const parts: string[] = [
-    "请执行下面这条后台大脑任务。完成后必须调用 sprout_brain_submit 提交结构化结果（kind='message' 给前台成品，或 kind='question' 请求 Human 补充）；不要用普通聊天回复代替提交。",
+    "请执行下面这条后台大脑任务。完成后必须调用 sprout_brain_submit 提交结构化结果（kind='message' 给对话侧的成品，或 kind='question' 请求 Human 补充）；不要用普通聊天回复代替提交。",
     "",
     `任务 ID：${task.id}`,
     `任务序号：${task.sequence}`,
@@ -219,7 +219,7 @@ function buildSteerPrompt(steer: AssistantBrainSteer): string {
 function buildFinalizePrompt(): string {
   return [
     "还没有收到有效的结构化结果。请根据任务要求检查当前进展，并调用 sprout_brain_submit 提交最终结果：",
-    "kind='message' 给前台成品；如果确实需要 Human 补充信息则用 kind='question'。",
+    "kind='message' 给对话侧的成品；如果确实需要 Human 补充信息则用 kind='question'。",
     "不要只输出普通文本，也不要把中间推理或工具输出当作最终结果。",
   ].join("\n");
 }
@@ -296,11 +296,9 @@ type PiModelRuntimeModule = {
 async function defaultResolveHostModel(
   input: AssistantBrainHostModelInput,
 ): Promise<AssistantBrainResolvedModel> {
-  const resolution = resolveAssistantBrainProfile(input.profile);
-  if (!resolution.enabled) throw new Error("assistant_brain_profile_disabled");
-  const model = input.model ?? resolution.brain.model ?? undefined;
-  const effort =
-    input.effort ?? assistantThinkingSnapshotEffort(resolution.brain.thinking) ?? undefined;
+  const workingSide = resolveSideModel(input.profile, AGENT_SIDE.working);
+  const model = input.model ?? workingSide.model;
+  const effort = input.effort ?? workingSide.effort;
   const module = (await import(
     pathToFileURL(resolve("scripts/pi-model-runtime.mjs")).href
   )) as PiModelRuntimeModule;
@@ -655,7 +653,7 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         .finally(() => launching.delete(chatId));
     }
     try {
-      reconcileAssistantBrainForegroundWakes(at);
+      reconcileAssistantBrainChatSideWakes(at);
     } catch (error) {
       onError(error);
     }
@@ -700,6 +698,11 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       requestId: newId(ID_PREFIXES.request),
       now: at,
     };
+    const sideRuntime = await resolveSideRuntime(attempt.side, active.project.id, {
+      userId: active.profile.createdBy,
+      requestId: ctx.requestId,
+    });
+    if (entry.stopRequested || stopped) throw new StopExecution();
     const proc = new PiSessionProcess(
       attempt.id,
       options.runnerPath ?? process.env.SPROUT_PI_RUNNER ?? resolve("scripts/pi-host-runner.mjs"),
@@ -713,12 +716,9 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         // 进程已失联时由 finally 与恢复路径兜底。
       }
     });
-    if (entry.stopRequested || stopped) {
-      void proc.close().catch(() => {});
-      throw new StopExecution();
-    }
     const openConfig: OpenSession = {
       type: "open",
+      side: attempt.side,
       id: attempt.id,
       instanceId: entry.brainId,
       sessionId: session.sessionId,
@@ -727,11 +727,11 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
       cwd,
       agentDir: defaultAgentDir(),
       extensionPath: resolve("pi/sprout-extension.ts"),
-      resources: { kind: "disabled" },
-      purpose: "assistant",
+      ...sideRuntime,
+      purpose: active.profile.purpose,
       profile: {
         id: active.profile.id,
-        purpose: "assistant",
+        purpose: active.profile.purpose,
         name: active.profile.name,
         persona: active.profile.persona,
         ...(active.profile.description ? { description: active.profile.description } : {}),
@@ -1218,7 +1218,7 @@ export function createAssistantBrainScheduler(options: AssistantBrainSchedulerOp
         }
       }
       try {
-        reconcileAssistantBrainForegroundWakes(now());
+        reconcileAssistantBrainChatSideWakes(now());
       } catch (error) {
         onError(error);
       }

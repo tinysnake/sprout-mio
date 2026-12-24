@@ -266,6 +266,7 @@ try {
   runner.stdin.write(
     `${JSON.stringify({
       type: "open",
+      side: "working",
       id: runId,
       instanceId: "ins_00000000",
       sessionId: randomUUID(),

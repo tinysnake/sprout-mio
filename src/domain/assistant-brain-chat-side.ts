@@ -1,9 +1,9 @@
 import { and, desc, eq, sql } from "drizzle-orm";
 import {
-  assistantBrainForegroundFailureSchema,
+  assistantBrainChatSideFailureSchema,
   type AssistantBrainControlInput,
   type AssistantBrainControlResponse,
-  type AssistantBrainForegroundResultView,
+  type AssistantBrainChatSideResultView,
   type AssistantBrainResultRecord,
 } from "../contracts/assistant-brain";
 import { db, sqlite } from "../db";
@@ -35,7 +35,7 @@ import {
   supersedeAssistantBrainResult,
 } from "./assistant-brain";
 
-export type AssistantBrainForegroundSource = {
+export type AssistantBrainChatSideSource = {
   chatId: string;
   projectId: string;
   runId: string;
@@ -105,7 +105,7 @@ function taskInScope(assistantChatId: string, taskId: string) {
 export function inspectAssistantBrainResultFreshness(
   assistantChatId: string,
   result: AssistantBrainResultRecord,
-): AssistantBrainForegroundResultView {
+): AssistantBrainChatSideResultView {
   return assistantBrainResultFreshnessView(assistantChatId, result);
 }
 
@@ -152,7 +152,7 @@ function responseStatus(
     })
     .slice(0, 10)
     .map((task) =>
-      assistantBrainForegroundFailureSchema.parse({
+      assistantBrainChatSideFailureSchema.parse({
         taskId: task.id,
         sequence: task.sequence,
         errorCode: task.errorCode ?? "brain_failed",
@@ -173,11 +173,11 @@ function responseStatus(
 }
 
 /**
- * 前台助理唯一的内部大脑工具入口。每个操作都绑定当前助理 DM/Project/run，
+ * 对话侧唯一的内部大脑工具入口。每个操作都绑定当前助理 DM/Project/run，
  * 不允许跨 DM 操作任务或结果；大脑与 worker 的网关路径不会走到这里。
  */
 export function dispatchAssistantBrainControl(
-  source: AssistantBrainForegroundSource,
+  source: AssistantBrainChatSideSource,
   rawInput: AssistantBrainControlInput,
   now = new Date(),
 ): AssistantBrainControlResponse {
@@ -454,7 +454,7 @@ export function classifyAssistantBrainHumanIntent(body: string): AssistantBrainH
 
 /**
  * 在 Human DM 消息落库后立即应用显式触发/取消词。取消当前活跃任务不会触碰排队任务；
- * 取消意图按来源消息持久化，供同一消息唤醒的前台 run 幂等复用，避免误取消后续排队任务。
+ * 取消意图按来源消息持久化，供同一消息唤醒的对话侧 run 幂等复用，避免误取消后续排队任务。
  */
 export function applyAssistantBrainHumanIntent(
   assistantChatId: string,
