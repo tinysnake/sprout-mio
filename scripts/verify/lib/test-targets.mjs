@@ -13,6 +13,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/chat-side-stage-2-migration.test.ts",
     "tests/chat-side-stage2-observe.test.ts",
     "tests/chat-side-stage2-runner.test.ts",
+    "tests/chat-delegation-visibility.test.ts",
     "tests/feishu.test.ts",
     "tests/feishu-risk.test.ts",
     "tests/channel-delivery.test.ts",
