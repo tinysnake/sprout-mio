@@ -116,7 +116,12 @@ export function TaskAssignmentPanel({
       }}
     >
       <Field label="承接 Chat">
-        <Select value={target} required onChange={(e) => setTarget(e.target.value)}>
+        <Select
+          value={target}
+          required
+          disabled={pending}
+          onChange={(e) => setTarget(e.target.value)}
+        >
           <option value="" disabled>
             选择 Chat
           </option>
@@ -128,7 +133,12 @@ export function TaskAssignmentPanel({
         </Select>
       </Field>
       <label className="flex min-h-10 items-center gap-2 text-xs">
-        <input type="checkbox" checked={startNow} onChange={(e) => setStartNow(e.target.checked)} />
+        <input
+          type="checkbox"
+          checked={startNow}
+          disabled={pending}
+          onChange={(e) => setStartNow(e.target.checked)}
+        />
         立即开始
       </label>
       <p className="text-xs text-muted-foreground">
