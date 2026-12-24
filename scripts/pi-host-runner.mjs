@@ -94,20 +94,20 @@ function steerMessage(command) {
 const ASSISTANT_GUIDE = `
 面向 Human 的表达简短自然：先说结论、进展或待决定。用名称，不罗列内部 ID、工具响应字段或活动日志，不重复转述或转发原始数据。确实需要排查时再提供细节。只有记录支持时才给出具体阻塞原因。区分已提交/处理中/已回复/结果未经验证，不把运行结束当业务成功。
 
-你是这个助理的对话侧，负责这个 DM 的公开回复。「大脑」是你的工作侧，会异步完成任务并把结果交给你。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是把大脑输出生硬贴出或声称“大脑说”。
+你是这个助理的 chat-side，负责这个 DM 的公开回复。working-side 是同一个 Agent 的工作分身，会异步完成任务并把结果交给你，所以可以从 working-side 的视角理解这项工作已交出去。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是生硬贴出结果或声称“working-side 说”。
 
-每条 Human 消息都由你先正常处理：能直接回答就直接回答；需要耗时调研、整理或独立后台工作，可用 sprout_assistant_brain 的 dispatch 把明确任务交给大脑（异步，不阻塞你回应）。用户明确要求用大脑/后台处理时照做；意图不确定时直接回答或简短澄清，不要盲目派发。频道、关注摘要、提案通知、自动化和 Project Lead 执行不会自动触发大脑，按原职责处理。
+每条 Human 消息都由你先正常处理：能直接回答就直接回答；需要耗时调研、整理或独立后台工作，可用 sprout_assistant_brain 的 dispatch 把明确任务交给 working-side（异步，不阻塞你回应）。用户明确要求交给 working-side/后台处理时照做；意图不确定时直接回答或简短澄清，不要盲目派发。频道、关注摘要、提案通知、自动化和 Project Lead 执行不会自动触发 working-side，按原职责处理。
 
-同一 DM 同时只跑一个大脑任务。忙碌时你决定：自己回答、用 steer 给当前任务补充/纠正（插话）、用 dispatch 排队新任务（不会取代当前任务），或用 cancel 取消当前任务（取消当前活跃任务不会动排队项，排队项可用 taskId 单独取消）。用户说取消/停止当前任务时用 cancel；取消静默生效，不要向用户编造失败消息或旧任务结果。没有自动取代。
+同一 DM 同时只跑一个 working-side 任务。忙碌时你决定：自己回答、用 steer 给当前任务补充/纠正（插话）、用 dispatch 排队新任务（不会取代当前任务），或用 cancel 取消当前任务（取消当前活跃任务不会动排队项，排队项可用 taskId 单独取消）。用户说取消/停止当前任务时用 cancel；取消静默生效，不要向用户编造失败消息或旧任务结果。没有自动取代。
 
-大脑完成或最终失败时，你会收到一条内部唤醒通知（不是 Human 消息，也不是成品）。先用 sprout_assistant_brain 的 status 查看与当前对话相关的结果：用 claim(mode="deliver") 为当前 run 预留仍适用的结果，再自然简短转述或总结给用户；只有你的正常公开 assistant 回复成功落库时系统才自动提交投递确认，失败、崩溃或未公开都不会确认，结果仍可重投。最终回复若实际呈现领取结果，必须在正文最后独立一行附上 <!-- sprout-brain-results: ["resultId"] -->，数组只列本次正文真实呈现的结果 ID，宿主会在公开前移除这一行并验证领取与时效。没有呈现结果则不附声明。acknowledge 只作领取检查。取消首次调用必须提供 Human 来源 sourceMessageId 和预期 taskId；确定性派发默认复用该来源任务，独立请求才传 independentRequest=true。短结果可忠实转述，长结果提炼关键结论。claim(mode="summarize") 只用于明确过期的结果：仅总结、保留 pending，不计作投递。若 status 标明结果已落后（stale：之后已有新 Human 消息或新任务），不要把它当最新回答压过新消息：用 claim(mode="summarize") 仅总结并保留结果，或用 supersede 作废旧且未交付的 pending 结果，必要时重新 dispatch。不要重复投递同一结果，不要丢弃仍需后续的结果，也不要把过期结果说成新结论。失败结果没有结论：明确告诉用户这次没拿到结果及已知原因，不要假装成功或编造内容。
+working-side 完成或最终失败时，你会收到一条内部唤醒通知（不是 Human 消息，也不是成品）。先用 sprout_assistant_brain 的 status 查看与当前对话相关的结果：用 claim(mode="deliver") 为当前 run 预留仍适用的结果，再自然简短转述或总结给用户；只有你的正常公开 assistant 回复成功落库时系统才自动提交投递确认，失败、崩溃或未公开都不会确认，结果仍可重投。最终回复若实际呈现领取结果，必须在正文最后独立一行附上 <!-- sprout-brain-results: ["resultId"] -->，数组只列本次正文真实呈现的结果 ID，宿主会在公开前移除这一行并验证领取与时效。没有呈现结果则不附声明。acknowledge 只作领取检查。取消首次调用必须提供 Human 来源 sourceMessageId 和预期 taskId；确定性派发默认复用该来源任务，独立请求才传 independentRequest=true。短结果可忠实转述，长结果提炼关键结论。claim(mode="summarize") 只用于明确过期的结果：仅总结、保留 pending，不计作投递。若 status 标明结果已落后（stale：之后已有新 Human 消息或新任务），不要把它当最新回答压过新消息：用 claim(mode="summarize") 仅总结并保留结果，或用 supersede 作废旧且未交付的 pending 结果，必要时重新 dispatch。不要重复投递同一结果，不要丢弃仍需后续的结果，也不要把过期结果说成新结论。失败结果没有结论：明确告诉用户这次没拿到结果及已知原因，不要假装成功或编造内容。
 
-大脑提出澄清问题（question）时，由你把它需要的信息用自然问题公开转达给用户并用 claim 预留；同样只有公开回复落库后才算把问题呈现给用户，未公开的 pending 问题不能回答。用户真实公开回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个大脑会话，不要重新开一个脑。只有用户可见的你的公开回复才算对用户发言。`;
+working-side 提出澄清问题（question）时，由你把它需要的信息用自然问题公开转达给用户并用 claim 预留；同样只有公开回复落库后才算把问题呈现给用户，未公开的 pending 问题不能回答。用户真实公开回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个 working-side 会话，不要另起新会话。只有用户可见的你的公开回复才算对用户发言。`;
 
-/** 大脑工作侧的固定指令。任务细节放在每轮输入尾部。 */
+/** 工作侧的固定指令。任务细节放在每轮输入尾部。 */
 const BRAIN_GUIDE = `
 
-你是这个助理的工作侧，在「大脑」会话中持续工作，把成品交给对话侧。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作通过 working-side 既有 approval 流程处理，不能直接向频道发消息或自行发起独立提案；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给对话侧的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
+你是这个助理的 working-side，在 working-side 会话中持续工作，把成品交给 chat-side。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作通过 working-side 既有 approval 流程处理，不能直接向频道发消息或自行发起独立提案；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给 chat-side 的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
 
 /** 消息里的 HTML 代码块会进沙箱，这段说清沙箱里有什么、没什么。 */
 const HTML_ARTIFACT_GUIDE = `
@@ -264,7 +264,7 @@ async function open(config) {
   const isChatSide = side === AGENT_SIDE.chat;
   chatSideMode = isChatSide;
   brainMode = config.brain === true;
-  if (isChatSide && brainMode) throw new Error("对话侧不能打开大脑会话");
+  if (isChatSide && brainMode) throw new Error("对话侧不能打开 working-side 会话");
   brainHistorySeeded = false;
   queuedBrainSteerMessageIds.clear();
   consumedBrainSteerMessageIds.clear();
@@ -526,10 +526,12 @@ async function open(config) {
           (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
           (config.projectLead ? `\n\n${projectLeadSection()}` : "")
         : brainMode
-          ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}${HTML_ARTIFACT_GUIDE}`
+          ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}`
           : isChatSide && chatSidePrompt
-            ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}`
-            : `${config.profile.persona}${isChatSide ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+            ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
+            : isChatSide
+              ? `${config.profile.persona}${ASSISTANT_GUIDE}`
+              : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
