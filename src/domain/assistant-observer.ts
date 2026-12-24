@@ -16,6 +16,8 @@ import type { RunActivity } from "../contracts/agent-run";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
   assistantSource,
+  assistantTargetForSource,
+  assertAssistantWatchRelation,
   AssistantError,
   captureAssistantFact,
   deliverAssistantEvents,
@@ -52,7 +54,8 @@ export function setAssistantWatch(
     throw new AssistantError("conflict");
   return sqlite
     .transaction(() => {
-      assistantSource(assistantChatId, ctx);
+      const source = assistantSource(assistantChatId, ctx);
+      assertAssistantWatchRelation(source, targetProjectId, targetChatId);
       const current = db
         .select()
         .from(assistantWatch)
@@ -65,6 +68,24 @@ export function setAssistantWatch(
           ),
         )
         .get();
+      if (eventId !== undefined && !active)
+        throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
+      if (eventId !== undefined) {
+        const intent = db.select().from(assistantEvent).where(eq(assistantEvent.id, eventId)).get();
+        if (
+          !intent ||
+          intent.assistantChatId !== assistantChatId ||
+          !intent.fact.watchIntent ||
+          intent.decisionResolvedAt ||
+          intent.decisionRejectedAt ||
+          intent.suppressedAt ||
+          intent.fact.targetProjectId !== targetProjectId ||
+          intent.fact.targetChatId !== targetChatId ||
+          (intervalSeconds !== undefined && intent.fact.intervalSeconds !== intervalSeconds)
+        )
+          throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
+        intervalSeconds = intent.fact.intervalSeconds;
+      }
       if (!active) {
         const stopped = stopAssistantWatch(
           assistantChatId,
@@ -76,27 +97,9 @@ export function setAssistantWatch(
         deliverAssistantEvents(now);
         return stopped;
       }
-      if (eventId) {
-        const intent = db.select().from(assistantEvent).where(eq(assistantEvent.id, eventId)).get();
-        if (
-          !intent ||
-          intent.assistantChatId !== assistantChatId ||
-          !intent.fact.watchIntent ||
-          intent.decisionRejectedAt ||
-          intent.fact.targetProjectId !== targetProjectId ||
-          intent.fact.targetChatId !== targetChatId ||
-          (intent.decisionResolvedAt &&
-            (!current || intent.decisionResolvedAt.getTime() !== current.consentedAt.getTime())) ||
-          (intervalSeconds !== undefined && intent.fact.intervalSeconds !== intervalSeconds)
-        )
-          throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
-        intervalSeconds = intent.fact.intervalSeconds;
-      }
-      const target = getChat(targetChatId, ctx);
-      if (target.projectId !== targetProjectId || target.archivedAt)
-        throw new AssistantError("not_found");
+      assistantTargetForSource(source, targetProjectId, targetChatId, ctx);
       resolveWatchIntents(assistantChatId, targetProjectId, targetChatId, now);
-      if (eventId) {
+      if (eventId !== undefined) {
         const seconds = intervalSeconds ?? current?.intervalSeconds ?? 300;
         captureAssistantFact(
           assistantChatId,
@@ -146,13 +149,11 @@ export function rejectAssistantWatchIntent(
 ) {
   return sqlite
     .transaction(() => {
-      assistantSource(assistantChatId, ctx);
+      const source = assistantSource(assistantChatId, ctx);
       const intent = db.select().from(assistantEvent).where(eq(assistantEvent.id, eventId)).get();
       if (!intent || intent.assistantChatId !== assistantChatId || !intent.fact.watchIntent)
         throw new AssistantError("not_found");
-      const target = getChat(intent.fact.targetChatId, ctx);
-      if (target.projectId !== intent.fact.targetProjectId || target.archivedAt)
-        throw new AssistantError("not_found");
+      assistantTargetForSource(source, intent.fact.targetProjectId, intent.fact.targetChatId, ctx);
       if (intent.decisionRejectedAt) return { rejected: true as const };
       if (intent.decisionResolvedAt) throw new AssistantError("conflict", "关注意图已处理");
       db.update(assistantEvent)
@@ -323,7 +324,8 @@ export function sampleAssistantRuns(now: Date, activity = readRunActivity) {
         try {
           if (!owner || !hasCurrentAssistantInterest(cursor.assistantChatId, run.id)) continue;
           const ctx = { userId: owner.userId, requestId: "assistant-observer" };
-          assistantSource(cursor.assistantChatId, ctx);
+          const source = assistantSource(cursor.assistantChatId, ctx);
+          if (source.current.projectId !== run.projectId) continue;
           const target = getChat(run.chatId, ctx);
           if (target.projectId !== run.projectId || target.archivedAt) continue;
           const snapshot = terminal ? run.activity : activity(run.id);

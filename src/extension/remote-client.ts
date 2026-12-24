@@ -21,10 +21,10 @@ import {
 } from "../contracts/approval-card";
 import { appErrorSchema } from "../contracts/result";
 import {
-  assistantObserveResponseSchema,
-  assistantProposeResponseSchema,
-  assistantWatchResponseSchema,
-  type AssistantResponse,
+  observeResponseSchema,
+  watchResponseSchema,
+  type ObserveResponse,
+  type WatchResponse,
 } from "../contracts/assistant-response";
 import type { AppError, AppResult } from "../contracts/result";
 import {
@@ -68,7 +68,8 @@ const leaseReadSchema = z.strictObject({
   mutation: leaseMutationViewSchema.nullable(),
 });
 type RemoteData =
-  | AssistantResponse
+  | ObserveResponse
+  | WatchResponse
   | z.infer<typeof assistantBrainSubmitResponseSchema>
   | z.infer<typeof assistantBrainControlResponseSchema>
   | z.infer<typeof infoHubViewSchema>
@@ -181,69 +182,45 @@ function readResponse(
       };
     return { outcome: "unknown", reason: "invalid_response" };
   }
-  if (
-    call.type === "assistant_observe" ||
-    call.type === "assistant_propose" ||
-    call.type === "assistant_watch"
-  ) {
-    let data: AssistantResponse | undefined;
-    if (call.type === "assistant_observe") {
-      const parsed = assistantObserveResponseSchema.safeParse(envelope.data.data);
-      if (parsed.success) {
-        const value = parsed.data;
-        const input = call.input;
-        const matches = !input.targetProjectId
-          ? !input.chatId &&
-            !input.runId &&
-            "projects" in value &&
-            value.projects.length <= input.limit
-          : input.runId
-            ? !!input.chatId && "run" in value && value.run.id === input.runId
-            : input.chatId
-              ? "messages" in value &&
-                value.messages.length <= input.limit &&
-                value.runs.length <= input.limit
-              : "agents" in value &&
-                value.agents.length <= input.limit &&
-                value.chats.length <= input.limit;
-        if (matches) data = value;
+  if (call.type === "observe" || call.type === "watch") {
+    if (call.type === "observe") {
+      const parsed = observeResponseSchema.safeParse(envelope.data.data);
+      if (!parsed.success) return { outcome: "unknown", reason: "invalid_response" };
+      const value = parsed.data;
+      if (value.view !== call.input.view) return { outcome: "unknown", reason: "invalid_response" };
+      if (call.input.view === "chat") {
+        if (!value.chat || value.chat.chatId !== call.input.chatId)
+          return { outcome: "unknown", reason: "invalid_response" };
+        if (call.input.runId && value.run?.runId !== call.input.runId)
+          return { outcome: "unknown", reason: "invalid_response" };
       }
-    } else if (call.type === "assistant_propose") {
-      const parsed = assistantProposeResponseSchema.safeParse(envelope.data.data);
-      if (parsed.success) {
-        const value = parsed.data;
-        const target = call.input.target;
-        if (
-          value.body === call.input.body &&
-          value.target.projectId === target.projectId &&
-          value.target.kind === target.kind &&
-          (!target.chatId || value.target.chatId === target.chatId)
-        )
-          data = value;
-      }
-    } else {
-      const parsed = assistantWatchResponseSchema.safeParse(envelope.data.data);
-      if (parsed.success) {
-        const value = parsed.data;
-        if (call.input.active === false) {
-          if (
-            "action" in value &&
-            value.action === "stopped" &&
-            value.targetProjectId === call.input.targetProjectId &&
-            value.chatId === call.input.chatId
-          )
-            data = value;
-        } else if (
-          !("action" in value) &&
-          (call.input.intervalSeconds === undefined ||
-            value.intervalSeconds === call.input.intervalSeconds)
-        )
-          data = value;
-      }
+      if (
+        call.input.view === "task" &&
+        call.input.taskId &&
+        value.task?.taskId !== call.input.taskId
+      )
+        return { outcome: "unknown", reason: "invalid_response" };
+      return {
+        outcome: "response",
+        result: { ok: true, data: value, requestId: envelope.data.requestId },
+      };
     }
-    return data
-      ? { outcome: "response", result: { ok: true, data, requestId: envelope.data.requestId } }
-      : { outcome: "unknown", reason: "invalid_response" };
+    const parsed = watchResponseSchema.safeParse(envelope.data.data);
+    if (!parsed.success) return { outcome: "unknown", reason: "invalid_response" };
+    const value = parsed.data;
+    if (
+      value.target.chatId !== call.input.chatId ||
+      value.active !== (call.input.active !== false) ||
+      (value.action === "stopped" && call.input.active !== false) ||
+      (call.input.active === false && value.action !== "stopped") ||
+      (call.input.intervalSeconds !== undefined &&
+        value.intervalSeconds !== call.input.intervalSeconds)
+    )
+      return { outcome: "unknown", reason: "invalid_response" };
+    return {
+      outcome: "response",
+      result: { ok: true, data: value, requestId: envelope.data.requestId },
+    };
   }
   if (call.type.startsWith("mcp_")) return readMcpResponse(envelope.data, request);
   const input = call.input;

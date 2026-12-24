@@ -8,7 +8,7 @@ import type { SproutExtensionAPI } from "./types";
 export function registerAssistantTools(
   pi: Pick<SproutExtensionAPI, "registerTool">,
   client: RemoteToolClient,
-  options: { exclude?: ReadonlySet<string> } = {},
+  options: { exclude?: ReadonlySet<string>; include?: ReadonlySet<string> } = {},
 ) {
   const specs = {
     ...ASSISTANT_TOOL_SPEC,
@@ -16,19 +16,30 @@ export function registerAssistantTools(
   };
   for (const [name, spec] of Object.entries(specs)) {
     if (options.exclude?.has(name)) continue;
-    const { projectId: _projectId, ...shape } = spec.input.shape;
-    const input = z.strictObject(shape);
+    if (options.include && !options.include.has(name)) continue;
+    const rawSchema = spec.input as z.ZodTypeAny;
+    const isAssistantSurface = name === "sprout_observe" || name === "sprout_watch";
+    let inputSchema: z.ZodTypeAny;
+    if (isAssistantSurface) {
+      inputSchema = rawSchema;
+    } else {
+      const shaped = rawSchema as z.ZodObject<z.ZodRawShape>;
+      const { projectId: _projectId, ...shape } = shaped.shape;
+      inputSchema = z.strictObject(shape);
+    }
     pi.registerTool({
       name,
       label: name,
       description: spec.description,
-      parameters: objectToolParameters(input),
+      parameters: objectToolParameters(inputSchema),
       async execute(_id, parameters, signal) {
         const raw =
           parameters && typeof parameters === "object" && !Array.isArray(parameters)
             ? (parameters as Record<string, unknown>)
             : {};
-        const parsed = spec.input.safeParse({ ...raw, projectId: client.projectId });
+        const parsed = inputSchema.safeParse(
+          isAssistantSurface ? raw : { ...raw, projectId: client.projectId },
+        );
         if (!parsed.success)
           return {
             content: [{ type: "text", text: "Invalid assistant input" }],

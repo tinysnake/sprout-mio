@@ -1023,7 +1023,7 @@ describe("assistant brain M3 chat-side coordination", () => {
       { exclude: new Set([ASSISTANT_BRAIN_CONTROL_TOOL]) },
     );
     expect(brainRegistered).not.toContain(ASSISTANT_BRAIN_CONTROL_TOOL);
-    expect(brainRegistered).toContain("sprout_assistant_observe");
+    expect(brainRegistered).toContain("sprout_observe");
     const chatSideReady = logEntries().find(
       (e) => e.type === "ready" && !e.brain && e.profileId === a.profile.id,
     );
@@ -1418,11 +1418,9 @@ describe("assistant brain M3 chat-side coordination", () => {
       "privacy wake row",
     );
     const secret = await startHeldChatSide(profile.id, dm.id, "M3_FOREGROUND_HOLD_PRIVACY");
-    const observed = await invoke(secret, "assistant_observe", {
-      projectId: project.id,
-      targetProjectId: project.id,
+    const observed = await invoke(secret, "observe", {
+      view: "chat",
       chatId: dm.id,
-      limit: 50,
     });
     expect(observed.status).toBe(200);
     expect(observed.body.ok).toBe(true);

@@ -61,6 +61,7 @@ import {
 } from "./access";
 import type { MachineContext } from "./machine";
 import { getChat, listChatMembers, listChats, readCrewLeadId } from "./chat";
+import { visibleMessageCondition } from "./message-visibility";
 
 export class InfoHubError extends Error {
   constructor(
@@ -712,7 +713,13 @@ export function getChatInfo(chatId: string, ctx: ProjectContext): ChatInfoView {
   const stats = db
     .select({ count: sql<number>`count(*)`, latest: sql<number | null>`max(${message.createdAt})` })
     .from(message)
-    .where(and(eq(message.chatId, chatId), ne(message.senderKind, "assistant_brain_wake")))
+    .where(
+      and(
+        eq(message.chatId, chatId),
+        ne(message.senderKind, "assistant_brain_wake"),
+        visibleMessageCondition(chatId, chat.projectId, ctx),
+      ),
+    )
     .get()!;
   return {
     chatId,
