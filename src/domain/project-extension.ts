@@ -48,12 +48,13 @@ const unconfirmedSchema = z.object({ unconfirmedSources: z.array(z.string()) });
 const FAILED_JOB_TTL_MS = 10 * 60_000;
 const transientJobs = new Map<string, ProjectExtensionRow>();
 
-function pruneTransientJobs(now = Date.now()): void {
+function pruneTransientJobs(now: () => number = Date.now): void {
+  const current = now();
   for (const [id, job] of transientJobs) {
     if (
       job.status === "failed" &&
       job.finishedAt &&
-      job.finishedAt.getTime() + FAILED_JOB_TTL_MS < now
+      job.finishedAt.getTime() + FAILED_JOB_TTL_MS < current
     ) {
       transientJobs.delete(id);
     }
@@ -182,7 +183,7 @@ export async function addProjectExtension(
       if (activeRemovals.has(input.projectId)) {
         throw new ProjectExtensionError("conflict", "该 Project 正在移除扩展，请稍候。");
       }
-      pruneTransientJobs(now.getTime());
+      pruneTransientJobs(() => now.getTime());
       const existing = db
         .select()
         .from(projectExtension)

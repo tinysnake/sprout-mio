@@ -50,10 +50,12 @@ export function ProjectExtensionsPanel({
   projectId,
   initial,
   fallbackEnvironmentKind,
+  now = Date.now,
 }: {
   projectId: string;
   initial: ProjectResult<ProjectExtensionList>;
   fallbackEnvironmentKind: EnvironmentKind;
+  now?: () => number;
 }) {
   const [listResult, setListResult] = useState(initial);
   const [source, setSource] = useState("");
@@ -64,7 +66,7 @@ export function ProjectExtensionsPanel({
   const [deleteTarget, setDeleteTarget] = useState<ProjectExtension | null>(null);
   const [deleteError, setDeleteError] = useState<AppError | null>(null);
   const [removing, setRemoving] = useState(false);
-  const [clock, setClock] = useState(() => Date.now());
+  const [clock, setClock] = useState(now);
   const trackedJobIds = useRef<string[]>([]);
 
   async function refresh() {
@@ -114,9 +116,9 @@ export function ProjectExtensionsPanel({
 
   useEffect(() => {
     if (!hasInstalling) return;
-    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    const timer = window.setInterval(() => setClock(now()), 1000);
     return () => window.clearInterval(timer);
-  }, [hasInstalling]);
+  }, [hasInstalling, now]);
 
   const trimmedSource = source.trim();
   const sourceKind = trimmedSource ? classifyProjectExtensionSource(trimmedSource) : null;
