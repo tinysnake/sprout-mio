@@ -25,7 +25,7 @@ AB_DRY=0 SPROUT_VERIFY_PI_MODEL=provider/model AB_REF_A=0130cbe AB_REF_B=origin/
 
 参考 `pi-dm-turn.sh` 的 sendMessage → agent_run → config_snapshot.sessionFile → transcript 流程，以及 `tests/fixtures/assistant-feedback.ts` 的 assistant profile / runtime 启动方式。当前基线没有 `scripts/verify-live/lib/`，共享模型 fixture 在 `scripts/verify/lib/`，crew A/B 模块在 `scripts/verify-live/crew-prompt-ab/`。
 
-普通 DM 并不保证挂载 `ASSISTANT_GUIDE`；本检查器显式创建 `purpose: "assistant"` 的 profile，逐任务开独立 DM，并断言 run snapshot 的 purpose。它走实际 domain、runtime、Pi host 和持久化链路，不替换 runner。dry 还逐条核对本地模型收到的 system prompt 包含被测 ref 的两个完整常量，`fixture.json` 记录 exactGuidesVerified 和零付费调用证据。
+普通 DM 并不保证挂载 `ASSISTANT_GUIDE`；本检查器显式创建 `purpose: "assistant"` 的 profile，逐任务开独立 DM，并断言 run snapshot 的 `side` 为 `chat`。它走实际 domain、runtime、Pi host 和持久化链路，不替换 runner。dry 还逐条核对本地模型收到的 system prompt 包含被测 ref 的两个完整常量，`fixture.json` 记录 exactGuidesVerified 和零付费调用证据。
 
 每个 ref 用 `git archive` 解出隔离临时 checkout，runner、extension、domain、theme 都来自该 ref，只叠加当前检查器。依赖复用调用 checkout 的 node_modules，因此 package.json / pnpm-lock.yaml 不一致时明确失败。无需移动当前分支，也不接触其它 worktree。网关绑定 0.0.0.0，并用同一 LAN hostname 作 APP_ORIGIN；结束后关闭网关、runtime、fixture 并清理临时源码。
 

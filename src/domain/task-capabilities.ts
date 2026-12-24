@@ -71,7 +71,7 @@ export function taskResponsibilityFacts(
       and(
         eq(agentProfile.id, recipient),
         eq(projectMember.projectId, row.projectId),
-        eq(agentProfile.purpose, "worker"),
+        eq(agentProfile.chatSideEnabled, false),
       ),
     )
     .get();

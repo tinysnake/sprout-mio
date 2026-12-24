@@ -44,7 +44,7 @@ function readHumanAssistantDm(assistantChatId: string, ctx: ProjectContext): Ass
         eq(chat.kind, "dm"),
         eq(chat.ownerKind, "human"),
         eq(chat.ownerId, ctx.userId),
-        eq(agentProfile.purpose, "assistant"),
+        eq(agentProfile.chatSideEnabled, true),
       ),
     )
     .get();
@@ -122,7 +122,7 @@ function readCollab(projectId: string, collabChatId: string, ctx: ProjectContext
         eq(chat.kind, "dm"),
         eq(chat.ownerKind, "human"),
         eq(chat.ownerId, ctx.userId),
-        eq(agentProfile.purpose, "assistant"),
+        eq(agentProfile.chatSideEnabled, true),
       ),
     )
     .all();

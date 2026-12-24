@@ -446,7 +446,7 @@ function applyGovernance(
 }
 
 function requireProjectAgent(projectId: string, agentProfileId: string, ctx: ProjectContext): void {
-  if (getAgentProfile(agentProfileId, ctx).purpose !== "worker")
+  if (getAgentProfile(agentProfileId, ctx).chatSideEnabled)
     throw new ChatError("forbidden", "Assistant 只能加入 Human DM");
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
@@ -526,7 +526,7 @@ export function createDirectChat(
   return sqlite
     .transaction(() => {
       assertProjectAccess(ctx, projectId);
-      if (getAgentProfile(agentProfileId, ctx).purpose === "assistant" && ctx.agent)
+      if (getAgentProfile(agentProfileId, ctx).chatSideEnabled && ctx.agent)
         throw new ChatError("forbidden", "Assistant DM 只能由 Human 创建");
       const member = db
         .select()
@@ -1239,7 +1239,7 @@ export function initializeCrewLead(chatId: string, agentProfileId: string): void
 }
 
 /**
- * 加成员。Human 成员档动作，Agent 一律 forbidden。Agent 必须已是本 Project 成员且 purpose worker，
+ * 加成员。Human 成员档动作，Agent 一律 forbidden。Agent 必须已是本 Project 成员且只启用工作侧，
  * 人类只能是 Project 创建者（Crew 成员集不自动继承 Project 的其他人）。
  * 重复加同一成员是幂等成功；首次初始化（epoch 为零且无 lead）时才会自动指定 lead。
  */

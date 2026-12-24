@@ -20,8 +20,8 @@ export function validateAutomationDmAgent(
     .get();
   if (!member) return "agent_not_participating";
   if (
-    db.select().from(agentProfile).where(eq(agentProfile.id, agentProfileId)).get()?.purpose !==
-    "worker"
+    db.select().from(agentProfile).where(eq(agentProfile.id, agentProfileId)).get()
+      ?.chatSideEnabled !== false
   )
     return "agent_not_worker";
   return null;
@@ -74,8 +74,8 @@ export function resolveAutomationTarget(
       .get();
     if (!participant || !member) return { reason: "agent_not_participating" };
     if (
-      db.select().from(agentProfile).where(eq(agentProfile.id, agentProfileId)).get()?.purpose !==
-      "worker"
+      db.select().from(agentProfile).where(eq(agentProfile.id, agentProfileId)).get()
+        ?.chatSideEnabled !== false
     )
       return { reason: "agent_not_worker" };
     return { chatId: current.id, agentProfileId };

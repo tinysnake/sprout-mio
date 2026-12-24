@@ -301,7 +301,7 @@ function activeRunFor(
     })
     .returning()
     .get();
-  enrollChatWatches(created.id, created.chatId, created.instanceId, now ?? new Date());
+  enrollChatWatches(created, now ?? new Date());
   diagnostic(created, "agent_run.queued", "Agent run 已排队", "info", now);
   return created;
 }

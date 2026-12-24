@@ -50,7 +50,7 @@ let closing = false;
 let openId = "unknown";
 let turnContextPromptInputSchema;
 let assistantInputContextSchema;
-let assistantChatMode = false;
+let chatSideMode = false;
 let brainMode = false;
 let brainHistorySeeded = false;
 let infoHubHintSchema;
@@ -283,8 +283,7 @@ async function open(config) {
   );
   const side = agentSideSchema.parse(config.side);
   const isChatSide = side === AGENT_SIDE.chat;
-  const isAssistantChat = isChatSide && config.profile.purpose === "assistant";
-  assistantChatMode = isAssistantChat;
+  chatSideMode = isChatSide;
   brainMode = config.brain === true;
   if (isChatSide && brainMode) throw new Error("对话侧不能打开大脑会话");
   brainHistorySeeded = false;
@@ -311,9 +310,7 @@ async function open(config) {
   );
   const chatSideToolNames = [
     "sprout_status",
-    ...(isAssistantChat
-      ? Object.keys({ ...ASSISTANT_TOOL_SPEC, ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC })
-      : []),
+    ...Object.keys({ ...ASSISTANT_TOOL_SPEC, ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC }),
   ];
   const brainToolNames = [
     "sprout_status",
@@ -431,12 +428,11 @@ async function open(config) {
             {
               name: "sprout-assistant",
               factory: async (pi) => {
-                if (isAssistantChat || brainMode)
-                  registerAssistantTools(
-                    pi,
-                    remoteClient,
-                    brainMode ? { exclude: new Set(["sprout_assistant_brain"]) } : {},
-                  );
+                registerAssistantTools(
+                  pi,
+                  remoteClient,
+                  brainMode ? { exclude: new Set(["sprout_assistant_brain"]) } : {},
+                );
                 if (brainMode) {
                   registerBrainTools(pi, remoteClient, (toolCallId) =>
                     toolSteerIds.get(toolCallId),
@@ -553,7 +549,7 @@ async function open(config) {
           (config.projectLead ? `\n\n${projectLeadSection()}` : "")
         : brainMode
           ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}${HTML_ARTIFACT_GUIDE}`
-          : `${config.profile.persona}${isAssistantChat ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+          : `${config.profile.persona}${isChatSide ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const baseFactories = loaderOptions.extensionFactories;
   if (memoryFactory) loaderOptions.extensionFactories = [...baseFactories, memoryFactory];
@@ -1066,7 +1062,7 @@ async function deliverSteer(command) {
         : assistantInputContextSchema.parse(command.assistantContext);
     if (
       context &&
-      (!assistantChatMode ||
+      (!chatSideMode ||
         context.runId !== command.id ||
         context.messageId !== command.messageId ||
         Buffer.byteLength(context.serializedText, "utf8") > 8192 ||

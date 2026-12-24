@@ -73,7 +73,6 @@ export function assistantSource(chatId: string, ctx: ProjectContext) {
       and(
         eq(chatEffectiveMember.chatId, chatId),
         eq(chatEffectiveMember.memberKind, "agent"),
-        eq(agentProfile.purpose, "assistant"),
         eq(agentProfile.chatSideEnabled, true),
         eq(agentProfile.createdBy, ctx.userId),
       ),
@@ -830,7 +829,10 @@ function dispatchAssistantOperation(
           .from(projectMember)
           .innerJoin(agentProfile, eq(agentProfile.id, projectMember.agentProfileId))
           .where(
-            and(eq(projectMember.projectId, targetProjectId), eq(agentProfile.purpose, "worker")),
+            and(
+              eq(projectMember.projectId, targetProjectId),
+              eq(agentProfile.chatSideEnabled, false),
+            ),
           )
           .orderBy(asc(agentProfile.id))
           .limit(limit)

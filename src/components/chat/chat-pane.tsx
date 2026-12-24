@@ -284,7 +284,7 @@ export function ChatPane({
     }
   }
 
-  const assistantActive = Boolean(profile?.ok && profile.data.purpose === "assistant");
+  const assistantActive = Boolean(profile?.ok && profile.data.chatSideEnabled);
   const startThread = async (message?: Message) => {
     const result = await createThreadFn({
       data: message

@@ -146,8 +146,7 @@ function resolveTarget(
       .where(eq(agentProfile.id, target.agentProfileId))
       .get();
     if (!profile) throw new CollabError("not_found", "Agent 不存在");
-    if (profile.purpose !== "worker")
-      throw new CollabError("conflict", "只能与工作 Agent 或 Crew 协作");
+    if (profile.chatSideEnabled) throw new CollabError("conflict", "只能与工作 Agent 或 Crew 协作");
     const member = db
       .select()
       .from(projectMember)
@@ -282,16 +281,15 @@ function attemptDelivery(input: {
     targetProfileId = lead;
   }
   if (!input.wake) return { status: "recorded", profileId: targetProfileId, reason: null };
-  const targetPurpose = targetProfileId
+  const targetHasChatSide = targetProfileId
     ? db
-        .select({ purpose: agentProfile.purpose })
+        .select({ chatSideEnabled: agentProfile.chatSideEnabled })
         .from(agentProfile)
         .where(eq(agentProfile.id, targetProfileId))
-        .get()?.purpose
+        .get()?.chatSideEnabled
     : undefined;
   // 普通协作里的 assistant 端仅共建记录：assistant 只在 Human DM 中运行，不能把消息唤醒成协作 run。
-  if (targetPurpose === "assistant")
-    return { status: "recorded", profileId: targetProfileId, reason: null };
+  if (targetHasChatSide) return { status: "recorded", profileId: targetProfileId, reason: null };
   const ctx = systemCtx(input.projectId, input.requestId);
   const currentCollab = rowChat(input.collabChatId);
   if (!currentCollab || !targetProfileId)
@@ -892,8 +890,7 @@ export function createAssistantOperationCollab(input: {
     .where(eq(agentProfile.id, input.assistantProfileId))
     .get();
   const lead = db.select().from(agentProfile).where(eq(agentProfile.id, input.leadProfileId)).get();
-  if (!assistant || assistant.purpose !== "assistant")
-    throw new CollabError("conflict", "小助手来源无效");
+  if (!assistant?.chatSideEnabled) throw new CollabError("conflict", "小助手来源无效");
   if (!lead || lead.purpose !== "worker")
     throw new CollabError("conflict", "Project Lead 不是合格普通 Agent");
   const leadMember = db

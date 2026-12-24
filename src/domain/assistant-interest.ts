@@ -1,8 +1,7 @@
 import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import { AGENT_SIDE } from "../contracts/agent-execution";
 import { db, sqlite } from "../db";
 import {
-  agentInstance,
-  agentProfile,
   agentRun,
   assistantInterest,
   assistantRunCursor,
@@ -145,21 +144,18 @@ export function enrollAssistantInterest(
     .onConflictDoNothing()
     .run();
 }
-export function enrollChatWatches(runId: string, chatId: string, instanceId: string, now: Date) {
-  const profile = db
-    .select({ purpose: agentProfile.purpose })
-    .from(agentInstance)
-    .innerJoin(agentProfile, eq(agentProfile.id, agentInstance.agentProfileId))
-    .where(eq(agentInstance.id, instanceId))
-    .get();
-  if (profile?.purpose !== "worker") return;
+export function enrollChatWatches(
+  run: Pick<typeof agentRun.$inferSelect, "id" | "chatId" | "side">,
+  now: Date,
+) {
+  if (run.side !== AGENT_SIDE.working) return;
   const watches = db
     .select()
     .from(assistantWatch)
-    .where(and(eq(assistantWatch.targetChatId, chatId), isNull(assistantWatch.revokedAt)))
+    .where(and(eq(assistantWatch.targetChatId, run.chatId), isNull(assistantWatch.revokedAt)))
     .all();
   for (const watch of watches)
-    enrollAssistantInterest(watch.assistantChatId, runId, "watch", watch.id, now);
+    enrollAssistantInterest(watch.assistantChatId, run.id, "watch", watch.id, now);
 }
 export function enrollExistingWatch(watch: typeof assistantWatch.$inferSelect, now: Date) {
   const runs = db
@@ -169,5 +165,5 @@ export function enrollExistingWatch(watch: typeof assistantWatch.$inferSelect, n
       and(eq(agentRun.chatId, watch.targetChatId), inArray(agentRun.status, ["queued", "running"])),
     )
     .all();
-  for (const run of runs) enrollChatWatches(run.id, run.chatId, run.instanceId, now);
+  for (const run of runs) enrollChatWatches(run, now);
 }
