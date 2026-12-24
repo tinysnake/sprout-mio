@@ -17,6 +17,7 @@ const { createCrewChat, crewInput } = await import("./fixtures/crew-chat");
 const { createProject } = await import("../src/domain/project");
 const { addProjectMember, createAgentProfile } = await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
+const tasks = await import("../src/domain/task");
 const { completeDelegation, dispatchDelegation } = await import("../src/domain/delegation");
 const { listChatUnread, markChatRead } = await import("../src/domain/chat-read");
 const { listChildSessions } = await import("../src/domain/child-sessions");
@@ -81,6 +82,76 @@ function workerContext(delegationId: string): ProjectContext {
 }
 
 describe("delegation completion visibility across chat reads", () => {
+  it("keeps progress but hides its completion reference when the delegated Chat is archived", () => {
+    const crew = makeCrew(project.id, "Task references");
+    const delegation = dispatchDelegation(
+      {
+        chatId: crew.id,
+        workerProfileId: worker.id,
+        request: "Check progress",
+        clientRequestId: "task-reference-work",
+      },
+      human,
+    );
+    completeDelegation(
+      delegation.delegationId,
+      { summary: "Delegated result" },
+      workerContext(delegation.delegationId),
+    );
+    const event = chats
+      .listMessages(crew.id, human)
+      .find((m) => m.senderKind === "delegation_event")!;
+    const { task } = tasks.createTask(
+      {
+        projectId: project.id,
+        title: "Review result",
+        description: "Review delegated work",
+        constraints: "",
+        completionRequirements: "Record progress",
+        checklist: [],
+      },
+      human,
+    ).detail;
+    const assigned = tasks.assignTask(
+      { taskId: task.id, expectedRevision: task.revision, targetChatId: crew.id },
+      human,
+    ).detail;
+    const body = "Reviewed the result";
+    const progress = tasks.appendTaskRecord(
+      {
+        taskId: task.id,
+        expectedRevision: assigned.task.revision,
+        body,
+        referenceMessageId: event.id,
+      },
+      human,
+    ).detail;
+    tasks.completeTask({ taskId: task.id, expectedRevision: progress.task.revision }, human);
+
+    function readRecords() {
+      const detail = tasks.getTaskDetail(task.id, human);
+      const entry = chats.listMessages(crew.id, human).find((m) => m.body === body);
+      expect(entry?.body).toBe(body);
+      return [
+        detail.records[0],
+        detail.lastRecord,
+        detail.completionRecord,
+        detail.completionHistory[0]?.record,
+        entry?.taskRecord,
+      ];
+    }
+    for (const record of readRecords()) {
+      expect(record).toMatchObject({ taskId: task.id, referenceMessageId: event.id });
+    }
+    sqlite
+      .prepare("UPDATE chat SET archived_at=unixepoch() WHERE id=?")
+      .run(delegation.childChatId);
+    for (const record of readRecords()) {
+      expect(record).toMatchObject({ taskId: task.id, seq: 1 });
+      expect.soft(record).not.toHaveProperty("referenceMessageId");
+    }
+  });
+
   it("filters hidden and corrupt delegation events before window, counts, and preview while keeping visible ones", () => {
     const crew = makeCrew(project.id, "Visible crew");
     const visibleDelegation = dispatchDelegation(
