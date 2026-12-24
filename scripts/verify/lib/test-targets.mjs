@@ -12,7 +12,6 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/assistant-watch-windows.test.ts",
     "tests/chat-side-stage-2-migration.test.ts",
     "tests/chat-side-stage2-observe.test.ts",
-    "tests/chat-side-stage2-runner.test.ts",
     "tests/chat-delegation-visibility.test.ts",
     "tests/feishu.test.ts",
     "tests/feishu-risk.test.ts",
@@ -113,6 +112,7 @@ export const UNIT_TARGETS = Object.freeze({
   local: [
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
+    "tests/chat-side-stage2-runner.test.ts",
     "tests/assistant-brain-m2.test.ts",
     "tests/assistant-brain-m3.test.ts",
     "tests/assistant-brain-real-runner.test.ts",

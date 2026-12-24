@@ -96,6 +96,7 @@ await test("every gate and unit file has an explicit target; only split A/B over
   assert.deepEqual(validateUnitTargets(root).local, [
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
+    "tests/chat-side-stage2-runner.test.ts",
     "tests/assistant-brain-m2.test.ts",
     "tests/assistant-brain-m3.test.ts",
     "tests/assistant-brain-real-runner.test.ts",
