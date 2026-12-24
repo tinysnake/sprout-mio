@@ -526,10 +526,12 @@ async function open(config) {
           (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
           (config.projectLead ? `\n\n${projectLeadSection()}` : "")
         : brainMode
-          ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}${HTML_ARTIFACT_GUIDE}`
+          ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}`
           : isChatSide && chatSidePrompt
-            ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}`
-            : `${config.profile.persona}${isChatSide ? ASSISTANT_GUIDE : ""}${HTML_ARTIFACT_GUIDE}${isChatSide ? "" : APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+            ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
+            : isChatSide
+              ? `${config.profile.persona}${ASSISTANT_GUIDE}`
+              : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
