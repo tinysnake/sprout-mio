@@ -32,7 +32,7 @@ proposal interest 继续使用既有即时完成/介入通知及默认 300 秒�
 
 ## 原生历史与下一轮上下文
 
-`assistant_event` 与 `assistant_work` 是消息的原生 source，带可核对的 FK、CHECK 与不可变保护，与普通历史读取共用路径。Chat 查询在消息分页前排除两端任一不可见的委托事件，包括委托完成写入父 Crew 的完成消息，避免隐藏委托 ID 或终态摘要进入消息页和续页。UI 显示真实来源、提案确认/撤销、watch 开关、周期与实际 run 链接。
+`assistant_event` 与 `assistant_work` 是消息的原生 source，带可核对的 FK、CHECK 与不可变保护，与普通历史读取共用路径。普通 Chat 消息窗口、未读计数与最新消息预览和 `sprout_observe` 共用同一正向可见性判断：仅当委托属于当前 Project、父 Crew 等于消息所在 Chat、两端对调用者可见且 `senderId` 与委托 ID 一致时，委托完成消息才可展示；其余（包括子 Chat 已归档、损坏或跨 Project 的引用）在分页或计数前排除，最新未读预览继续回落到更早的可见消息，避免隐藏委托 ID 或终态摘要进入历史、未读与续页。UI 显示真实来源、提案确认/撤销、watch 开关、周期与实际 run 链接。
 
 助理初始 turn capture 包含最近最多 50 条 native program messages，读取时核对目标的当前可见性，受现有 8192-byte context budget 限制；过长 body 截断，超限时移除较旧条目并标记 truncated。内容参与既有序列化、hash 与提交 receipt。已经 capture 的初始 turn 保持不变。
 

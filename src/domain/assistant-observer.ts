@@ -68,9 +68,9 @@ export function setAssistantWatch(
           ),
         )
         .get();
-      if (eventId && !active)
+      if (eventId !== undefined && !active)
         throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
-      if (eventId) {
+      if (eventId !== undefined) {
         const intent = db.select().from(assistantEvent).where(eq(assistantEvent.id, eventId)).get();
         if (
           !intent ||
@@ -99,7 +99,7 @@ export function setAssistantWatch(
       }
       assistantTargetForSource(source, targetProjectId, targetChatId, ctx);
       resolveWatchIntents(assistantChatId, targetProjectId, targetChatId, now);
-      if (eventId) {
+      if (eventId !== undefined) {
         const seconds = intervalSeconds ?? current?.intervalSeconds ?? 300;
         captureAssistantFact(
           assistantChatId,

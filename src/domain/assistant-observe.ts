@@ -22,7 +22,7 @@ import { chatDisplayTitle } from "../contracts/chat";
 import type { ProjectContext } from "./access";
 import { assertProjectAccess } from "./access";
 import { getApprovalDashboard } from "./approval-card";
-import { getChat, listMessageWindow } from "./chat";
+import { isVisibleChatRow, listMessageWindow } from "./chat";
 import { getProjectTasks, getTaskDetail } from "./task";
 import { AssistantError } from "./assistant-errors";
 
@@ -131,13 +131,7 @@ function isVisibleChat(
   projectId: string,
   ctx: ProjectContext,
 ): boolean {
-  if (row.projectId !== projectId || row.archivedAt) return false;
-  try {
-    const readable = getChat(row.id, ctx);
-    return readable.projectId === projectId && !readable.archivedAt;
-  } catch {
-    return false;
-  }
+  return isVisibleChatRow(row, projectId, ctx);
 }
 
 function optionalVisibleChatRow(chatId: string, projectId: string, ctx: ProjectContext) {
@@ -559,28 +553,9 @@ function messageItems(
   };
   const decoded = input.messageCursor ? decodeCursor(input.messageCursor, binding) : undefined;
   const before = decoded ? (decoded[0] as string) : undefined;
-  const relatedDelegations = (
-    db
-      .select({ delegation })
-      .from(delegation)
-      .where(
-        and(
-          eq(delegation.projectId, projectId),
-          or(eq(delegation.parentCrewChatId, chatId), eq(delegation.childChatId, chatId)),
-        ),
-      )
-      .all() as { delegation: typeof delegation.$inferSelect }[]
-  ).map(({ delegation }) => delegation);
-  const visibleDelegationIds = new Set(
-    visibleDelegations(relatedDelegations, projectId, ctx).map((item) => item.id),
-  );
-  const excludeDelegationIds = relatedDelegations
-    .filter((item) => !visibleDelegationIds.has(item.id))
-    .map((item) => item.id);
   const window = listMessageWindow(chatId, ctx, {
     ...(before ? { before } : {}),
     limit: LIMITS.messageDefault,
-    excludeDelegationIds,
   });
   const items = window.messages
     .filter((m) => m.senderKind !== ("assistant_brain_wake" as never))

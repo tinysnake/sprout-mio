@@ -2,7 +2,7 @@ import { freezeCrewResources, hasCrewResourceResponsibilities } from "./crew-res
 import { captureFeishuMessage } from "./feishu-delivery";
 import { automationSourceFor } from "./automation-source";
 import { assistantEventSummary } from "./assistant-display";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   CHAT_MESSAGE_PAGE_LIMIT_MAX,
   CHAT_MESSAGE_PAGE_SIZE,
@@ -625,6 +625,70 @@ export function getChat(chatId: string, ctx: ProjectContext): Chat {
   return current;
 }
 
+/** Shared visibility test used for delegated message filtering across read paths. */
+export function isVisibleChatRow(
+  row: typeof chat.$inferSelect,
+  projectId: string,
+  ctx: ProjectContext,
+): boolean {
+  if (row.projectId !== projectId || row.archivedAt) return false;
+  try {
+    const readable = getChat(row.id, ctx);
+    return readable.projectId === projectId && !readable.archivedAt;
+  } catch {
+    return false;
+  }
+}
+
+function optionalVisibleChatRow(chatId: string, projectId: string, ctx: ProjectContext) {
+  const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
+  return row && isVisibleChatRow(row, projectId, ctx) ? row : null;
+}
+
+/**
+ * Delegation completion messages are visible only when the delegation belongs to the
+ * current Project, is attached to this Chat, and both ends are readable by the caller.
+ * A positive allow-list keeps corrupt or cross-Project references from leaking.
+ */
+export function visibleDelegationIdsForChat(
+  chatId: string,
+  projectId: string,
+  ctx: ProjectContext,
+): string[] {
+  const rows = db
+    .select()
+    .from(delegation)
+    .where(and(eq(delegation.projectId, projectId), eq(delegation.parentCrewChatId, chatId)))
+    .all() as (typeof delegation.$inferSelect)[];
+  const cache = new Map<string, boolean>();
+  const visible = (id: string) => {
+    let value = cache.get(id);
+    if (value === undefined) {
+      value = optionalVisibleChatRow(id, projectId, ctx) !== null;
+      cache.set(id, value);
+    }
+    return value;
+  };
+  return rows
+    .filter(
+      (row) =>
+        row.projectId === projectId &&
+        row.parentCrewChatId === chatId &&
+        visible(row.parentCrewChatId) &&
+        visible(row.childChatId),
+    )
+    .map((row) => row.id);
+}
+
+function visibleMessageCondition(chatId: string, projectId: string, ctx: ProjectContext) {
+  const ids = visibleDelegationIdsForChat(chatId, projectId, ctx);
+  if (ids.length === 0) return ne(message.senderKind, "delegation_event");
+  return or(
+    ne(message.senderKind, "delegation_event"),
+    and(eq(message.delegationId, message.senderId), inArray(message.senderId, ids)),
+  )!;
+}
+
 /** 话题发回父会话是已校验的跨 Chat 写入；仍保留 Project 访问检查，跳过当前 run 的 Chat 作用域。 */
 function getChatForCrossChatWrite(chatId: string, ctx: ProjectContext): Chat {
   const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
@@ -759,8 +823,6 @@ export type MessageWindowQuery = {
   before?: MessageCursor;
   after?: MessageCursor;
   limit?: number;
-  /** 在分页前排除关联委托事件，避免隐藏对象占用页额或污染续页游标。 */
-  excludeDelegationIds?: readonly string[];
 };
 
 /**
@@ -778,7 +840,6 @@ export function listMessageWindow(
     after: query.after,
     before: query.before,
     limit,
-    excludeDelegationIds: query.excludeDelegationIds,
   });
   return {
     messages: page.messages,
@@ -819,7 +880,6 @@ function readMessages(
     before?: MessageCursor;
     anchor?: MessageCursor;
     limit?: number | null;
-    excludeDelegationIds?: readonly string[];
   },
 ): {
   messages: Message[];
@@ -840,7 +900,6 @@ export function readMessagesInChat(
     before?: MessageCursor;
     anchor?: MessageCursor;
     limit?: number | null;
-    excludeDelegationIds?: readonly string[];
   },
 ): {
   messages: Message[];
@@ -870,19 +929,7 @@ export function readMessagesInChat(
         eq(message.chatId, chatId),
         eq(chat.projectId, current.projectId),
         ne(message.senderKind, "assistant_brain_wake"),
-        ...((query.excludeDelegationIds?.length ?? 0) > 0
-          ? [
-              not(
-                and(
-                  eq(message.senderKind, "delegation_event"),
-                  or(
-                    inArray(message.delegationId, [...query.excludeDelegationIds!]),
-                    inArray(message.senderId, [...query.excludeDelegationIds!]),
-                  ),
-                )!,
-              ),
-            ]
-          : []),
+        visibleMessageCondition(chatId, current.projectId, ctx),
         ...(cursor === null
           ? []
           : newer

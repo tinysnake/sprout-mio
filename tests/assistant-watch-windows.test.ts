@@ -391,6 +391,44 @@ describe("Chat watch digest windows", () => {
     ).toThrow(/关注意图已处理/);
     expect(f.call(true)).toMatchObject({ action: "enabled", active: true });
   });
+  it("rejects empty eventId at the action schema and domain entry", async () => {
+    const { assistantActionSchema } = await import("../src/contracts/assistant-action");
+    const f = fixture();
+    expect(
+      assistantActionSchema.safeParse({
+        action: "watch",
+        chatId: f.dm.id,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        active: false,
+        eventId: "",
+      }).success,
+    ).toBe(false);
+    expect(() =>
+      observer.setAssistantWatch(
+        f.dm.id,
+        project.id,
+        f.target.id,
+        false,
+        ctx,
+        instant,
+        undefined,
+        "",
+      ),
+    ).toThrow(/关注意图已处理/);
+    expect(() =>
+      observer.setAssistantWatch(
+        f.dm.id,
+        project.id,
+        f.target.id,
+        true,
+        ctx,
+        instant,
+        undefined,
+        "",
+      ),
+    ).toThrow(/关注意图已处理/);
+  });
   it("rejects replaying a confirmed legacy eventId for watch changes and stop after interval changes", async () => {
     const { runAssistantAction } = await import("../src/domain/assistant-actions");
     const { assistantActionSchema } = await import("../src/contracts/assistant-action");
