@@ -34,9 +34,7 @@ export function registerAssistantTools(
           parameters && typeof parameters === "object" && !Array.isArray(parameters)
             ? (parameters as Record<string, unknown>)
             : {};
-        const candidate = bindsProject
-          ? { ...raw, projectId: client.projectId }
-          : raw;
+        const candidate = bindsProject ? { ...raw, projectId: client.projectId } : raw;
         const parsed = rawSchema.safeParse(candidate);
         if (!parsed.success)
           return {

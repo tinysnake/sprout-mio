@@ -6,19 +6,18 @@ import type { ProjectContext } from "../../../src/domain/access";
 import type { ChatActor } from "../../../src/domain/chat-actor";
 import { createProject } from "../../../src/domain/project";
 import { addProjectMember, createAgentProfile } from "../../../src/domain/agent";
-import {
-  addCrewMember,
-  createDirectChat,
-  getChat,
-  listChats,
-} from "../../../src/domain/chat";
+import { addCrewMember, createDirectChat, getChat, listChats } from "../../../src/domain/chat";
 import { createTask, mutateTask } from "../../../src/domain/task";
 
 export type Fixture = Awaited<ReturnType<typeof seedFixture>>;
 
 const workerCache = new Map<
   string,
-  { planner: ReturnType<typeof createAgentProfile>; builder: ReturnType<typeof createAgentProfile>; designer: ReturnType<typeof createAgentProfile> }
+  {
+    planner: ReturnType<typeof createAgentProfile>;
+    builder: ReturnType<typeof createAgentProfile>;
+    designer: ReturnType<typeof createAgentProfile>;
+  }
 >();
 
 function insertAgentMessage(chatId: string, senderId: string, body: string, at: Date) {
@@ -35,11 +34,7 @@ function insertAgentMessage(chatId: string, senderId: string, body: string, at: 
   db.update(chat).set({ updatedAt: at }).where(eq(chat.id, chatId)).run();
 }
 
-function updateChecklistItem(
-  detail: any,
-  itemIndex: number,
-  ctx: ProjectContext,
-): any {
+function updateChecklistItem(detail: any, itemIndex: number, ctx: ProjectContext): any {
   const item = detail.checklist[itemIndex];
   if (!item) throw new Error(`missing checklist item ${itemIndex}`);
   return mutateTask(

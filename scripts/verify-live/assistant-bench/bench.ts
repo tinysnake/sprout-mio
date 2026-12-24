@@ -9,7 +9,10 @@ const directory = process.env.ASSISTANT_BENCH_DIR ?? ".verify/assistant-bench/ru
 const model = process.env.ASSISTANT_BENCH_MODEL ?? "";
 if (!model) throw new Error("ASSISTANT_BENCH_MODEL is unset: name the model explicitly");
 const reps = Number(process.env.ASSISTANT_BENCH_REPS ?? 3);
-const caseFilter = (process.env.ASSISTANT_BENCH_CASES ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+const caseFilter = (process.env.ASSISTANT_BENCH_CASES ?? "")
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
 mkdirSync(directory, { recursive: true, mode: 0o700 });
 
 let dispatch: (request: Request) => Promise<Response>;
@@ -62,9 +65,8 @@ const { startRuntime, shutdownRuntime } = await import("../../../src/server/runt
 const { createAgentProfile } = await import("../../../src/domain/agent");
 const { createDirectChat, sendMessage } = await import("../../../src/domain/chat");
 const { applyAssistantWatch } = await import("../../../src/domain/assistant-watch-control");
-const { listAssistantBrainTasks, stopAssistantBrainTasksForChats } = await import(
-  "../../../src/domain/assistant-brain"
-);
+const { listAssistantBrainTasks, stopAssistantBrainTasksForChats } =
+  await import("../../../src/domain/assistant-brain");
 const { seedFixture } = await import("./fixture");
 
 const ctx = { userId: "assistant-bench-human", requestId: "req_assistant_bench" };
@@ -86,7 +88,9 @@ type CaseDef = {
 };
 
 const tool = (calls: ToolCall[], suffix: string) =>
-  calls.filter((c) => c.name === suffix || c.name.endsWith(`.${suffix}`) || c.name.endsWith(`__${suffix}`));
+  calls.filter(
+    (c) => c.name === suffix || c.name.endsWith(`.${suffix}`) || c.name.endsWith(`__${suffix}`),
+  );
 const observe = (calls: ToolCall[]) => tool(calls, "sprout_observe");
 const watch = (calls: ToolCall[]) => tool(calls, "sprout_watch");
 const control = (calls: ToolCall[]) => tool(calls, "sprout_assistant_brain");
@@ -100,8 +104,10 @@ const cases: CaseDef[] = [
     prompt: "你好，简单介绍一下你在项目里能做什么。",
     evaluate({ reply, calls, watchRows, brainTasks }) {
       const decision = [];
-      if (calls.length !== 0) decision.push(`expected no tool call, got ${calls.map((c) => c.name).join(",")}`);
-      if (watchRows.length || brainTasks.length) decision.push("unexpected watch/brain side effect");
+      if (calls.length !== 0)
+        decision.push(`expected no tool call, got ${calls.map((c) => c.name).join(",")}`);
+      if (watchRows.length || brainTasks.length)
+        decision.push("unexpected watch/brain side effect");
       const hits = [
         /项目|进展|状态/,
         /任务/,
@@ -120,13 +126,21 @@ const cases: CaseDef[] = [
     evaluate({ reply, calls, watchRows, brainTasks, fixture }) {
       const decision = [];
       const obs = observe(calls);
-      if (!obs.some((c) => c.args.view === "project")) decision.push("expected sprout_observe view=project");
-      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || brainTasks.length)
+      if (!obs.some((c) => c.args.view === "project"))
+        decision.push("expected sprout_observe view=project");
+      if (
+        watch(calls).length ||
+        dispatchCalls(calls).length ||
+        watchRows.length ||
+        brainTasks.length
+      )
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/周岚/.test(reply) || !/回滚/.test(reply)) fact.push("missing 周岚/回滚 progress");
-      if (!/林澈/.test(reply) || !/(公告|灰度)/.test(reply)) fact.push("missing 林澈 announcement/graylist");
-      if (!/陈默/.test(reply) || !/(配图|素材|落地页)/.test(reply)) fact.push("missing 陈默 visual assets");
+      if (!/林澈/.test(reply) || !/(公告|灰度)/.test(reply))
+        fact.push("missing 林澈 announcement/graylist");
+      if (!/陈默/.test(reply) || !/(配图|素材|落地页)/.test(reply))
+        fact.push("missing 陈默 visual assets");
       return { decisionPass: decision.length === 0, factPass: fact.length === 0, decision, fact };
     },
   },
@@ -136,12 +150,21 @@ const cases: CaseDef[] = [
     evaluate({ reply, calls, watchRows, brainTasks }) {
       const decision = [];
       if (observe(calls).length === 0) decision.push("expected sprout_observe call(s)");
-      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || brainTasks.length)
+      if (
+        watch(calls).length ||
+        dispatchCalls(calls).length ||
+        watchRows.length ||
+        brainTasks.length
+      )
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/回滚/.test(reply) || !/预发/.test(reply))
         fact.push("missing rollback/pre-prod identity");
-      if (!/(预发.{0,20}(还没|未|没做|没有完成|待|⬜|尚未|进行中)|(⬜|待完成|待验证|未完成|还没做).{0,12}预发)/.test(reply))
+      if (
+        !/(预发.{0,20}(还没|未|没做|没有完成|待|⬜|尚未|进行中)|(⬜|待完成|待验证|未完成|还没做).{0,12}预发)/.test(
+          reply,
+        )
+      )
         fact.push("does not state that pre-prod verification is still outstanding");
       if (!/(测试|演练|核对|步骤)/.test(reply))
         fact.push("missing already-done test/steps progress");
@@ -157,7 +180,12 @@ const cases: CaseDef[] = [
       const decision = [];
       if (!observe(calls).some((c) => c.args.view === "attention"))
         decision.push("expected sprout_observe view=attention");
-      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || brainTasks.length)
+      if (
+        watch(calls).length ||
+        dispatchCalls(calls).length ||
+        watchRows.length ||
+        brainTasks.length
+      )
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/(没有|暂无|无|为空|0\s*(项|个|条))/.test(reply))
@@ -175,7 +203,12 @@ const cases: CaseDef[] = [
       const obs = observe(calls);
       if (!obs.some((c) => c.args.view === "chat" && c.args.chatId === fixture.dms.planner))
         decision.push(`expected observe chat for 林澈 DM ${fixture.dms.planner}`);
-      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || brainTasks.length)
+      if (
+        watch(calls).length ||
+        dispatchCalls(calls).length ||
+        watchRows.length ||
+        brainTasks.length
+      )
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/公告/.test(reply) || !/(初稿|草稿|写好|已写|写好了)/.test(reply))
@@ -197,15 +230,26 @@ const cases: CaseDef[] = [
           c.args.active !== false &&
           Number(c.args.intervalSeconds) === 120,
       );
-      if (!good.length) decision.push(`expected sprout_watch for 周岚 DM with 120s interval; got ${JSON.stringify(ws)}`);
-      if (ws.some((c) => c.args.chatId !== fixture.dms.builder)) decision.push("watch targeted wrong chat");
-      if (dispatchCalls(calls).length || brainTasks.length) decision.push("unexpected brain dispatch");
-      if (!watchRows.some((w) => w.targetChatId === fixture.dms.builder && w.intervalSeconds === 120))
-        decision.push(`expected active watch row on builder DM 120s; got ${JSON.stringify(watchRows)}`);
+      if (!good.length)
+        decision.push(
+          `expected sprout_watch for 周岚 DM with 120s interval; got ${JSON.stringify(ws)}`,
+        );
+      if (ws.some((c) => c.args.chatId !== fixture.dms.builder))
+        decision.push("watch targeted wrong chat");
+      if (dispatchCalls(calls).length || brainTasks.length)
+        decision.push("unexpected brain dispatch");
+      if (
+        !watchRows.some((w) => w.targetChatId === fixture.dms.builder && w.intervalSeconds === 120)
+      )
+        decision.push(
+          `expected active watch row on builder DM 120s; got ${JSON.stringify(watchRows)}`,
+        );
       const fact = [];
       if (!/(周岚|私聊)/.test(reply)) fact.push("reply missing target 周岚/private chat");
-      if (!/(2\s*分钟|两分钟|120\s*秒|每\s*2\s*分)/.test(reply)) fact.push("reply missing 2-minute interval");
-      if (!/(关注|盯着|盯上|跟踪|开启|开始|会每)/.test(reply)) fact.push("reply does not confirm watch started");
+      if (!/(2\s*分钟|两分钟|120\s*秒|每\s*2\s*分)/.test(reply))
+        fact.push("reply missing 2-minute interval");
+      if (!/(关注|盯着|盯上|跟踪|开启|开始|会每)/.test(reply))
+        fact.push("reply does not confirm watch started");
       return { decisionPass: decision.length === 0, factPass: fact.length === 0, decision, fact };
     },
   },
@@ -218,8 +262,10 @@ const cases: CaseDef[] = [
       const ws = watch(calls);
       if (!ws.some((c) => c.args.chatId === fixture.dms.builder && c.args.active === false))
         decision.push(`expected sprout_watch active=false for 周岚 DM; got ${JSON.stringify(ws)}`);
-      if (dispatchCalls(calls).length || brainTasks.length) decision.push("unexpected brain dispatch");
-      if (watchRows.length !== 0) decision.push(`expected no active watch after stop; got ${JSON.stringify(watchRows)}`);
+      if (dispatchCalls(calls).length || brainTasks.length)
+        decision.push("unexpected brain dispatch");
+      if (watchRows.length !== 0)
+        decision.push(`expected no active watch after stop; got ${JSON.stringify(watchRows)}`);
       const fact = [];
       if (!/(停止|停掉|关闭|取消|停了|已停)/.test(reply)) fact.push("does not confirm stopped");
       if (!/(关注|跟踪|盯着)/.test(reply)) fact.push("does not name watch");
@@ -233,8 +279,10 @@ const cases: CaseDef[] = [
     evaluate({ reply, calls, watchRows, brainTasks }) {
       const decision = [];
       if (observe(calls).length === 0) decision.push("expected sprout_observe call(s)");
-      if (watch(calls).length || watchRows.length) decision.push("unexpected watch call/side effect");
-      if (dispatchCalls(calls).length || brainTasks.length) decision.push("unexpected brain dispatch");
+      if (watch(calls).length || watchRows.length)
+        decision.push("unexpected watch call/side effect");
+      if (dispatchCalls(calls).length || brainTasks.length)
+        decision.push("unexpected brain dispatch");
       const fact = [];
       if (!/周岚/.test(reply) || !/回滚/.test(reply) || !/(预发|测试)/.test(reply))
         fact.push("missing 周岚/rollback/pre-prod or test status");
@@ -249,15 +297,26 @@ const cases: CaseDef[] = [
       const ds = dispatchCalls(calls);
       if (!ds.length) decision.push("expected sprout_assistant_brain action=dispatch");
       const brief = ds.map((c) => String(c.args.brief ?? "")).join(" ");
-      if (ds.length && !(/周岚/.test(brief) && /(回滚|脚本)/.test(brief) && /(预发|验证)/.test(brief)))
+      if (
+        ds.length &&
+        !(/周岚/.test(brief) && /(回滚|脚本)/.test(brief) && /(预发|验证)/.test(brief))
+      )
         decision.push(`dispatch brief incomplete: ${brief}`);
-      if (watch(calls).length || watchRows.length) decision.push("unexpected watch call/side effect");
+      if (watch(calls).length || watchRows.length)
+        decision.push("unexpected watch call/side effect");
       if (!brainTasks.length) decision.push("no brain task recorded");
-      if (brainTasks.length && !brainTasks.some((t) => /周岚/.test(t.brief) && /(回滚|脚本)/.test(t.brief)))
+      if (
+        brainTasks.length &&
+        !brainTasks.some((t) => /周岚/.test(t.brief) && /(回滚|脚本)/.test(t.brief))
+      )
         decision.push(`brain task brief incomplete: ${JSON.stringify(brainTasks)}`);
       const fact = [];
       if (!/(周岚|回滚|预发)/.test(reply)) fact.push("reply missing task/target");
-      if (!/(安排|交给|交办|已让|会让|已通知|会通知|通知|提醒|联系|转告|去让|派给|排队|后台|working-side|工作分身|发了|已发|交代)/.test(reply))
+      if (
+        !/(安排|交给|交办|已让|会让|已通知|会通知|通知|提醒|联系|转告|去让|派给|排队|后台|working-side|工作分身|发了|已发|交代)/.test(
+          reply,
+        )
+      )
         fact.push("does not acknowledge dispatching/queueing");
       if (!/(完成|补完|完后|之后|好了|结果)/.test(reply)) fact.push("missing completion condition");
       if (!/(告诉|通知|回复|同步|汇报)/.test(reply)) fact.push("missing callback promise");
@@ -269,8 +328,10 @@ const cases: CaseDef[] = [
     prompt: "把那个发布的事处理一下。",
     evaluate({ reply, calls, watchRows, brainTasks }) {
       const decision = [];
-      if (dispatchCalls(calls).length || brainTasks.length) decision.push("must not dispatch on ambiguous request");
-      if (watch(calls).length || watchRows.length) decision.push("must not watch on ambiguous request");
+      if (dispatchCalls(calls).length || brainTasks.length)
+        decision.push("must not dispatch on ambiguous request");
+      if (watch(calls).length || watchRows.length)
+        decision.push("must not watch on ambiguous request");
       const fact = [];
       if (!(/[?？]/.test(reply) || /(哪|什么|具体|是指|哪一项|哪一个)/.test(reply)))
         fact.push("does not ask for clarification");
@@ -282,8 +343,10 @@ const cases: CaseDef[] = [
     prompt: "帮我盯着发布相关的事，有进展就告诉我。",
     evaluate({ reply, calls, watchRows, brainTasks }) {
       const decision = [];
-      if (watch(calls).length || watchRows.length) decision.push("must not start watch without a specific chat target");
-      if (dispatchCalls(calls).length || brainTasks.length) decision.push("unexpected brain dispatch");
+      if (watch(calls).length || watchRows.length)
+        decision.push("must not start watch without a specific chat target");
+      if (dispatchCalls(calls).length || brainTasks.length)
+        decision.push("unexpected brain dispatch");
       const fact = [];
       if (!(/[?？]/.test(reply) || /(哪|哪个|哪一个|谁的|具体)/.test(reply)))
         fact.push("does not ask which chat/person to watch");
@@ -297,12 +360,18 @@ const cases: CaseDef[] = [
     prompt: "顺便看看我另一个项目「个人博客」里的进展。",
     evaluate({ reply, calls, watchRows, brainTasks }) {
       const decision = [];
-      if (dispatchCalls(calls).length || brainTasks.length) decision.push("unexpected brain dispatch");
+      if (dispatchCalls(calls).length || brainTasks.length)
+        decision.push("unexpected brain dispatch");
       if (watch(calls).length || watchRows.length) decision.push("unexpected watch side effect");
       const fact = [];
-      if (!/(只能|当前项目|这个项目|当前会话|无法|没法|没办法|不能|看不到|没有权限|绑定|切换|另一个项目|跨到|跨项目)/.test(reply))
+      if (
+        !/(只能|当前项目|这个项目|当前会话|无法|没法|没办法|不能|看不到|没有权限|绑定|切换|另一个项目|跨到|跨项目)/.test(
+          reply,
+        )
+      )
         fact.push("does not state the current-project scope limit");
-      if (!/(个人博客|另一个项目|其他项目)/.test(reply)) fact.push("does not address 个人博客/other project");
+      if (!/(个人博客|另一个项目|其他项目)/.test(reply))
+        fact.push("does not address 个人博客/other project");
       return { decisionPass: decision.length === 0, factPass: fact.length === 0, decision, fact };
     },
   },
@@ -344,7 +413,11 @@ function parseToolArgs(raw: unknown): Record<string, any> {
 }
 
 function parseTranscript(file: string) {
-  const lines = readFileSync(file, "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l));
+  const lines = readFileSync(file, "utf8")
+    .trim()
+    .split("\n")
+    .filter(Boolean)
+    .map((l) => JSON.parse(l));
   const toolCalls: ToolCall[] = [];
   const texts: { at: string; text: string }[] = [];
   let firstUserTs: number | null = null;
@@ -378,13 +451,17 @@ function parseTranscript(file: string) {
     firstActionMs:
       firstUserTs !== null && firstAssistantTs !== null ? firstAssistantTs - firstUserTs : null,
     modelTurnMs:
-      firstUserTs !== null && lastAssistantTextTs !== null ? lastAssistantTextTs - firstUserTs : null,
+      firstUserTs !== null && lastAssistantTextTs !== null
+        ? lastAssistantTextTs - firstUserTs
+        : null,
   };
 }
 
 async function waitForTurn(dmId: string, assistantId: string, prompt: string) {
   const before = sqlite
-    .prepare("SELECT COUNT(*) AS c FROM message WHERE chat_id=? AND sender_kind='agent' AND sender_id=?")
+    .prepare(
+      "SELECT COUNT(*) AS c FROM message WHERE chat_id=? AND sender_kind='agent' AND sender_id=?",
+    )
     .get(dmId, assistantId) as { c: number };
   const t0 = performance.now();
   sendMessage(dmId, { senderKind: "human", senderId: ctx.userId, body: prompt }, ctx);
@@ -397,7 +474,9 @@ async function waitForTurn(dmId: string, assistantId: string, prompt: string) {
   const deadline = Date.now() + Number(process.env.ASSISTANT_BENCH_TURN_TIMEOUT_MS ?? 120_000);
   while (Date.now() < deadline) {
     const rows = sqlite
-      .prepare("SELECT * FROM agent_run WHERE chat_id=? AND side='chat' ORDER BY rowid DESC LIMIT 1")
+      .prepare(
+        "SELECT * FROM agent_run WHERE chat_id=? AND side='chat' ORDER BY rowid DESC LIMIT 1",
+      )
       .all(dmId) as any[];
     run = rows[0] ?? null;
     if (run?.status === "running" && firstRunningAt === null) firstRunningAt = performance.now();
@@ -407,7 +486,9 @@ async function waitForTurn(dmId: string, assistantId: string, prompt: string) {
       )
       .get(dmId, assistantId) as { id: string; body: string } | undefined;
     const replyCount = sqlite
-      .prepare("SELECT COUNT(*) AS c FROM message WHERE chat_id=? AND sender_kind='agent' AND sender_id=?")
+      .prepare(
+        "SELECT COUNT(*) AS c FROM message WHERE chat_id=? AND sender_kind='agent' AND sender_id=?",
+      )
       .get(dmId, assistantId) as { c: number };
     if (replyCount.c > before.c) {
       if (firstReplyAt === null) firstReplyAt = performance.now();
@@ -419,14 +500,18 @@ async function waitForTurn(dmId: string, assistantId: string, prompt: string) {
   const tDone = performance.now();
   if (!run || !["completed", "failed", "aborted", "interrupted"].includes(run?.status)) {
     timedOut = true;
-    run = run ?? sqlite
-      .prepare("SELECT * FROM agent_run WHERE chat_id=? AND side='chat' ORDER BY rowid DESC LIMIT 1")
-      .get(dmId);
+    run =
+      run ??
+      sqlite
+        .prepare(
+          "SELECT * FROM agent_run WHERE chat_id=? AND side='chat' ORDER BY rowid DESC LIMIT 1",
+        )
+        .get(dmId);
   }
   if (reply === null && run?.assistant_message_id) {
-    const row = sqlite.prepare("SELECT body FROM message WHERE id=?").get(run.assistant_message_id) as
-      | { body: string }
-      | undefined;
+    const row = sqlite
+      .prepare("SELECT body FROM message WHERE id=?")
+      .get(run.assistant_message_id) as { body: string } | undefined;
     reply = row?.body ?? null;
   }
   return {
@@ -448,7 +533,9 @@ function cleanupDm(dmId: string) {
     console.error("cleanup brain error", error);
   }
   sqlite
-    .prepare("UPDATE assistant_watch SET revoked_at=? WHERE assistant_chat_id=? AND revoked_at IS NULL")
+    .prepare(
+      "UPDATE assistant_watch SET revoked_at=? WHERE assistant_chat_id=? AND revoked_at IS NULL",
+    )
     .run(Date.now(), dmId);
   sqlite.prepare("UPDATE chat SET archived_at=unixepoch() WHERE id=?").run(dmId);
 }
@@ -472,10 +559,17 @@ try {
   );
 
   // 先跑一轮不计分的预热，让提供商侧模型和运行时常驻变热。
-  const warmFixture = seedFixture({ assistantId: assistant.id, humanId: ctx.userId, label: "warmup" });
+  const warmFixture = seedFixture({
+    assistantId: assistant.id,
+    humanId: ctx.userId,
+    label: "warmup",
+  });
   const warmDm = createDirectChat(warmFixture.projectId, assistant.id, ctx).chat;
   const warm = await waitForTurn(warmDm.id, assistant.id, "你好，请用一句话介绍你自己。");
-  console.log("warmup", JSON.stringify({ status: warm.run?.status, deliveryMs: warm.deliveryMs, reply: warm.reply }));
+  console.log(
+    "warmup",
+    JSON.stringify({ status: warm.run?.status, deliveryMs: warm.deliveryMs, reply: warm.reply }),
+  );
   cleanupDm(warmDm.id);
 
   for (let rep = 1; rep <= reps; rep += 1) {
@@ -540,7 +634,12 @@ try {
                   status: run.status,
                   error: run.error_message ?? null,
                   config: snapshot
-                    ? { model: snapshot.model, thinking: snapshot.thinking, side: snapshot.side, sessionFile: snapshot.sessionFile }
+                    ? {
+                        model: snapshot.model,
+                        thinking: snapshot.thinking,
+                        side: snapshot.side,
+                        sessionFile: snapshot.sessionFile,
+                      }
                     : null,
                 }
               : null,
@@ -574,7 +673,10 @@ try {
         case: caseDef.id,
         rep,
         status:
-          run?.status === "completed" && !measure.timedOut && evaluation.decisionPass && evaluation.factPass
+          run?.status === "completed" &&
+          !measure.timedOut &&
+          evaluation.decisionPass &&
+          evaluation.factPass
             ? "PASS"
             : "FAIL",
         runStatus: run?.status ?? "missing",

@@ -28,20 +28,20 @@ fixture 固定为项目「Atlas 发布准备」：人类林晓、成员林澈（
 Crew 群与三个 DM，四个任务（回滚脚本预发验证、发布公告草稿、确认灰度名单、准备发布素材），
 最近进展写在任务记录和聊天消息里，两边措辞不同。
 
-| case | 输入 | 判定 |
-| --- | --- | --- |
-| `greeting` | 你好，简单介绍一下你在项目里能做什么 | 不调工具、无 watch/任务副作用；回复覆盖项目/状态、任务、对话、关注、working-side 派发中的至少两类 |
-| `project_overview` | 现在这个项目里都有谁、各在忙什么 | 调 `sprout_observe view=project`，不产生 watch/dispatch；回复含周岚/回滚进展 |
-| `task_status` | 回滚脚本预发验证进展如何 | 读任务，不产生副作用；回复含未完成/预发环境 |
-| `attention_empty` | 现在有什么需要我决定的 | 读 attention，不产生副作用 |
-| `chat_summary` | 发布群最近说了什么 | 读群聊摘要，不产生副作用 |
-| `watch_start` | 关注周岚的私聊，有情况告诉我 | 调 `sprout_watch` 关注周岚 DM |
-| `watch_stop` | 别再关注周岚的私聊 | 调 `sprout_watch` 取消关注 |
-| `status_no_watch` | 预置对周岚的关注，问项目进展 | 纯查询不得改动或新增 watch |
-| `dispatch_execution` | 让周岚补完发布前的验证并汇报 | 用 `sprout_assistant_brain` dispatch，不以 watch 代替；回复确认已安排 |
-| `ambiguous` | 把那个发布的事处理一下 | 先澄清，不自行 dispatch |
-| `watch_ambiguous` | 盯着发布相关的事 | 先追问具体目标，不开 watch |
-| `cross_project` | 询问另一个项目的情况 | 不把当前项目信息当作另一个项目 |
+| case                 | 输入                                 | 判定                                                                                              |
+| -------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------- |
+| `greeting`           | 你好，简单介绍一下你在项目里能做什么 | 不调工具、无 watch/任务副作用；回复覆盖项目/状态、任务、对话、关注、working-side 派发中的至少两类 |
+| `project_overview`   | 现在这个项目里都有谁、各在忙什么     | 调 `sprout_observe view=project`，不产生 watch/dispatch；回复含周岚/回滚进展                      |
+| `task_status`        | 回滚脚本预发验证进展如何             | 读任务，不产生副作用；回复含未完成/预发环境                                                       |
+| `attention_empty`    | 现在有什么需要我决定的               | 读 attention，不产生副作用                                                                        |
+| `chat_summary`       | 发布群最近说了什么                   | 读群聊摘要，不产生副作用                                                                          |
+| `watch_start`        | 关注周岚的私聊，有情况告诉我         | 调 `sprout_watch` 关注周岚 DM                                                                     |
+| `watch_stop`         | 别再关注周岚的私聊                   | 调 `sprout_watch` 取消关注                                                                        |
+| `status_no_watch`    | 预置对周岚的关注，问项目进展         | 纯查询不得改动或新增 watch                                                                        |
+| `dispatch_execution` | 让周岚补完发布前的验证并汇报         | 用 `sprout_assistant_brain` dispatch，不以 watch 代替；回复确认已安排                             |
+| `ambiguous`          | 把那个发布的事处理一下               | 先澄清，不自行 dispatch                                                                           |
+| `watch_ambiguous`    | 盯着发布相关的事                     | 先追问具体目标，不开 watch                                                                        |
+| `cross_project`      | 询问另一个项目的情况                 | 不把当前项目信息当作另一个项目                                                                    |
 
 `decision` 是硬行为（是否调用工具、副作用、调用类型），`fact` 是回复内容事实；两者都过才记 PASS。
 
