@@ -559,9 +559,28 @@ function messageItems(
   };
   const decoded = input.messageCursor ? decodeCursor(input.messageCursor, binding) : undefined;
   const before = decoded ? (decoded[0] as string) : undefined;
+  const relatedDelegations = (
+    db
+      .select({ delegation })
+      .from(delegation)
+      .where(
+        and(
+          eq(delegation.projectId, projectId),
+          or(eq(delegation.parentCrewChatId, chatId), eq(delegation.childChatId, chatId)),
+        ),
+      )
+      .all() as { delegation: typeof delegation.$inferSelect }[]
+  ).map(({ delegation }) => delegation);
+  const visibleDelegationIds = new Set(
+    visibleDelegations(relatedDelegations, projectId, ctx).map((item) => item.id),
+  );
+  const excludeDelegationIds = relatedDelegations
+    .filter((item) => !visibleDelegationIds.has(item.id))
+    .map((item) => item.id);
   const window = listMessageWindow(chatId, ctx, {
     ...(before ? { before } : {}),
     limit: LIMITS.messageDefault,
+    excludeDelegationIds,
   });
   const items = window.messages
     .filter((m) => m.senderKind !== ("assistant_brain_wake" as never))

@@ -391,6 +391,110 @@ describe("Chat watch digest windows", () => {
     ).toThrow(/关注意图已处理/);
     expect(f.call(true)).toMatchObject({ action: "enabled", active: true });
   });
+  it("rejects replaying a confirmed legacy eventId for watch changes and stop after interval changes", async () => {
+    const { runAssistantAction } = await import("../src/domain/assistant-actions");
+    const { assistantActionSchema } = await import("../src/contracts/assistant-action");
+    const f = fixture();
+    assistant.captureAssistantFact(
+      f.dm.id,
+      "legacy-confirmed-intent",
+      {
+        kind: "decision",
+        watchIntent: true,
+        intervalSeconds: 60,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        sampledAt: instant.toISOString(),
+        body: "Old confirmation",
+      },
+      instant,
+    );
+    assistant.deliverAssistantEvents(at(1));
+    const event = sqlite
+      .prepare("SELECT id FROM assistant_event WHERE assistant_chat_id=? AND event_key=?")
+      .get(f.dm.id, "legacy-confirmed-intent") as { id: string };
+    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60, event.id);
+    const changed = assistant.dispatchAssistantCall(
+      f.run.id,
+      ctx.userId,
+      ctx.requestId,
+      { type: "watch", input: { chatId: f.target.id, intervalSeconds: 120 } },
+      () => null,
+    );
+    expect(changed).toMatchObject({ action: "updated", active: true, intervalSeconds: 120 });
+    const snapshot = () => ({
+      watch: sqlite
+        .prepare(
+          "SELECT interval_seconds,consented_at,revoked_at FROM assistant_watch WHERE assistant_chat_id=? AND target_chat_id=?",
+        )
+        .all(f.dm.id, f.target.id),
+      cursor: sqlite
+        .prepare(
+          "SELECT next_due_at,message_rowid FROM assistant_watch_cursor WHERE watch_id=(SELECT id FROM assistant_watch WHERE assistant_chat_id=? AND target_chat_id=?)",
+        )
+        .get(f.dm.id, f.target.id),
+    });
+    const before = snapshot();
+    expect(before.watch).toEqual([
+      expect.objectContaining({ interval_seconds: 120, revoked_at: null }),
+    ]);
+    const action = (value: unknown, now = at(3)) =>
+      runAssistantAction(assistantActionSchema.parse(value), ctx, now);
+    expect(() =>
+      observer.setAssistantWatch(
+        f.dm.id,
+        project.id,
+        f.target.id,
+        true,
+        ctx,
+        at(3),
+        undefined,
+        event.id,
+      ),
+    ).toThrow(/关注意图已处理/);
+    expect(() =>
+      observer.setAssistantWatch(
+        f.dm.id,
+        project.id,
+        f.target.id,
+        false,
+        ctx,
+        at(3),
+        undefined,
+        event.id,
+      ),
+    ).toThrow(/关注意图已处理/);
+    expect(
+      action({
+        action: "watch",
+        chatId: f.dm.id,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        active: true,
+        eventId: event.id,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(
+      action({
+        action: "watch",
+        chatId: f.dm.id,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        active: false,
+        eventId: event.id,
+      }),
+    ).toMatchObject({ ok: false, error: { code: "conflict" } });
+    expect(snapshot()).toEqual(before);
+    expect(
+      action({
+        action: "watch",
+        chatId: f.dm.id,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        active: false,
+      }),
+    ).toMatchObject({ ok: true });
+  });
   it("tool stop is idempotent, suppresses later digests, and re-enabling records a fresh watch", () => {
     const f = fixture();
     expect(f.call()).toMatchObject({

@@ -865,6 +865,139 @@ describe("Chat-side observation recovery counting", () => {
     expect(counts.get("obs_legacy")).toBe(3);
     expect(counts.get("obs_other")).toBe(1);
   });
+  it("filters hidden delegation completion messages before message paging", async () => {
+    const { completeDelegation } = await import("../src/domain/delegation");
+    const hiddenChildId = "cnv_0000000a";
+    insertChat(hiddenChildId, {
+      kind: "delegation",
+      parentCrewChatId: crewId,
+      title: "Hidden child",
+      archived: true,
+    });
+    const hiddenDelegationId = "dlg_observe000010";
+    sqlite
+      .prepare(
+        `INSERT INTO delegation(id,project_id,parent_crew_chat_id,child_chat_id,dispatch_lead_profile_id,crew_epoch,worker_profile_id,worker_instance_id,request_summary,status,client_request_id,updated_at)
+         VALUES (?,?,?,?,?,0,?,?,?,?,?,?)`,
+      )
+      .run(
+        hiddenDelegationId,
+        project.id,
+        crewId,
+        hiddenChildId,
+        worker.id,
+        worker.id,
+        delegationInstance.id,
+        "Hidden work",
+        "running",
+        "legacy-req-hidden",
+        Math.floor(now.getTime() / 1000),
+      );
+    completeDelegation(
+      hiddenDelegationId,
+      { summary: "Hidden child terminal summary" },
+      {
+        ...ctx,
+        agent: {
+          agentProfileId: worker.id,
+          instanceId: delegationInstance.id,
+          runId: "run_hidden",
+        },
+      },
+    );
+    const hiddenMessage = sqlite
+      .prepare("SELECT id FROM message WHERE delegation_id=? AND sender_kind='delegation_event'")
+      .get(hiddenDelegationId) as { id: string };
+    const base = Math.floor(now.getTime() / 1000);
+    sqlite.prepare("UPDATE message SET created_at=? WHERE id=?").run(base + 20, hiddenMessage.id);
+    const visibleIds: string[] = [];
+    for (let index = 0; index < 24; index += 1) {
+      const id = `msg_${(0x100 + index).toString(16).padStart(8, "0")}`;
+      sqlite
+        .prepare(
+          "INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES (?,?,?,?,?,?)",
+        )
+        .run(id, crewId, "human", ctx.userId, `visible-crew-${index}`, base + 10 + index);
+      visibleIds.push(id);
+    }
+    const bodies: string[] = [];
+    const messageIds: string[] = [];
+    let cursor: string | null | undefined;
+    for (let pages = 0; pages < 5; pages += 1) {
+      const page = observeProject(
+        project.id,
+        ctx,
+        {
+          view: "chat",
+          chatId: crewId,
+          ...(cursor ? { messageCursor: cursor } : {}),
+        },
+        now,
+        () => null,
+      ) as any;
+      checkSchema(page);
+      expect(page.messages.items.length).toBeLessThanOrEqual(20);
+      expect(JSON.stringify(page)).not.toContain(hiddenDelegationId);
+      expect(JSON.stringify(page)).not.toContain("Hidden child terminal summary");
+      for (const item of page.messages.items) {
+        bodies.push(item.body);
+        messageIds.push(item.messageId);
+      }
+      cursor = page.messages.nextCursor;
+      if (!cursor) break;
+    }
+    expect(cursor).toBeNull();
+    expect(bodies).toHaveLength(24);
+    expect(new Set(bodies).size).toBe(24);
+    expect(new Set(messageIds)).toEqual(new Set(visibleIds));
+    for (let index = 0; index < 24; index += 1) expect(bodies).toContain(`visible-crew-${index}`);
+  });
+  it("pages runs with identical queuedAt without gaps or duplicates", () => {
+    const paginationDm = chats.createDirectChat(project.id, fresh.id, ctx).chat;
+    const instance = chats.ensureInstance(paginationDm.id, fresh.id, ctx);
+    const queuedSeconds = Math.floor(now.getTime() / 1000);
+    const runIds: string[] = [];
+    for (let index = 0; index < 13; index += 1) {
+      const run = allocateRunFor(
+        { instanceId: instance.id, chatId: paginationDm.id, projectId: project.id },
+        `req_runpage_${index}`,
+        now,
+      );
+      sqlite
+        .prepare(
+          "UPDATE agent_run SET status='aborted', started_at=?, settled_at=?, queued_at=? WHERE id=?",
+        )
+        .run(queuedSeconds, queuedSeconds + 1, queuedSeconds, run.id);
+      runIds.push(run.id);
+    }
+    const first = observeProject(
+      project.id,
+      ctx,
+      { view: "chat", chatId: paginationDm.id },
+      now,
+      () => null,
+    ) as any;
+    checkSchema(first);
+    expect(first.runs.items.length).toBe(10);
+    expect(first.runs.hasMore).toBe(true);
+    expect(first.runs.nextCursor).toBeTruthy();
+    const second = observeProject(
+      project.id,
+      ctx,
+      { view: "chat", chatId: paginationDm.id, runCursor: first.runs.nextCursor },
+      now,
+      () => null,
+    ) as any;
+    checkSchema(second);
+    expect(second.runs.items.length).toBe(3);
+    expect(second.runs.hasMore).toBe(false);
+    expect(second.runs.nextCursor).toBeNull();
+    const got = [...first.runs.items, ...second.runs.items].map((item: any) => item.runId);
+    expect(got).toHaveLength(13);
+    expect(new Set(got).size).toBe(13);
+    expect(new Set(got)).toEqual(new Set(runIds));
+    expect(got).toEqual([...runIds].sort());
+  });
 });
 
 afterAll(() => {

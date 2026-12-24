@@ -68,6 +68,24 @@ export function setAssistantWatch(
           ),
         )
         .get();
+      if (eventId && !active)
+        throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
+      if (eventId) {
+        const intent = db.select().from(assistantEvent).where(eq(assistantEvent.id, eventId)).get();
+        if (
+          !intent ||
+          intent.assistantChatId !== assistantChatId ||
+          !intent.fact.watchIntent ||
+          intent.decisionResolvedAt ||
+          intent.decisionRejectedAt ||
+          intent.suppressedAt ||
+          intent.fact.targetProjectId !== targetProjectId ||
+          intent.fact.targetChatId !== targetChatId ||
+          (intervalSeconds !== undefined && intent.fact.intervalSeconds !== intervalSeconds)
+        )
+          throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
+        intervalSeconds = intent.fact.intervalSeconds;
+      }
       if (!active) {
         const stopped = stopAssistantWatch(
           assistantChatId,
@@ -78,23 +96,6 @@ export function setAssistantWatch(
         );
         deliverAssistantEvents(now);
         return stopped;
-      }
-      if (eventId) {
-        const intent = db.select().from(assistantEvent).where(eq(assistantEvent.id, eventId)).get();
-        if (
-          !intent ||
-          intent.assistantChatId !== assistantChatId ||
-          !intent.fact.watchIntent ||
-          intent.decisionRejectedAt ||
-          intent.suppressedAt ||
-          intent.fact.targetProjectId !== targetProjectId ||
-          intent.fact.targetChatId !== targetChatId ||
-          (intent.decisionResolvedAt &&
-            (!current || intent.decisionResolvedAt.getTime() !== current.consentedAt.getTime())) ||
-          (intervalSeconds !== undefined && intent.fact.intervalSeconds !== intervalSeconds)
-        )
-          throw new AssistantError("conflict", "关注意图已处理，请提出新的关注请求");
-        intervalSeconds = intent.fact.intervalSeconds;
       }
       assistantTargetForSource(source, targetProjectId, targetChatId, ctx);
       resolveWatchIntents(assistantChatId, targetProjectId, targetChatId, now);

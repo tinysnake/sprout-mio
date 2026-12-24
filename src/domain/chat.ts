@@ -2,7 +2,7 @@ import { freezeCrewResources, hasCrewResourceResponsibilities } from "./crew-res
 import { captureFeishuMessage } from "./feishu-delivery";
 import { automationSourceFor } from "./automation-source";
 import { assistantEventSummary } from "./assistant-display";
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, not, or, sql } from "drizzle-orm";
 import {
   CHAT_MESSAGE_PAGE_LIMIT_MAX,
   CHAT_MESSAGE_PAGE_SIZE,
@@ -759,6 +759,8 @@ export type MessageWindowQuery = {
   before?: MessageCursor;
   after?: MessageCursor;
   limit?: number;
+  /** 在分页前排除关联委托事件，避免隐藏对象占用页额或污染续页游标。 */
+  excludeDelegationIds?: readonly string[];
 };
 
 /**
@@ -772,7 +774,12 @@ export function listMessageWindow(
   query: MessageWindowQuery = {},
 ): MessageWindow {
   const limit = Math.min(query.limit ?? CHAT_MESSAGE_PAGE_SIZE, CHAT_MESSAGE_PAGE_LIMIT_MAX);
-  const page = readMessages(chatId, ctx, { after: query.after, before: query.before, limit });
+  const page = readMessages(chatId, ctx, {
+    after: query.after,
+    before: query.before,
+    limit,
+    excludeDelegationIds: query.excludeDelegationIds,
+  });
   return {
     messages: page.messages,
     tailCursor: page.tail ?? query.after ?? query.before ?? null,
@@ -812,6 +819,7 @@ function readMessages(
     before?: MessageCursor;
     anchor?: MessageCursor;
     limit?: number | null;
+    excludeDelegationIds?: readonly string[];
   },
 ): {
   messages: Message[];
@@ -832,6 +840,7 @@ export function readMessagesInChat(
     before?: MessageCursor;
     anchor?: MessageCursor;
     limit?: number | null;
+    excludeDelegationIds?: readonly string[];
   },
 ): {
   messages: Message[];
@@ -861,6 +870,19 @@ export function readMessagesInChat(
         eq(message.chatId, chatId),
         eq(chat.projectId, current.projectId),
         ne(message.senderKind, "assistant_brain_wake"),
+        ...((query.excludeDelegationIds?.length ?? 0) > 0
+          ? [
+              not(
+                and(
+                  eq(message.senderKind, "delegation_event"),
+                  or(
+                    inArray(message.delegationId, [...query.excludeDelegationIds!]),
+                    inArray(message.senderId, [...query.excludeDelegationIds!]),
+                  ),
+                )!,
+              ),
+            ]
+          : []),
         ...(cursor === null
           ? []
           : newer

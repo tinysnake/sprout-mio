@@ -22,7 +22,7 @@ Stage 2 取消独立的 `propose` 工具和新提案流程，不再从 chat-side
 
 小助理的 chat-side 在自己的 DM 中通过 `sprout_watch` 直接开启、停止或调整当前 Project 内 Chat 的关注；明确指令且目标明确时立即生效，目标不明确时先澄清，不再需要 Human 额外确认。watch 持久关注 Chat，覆盖已有和随后新建的工作 run，包括多 Agent 与短 run。`active: false` 可直接停止相应关注，重复调用保持停止状态且幂等，不取消目标工作；停止回执仍给出目标、当前状态与周期。默认周期 300 秒，可调整范围为 60–86400 秒。摘要只发回该小助理 DM；采集与投递时重新校验目标当前可见性与关注状态，失权内容抑制投递。Human 可从标题栏始终可见的“正在关注”入口查看全部有效关注，包含 DM / Crew 类型、目标名、Project 和周期；没有关注时显示“暂无关注”。即使目标 DM 已归档，也可以取消原有关注；目标访问检查只限制新增关注。
 
-每条 watch 独立保存周期，默认 300 秒，范围 60–86400 秒；`sprout_watch` 可在明确指令下设置或调整已有 watch 的周期，目标由当前 Project 内的 `chatId` 决定，调整不能迁移到其他目标或 Project。旧的待确认 watch intent 仅保留历史，迁移时拒绝/抑制，不再要求 Human 点击激活。取消后新的明确关注指令直接创建新 watch id。
+每条 watch 独立保存周期，默认 300 秒，范围 60–86400 秒；`sprout_watch` 可在明确指令下设置或调整已有 watch 的周期，目标由当前 Project 内的 `chatId` 决定，调整不能迁移到其他目标或 Project。旧的待确认 watch intent 仅保留历史，迁移时拒绝/抑制，不再要求 Human 点击激活。任何已确认、已拒绝或已抑制的旧 eventId 只能保留为历史，即使之后 watch 周期已调整，也不能再用于调整或停止当前 watch；不带 eventId 的面板控制仍按权限生效。取消后新的明确关注指令直接创建新 watch id。
 
 Runtime 按每条 watch 的持久窗口汇总普通 Human、Agent、自动化消息和工作活动。只因 watch 关注的 run 不再逐个即时发送终态通知。窗口无消息、无活动时不发空通知；有内容时各保留最多 50 条消息与 50 个 run 的来源标识，正文摘录最多 4 条消息与 3 条 run 活动，并在来源超限时明确标记。分批读取候选 run，先检查窗口内变化再计入限额，避免无变化的旧 run 挤掉后续活动。当前动作和持续时间来自程序事实。窗口原始消息与 run 事实不可变保存，独立总结进程使用助理配置的模型与 effort，归纳发生了什么、变化和待 Human 决策事项。总结进程没有 tools、session history 或 extensions，不启动目标工作 Agent；输入作为不可信资料处理，不推断未证实的业务成功。
 
@@ -32,7 +32,7 @@ proposal interest 继续使用既有即时完成/介入通知及默认 300 秒�
 
 ## 原生历史与下一轮上下文
 
-`assistant_event` 与 `assistant_work` 是消息的原生 source，带可核对的 FK、CHECK 与不可变保护，与普通历史读取共用路径。UI 显示真实来源、提案确认/撤销、watch 开关、周期与实际 run 链接。
+`assistant_event` 与 `assistant_work` 是消息的原生 source，带可核对的 FK、CHECK 与不可变保护，与普通历史读取共用路径。Chat 查询在消息分页前排除两端任一不可见的委托事件，包括委托完成写入父 Crew 的完成消息，避免隐藏委托 ID 或终态摘要进入消息页和续页。UI 显示真实来源、提案确认/撤销、watch 开关、周期与实际 run 链接。
 
 助理初始 turn capture 包含最近最多 50 条 native program messages，读取时核对目标的当前可见性，受现有 8192-byte context budget 限制；过长 body 截断，超限时移除较旧条目并标记 truncated。内容参与既有序列化、hash 与提交 receipt。已经 capture 的初始 turn 保持不变。
 
