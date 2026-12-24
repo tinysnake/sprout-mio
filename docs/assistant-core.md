@@ -10,11 +10,11 @@ Agent profile 默认只有工作侧。小助手预设（`purpose = "assistant"`�
 
 Gateway grant 冻结 run 的 `side`，并在每次调用时核对 active grant、run、instance、Chat 和 Human 当前权限。工具输入不含 `projectId` / `targetProjectId`，Project 与 Human 来自当前已授权 run；从对象 ID 或游标解析出的目标必须属于当前 Project，每次查询按 Human 当前读取权限过滤对象、正文和关联引用，越权与对象不存在返回同一结果。Crew 中按 Human 可见范围可查询其他可见 Chat（包括私聊）。用户明确交办时由 working-side 执行或协调；需要扩大范围或已有流程要求 Human 确认时进入既有 `approval`（Approval Cards），不走新提案流程。
 
-chat-side 会话建立时把当前 Project 的 ID、名称与配置简介，以及 Agent 的身份与配置职责写入固定 system prompt；已有会话沿用建立时的值，不把成员名单、Chat 树、任务进度或待办写入。HTTP 与动态授权事实每次由 Gateway 重新校验。每条 `sprout_observe` 结果在携带它的前两次模型请求中完整发送（按模型请求计数，含同一 Human 回合内连续请求）；从第三次起只在发给模型的上下文把结果正文替换为「此观察结果已过时。如仍需该信息，请重新调用 `sprout_observe`。」，原始会话记录保留；新查询重新计数并带新的 `observedAt`。每次携带观察结果的模型请求在当前会话分支持久记录曝光，重启后按该分支的曝光记录恢复计数，中断且未落盘回复的请求也计入；旧会话没有曝光记录时回退按结果之后的 assistant 记录估算。
+chat-side 会话建立时把当前 Project 的 ID、名称与配置简介，以及 Agent 的身份与配置职责写入固定 system prompt；已有会话沿用建立时的值，不把成员名单、Chat 树、任务进度或待办写入。HTTP 与动态授权事实每次由 Gateway 重新校验。每条 `sprout_observe` 结果在携带它的前两次模型请求中完整发送（按模型请求计数，含同一 Human 回合内连续请求）；从第三次起只在发给模型的上下文把结果正文替换为「此观察结果已过时。如仍需该信息，请重新调用 `sprout_observe`。」，原始会话记录保留；新查询重新计数并带新的 `observedAt`。每次携带观察结果的模型请求在当前会话分支持久记录曝光，重启后只按当前活动分支（`manager.getBranch()`）的曝光记录恢复计数，兄弟分支的曝光不计入；中断且未落盘回复的请求也计入；旧会话没有曝光记录时回退按结果之后的 assistant 记录估算。当前 runner 不提供进程内分支切换；若后续加入，切换分支时须按新分支重建计数。
 
 ## 确认与交办
 
-Stage 2 取消独立的 `propose` 工具和新提案流程，不再从 chat-side 创建新的 `assistant_proposal`、提案确认界面或 `assistant_work` 消息。需要 Human 判断的交办范围变化或既有流程要求的确认，由 working-side 走既有 Approval Cards（`approval-card`），收到结果后继续处理；单纯原因或进度询问走只读 `sprout_observe`。既有 `assistant_proposal` 与 `assistant_event` 仅作为历史保留，可读但不可新确认：迁移把旧 `pending` 提案置为 `revoked`，旧的未决提案事件与 watch intent 被拒绝/抑制，相关确认入口不再解析为可执行操作。历史提案与通知页面继续可核对原始记录，不能创建新工作消息。
+Stage 2 取消独立的 `propose` 工具和新提案流程，不再从 chat-side 创建新的 `assistant_proposal`、提案确认界面或 `assistant_work` 消息。需要 Human 判断的交办范围变化或既有流程要求的确认，由 working-side 走既有 Approval Cards（`approval-card`），收到结果后继续处理；单纯原因或进度询问走只读 `sprout_observe`。既有 `assistant_proposal` 与 `assistant_event` 仅作为历史保留，可读但不可新确认：迁移把旧 `pending` 提案置为 `revoked`，并独立把所有未决旧 watch intent 标记为已拒绝/已解决（无论其事件是否已被抑制、是否已有 `message_id`）；已投递通知的消息本身保留，未决事件按原规则抑制，相关摘要停止执行，确认入口拒绝旧 eventId，面板排除已解决、已拒绝或已抑制的事件。相关确认入口不再解析为可执行操作。历史提案与通知页面继续可核对原始记录，不能创建新工作消息。
 
 ## Watch、时钟与通知
 

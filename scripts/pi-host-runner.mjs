@@ -556,7 +556,7 @@ async function open(config) {
     : sdk.SessionManager.create(config.cwd, config.sessionDirectory, { id: config.sessionId });
   if (manager.getSessionId() !== config.sessionId) throw new Error("Pi session 身份不匹配");
   if (isChatSide) {
-    observeExposureCounts = initialObserveExposureCounts(manager.getEntries());
+    observeExposureCounts = initialObserveExposureCounts(manager.getBranch());
     if (chatSidePrompt) {
       const persisted = manager
         .getEntries()

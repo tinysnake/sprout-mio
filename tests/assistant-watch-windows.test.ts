@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, it } from "vite-plus/test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -324,6 +324,72 @@ describe("Chat watch digest windows", () => {
       { message_id: null, suppressed_at: at(2).getTime() },
     ]);
     expect(assistant.assistantPanel(f.dm.id, ctx).decisions).toEqual([]);
+  });
+  it("migration invalidates delivered legacy watch intents while preserving the message", () => {
+    const f = fixture();
+    assistant.captureAssistantFact(
+      f.dm.id,
+      "legacy-delivered-intent",
+      {
+        kind: "decision",
+        watchIntent: true,
+        intervalSeconds: 60,
+        targetProjectId: project.id,
+        targetChatId: f.target.id,
+        sampledAt: instant.toISOString(),
+        body: "Old confirmation",
+      },
+      instant,
+    );
+    assistant.deliverAssistantEvents(at(1));
+    const event = sqlite
+      .prepare(
+        "SELECT id,message_id,decision_resolved_at,decision_rejected_at FROM assistant_event WHERE assistant_chat_id=? AND event_key=?",
+      )
+      .get(f.dm.id, "legacy-delivered-intent") as {
+      id: string;
+      message_id: string;
+      decision_resolved_at: number | null;
+      decision_rejected_at: number | null;
+    };
+    expect(event.message_id).toBeTruthy();
+    expect(event.decision_resolved_at).toBeNull();
+    expect(event.decision_rejected_at).toBeNull();
+    expect(
+      assistant.assistantPanel(f.dm.id, ctx).decisions.some((decision) => decision.id === event.id),
+    ).toBe(true);
+    const statements = readFileSync("drizzle/0084_chat_side_stage_2.sql", "utf8")
+      .split("--> statement-breakpoint")
+      .map((value) => value.trim())
+      .filter(
+        (value) =>
+          value.includes("COALESCE(`decision_resolved_at`") ||
+          value.startsWith("UPDATE `assistant_watch_summary`"),
+      );
+    expect(statements.length).toBeGreaterThanOrEqual(2);
+    for (const statement of statements) sqlite.exec(statement);
+    const migrated = sqlite
+      .prepare(
+        "SELECT message_id,decision_resolved_at,decision_rejected_at FROM assistant_event WHERE id=?",
+      )
+      .get(event.id) as {
+      message_id: string;
+      decision_resolved_at: number | null;
+      decision_rejected_at: number | null;
+    };
+    expect(migrated.message_id).toBe(event.message_id);
+    expect(migrated.decision_resolved_at).not.toBeNull();
+    expect(migrated.decision_rejected_at).not.toBeNull();
+    expect(sqlite.prepare("SELECT id FROM message WHERE id=?").get(event.message_id)).toEqual({
+      id: event.message_id,
+    });
+    expect(
+      assistant.assistantPanel(f.dm.id, ctx).decisions.some((decision) => decision.id === event.id),
+    ).toBe(false);
+    expect(() =>
+      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(2), 60, event.id),
+    ).toThrow(/关注意图已处理/);
+    expect(f.call(true)).toMatchObject({ action: "enabled", active: true });
   });
   it("tool stop is idempotent, suppresses later digests, and re-enabling records a fresh watch", () => {
     const f = fixture();

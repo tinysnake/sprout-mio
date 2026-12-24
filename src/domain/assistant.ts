@@ -781,7 +781,7 @@ export function deliverAssistantEvents(now: Date) {
           if (!owner) throw new AssistantError("not_found");
           const ctx = { userId: owner.userId, requestId: "assistant-delivery" };
           const source = assistantSource(event.assistantChatId, ctx);
-          if (event.fact.watchIntent && event.decisionResolvedAt)
+          if (event.fact.watchIntent && (event.decisionResolvedAt || event.decisionRejectedAt))
             throw new AssistantError("not_found");
           assistantTargetForSource(
             source,
@@ -966,7 +966,11 @@ export function assistantPanel(
       .all()
       .filter(
         (e: typeof assistantEvent.$inferSelect) =>
-          e.fact.watchIntent && !e.decisionResolvedAt && visible(e.fact),
+          e.fact.watchIntent &&
+          !e.decisionResolvedAt &&
+          !e.decisionRejectedAt &&
+          !e.suppressedAt &&
+          visible(e.fact),
       )
       .map((row: typeof assistantEvent.$inferSelect) => ({
         ...row,

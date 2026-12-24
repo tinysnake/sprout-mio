@@ -19,7 +19,7 @@ afterEach(() => {
 });
 
 describe("chat-side Stage 2 legacy cleanup", () => {
-  it("invalidates old pending proposals and suppresses out-of-project watches, events and summaries without deleting history", () => {
+  it("invalidates old pending proposals and intents, preserves delivered history, and suppresses out-of-project rows", () => {
     const directory = mkdtempSync(join(tmpdir(), "sprout-chat-side-stage2-migration-"));
     directories.push(directory);
     const before = join(directory, "before");
@@ -62,9 +62,11 @@ describe("chat-side Stage 2 legacy cleanup", () => {
           ('ev_watch_intent','assistant-dm','intent','{"kind":"decision","targetProjectId":"p1","targetChatId":"target-dm","watchIntent":true}',10,NULL,NULL,NULL,NULL),
           ('ev_watch_revoked','assistant-dm','revoked','{"kind":"decision","targetProjectId":"p2","targetChatId":"other-p2","watchId":"watch-cross"}',10,NULL,NULL,NULL,NULL),
           ('ev_proposal','assistant-dm','proposal','{"kind":"decision","targetProjectId":"p1","targetChatId":"target-dm","proposalId":"prop_pending"}',10,NULL,NULL,NULL,NULL),
-          ('ev_history','assistant-dm','history','{"kind":"decision","targetProjectId":"p1","targetChatId":"target-dm","watchIntent":true}',10,5,NULL,NULL,'msg_history');
+          ('ev_history','assistant-dm','history','{"kind":"decision","targetProjectId":"p1","targetChatId":"target-dm","watchIntent":true}',10,5,NULL,NULL,'msg_history'),
+          ('ev_delivered_intent','assistant-dm','delivered-intent','{"kind":"decision","targetProjectId":"p1","targetChatId":"target-dm","watchIntent":true}',10,NULL,NULL,NULL,'msg_delivered');
         INSERT INTO assistant_watch_summary(event_id,status,attempts,next_attempt_at) VALUES
           ('ev_watch_intent','pending',0,1),
+          ('ev_delivered_intent','pending',0,1),
           ('ev_history','completed',0,1);
       `);
       migrate(drizzle(sqlite), { migrationsFolder: "drizzle" });
@@ -84,21 +86,29 @@ describe("chat-side Stage 2 legacy cleanup", () => {
       expect(
         sqlite
           .prepare(
-            "SELECT id, suppressed_at IS NOT NULL AS suppressed, decision_rejected_at IS NOT NULL AS rejected, message_id FROM assistant_event ORDER BY id",
+            "SELECT id, suppressed_at IS NOT NULL AS suppressed, decision_rejected_at IS NOT NULL AS rejected, decision_resolved_at IS NOT NULL AS resolved, message_id FROM assistant_event ORDER BY id",
           )
           .all(),
       ).toEqual([
-        { id: "ev_bad_target", suppressed: 1, rejected: 0, message_id: null },
-        { id: "ev_history", suppressed: 0, rejected: 0, message_id: "msg_history" },
-        { id: "ev_proposal", suppressed: 1, rejected: 0, message_id: null },
-        { id: "ev_watch_intent", suppressed: 1, rejected: 1, message_id: null },
-        { id: "ev_watch_revoked", suppressed: 1, rejected: 0, message_id: null },
+        { id: "ev_bad_target", suppressed: 1, rejected: 0, resolved: 0, message_id: null },
+        {
+          id: "ev_delivered_intent",
+          suppressed: 0,
+          rejected: 1,
+          resolved: 1,
+          message_id: "msg_delivered",
+        },
+        { id: "ev_history", suppressed: 0, rejected: 0, resolved: 1, message_id: "msg_history" },
+        { id: "ev_proposal", suppressed: 1, rejected: 0, resolved: 0, message_id: null },
+        { id: "ev_watch_intent", suppressed: 1, rejected: 1, resolved: 1, message_id: null },
+        { id: "ev_watch_revoked", suppressed: 1, rejected: 0, resolved: 0, message_id: null },
       ]);
       expect(
         sqlite
           .prepare("SELECT event_id,status FROM assistant_watch_summary ORDER BY event_id")
           .all(),
       ).toEqual([
+        { event_id: "ev_delivered_intent", status: "suppressed" },
         { event_id: "ev_history", status: "completed" },
         { event_id: "ev_watch_intent", status: "suppressed" },
       ]);
@@ -111,8 +121,8 @@ describe("chat-side Stage 2 legacy cleanup", () => {
       const proposalCount = sqlite
         .prepare("SELECT count(*) AS n FROM assistant_proposal")
         .get() as { n: number };
-      expect(eventCount.n).toBe(5);
-      expect(summaryCount.n).toBe(2);
+      expect(eventCount.n).toBe(6);
+      expect(summaryCount.n).toBe(3);
       expect(proposalCount.n).toBe(2);
       for (const statement of cleanupSql
         .split("--> statement-breakpoint")
@@ -124,7 +134,17 @@ describe("chat-side Stage 2 legacy cleanup", () => {
             !value.includes("SET `chat_side_assistant` = 1"),
         ))
         sqlite.exec(statement);
-      expect(sqlite.prepare("SELECT count(*) AS n FROM assistant_event").get()).toEqual({ n: 5 });
+      expect(sqlite.prepare("SELECT count(*) AS n FROM assistant_event").get()).toEqual({ n: 6 });
+      expect(
+        sqlite
+          .prepare(
+            "SELECT id, decision_rejected_at IS NOT NULL AS rejected, message_id FROM assistant_event WHERE id IN ('ev_watch_intent','ev_delivered_intent') ORDER BY id",
+          )
+          .all(),
+      ).toEqual([
+        { id: "ev_delivered_intent", rejected: 1, message_id: "msg_delivered" },
+        { id: "ev_watch_intent", rejected: 1, message_id: null },
+      ]);
       expect(
         sqlite.prepare("SELECT id FROM assistant_proposal WHERE status='pending'").all(),
       ).toEqual([]);

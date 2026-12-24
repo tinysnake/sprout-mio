@@ -6,6 +6,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import { startModelFixture } from "../../scripts/verify/lib/model-fixture.mjs";
 import { OBSERVE_STALE_TEXT } from "../../src/extension/chat-side-observation";
 
@@ -124,7 +125,17 @@ function startRunner(projectName: string, sessionFile?: string, sessionId = rand
       };
       const check = () => {
         const failure = events.find((event) => event.type === "failure");
-        if (failure) return finish(new Error(`${label}: ${JSON.stringify(failure)} ${stderr}`));
+        if (failure) {
+          let fixtureDetail = "";
+          try {
+            fixture.assertHealthy();
+          } catch (error) {
+            fixtureDetail = `\nfixture: ${error instanceof Error ? error.message : String(error)}`;
+          }
+          return finish(
+            new Error(`${label}: ${JSON.stringify(failure)}${fixtureDetail} ${stderr}`),
+          );
+        }
         const event = events.find((event) => event.type === type);
         if (event) finish(undefined, event);
       };
@@ -316,6 +327,53 @@ assert(!toolNames.includes("sprout_propose"));
 assert(!toolNames.includes("sprout_approve"));
 restarted.send({ type: "close", id: "run_00000001" });
 await once(restarted.child, "exit");
+
+// Real fork: the session file keeps sibling branch A entries (where result 1 was
+// already exposed twice), while branch B is created from result 1 itself.
+// Restarting on branch B must count only entries on the active branch.
+const { sdkRoot } = await import(new URL("../../scripts/pi-host-skills.mjs", import.meta.url).href);
+const sdk = await import(pathToFileURL(join(sdkRoot(fixture.agentDir), "dist", "index.js")).href);
+const forkManager = sdk.SessionManager.open(sessionFile, join(directory, "sessions"), directory);
+const forkResult = forkManager.getBranch().find((entry: any) => {
+  if (entry.type !== "message" || entry.message?.role !== "toolResult") return false;
+  return JSON.stringify(entry.message.content ?? "").includes("FULL_OBSERVE_MARKER_1");
+});
+assert(forkResult, "original branch contains observe result 1");
+const totalExposureEntries = forkManager
+  .getEntries()
+  .filter(
+    (entry: any) => entry.type === "custom" && entry.customType === "sprout_observe_exposure",
+  ).length;
+assert(totalExposureEntries > 1, "sibling branch A already recorded exposures");
+forkManager.branch(forkResult.id);
+forkManager.appendCustomEntry("sprout_test_branch_marker", { version: 1 });
+
+const forkMarker = fixture.receivedRequests().length;
+const forked = startRunner("Project Alpha", sessionFile, restarted.open.sessionId);
+forked.send(forked.open);
+await forked.waitFor("ready", "fork open");
+fixture.arm("status", {
+  expectedUserPrefix: "TURN_FORK_LABEL",
+  isolated: true,
+  steps: [],
+  reply: "fork done",
+});
+forked.send(promptCommand("run_00000005", "TURN_FORK_LABEL"));
+await forked.waitFor("settled", "fork turn");
+fixture.assertDrained();
+const forkRequests = fixture.receivedRequests().slice(forkMarker);
+assert.equal(forkRequests.length, 1);
+const forkToolResults = forkRequests[0].messages.filter(
+  (message: any) => message.role === "tool",
+) as any[];
+assert.equal(forkToolResults.length, 1);
+assert(
+  JSON.stringify(forkToolResults[0].content).includes("FULL_OBSERVE_MARKER_1"),
+  "branch B first carrying request keeps result 1 full despite sibling branch exposures",
+);
+assert.notEqual(textContent(forkToolResults[0].content), OBSERVE_STALE_TEXT);
+forked.send({ type: "close", id: "run_00000001" });
+await once(forked.child, "exit");
 
 async function surfaceTools(label: string, overrides: Record<string, any>) {
   const before = fixture.receivedRequests().length;

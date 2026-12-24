@@ -86,6 +86,7 @@ export function setAssistantWatch(
           intent.assistantChatId !== assistantChatId ||
           !intent.fact.watchIntent ||
           intent.decisionRejectedAt ||
+          intent.suppressedAt ||
           intent.fact.targetProjectId !== targetProjectId ||
           intent.fact.targetChatId !== targetChatId ||
           (intent.decisionResolvedAt &&

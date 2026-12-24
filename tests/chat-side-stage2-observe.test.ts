@@ -170,7 +170,7 @@ sqlite
   );
 const archivedCrewId = "cnv_observecrew0099";
 insertChat(archivedCrewId, { kind: "crew", title: "Archived Crew", archived: true });
-const orphanDelegationId = "cnv_observedel00999";
+const orphanDelegationId = "cnv_00000009";
 insertChat(orphanDelegationId, {
   kind: "delegation",
   parentCrewChatId: archivedCrewId,
@@ -178,8 +178,8 @@ insertChat(orphanDelegationId, {
 });
 sqlite
   .prepare(
-    `INSERT INTO delegation(id,project_id,parent_crew_chat_id,child_chat_id,dispatch_lead_profile_id,crew_epoch,worker_profile_id,request_summary,status,client_request_id,updated_at)
-     VALUES (?,?,?,?,?,0,?,?,?,'legacy-req-orphan',?)`,
+    `INSERT INTO delegation(id,project_id,parent_crew_chat_id,child_chat_id,dispatch_lead_profile_id,crew_epoch,worker_profile_id,request_summary,status,client_request_id,terminal_summary,updated_at)
+     VALUES (?,?,?,?,?,0,?,?,?,'legacy-req-orphan',?,?)`,
   )
   .run(
     "dlg_observe000009",
@@ -189,7 +189,8 @@ sqlite
     worker.id,
     worker.id,
     "Orphan work",
-    "queued",
+    "blocked",
+    "Archived parent blocked summary",
     Math.floor(now.getTime() / 1000),
   );
 const threadId = "cnv_observethr00001";
@@ -277,6 +278,13 @@ mutateTask(
   ctx,
 );
 const proposedTask = createdTasks.find((task) => task.title === "Task 1")!;
+const orphanTask = createdTasks.find((task) => task.title === "Task 2")!;
+// Existing assigned task whose visible chat is the child of an archived Crew.
+sqlite
+  .prepare(
+    "UPDATE task SET chat_id=?, status='assigned', revision=revision+1, assignment_revision=assignment_revision+1 WHERE id=?",
+  )
+  .run(orphanDelegationId, orphanTask.id);
 
 const pendingRunId = helperRuns[0].id;
 sqlite
@@ -611,6 +619,31 @@ describe("chat-side stage 2 observe", () => {
       expect(blocker).not.toHaveProperty("questions");
       expect(blocker).not.toHaveProperty("answers");
     }
+    const orphanTaskDetail = observeProject(
+      project.id,
+      ctx,
+      { view: "task", taskId: orphanTask.id },
+      now,
+      () => null,
+    ) as any;
+    checkSchema(orphanTaskDetail);
+    expect(orphanTaskDetail.task.chatId).toBe(orphanDelegationId);
+    expect(
+      orphanTaskDetail.task.blockers.some((b: any) => b.sourceId === "dlg_observe000009"),
+    ).toBe(false);
+    expect(JSON.stringify(orphanTaskDetail)).not.toContain("Archived parent blocked summary");
+    const attention = observeProject(
+      project.id,
+      ctx,
+      { view: "attention" },
+      now,
+      () => null,
+    ) as any;
+    checkSchema(attention);
+    expect(attention.blockers.items.some((b: any) => b.sourceId === "dlg_observe000009")).toBe(
+      false,
+    );
+    expect(JSON.stringify(attention)).not.toContain("Archived parent blocked summary");
     const proposed = observeProject(
       project.id,
       ctx,

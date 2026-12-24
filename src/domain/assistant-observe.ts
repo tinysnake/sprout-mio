@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, or } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, or } from "drizzle-orm";
 import { db } from "../db";
 import {
   agentInstance,
@@ -149,6 +149,24 @@ function visibleChatRow(chatId: string, projectId: string, ctx: ProjectContext) 
   const row = db.select().from(chat).where(eq(chat.id, chatId)).get();
   if (!row || !isVisibleChat(row, projectId, ctx)) throw new AssistantError("not_found");
   return row;
+}
+
+/** Both ends of a delegation must be visible; callers filter before sorting/paging/counting. */
+function visibleDelegations<T extends { parentCrewChatId: string; childChatId: string }>(
+  delegations: T[],
+  projectId: string,
+  ctx: ProjectContext,
+): T[] {
+  const cache = new Map<string, boolean>();
+  const visible = (id: string) => {
+    let value = cache.get(id);
+    if (value === undefined) {
+      value = optionalVisibleChatRow(id, projectId, ctx) !== null;
+      cache.set(id, value);
+    }
+    return value;
+  };
+  return delegations.filter((d) => visible(d.parentCrewChatId) && visible(d.childChatId));
 }
 
 function parentsOf(
@@ -418,37 +436,48 @@ function projectView(
     compare: compareKey,
     limit: LIMITS.pageDefault,
   });
+  const pageAgentIds = agentPage.items.map((item) => item.profile.id);
+  const dmCandidates =
+    pageAgentIds.length === 0
+      ? []
+      : db
+          .select({
+            memberId: chatEffectiveMember.memberId,
+            chat,
+          })
+          .from(chatEffectiveMember)
+          .innerJoin(chat, eq(chat.id, chatEffectiveMember.chatId))
+          .where(
+            and(
+              inArray(chatEffectiveMember.memberId, pageAgentIds),
+              eq(chatEffectiveMember.memberKind, "agent"),
+              eq(chat.projectId, projectId),
+              eq(chat.kind, "dm"),
+              isNull(chat.archivedAt),
+            ),
+          )
+          .orderBy(desc(chat.updatedAt), asc(chat.id))
+          .all();
+  const dmByAgent = new Map<string, string>();
+  const dmVisibility = new Map<string, boolean>();
+  for (const { memberId, chat: candidate } of dmCandidates) {
+    if (dmVisibility.get(candidate.id) === false) continue;
+    if (!dmVisibility.has(candidate.id))
+      dmVisibility.set(candidate.id, isVisibleChat(candidate, projectId, ctx));
+    if (dmVisibility.get(candidate.id) && !dmByAgent.has(memberId))
+      dmByAgent.set(memberId, candidate.id);
+  }
   const agents = {
     ...agentPage,
-    items: agentPage.items.map((item) => {
-      const dmRows = db
-        .select({ chat })
-        .from(chat)
-        .innerJoin(
-          chatEffectiveMember,
-          and(
-            eq(chatEffectiveMember.chatId, chat.id),
-            eq(chatEffectiveMember.memberKind, "agent"),
-            eq(chatEffectiveMember.memberId, item.profile.id),
-          ),
-        )
-        .where(and(eq(chat.projectId, projectId), eq(chat.kind, "dm"), isNull(chat.archivedAt)))
-        .orderBy(desc(chat.updatedAt), asc(chat.id))
-        .all()
-        .filter(({ chat: candidate }: { chat: typeof chat.$inferSelect }) =>
-          isVisibleChat(candidate, projectId, ctx),
-        );
-      const visibleDm = dmRows[0]?.chat;
-      return {
-        agentProfileId: item.agentProfileId,
-        name: item.name,
-        jobTitle: item.jobTitle,
-        description: item.description,
-        chatSideEnabled: item.chatSideEnabled,
-        chatSideAssistant: item.chatSideAssistant,
-        dmChatId: visibleDm?.id ?? null,
-      };
-    }),
+    items: agentPage.items.map((item) => ({
+      agentProfileId: item.agentProfileId,
+      name: item.name,
+      jobTitle: item.jobTitle,
+      description: item.description,
+      chatSideEnabled: item.chatSideEnabled,
+      chatSideAssistant: item.chatSideAssistant,
+      dmChatId: dmByAgent.get(item.profile.id) ?? null,
+    })),
   };
 
   const topRows: (typeof chat.$inferSelect)[] = db
@@ -658,22 +687,54 @@ function chatView(
 
   const messages = messageItems(row.id, ctx, input, projectId);
   const runBinding: CursorBinding = { projectId, view: "chat", objectId: row.id, list: "runs" };
+  const runAfter = input.runCursor ? decodeCursor(input.runCursor, runBinding) : undefined;
+  if (runAfter && (typeof runAfter[0] !== "number" || typeof runAfter[1] !== "string"))
+    throw new AssistantError("not_found");
+  type RunPageRow = Pick<
+    typeof agentRun.$inferSelect,
+    "id" | "instanceId" | "side" | "status" | "queuedAt" | "startedAt" | "settledAt"
+  >;
   const runRows = db
-    .select()
+    .select({
+      id: agentRun.id,
+      instanceId: agentRun.instanceId,
+      side: agentRun.side,
+      status: agentRun.status,
+      queuedAt: agentRun.queuedAt,
+      startedAt: agentRun.startedAt,
+      settledAt: agentRun.settledAt,
+    })
     .from(agentRun)
-    .where(and(eq(agentRun.chatId, row.id), eq(agentRun.projectId, projectId)))
-    .all() as (typeof agentRun.$inferSelect)[];
-  const runsPage = pageSorted({
-    items: runRows,
-    after: input.runCursor ? decodeCursor(input.runCursor, runBinding) : undefined,
-    binding: runBinding,
-    keyOf: (r) => [r.queuedAt.getTime(), r.id],
-    compare: (a, b) => {
-      if (a[0] !== b[0]) return (b[0] as number) - (a[0] as number);
-      return compareKey([a[1]], [b[1]]);
-    },
-    limit: LIMITS.runDefault,
-  });
+    .where(
+      and(
+        eq(agentRun.chatId, row.id),
+        eq(agentRun.projectId, projectId),
+        runAfter
+          ? or(
+              lt(agentRun.queuedAt, new Date(runAfter[0] as number)),
+              and(
+                eq(agentRun.queuedAt, new Date(runAfter[0] as number)),
+                gt(agentRun.id, runAfter[1] as string),
+              ),
+            )
+          : undefined,
+      ),
+    )
+    .orderBy(desc(agentRun.queuedAt), asc(agentRun.id))
+    .limit(LIMITS.runDefault + 1)
+    .all() as RunPageRow[];
+  const runsHasMore = runRows.length > LIMITS.runDefault;
+  const runPageRows = runsHasMore ? runRows.slice(0, LIMITS.runDefault) : runRows;
+  const lastRun = runPageRows.at(-1);
+  const runsPage = {
+    items: runPageRows,
+    nextCursor:
+      runsHasMore && lastRun
+        ? encodeCursor(runBinding, [lastRun.queuedAt.getTime(), lastRun.id])
+        : null,
+    hasMore: runsHasMore,
+    truncated: runsHasMore,
+  };
   const runItems = runsPage.items.map((run) => ({
     runId: run.id,
     instanceId: run.instanceId,
@@ -696,24 +757,22 @@ function chatView(
     objectId: row.id,
     list: "delegations",
   };
-  const delegationRows = (
-    db
-      .select({ delegation })
-      .from(delegation)
-      .where(
-        and(
-          eq(delegation.projectId, projectId),
-          or(eq(delegation.parentCrewChatId, row.id), eq(delegation.childChatId, row.id)),
-        ),
-      )
-      .all() as { delegation: typeof delegation.$inferSelect }[]
-  )
-    .map(({ delegation }) => delegation)
-    .filter(
-      (d) =>
-        optionalVisibleChatRow(d.parentCrewChatId, projectId, ctx) !== null &&
-        optionalVisibleChatRow(d.childChatId, projectId, ctx) !== null,
-    );
+  const delegationRows = visibleDelegations(
+    (
+      db
+        .select({ delegation })
+        .from(delegation)
+        .where(
+          and(
+            eq(delegation.projectId, projectId),
+            or(eq(delegation.parentCrewChatId, row.id), eq(delegation.childChatId, row.id)),
+          ),
+        )
+        .all() as { delegation: typeof delegation.$inferSelect }[]
+    ).map(({ delegation }) => delegation),
+    projectId,
+    ctx,
+  );
   const delegationsPage = pageSorted({
     items: delegationRows,
     after: input.delegationCursor ? decodeCursor(input.delegationCursor, delBinding) : undefined,
@@ -891,8 +950,14 @@ function blockersForTask(
         ),
       )
       .all();
-    for (const { delegation: d } of blocked as { delegation: typeof delegation.$inferSelect }[]) {
-      if (!optionalVisibleChatRow(d.childChatId, projectId, ctx)) continue;
+    const blockedRows = visibleDelegations(
+      (blocked as { delegation: typeof delegation.$inferSelect }[]).map(
+        ({ delegation }) => delegation,
+      ),
+      projectId,
+      ctx,
+    );
+    for (const d of blockedRows) {
       blockers.push({
         kind: "delegation_blocked",
         source: "delegation",
@@ -1170,12 +1235,18 @@ function attentionView(
     _ms: number;
     _id: string;
   }[] = [];
-  for (const { delegation: d } of db
-    .select({ delegation })
-    .from(delegation)
-    .where(and(eq(delegation.projectId, projectId), eq(delegation.status, "blocked")))
-    .all() as { delegation: typeof delegation.$inferSelect }[]) {
-    if (!optionalVisibleChatRow(d.childChatId, projectId, ctx)) continue;
+  const blockedRows = visibleDelegations(
+    (
+      db
+        .select({ delegation })
+        .from(delegation)
+        .where(and(eq(delegation.projectId, projectId), eq(delegation.status, "blocked")))
+        .all() as { delegation: typeof delegation.$inferSelect }[]
+    ).map(({ delegation }) => delegation),
+    projectId,
+    ctx,
+  );
+  for (const d of blockedRows) {
     blockerItems.push({
       kind: "delegation_blocked",
       source: "delegation",
