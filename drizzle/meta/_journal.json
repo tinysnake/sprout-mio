@@ -624,6 +624,13 @@
       "when": 1798217801693,
       "tag": "0088_absurd_molten_man",
       "breakpoints": true
+    },
+    {
+      "idx": 89,
+      "version": "6",
+      "when": 1798219267227,
+      "tag": "0089_dusty_havok",
+      "breakpoints": true
     }
   ]
 }

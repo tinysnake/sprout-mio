@@ -1,6 +1,7 @@
 import type { Scheduler } from "./scheduler";
 import type { AssistantScheduler } from "./assistant-scheduler";
 import type { CronScheduler } from "./cron-scheduler";
+import type { SessionSummaryScheduler } from "./session-summary-scheduler";
 import { stopFeishuRuntimes } from "./feishu/registry";
 import { Clock, Context, Effect, Layer, ManagedRuntime, Scope } from "effect";
 import { isMainThread, threadId } from "node:worker_threads";
@@ -49,6 +50,7 @@ type RuntimeState = {
   scheduler: Scheduler | null;
   cron: CronScheduler | null;
   assistant: AssistantScheduler | null;
+  sessionSummary: SessionSummaryScheduler | null;
   piHostStop: Promise<void> | null;
   ready: Promise<void>;
   resolveReady: () => void;
@@ -80,6 +82,7 @@ function createState(): RuntimeState {
     scheduler: null,
     cron: null,
     assistant: null,
+    sessionSummary: null,
     piHostStop: null,
     ready,
     resolveReady,
@@ -248,6 +251,8 @@ async function initializeRuntime() {
     })();
     const { discardIncompleteProjectExtensions } = await import("../domain/project-extension");
     discardIncompleteProjectExtensions();
+    const { recoverSessionContinuity } = await import("../domain/session-continuity");
+    recoverSessionContinuity();
     state.bootId = bootId;
     sqlite.prepare("UPDATE runtime_boot SET phase = 'ready' WHERE id = ?").run(bootId);
     transition("ready");
@@ -261,6 +266,9 @@ async function initializeRuntime() {
     const { createAssistantScheduler } = await import("./assistant-scheduler");
     state.assistant = createAssistantScheduler();
     state.assistant.start();
+    const { createSessionSummaryScheduler } = await import("./session-summary-scheduler");
+    state.sessionSummary = createSessionSummaryScheduler();
+    state.sessionSummary.start();
     const { startChannelRuntimes } = await import("./channel-runtime");
     await startChannelRuntimes();
     recordDiagnostic({
@@ -273,6 +281,7 @@ async function initializeRuntime() {
     state.resolveReady();
   } catch (error) {
     stopFeishu();
+    state.sessionSummary?.stop();
     state.cron?.stop();
     await state.assistant?.stop();
     state.scheduler?.stop();
@@ -311,6 +320,7 @@ async function stopPiHostOnce(): Promise<void> {
   stopFeishu();
   const { stopActiveProjectExtensionInstalls } = await import("../domain/project-extension");
   stopActiveProjectExtensionInstalls();
+  state.sessionSummary?.stop();
   state.cron?.stop();
   await state.assistant?.stop();
   state.scheduler?.stop();

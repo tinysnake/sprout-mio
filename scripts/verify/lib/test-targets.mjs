@@ -20,6 +20,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/feishu-server-boundary.test.ts",
     "tests/assistant-gateway.test.ts",
     "tests/retrospect.test.ts",
+    "tests/session-continuity.test.ts",
     "tests/assistant-tools.test.ts",
     "tests/approval-card-domain.test.ts",
     "tests/approval-format.test.ts",
@@ -114,6 +115,7 @@ export const UNIT_TARGETS = Object.freeze({
   local: [
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
+    "tests/session-summary-pi.test.ts",
     "tests/chat-side-stage2-runner.test.ts",
     "tests/chat-skills-foundation.test.ts",
     "tests/chat-skills-delivery.test.ts",

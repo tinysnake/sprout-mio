@@ -11,6 +11,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const input = createInterface({ input: process.stdin });
 const line = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 let session;
+let summaryRuntime = null;
+let summaryAbortController = null;
 let opening = false;
 let prompting = false;
 let closing = false;
@@ -583,6 +585,7 @@ async function open(config) {
       sessionManager: manager,
     });
   ({ session } = await createSession());
+  summaryRuntime = { runtime, model, thinking, convertToLlm: sdk.convertToLlm };
   const subscribeSession = () =>
     session.subscribe((event) => {
       if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
@@ -746,6 +749,10 @@ async function open(config) {
       sdkVersion: pkg.version,
       side,
       purpose: config.purpose ?? "worker",
+      resourcesInput: config.resources,
+      ...(config.projectExtensions ? { projectExtensions: config.projectExtensions } : {}),
+      ...(config.projectLead !== undefined ? { projectLead: config.projectLead } : {}),
+      ...(config.chatSide ? { chatSide: config.chatSide } : {}),
       ...(situation ? { situation } : {}),
       ...(projectContext ? { projectContext } : {}),
       profile: config.profile,
@@ -845,6 +852,168 @@ async function prompt(command) {
   }
 }
 
+function summaryCoverage() {
+  if (!session) return { entryId: null, at: null };
+  const projection = session.sessionManager.buildSessionProjection();
+  const lastEntry = [...projection.entries]
+    .reverse()
+    .find((entry) => entry.messages.length > 0)?.sourceEntry;
+  if (!lastEntry) return { entryId: null, at: null };
+  const parsed = Date.parse(lastEntry.timestamp);
+  let recordLine = null;
+  const file = session.sessionFile ?? session.sessionManager.getSessionFile?.();
+  if (file && existsSync(file)) {
+    try {
+      const lines = readFileSync(file, "utf8").split("\n");
+      for (let index = 0; index < lines.length; index += 1) {
+        const raw = lines[index];
+        if (!raw.trim()) continue;
+        try {
+          if (JSON.parse(raw)?.id === lastEntry.id) {
+            recordLine = index + 1;
+            break;
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+  return {
+    entryId: lastEntry.id,
+    at: Number.isFinite(parsed) ? parsed : null,
+    ...(recordLine !== null ? { line: recordLine } : {}),
+  };
+}
+
+async function summarize(command) {
+  if (
+    !session ||
+    !summaryRuntime ||
+    prompting ||
+    closing ||
+    typeof command.instruction !== "string" ||
+    !Number.isFinite(command.maxOutputTokens) ||
+    command.maxOutputTokens <= 0
+  ) {
+    line({
+      type: "summary_result",
+      id: command.id,
+      ok: false,
+      errorCode: "summary_unavailable",
+      errorMessage: "Pi 会话当前无法生成摘要",
+    });
+    return;
+  }
+  const controller = new AbortController();
+  summaryAbortController = controller;
+  line({ type: "summary_requested", id: command.id });
+  const requestedAt = Date.now();
+  let coverage;
+  try {
+    coverage = summaryCoverage();
+    const agent = session.agent;
+    const snapshot = agent?.createContextSnapshot
+      ? agent.createContextSnapshot()
+      : {
+          messages: agent?.state?.messages?.slice?.() ?? session.messages ?? [],
+          tools: agent?.state?.tools?.slice?.() ?? [],
+        };
+    let messages = snapshot.messages;
+    if (typeof agent?.transformContext === "function")
+      messages = await agent.transformContext(messages, controller.signal);
+    const convert = agent?.convertToLlm ?? summaryRuntime.convertToLlm;
+    const llmMessages = convert ? await convert(messages) : messages;
+    const context = {
+      messages: [
+        ...llmMessages,
+        {
+          role: "user",
+          content: [{ type: "text", text: command.instruction }],
+          timestamp: Date.now(),
+        },
+      ],
+    };
+    const response = await summaryRuntime.runtime.completeSimple(summaryRuntime.model, context, {
+      sessionId: session.sessionManager.getSessionId(),
+      reasoning: summaryRuntime.thinking === "off" ? undefined : summaryRuntime.thinking,
+      maxTokens: command.maxOutputTokens,
+      signal: controller.signal,
+    });
+    const responseText = (response.content ?? [])
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join("")
+      .trim();
+    const attemptedToolCall = (response.content ?? []).some((block) => block.type === "toolCall");
+    let reports;
+    try {
+      reports = [
+        buildPiRequestUsageReport({
+          turnIndex: 1,
+          requestIndex: 1,
+          assistantMessageId: null,
+          provider:
+            typeof response.provider === "string" && response.provider.trim()
+              ? response.provider
+              : (summaryRuntime.model?.provider ?? "unknown"),
+          model:
+            typeof response.model === "string" && response.model.trim()
+              ? response.model
+              : (summaryRuntime.model?.id ?? "unknown"),
+          requestedAt,
+          stopReason: typeof response.stopReason === "string" ? response.stopReason : null,
+          usage: response.usage,
+          catalogPriced: usageCatalogPriced(),
+        }),
+      ];
+    } catch {}
+    if (attemptedToolCall) {
+      line({
+        type: "summary_result",
+        id: command.id,
+        ok: false,
+        text: responseText,
+        ...(reports ? { reports } : {}),
+        coverage,
+        errorCode: "summary_tool_call",
+        errorMessage: "摘要请求发起了工具调用，按本轮摘要失败处理",
+      });
+      return;
+    }
+    if (response.stopReason !== "stop") {
+      line({
+        type: "summary_result",
+        id: command.id,
+        ok: false,
+        text: responseText,
+        ...(reports ? { reports } : {}),
+        coverage,
+        errorCode: "summary_invalid_stop_reason",
+        errorMessage: `摘要模型未正常停止（${response.stopReason ?? "missing"}）`,
+      });
+      return;
+    }
+    line({
+      type: "summary_result",
+      id: command.id,
+      ok: true,
+      text: responseText,
+      ...(reports ? { reports } : {}),
+      coverage,
+    });
+  } catch {
+    line({
+      type: "summary_result",
+      id: command.id,
+      ok: false,
+      ...(coverage ? { coverage } : {}),
+      errorCode: "summary_request_failed",
+      errorMessage: "Pi 摘要请求失败",
+    });
+  } finally {
+    if (summaryAbortController === controller) summaryAbortController = null;
+  }
+}
+
 async function deliverSteer(command) {
   if (!session.isStreaming) {
     line({
@@ -896,6 +1065,7 @@ async function close() {
     process.exit(0);
   };
   try {
+    summaryAbortController?.abort();
     await session?.abort();
   } finally {
     // 关停时把当前轮已产生的用量连同之前排队的所有帧一起等 stdout 冲刷后再退出，
@@ -969,6 +1139,8 @@ input.on("line", (raw) => {
     }
   } else if (command.type === "prompt" && session && !prompting && !closing) {
     void prompt(command);
+  } else if (command.type === "summarize" && session && !closing) {
+    void summarize(command);
   } else if (command.type === "steer" && session && !closing) {
     void deliverSteer(command);
   } else if (command.type === "abort") {

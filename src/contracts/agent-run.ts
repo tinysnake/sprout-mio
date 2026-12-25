@@ -6,6 +6,8 @@ import type { FieldErrors } from "./project";
 import type { RunRepoSnapshot } from "./repository";
 import type { ProjectContext, Situation } from "./prompt";
 import type { AppResult } from "./result";
+import type { InheritedResources } from "./skill";
+import type { ChatSideContext } from "./chat-side";
 
 export const AGENT_RUN_STATUSES = [
   "queued",
@@ -87,6 +89,11 @@ export type RunConfigSnapshot = {
   /** 与 `profile` 平级，随配置快照落库；旧快照没有，读取侧可选。 */
   situation?: Situation;
   projectContext?: ProjectContext;
+  /** 本轮 open 时的资源与上下文输入；系统生成的摘要请求复用它来保持原请求前缀。 */
+  resourcesInput?: InheritedResources;
+  projectExtensions?: string[];
+  projectLead?: boolean;
+  chatSide?: ChatSideContext;
   profile: {
     purpose?: "worker" | "assistant";
     id: string;
