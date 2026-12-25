@@ -23,7 +23,7 @@ function wakeBody(
 ): string {
   if (kind === "completed") {
     return [
-      `[大脑任务完成 · 内部唤醒]`,
+      `[working-side 任务完成 · 内部唤醒]`,
       `任务 #${task.sequence} 已产出待投递结果（resultId=${resultId}）。`,
       "这是给你的内部通知，不是 Human 消息，也不是可直接展示的成品。请用 sprout_assistant_brain 的 status/claim 查看结果，并按当前对话顺序决定如何自然、简短地告诉用户；不要暴露内部 ID、工具字段或推理过程。",
     ].join("\n");
@@ -31,7 +31,7 @@ function wakeBody(
   const code = task.errorCode ?? "brain_failed";
   const reason = task.errorMessage ?? "未提供详细原因";
   return [
-    `[大脑任务失败 · 内部唤醒]`,
+    `[working-side 任务失败 · 内部唤醒]`,
     `任务 #${task.sequence} 最终失败（${code}：${reason}）。`,
     "这是给你的内部通知，不是 Human 消息。请向用户明确说明这次没有得到结论及已知原因，不要假装成功或编造结果；需要时可提出下一步建议或重新派发。",
   ].join("\n");
