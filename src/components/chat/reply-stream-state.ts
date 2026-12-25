@@ -28,6 +28,110 @@ export function replyStreamView({
   };
 }
 
+export const REPLY_STREAM_LOOKUP_ATTEMPTS = 4;
+export const REPLY_STREAM_LOOKUP_RETRY_MS = 900;
+
+export type ReplyStreamLookupResponse =
+  | { ok: true; status: string; assistantMessageId?: string | null }
+  | { ok: false };
+
+export type ReplyStreamRunLookup = {
+  /** 立即尝试一次；失败或 run 尚未进入终态时在预算内定时重试。 */
+  start: () => void;
+  /** 宿主每次成功轮询后调用；预算耗尽后仍可按冷却时间重新查询。 */
+  poll: () => void;
+  dispose: () => void;
+};
+
+/**
+ * 按 runId 查询最终消息的调度器。查询失败或仍处于 queued/running 时不缓存结果，
+ * 只保留重试资格；只有拿到 assistantMessageId，或服务端确认终态且没有消息，
+ * 才调用 onResolved（空字符串表示确认没有最终消息）。
+ */
+export function createReplyStreamRunLookup({
+  load,
+  onResolved,
+  now = () => Date.now(),
+  schedule = (task, delayMs) => setTimeout(task, delayMs),
+  cancel = (handle) => clearTimeout(handle),
+}: {
+  load: () => Promise<ReplyStreamLookupResponse>;
+  onResolved: (messageId: string) => void;
+  now?: () => number;
+  schedule?: (task: () => void, delayMs: number) => unknown;
+  cancel?: (handle: unknown) => void;
+}): ReplyStreamRunLookup {
+  let attempts = 0;
+  let inFlight = false;
+  let disposed = false;
+  let timer: unknown;
+  let lastAttemptAt = -Infinity;
+
+  const clearTimer = () => {
+    if (timer !== undefined) {
+      cancel(timer);
+      timer = undefined;
+    }
+  };
+
+  const settle = (fromPoll: boolean, result: ReplyStreamLookupResponse | null) => {
+    inFlight = false;
+    if (disposed) return;
+    if (result?.ok) {
+      if (result.assistantMessageId) {
+        clearTimer();
+        onResolved(result.assistantMessageId);
+        return;
+      }
+      if (result.status !== "queued" && result.status !== "running") {
+        clearTimer();
+        onResolved("");
+        return;
+      }
+    }
+    if (!fromPoll && attempts < REPLY_STREAM_LOOKUP_ATTEMPTS) {
+      timer = schedule(() => {
+        timer = undefined;
+        attempt(false);
+      }, REPLY_STREAM_LOOKUP_RETRY_MS);
+    }
+  };
+
+  const attempt = (fromPoll: boolean) => {
+    if (disposed || inFlight) return;
+    const at = now();
+    if (fromPoll && at - lastAttemptAt < REPLY_STREAM_LOOKUP_RETRY_MS) return;
+    clearTimer();
+    inFlight = true;
+    lastAttemptAt = at;
+    attempts += 1;
+    let task: Promise<ReplyStreamLookupResponse>;
+    try {
+      task = load();
+    } catch {
+      settle(fromPoll, null);
+      return;
+    }
+    void task.then(
+      (result) => settle(fromPoll, result),
+      () => settle(fromPoll, null),
+    );
+  };
+
+  return {
+    start() {
+      attempt(false);
+    },
+    poll() {
+      attempt(true);
+    },
+    dispose() {
+      disposed = true;
+      clearTimer();
+    },
+  };
+}
+
 export type ReplyStreamTargetInput = {
   runId: string;
   /** 这个 run 是否还在运行中的活动列表里。 */
