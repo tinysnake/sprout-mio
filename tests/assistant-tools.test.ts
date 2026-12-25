@@ -24,7 +24,12 @@ describe("assistant tool binding", () => {
       } as unknown as SproutExtensionAPI,
       client,
     );
-    expect([...tools.keys()].sort()).toEqual(["sprout_dispatch", "sprout_observe", "sprout_watch"]);
+    expect([...tools.keys()].sort()).toEqual([
+      "sprout_dispatch",
+      "sprout_observe",
+      "sprout_retrospect",
+      "sprout_watch",
+    ]);
     expect(tools.has("sprout_assistant_brain")).toBe(false);
     const tool = tools.get("sprout_dispatch");
     expect(tool).toBeDefined();
