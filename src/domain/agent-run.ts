@@ -986,8 +986,8 @@ export function completeAgentRun(
   ) {
     throw new AgentRunError("conflict", "大脑结果投递声明无效");
   }
-  // 回复流文本是唯一正文来源；runner 文本只在回复流为空时兜底，协议标记不得进入正文。
-  const reply = stripBrainResultMarker(readRunReplyText(id) ?? body, true).trim();
+  // 回复流文本是唯一正文来源；runner 文本只在回复流为空时兜底，由 settleAgentRun 统一清洗。
+  const reply = readRunReplyText(id) ?? body;
   return settleAgentRun(
     id,
     { status: "completed", stopReason, reply, resultIds: resultIds ?? [] },
@@ -1035,12 +1035,14 @@ export function settleAgentRun(
           .from(assistantBrainResult)
           .where(eq(assistantBrainResult.deliveryClaimRunId, id))
           .get();
-      const replySource = readRunReplyText(id) ?? reply;
+      const streamedReply = readRunReplyText(id);
       const body = hasBrainClaim
         ? undefined
-        : replySource === undefined
-          ? undefined
-          : stripBrainResultMarker(replySource, true).trim();
+        : streamedReply !== undefined
+          ? streamedReply
+          : reply === undefined
+            ? undefined
+            : stripBrainResultMarker(reply, true).trim();
       if (status === "completed" && (outcome.stopReason !== "stop" || !body))
         throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
       let assistantMessageId = row.assistantMessageId ?? undefined;

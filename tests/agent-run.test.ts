@@ -402,6 +402,33 @@ describe("Agent run 持久不变量", () => {
     `);
   });
 
+  it("收尾最终消息与活动回复流快照逐字一致，活动只留工具步骤", () => {
+    scenario(`
+      const activityStore = await import('./src/server/pi-host/run-activity.ts');
+      runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
+      const at = Date.now();
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'tool_start',toolCallId:'call_1',toolName:'bash',activity:{kind:'bash',label:'Bash 命令',detail:'pnpm test',toolName:'bash'}},at);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_delta',text:'第一块\\n'},at+1);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_end',text:'第一块'},at+2);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_delta',text:'  \\n  '},at+3);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_end',text:'  \\n  '},at+4);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_delta',text:'第二块'},at+5);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_end',text:'第二块'},at+6);
+      const preview = activityStore.readRunActivity(run.id);
+      assert.equal(preview.responseStream.text,'第一块\\n\\n第二块');
+      assert.equal(preview.latestKind,'response_stream');
+      const done = runs.completeAgentRun(run.id,'runner 兜底正文','stop',ctx,[]);
+      const final = dm.listMessages(run.chatId,ctx).at(-1);
+      assert.equal(final.body, preview.responseStream.text);
+      assert.equal(done.assistantMessageId, final.id);
+      assert.equal(done.activity.entries.length,1);
+      assert.equal(done.activity.entries.some((entry)=>entry.kind==='assistant'),false);
+      assert.equal('responseStream' in done.activity,false);
+      assert.equal('latestKind' in done.activity,false);
+      assert.equal(activityStore.readRunActivity(run.id),undefined);
+    `);
+  });
+
   it("结构化 resultIds 拒绝非法形状，保留原有报错", () => {
     scenario(`
       runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
@@ -432,7 +459,11 @@ describe("回复流 run-activity", () => {
     const runId = `run-reply-stream-${Date.now()}`;
     const at = 1_700_000_000_000;
     try {
-      recordRunActivity(runId, { type: "progress", id: runId, kind: "text_delta", text: "第一块 " }, at);
+      recordRunActivity(
+        runId,
+        { type: "progress", id: runId, kind: "text_delta", text: "第一块 " },
+        at,
+      );
       let activity = readRunActivity(runId);
       expect(activity?.entries).toEqual([]);
       expect(activity?.responseStream?.text).toBe("第一块");
@@ -469,7 +500,12 @@ describe("回复流 run-activity", () => {
 
       recordRunActivity(
         runId,
-        { type: "progress", id: runId, kind: "text_delta", text: "\n第二块 <!-- sprout-brain-results:" },
+        {
+          type: "progress",
+          id: runId,
+          kind: "text_delta",
+          text: "\n第二块 <!-- sprout-brain-results:",
+        },
         at + 4,
       );
       expect(readRunReplyText(runId)).toBe("第一块\n\n第二块");

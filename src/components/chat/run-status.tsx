@@ -1,9 +1,14 @@
 import { useState } from "react";
 import { cn } from "cn";
-import type { AgentRunStatus, ChatRunState, ChatRunSummary } from "../../contracts/agent-run";
+import type {
+  AgentRunStatus,
+  ChatRunActivity,
+  ChatRunState,
+  ChatRunSummary,
+} from "../../contracts/agent-run";
 import type { ChatKind, Message } from "../../contracts/chat";
 import type { AppResult } from "../../contracts/result";
-import { RunActivityGroup, type RunActivityView } from "./run-activity";
+import { RunActivityGroup } from "./run-activity";
 import { ReplyStreamDialog, type ReplySession } from "./reply-stream";
 import { RunAttentionNotice } from "./run-attention";
 
@@ -104,6 +109,7 @@ export function RunStatusPanel({
   agentNames,
   onStopRun,
   stoppingRunId,
+  runActivityByMessage,
 }: {
   state: ChatRunState;
   messages: Message[];
@@ -118,6 +124,8 @@ export function RunStatusPanel({
   /** 提供时，每个活动 run 可以单独停止。 */
   onStopRun?: (runId: string) => void;
   stoppingRunId?: string | null;
+  /** 已结束 run 的活动记录，按产出消息归属；用于把弹窗定格到最终正文。 */
+  runActivityByMessage?: ReadonlyMap<string, ChatRunActivity>;
 }) {
   const run = state.latest;
   const group = chatKind !== undefined && chatKind !== "dm";
@@ -142,12 +150,24 @@ export function RunStatusPanel({
     active.find((row) => row.id === run?.id && row.activity) ??
     (active[0]?.activity ? active[0] : run);
   const [session, setSession] = useState<ReplySession | null>(null);
-  // 终态快照不再携带回复流，弹窗保留同一 run 最后一次可见的全文。
-  const snapshot: RunActivityView | undefined = session
-    ? active.find((row) => row.id === session.runId)?.activity
+  const sessionRow = session ? active.find((row) => row.id === session.runId) : undefined;
+  const liveText = sessionRow?.activity?.responseStream?.text;
+  const settledActivity = session
+    ? [...(runActivityByMessage?.values() ?? [])].find((record) => record.runId === session.runId)
     : undefined;
-  const liveText = snapshot?.responseStream?.text;
-  if (session && liveText && liveText !== session.text) setSession({ ...session, text: liveText });
+  const settledMessageId =
+    settledActivity?.assistantMessageId ??
+    (run && run.id === session?.runId ? run.assistantMessageId : undefined);
+  const finalText = settledMessageId
+    ? messages.find((message) => message.id === settledMessageId)?.body
+    : undefined;
+  const visibleSession: ReplySession | null = session
+    ? {
+        ...session,
+        text: liveText || finalText || session.text,
+        streaming: sessionRow?.status === "running" && Boolean(liveText),
+      }
+    : null;
 
   function openReplyStream(runId: string) {
     return (text: string, trigger: HTMLButtonElement) => setSession({ runId, text, trigger });
@@ -239,6 +259,7 @@ export function RunStatusPanel({
                   <div className="mt-1">
                     <RunActivityGroup
                       activity={row.activity}
+                      status={row.status}
                       onOpenReplyStream={openReplyStream(row.id)}
                     />
                   </div>
@@ -253,11 +274,14 @@ export function RunStatusPanel({
         activityRun?.activity && (
           <RunActivityGroup
             activity={activityRun.activity}
+            status={activityRun.status}
             onOpenReplyStream={openReplyStream(activityRun.id)}
           />
         )
       )}
-      {session && <ReplyStreamDialog session={session} onClose={() => setSession(null)} />}
+      {visibleSession && (
+        <ReplyStreamDialog session={visibleSession} onClose={() => setSession(null)} />
+      )}
       {run?.status === "failed" && (
         <div
           role="alert"

@@ -1,12 +1,7 @@
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
-import type { RunActivity, RunActivityStep } from "../../contracts/agent-run";
+import type { AgentRunStatus, RunActivity, RunActivityStep } from "../../contracts/agent-run";
 import { Icon } from "../ui/icon";
 import { ReplyStream } from "./reply-stream";
-
-export type RunActivityView = RunActivity & {
-  responseStream?: { text: string; updatedAt: string };
-  latestKind?: "response_stream" | "activity";
-};
 
 function formatDuration(step: RunActivityStep): string {
   if (step.durationMs === undefined) return "";
@@ -53,9 +48,11 @@ function StepLine({ step }: { step: RunActivityStep }) {
 
 export function RunActivityGroup({
   activity,
+  status,
   onOpenReplyStream,
 }: {
-  activity: RunActivityView;
+  activity: RunActivity;
+  status?: AgentRunStatus;
   onOpenReplyStream?: (text: string, trigger: HTMLButtonElement) => void;
 }) {
   const last = activity.entries[0];
@@ -64,6 +61,7 @@ export function RunActivityGroup({
   const text = fullText.trimEnd();
   if (!last && !text) return null;
   const showReply = !last || (text && activity.latestKind === "response_stream");
+  const replyStatus = status === "running" ? "running" : status === "failed" ? "error" : "done";
 
   return (
     <details
@@ -77,7 +75,7 @@ export function RunActivityGroup({
         <span className="flex min-w-0 flex-1 items-center gap-2 group-open:hidden">
           {showReply ? (
             <>
-              <StatusGlyph status="running" />
+              <StatusGlyph status={replyStatus} />
               <span className="shrink-0 text-muted-foreground">回复流</span>
               <span className="min-w-0 flex-1 truncate text-muted-foreground">
                 {text.slice(text.lastIndexOf("\n") + 1)}

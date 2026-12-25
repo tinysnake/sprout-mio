@@ -12,7 +12,6 @@ import { ChatDraftProvider, useChatDraft } from "@/components/chat/chat-drafts";
 import { MessageComposer } from "@/components/chat/message-composer";
 import { MessageList } from "@/components/chat/message-list";
 import { LEASE_TIMEOUT_SENDER_ID } from "@/components/chat/lease-timeout-message";
-import type { RunActivityView } from "@/components/chat/run-activity";
 import { isRunActive, runStatusLabel, RunStatusPanel } from "@/components/chat/run-status";
 import { ChatInspector } from "@/components/info-hub/chat-inspector";
 import { ChatWorkspace } from "@/components/layout/chat-workspace";
@@ -642,7 +641,7 @@ function MessagesScene() {
   const [stoppedAt, setStoppedAt] = useState<string | null>(null);
   const [stoppedRuns, setStoppedRuns] = useState<string[]>([]);
   const [reply, setReply] = useState<(typeof replyCases)[number]>("长回复");
-  const streamActivity: RunActivityView = {
+  const streamActivity: RunActivity = {
     ...scenarioActivity,
     ...(reply === "仅回复" && { entries: [], current: null }),
     latestKind: reply === "工具更新" ? "activity" : "response_stream",

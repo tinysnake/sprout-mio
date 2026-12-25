@@ -53,12 +53,7 @@ import { issueRemoteToolGrant, revokeRemoteToolGrant } from "../remote-agent-gat
 import { machineRuntimeContext } from "../runtime";
 import { PiHostFailure, ensurePiSessionDirectory } from "./process";
 import type { PiSessionProcess } from "./process";
-import {
-  clearRunActivity,
-  readRunReplyText,
-  recordRunActivity,
-  stripBrainResultMarker,
-} from "./run-activity";
+import { clearRunActivity, readRunReplyText, recordRunActivity } from "./run-activity";
 import { resolveSideRuntime } from "./side-runtime";
 import { AGENT_SIDE, resolveSideModel } from "../../contracts/agent-execution";
 import { chatDisplayTitle } from "../../contracts/chat";
@@ -139,12 +134,11 @@ function crewDisplayName(chat: ReturnType<typeof getChat>): string {
   return chatDisplayTitle(chat, names);
 }
 
-/** 最终消息正文：宿主回复流优先，runner 文本兜底；协议标记不得进入正文。 */
+/** 最终消息正文：宿主回复流优先，runner 文本兜底；兜底文本由 settleAgentRun 统一清洗。 */
 function finalReplyText(runId: string, runnerText?: string): string | undefined {
   const streamed = readRunReplyText(runId);
   if (streamed) return streamed;
-  if (!runnerText) return undefined;
-  return stripBrainResultMarker(runnerText, true).trim() || undefined;
+  return runnerText || undefined;
 }
 
 export function executeRun(

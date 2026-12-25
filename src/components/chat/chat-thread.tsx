@@ -662,6 +662,7 @@ export function ChatThread({
               agentNames={runAgentNames}
               onStopRun={onStopRun}
               stoppingRunId={stoppingRunId}
+              runActivityByMessage={runActivityByMessage}
             />
           </>
         )}
