@@ -51,7 +51,7 @@ export type ReplyStreamRunLookup = {
 export function createReplyStreamRunLookup({
   load,
   onResolved,
-  now = () => Date.now(),
+  now = Date.now,
   schedule = (task, delayMs) => setTimeout(task, delayMs),
   cancel = (handle) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
 }: {

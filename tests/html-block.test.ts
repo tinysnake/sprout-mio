@@ -310,6 +310,37 @@ describe("回复流最终消息查询调度", () => {
     await flush();
     expect(resolved).toEqual(["msg_a"]);
   });
+
+  it("冷却未满时 poll 不重复查询，满 900ms 后才再查", async () => {
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    let calls = 0;
+    let response: ReplyStreamLookupResponse = { ok: false };
+    const lookup = createReplyStreamRunLookup({
+      load: async () => {
+        calls += 1;
+        return response;
+      },
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    await flush();
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS - 1);
+    lookup.poll();
+    await flush();
+    expect(calls).toBe(1);
+    expect(resolved).toEqual([]);
+
+    response = { ok: true, status: "completed", assistantMessageId: "msg_a" };
+    clock.advance(1);
+    lookup.poll();
+    await flush();
+    expect(calls).toBe(2);
+    expect(resolved).toEqual(["msg_a"]);
+  });
 });
 
 describe("回复流弹窗最终消息定位", () => {
