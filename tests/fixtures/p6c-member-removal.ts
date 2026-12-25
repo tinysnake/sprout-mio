@@ -286,9 +286,12 @@ const projectBLead = db
   .from(project)
   .where(eq(project.id, projectB.id))
   .get()?.leadProfileId;
-assert.ok(
-  projectBLead && projectBLead !== f.assistant.id,
-  "each Project has its own assistant lead",
+// 同一账号跨 Project 共享唯一小助理：B 的负责人与 A 指向同一个 assistant profile，
+// 但 B 的 blocker 与责任行只属于 B，A 的移除不碰它们。
+assert.equal(
+  projectBLead,
+  f.assistant.id,
+  "account assistant leads every Project of the same owner",
 );
 pass("blockers.cross-project.same-profile-control-group");
 

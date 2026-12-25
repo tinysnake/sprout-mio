@@ -649,10 +649,13 @@ try {
             )
             .run(owned[0].id);
         database.prepare("DELETE FROM chat WHERE project_id = ?").run(owned[0].id);
-        database.prepare("DELETE FROM project_member WHERE project_id = ?").run(owned[0].id);
         database.prepare("DELETE FROM project_profile WHERE project_id = ?").run(owned[0].id);
         database.prepare("DELETE FROM diagnostic_event WHERE project_id = ?").run(owned[0].id);
+        // 项目小助理成员行受不可移除触发器保护：先删 project 再删成员行，
+        // project_member 对 project 的外键在事务提交前延后校验。
+        database.exec("PRAGMA defer_foreign_keys = ON");
         database.prepare("DELETE FROM project WHERE id = ?").run(owned[0].id);
+        database.prepare("DELETE FROM project_member WHERE project_id = ?").run(owned[0].id);
         assert.deepEqual(database.prepare("PRAGMA foreign_key_check").all(), []);
         database.exec("COMMIT");
       } finally {
@@ -732,11 +735,11 @@ try {
     return { errors };
   });
 } finally {
-  await traceContext?.tracing.stop({
-    ...(results.some((result) => !result.passed)
+  await traceContext?.tracing.stop(
+    results.some((result) => !result.passed)
       ? { path: join(process.env.SPROUT_VERIFY_RUN_DIR ?? directory, "r-ui-layout.trace.zip") }
-      : {}),
-  });
+      : {},
+  );
   await browser.close();
 }
 const failed = results.filter((result) => !result.passed);

@@ -60,3 +60,4 @@ Project 的 `leadProfileId` 指向账号唯一的小助理（豆芽 / Lulu，`pu
 - 门禁 `crew-delegation`、`n-pi-session`、`o-turn-semantics`、`assistant-core`、`crew-resource`、`p6c-member-removal`、`p8c-removal-integration`、`run-attention`、`p8b-timeout`、`l-docs` 均通过。Worker 实进程报文文件在当前 Linux 宿主上失败，基线复现相同的协议收口错误，实际 Worker 仅支持 macOS 和 Windows。
 - `bash scripts/verify/project-lead-collab-ui.sh` 在生产构建中通过桌面及 390px 窄屏 13 项。证据目录为 `.verify/project-lead-collab-ui/run.bqVkNC/evidence`，双侧运行 `run_790443cf`、`run_0703d6f3` 的工作记录截图为 `20-assistant-work-reply-desktop.png`、`21-assistant-work-reply-narrow.png`。
 - 真实模型门禁要求显式配置 `SPROUT_VERIFY_PI_MODEL`，本次缺少该配置。浏览器门禁使用协议夹具；Human 页面确认待单独记录。
+- 4a 后按新契约更新验收脚本与夹具：账号唯一小助理跨 Project 共享（`p6c-member-removal`），成员/Info Hub/DM 列表按 profile 定位而非唯一行（`k-acceptance`、`as-p5a-chat-ui`），小助理成员固定不可移除、普通 worker 可移除（`h-project-agents`），零 Project 清理先删 project 再删受触发器保护的成员行（`r-ui-layout`）。`p6c-member-removal`、`k-acceptance`、`r-ui-layout`、`as-p5a-chat-ui`（30 项）、`h-project-agents` 均在本机复跑通过。

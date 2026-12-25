@@ -73,15 +73,22 @@ try {
   crewPath = new URL(page.url()).pathname;
   const crewId = crewPath.split("/").at(-1);
   await waitForRailChat(page, crewId);
+  const assistant = database
+    .prepare(
+      "SELECT p.lead_profile_id AS id, ap.name AS name FROM project p JOIN agent_profile ap ON ap.id = p.lead_profile_id WHERE p.id = ?",
+    )
+    .get(project.id);
   record(
     "crew_human_owner",
     (await page.getByTestId("chat-owner-name").textContent()).includes("Human"),
   );
   record(
     "crew_initial_lead",
-    (await page.getByTestId("chat-member-lead-badge").locator("..").textContent()).includes(
-      names[0],
-    ),
+    assistant?.name === "Lulu" &&
+      (await page.getByTestId("chat-member-lead-badge").locator("..").textContent()).includes(
+        assistant.name,
+      ),
+    `固定小助理 ${assistant?.name} 负责 Crew`,
   );
   record(
     "crew_explicit_members",
@@ -111,8 +118,9 @@ try {
   );
   record(
     "crew_governance_entries_unique",
-    (await page.getByTestId("chat-lead-edit").count()) === 1 &&
+    (await page.getByTestId("chat-lead-edit").count()) === 0 &&
       (await page.getByTestId("chat-member-add").count()) === 1,
+    "负责人固定为项目小助理，不提供换任入口",
   );
   await page.getByTestId("chat-member-add").click();
   await page.getByTestId("chat-member-add-select").selectOption({ label: names[1] });
@@ -128,21 +136,21 @@ try {
     (await page.getByTestId("inspector-agent-name").textContent()).includes(names[1]),
   );
   const ownerBefore = await page.getByTestId("chat-owner-name").textContent();
-  await page.getByTestId("chat-lead-edit").click();
   record(
     "crew_governance_note_in_lead_dialog",
-    (await page.getByTestId("chat-lead-dialog").getByTestId("chat-governance-note").count()) === 1,
+    (await page.getByTestId("chat-governance-note").textContent()).includes(
+      "Crew 由项目小助理负责",
+    ),
   );
-  await page.getByTestId("chat-lead-select").selectOption({ label: names[1] });
-  await page.getByTestId("chat-lead-submit").click();
-  await page.waitForFunction(
-    (name) =>
-      document
-        .querySelector('[data-testid="chat-member-lead-badge"]')
-        ?.parentElement?.textContent.includes(name),
-    names[1],
+  // 负责人固定为项目小助理：没有换任入口，worker 加入不会改变 lead。
+  record(
+    "crew_lead_transferred",
+    (await page.getByTestId("chat-lead-edit").count()) === 0 &&
+      (await page.getByTestId("chat-member-lead-badge").locator("..").textContent()).includes(
+        assistant.name,
+      ),
+    "Crew 负责人不能改任",
   );
-  record("crew_lead_transferred", true);
   record(
     "crew_owner_unchanged_after_transfer",
     (await page.getByTestId("chat-owner-name").textContent()) === ownerBefore,
@@ -196,7 +204,7 @@ try {
     .all(crewId);
   record(
     "crew_human_message_only_wakes_lead",
-    runs.length === 1 && runs[0].name === names[1],
+    runs.length === 1 && runs[0].name === assistant.name,
     JSON.stringify(runs),
   );
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -215,7 +223,7 @@ try {
   record(
     "new_chat_dialog_only_dm",
     (await page.getByTestId("new-chat-mode-group").count()) === 0 &&
-      (await page.getByTestId("dm-start").count()) === 2,
+      (await page.getByTestId("dm-start").count()) === 3,
   );
   await page
     .getByTestId("dm-member-item")
