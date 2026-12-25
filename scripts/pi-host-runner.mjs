@@ -726,7 +726,7 @@ async function open(config) {
         event.type === "message_update" &&
         event.assistantMessageEvent?.type === "text_end"
       ) {
-        // 一个 text block 只发一条 text_end，宿主据此落一条独立的「中间说明」。
+        // 一个 text block 只发一条 text_end，宿主据此收口当前回复流文本块。
         const text = event.assistantMessageEvent.content;
         if (text) {
           line({
@@ -903,6 +903,23 @@ async function open(config) {
   });
 }
 
+const BRAIN_RESULT_DECLARATION = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/;
+
+function parseBrainResultIds(text) {
+  const declaration = BRAIN_RESULT_DECLARATION.exec(text);
+  if (!declaration) return undefined;
+  let parsed;
+  try {
+    parsed = JSON.parse(declaration[1]);
+  } catch {
+    throw new Error("大脑结果投递声明无效");
+  }
+  if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
+    throw new Error("大脑结果投递声明无效");
+  }
+  return parsed;
+}
+
 async function prompt(command) {
   prompting = true;
   const start = session.messages.length;
@@ -976,11 +993,26 @@ async function prompt(command) {
       failure(command.id, "invalid_reply", "Pi 回复为空", last.stopReason);
       return;
     }
+    let resultIds;
+    try {
+      resultIds = parseBrainResultIds(text);
+    } catch (error) {
+      failure(
+        command.id,
+        "run_failed",
+        error instanceof Error ? error.message : "大脑结果投递声明无效",
+        last.stopReason,
+        text,
+        usage,
+      );
+      return;
+    }
     line({
       type: "settled",
       id: command.id,
       text,
       stopReason: last.stopReason,
+      ...(resultIds ? { resultIds } : {}),
       ...(usage ? { usage } : {}),
     });
   } catch {

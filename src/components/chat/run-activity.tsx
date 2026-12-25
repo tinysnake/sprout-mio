@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
-import type { RunActivity, RunActivityStep } from "../../contracts/agent-run";
+import type { AgentRunStatus, RunActivity, RunActivityStep } from "../../contracts/agent-run";
 import { Icon } from "../ui/icon";
+import { ReplyStream } from "./reply-stream";
 
 function formatDuration(step: RunActivityStep): string {
   if (step.durationMs === undefined) return "";
@@ -45,14 +46,22 @@ function StepLine({ step }: { step: RunActivityStep }) {
   );
 }
 
-/**
- * 一次 run 的工作记录组：工具调用与 run 内 assistant 中间说明按发生顺序归在一起。
- * 默认收起，只露出最后一条；展开后可以看到本轮全部记录（最新在前）。
- */
-export function RunActivityGroup({ activity }: { activity: RunActivity }) {
+export function RunActivityGroup({
+  activity,
+  status,
+  onOpenReplyStream,
+}: {
+  activity: RunActivity;
+  status?: AgentRunStatus;
+  onOpenReplyStream?: (text: string, trigger: HTMLButtonElement) => void;
+}) {
   const last = activity.entries[0];
-  if (!last) return null;
   const count = activity.entries.length;
+  const fullText = activity.responseStream?.text ?? "";
+  const text = fullText.trimEnd();
+  if (!last && !text) return null;
+  const showReply = !last || (text && activity.latestKind === "response_stream");
+  const replyStatus = status === "running" ? "running" : status === "failed" ? "error" : "done";
 
   return (
     <details
@@ -64,12 +73,24 @@ export function RunActivityGroup({ activity }: { activity: RunActivity }) {
         className="flex cursor-pointer list-none items-center gap-2 rounded-lg px-3 py-2 [&::-webkit-details-marker]:hidden"
       >
         <span className="flex min-w-0 flex-1 items-center gap-2 group-open:hidden">
-          <StatusGlyph status={last.status} />
-          <span className="shrink-0 text-muted-foreground">{last.label}</span>
-          {last.detail && (
-            <span className={detailClass(last)} title={last.detail}>
-              {last.detail}
-            </span>
+          {showReply ? (
+            <>
+              <StatusGlyph status={replyStatus} />
+              <span className="shrink-0 text-muted-foreground">回复流</span>
+              <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                {text.slice(text.lastIndexOf("\n") + 1)}
+              </span>
+            </>
+          ) : (
+            <>
+              <StatusGlyph status={last.status} />
+              <span className="shrink-0 text-muted-foreground">{last.label}</span>
+              {last.detail && (
+                <span className={detailClass(last)} title={last.detail}>
+                  {last.detail}
+                </span>
+              )}
+            </>
           )}
         </span>
         <span className="hidden min-w-0 flex-1 items-center gap-2 text-muted-foreground group-open:flex">
@@ -87,15 +108,25 @@ export function RunActivityGroup({ activity }: { activity: RunActivity }) {
           className="shrink-0 text-muted-foreground transition-transform group-open:rotate-180"
         />
       </summary>
-      <div className="border-t border-border px-3 py-2">
-        <ol
-          data-testid="run-activity-entries"
-          className="max-h-56 list-none space-y-0 overflow-y-auto p-0"
-        >
-          {activity.entries.map((step) => (
-            <StepLine key={step.id} step={step} />
-          ))}
-        </ol>
+      <div className="border-t border-border">
+        {text && (
+          <ReplyStream
+            text={text}
+            onOpen={onOpenReplyStream && ((trigger) => onOpenReplyStream(fullText, trigger))}
+          />
+        )}
+        {count > 0 && (
+          <div className="px-3 py-2">
+            <ol
+              data-testid="run-activity-entries"
+              className="max-h-56 list-none space-y-0 overflow-y-auto p-0"
+            >
+              {activity.entries.map((step) => (
+                <StepLine key={step.id} step={step} />
+              ))}
+            </ol>
+          </div>
+        )}
       </div>
     </details>
   );

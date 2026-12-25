@@ -18,7 +18,7 @@
 - `persona-next-turn` 修改 Profile 后，后续运行使用新人设。
 - `run-lifecycle` 查看 running、完成、失败和中止的结果，运行中发送消息的处理遵循 Turn 契约。
 - `run-attention` 从 running.startedAt 计时，默认 30 分钟记录注意力，60 分钟提醒人类；运行条目显示标记时间、下一人类提醒时间及 lead 自动重试暂停，终态仅保留历史。年龄和静默均不终止 run，停止入口保持可用。
-- `run-activity` 把一次 run 的工具调用与 assistant 中间说明归为一组：每个 assistant 文本块在 `text_end` 时落一条「中间说明」；默认收起只露出最后一条，展开可看本轮全部摘要；活动与状态分开，不改写 running/completed/failed 等状态。run 收尾时整组写入 `agent_run.activity`，永久挂在它产出回复的消息底部，随时可回看；运行中的活动仍由进程内 progress 提供。最终回答不由 activity 承担，仍由 run 收尾单独发到 Chat。
+- `run-activity` 把一次 run 的工具调用归为一组；assistant 文本在运行中另行聚合成回复流，不占 `activity.entries`、也不再产生「中间说明」条目（历史上已落库的旧 assistant 条目原样保留）。运行中展开态第一块显示回复流（最多末 5 行，超出渐隐并带居中上箭头，点开弹窗看实时全文，默认跟随最新、上滚停跟随）；收起态按最近更新在回复流一行与最新工具活动摘要之间切换，回复流不计入「N 条」。run 结束弹窗不自动关闭并定格最终全文，状态或消息读取失败也不关闭弹窗；弹窗按 runId 定位最终消息，并发 run 中也不借用其他 run 的消息，拿到最终消息 ID 后按 ID 等待正文到达，查询失败或 run 尚未终态时保留重试资格，只有服务端确认终态且没有最终消息时才缓存空值；工具记录随 run 收尾写入 `agent_run.activity`，永久挂在它产出回复的消息底部，随时可回看；活动与状态分开，不改写 running/completed/failed 等状态。最终 Chat 消息正文以聚合回复流为唯一来源（runner 文本仅兜底），仍由 run 收尾单独发到 Chat；无工具活动且无历史旧条目的 run 不渲染活动组。
 - `agent-mention-text` Agent 消息里的 `@` 只作展示与记录，不启动其他 Agent，不产生级联唤醒；Crew 内 worker 由 lead 显式委派（CR2）。
 - `crew-run-status` Crew 里按 Agent 分行展示活动 run：每行是分身名、状态和独立停止按钮，活动记录挂在所属行内；DM 保持单行状态与输入区总停止。页头徽标跟随仍在运行的 run，不因后创建的 run 先结束而误报完成。
 - `repo-entry` 需要仓库的运行使用正确工作目录，失败时显示可追踪错误。
@@ -64,7 +64,7 @@ Run 注意力验收入口：`bash scripts/verify/run-attention.sh`。SQLite 集�
 
 - 技能在保存时只做纯语法解析，不扫描 catalog；未知/已删除/关闭继承的技能投递保留原 token，并记结构化 warning。技能正文不落进消息；历史 span 与 chip 不因宿主文件变化而改变。输入框 `$` 与 `@` 共享触发状态，但完整技能 token 内的 `@` 不会成为 mention。
 - 消息成功持久化不代表模型已运行。协议 stub、真实模型和远程执行分别记录。
-- 工作记录先来自 runner 的 progress 摘要（进程内保存，上限 200 条，默认界面只露最后一条），在 `transitionAgentRun` 进入终态那一刻整组落到 `agent_run.activity` 并清空内存；因此完成、失败、中止、中断的 run 都能在刷新后回看，未产出回复的中止 run 只有数据库记录、不挂消息。归属只认 `assistantMessageId` 外键，不按时间或相邻消息推断；最终回答不写 activity，仍由 `settleAgentRun` 发 Chat。
+- 工具工作记录来自 runner 的 progress 摘要（进程内保存，上限 200 条），回复流另存进程内快照（带 `responseStream` 与 `latestKind`，不占条目上限），二者在 `transitionAgentRun` 进入终态那一刻收口：工具记录整组落到 `agent_run.activity`（不含 `responseStream`/`latestKind`），随后清空内存；因此完成、失败、中止、中断的 run 都能在刷新后回看，未产出回复的中止 run 只有数据库记录、不挂消息。归属只认 `assistantMessageId` 外键，不按时间或相邻消息推断；最终消息不写 activity，仍由 `settleAgentRun` 发 Chat，正文优先用聚合回复流（runner `settled.text` 仅兜底，brain 结果经 `settled.resultIds` 结构化回传），有文本的非 completed 终态也落该 run 的消息。
 - `sprout_chat_send` 暂未声明给模型：避免同一 run 既用工具发消息、又把最终文本再发一次。registry 与网关能力保留，后续跨 Chat / Agent 通信再启用；最终文本的 `@` mention 由 `sendMessage` 正常解析。
 - 人设保存、Chat 身份不变与下一轮实际使用新人设是三个断言，按改动分别证明。
 - 重启验证必须使用原数据库与状态文件。重新注册后进入空 Chat 无法证明历史持久性。

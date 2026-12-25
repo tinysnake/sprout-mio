@@ -92,6 +92,7 @@ export function createChatLiveRefresh({
   environment,
   intervalMs = CHAT_LIVE_INTERVAL_MS,
   stopWhenIdle = true,
+  active = false,
   changes,
 }: {
   seed: ChatLiveSeed;
@@ -111,6 +112,8 @@ export function createChatLiveRefresh({
   intervalMs?: number;
   /** 默认在 run 收尾后停止；页面需要持续发现新 run 时传 false。 */
   stopWhenIdle?: boolean;
+  /** 当前是否有活动 run；有推送时活跃 run 仍按 intervalMs 追赶回复流与活动。 */
+  active?: boolean;
   /** 有推送时用安全间隔读一次，没有推送退回轮询节奏。 */
   changes?: ChangeSource;
 }): ChatLiveRefresh {
@@ -120,6 +123,7 @@ export function createChatLiveRefresh({
   // 一次只允许一个 tick 在途：服务端挂起时排队重试只会把队列压得更长。
   let inFlight = false;
   let pushPending = false;
+  let activeRun = active;
   let signature = seedSignature;
   let childSeen = childSessionsSignature(seedChildSessions);
   // overlay = loader 那批 + 之后 tick 追加的增量；`known` 用来去掉两者重叠的部分。
@@ -137,7 +141,7 @@ export function createChatLiveRefresh({
 
   const schedule = () => {
     if (stopped) return;
-    const interval = changes?.connected() ? CHANGE_SAFETY_POLL_MS.chat : intervalMs;
+    const interval = activeRun || !changes?.connected() ? intervalMs : CHANGE_SAFETY_POLL_MS.chat;
     timer = setTimeout(() => void tick(), interval);
   };
 
@@ -193,7 +197,8 @@ export function createChatLiveRefresh({
       const childMoved = nextChild !== null && nextChild !== childSeen;
       if (nextChild !== null) childSeen = nextChild;
       const next = runSignature(runState);
-      const active = isActiveRunState(runState);
+      const nextActive = isActiveRunState(runState);
+      if (runState.ok) activeRun = nextActive;
       const nextMessage = overlay.at(-1)?.id ?? null;
       const messageMoved = nextMessage !== messageSignature;
       messageSignature = nextMessage;
@@ -207,7 +212,7 @@ export function createChatLiveRefresh({
       if (runMoved || childMoved) onRunChanged();
       else if (messageMoved) onMessagesChanged?.();
       // run 状态读不到时不改门禁：下一 tick 继续读，结束判定只认成功的响应。
-      if (runState.ok && !active && stopWhenIdle) {
+      if (runState.ok && !nextActive && stopWhenIdle) {
         stop();
         return;
       }
@@ -324,6 +329,7 @@ export function useChatLive({
       seedSignature,
       intervalMs: active ? CHAT_LIVE_INTERVAL_MS : CHAT_IDLE_INTERVAL_MS,
       stopWhenIdle: false,
+      active,
       changes: changeSource([chatTopic(chat)]),
       environment: { document },
     });

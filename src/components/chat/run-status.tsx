@@ -102,6 +102,7 @@ export function RunStatusPanel({
   agentNames,
   onStopRun,
   stoppingRunId,
+  onOpenReplyStream,
 }: {
   state: ChatRunState;
   messages: Message[];
@@ -116,6 +117,8 @@ export function RunStatusPanel({
   /** 提供时，每个活动 run 可以单独停止。 */
   onStopRun?: (runId: string) => void;
   stoppingRunId?: string | null;
+  /** 打开回复流弹窗；弹窗宿主挂在读取错误分支之外，不随面板卸载。 */
+  onOpenReplyStream?: (runId: string, text: string, trigger: HTMLButtonElement) => void;
 }) {
   const run = state.latest;
   const group = chatKind !== undefined && chatKind !== "dm";
@@ -136,8 +139,9 @@ export function RunStatusPanel({
     .filter((body): body is string => Boolean(body));
   // 宿主已启用且还没有 run 时属于空闲，不占一行；其余状态与未投递事实同排一行。
   const showStatus = !state.enabled || Boolean(run) || active.length > 0;
-  const activity =
-    active.find((row) => row.id === run?.id)?.activity ?? active[0]?.activity ?? run?.activity;
+  const activityRun =
+    active.find((row) => row.id === run?.id && row.activity) ??
+    (active[0]?.activity ? active[0] : run);
   const restoreBody = undelivered[undelivered.length - 1];
   const showRestore = Boolean(onRestoreDraft && restoreBody);
   const failureName = run ? agentNames?.get(run.instanceId) : undefined;
@@ -223,7 +227,14 @@ export function RunStatusPanel({
                 <RunAttentionNotice attention={row.attention} status={row.status} />
                 {row.activity ? (
                   <div className="mt-1">
-                    <RunActivityGroup activity={row.activity} />
+                    <RunActivityGroup
+                      activity={row.activity}
+                      status={row.status}
+                      onOpenReplyStream={
+                        onOpenReplyStream &&
+                        ((text, trigger) => onOpenReplyStream(row.id, text, trigger))
+                      }
+                    />
                   </div>
                 ) : (
                   <p className="mt-1 pl-7 text-[11px] text-muted-foreground">等待工具调用</p>
@@ -233,7 +244,16 @@ export function RunStatusPanel({
           })}
         </ul>
       ) : (
-        activity && <RunActivityGroup activity={activity} />
+        activityRun?.activity && (
+          <RunActivityGroup
+            activity={activityRun.activity}
+            status={activityRun.status}
+            onOpenReplyStream={
+              onOpenReplyStream &&
+              ((text, trigger) => onOpenReplyStream(activityRun.id, text, trigger))
+            }
+          />
+        )
       )}
       {run?.status === "failed" && (
         <div

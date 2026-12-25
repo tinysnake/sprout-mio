@@ -170,6 +170,7 @@ export const piHostEvent = z.discriminatedUnion("type", [
     id: z.string(),
     text: z.string(),
     stopReason: z.string(),
+    resultIds: z.array(z.string()).optional(),
     usage: assistantBrainUsageSchema.optional(),
   }),
   z.object({ type: z.literal("input_queued"), id: z.string(), messageId: z.string() }),

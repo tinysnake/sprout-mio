@@ -42,7 +42,12 @@ import { cancelInvalidAutomationInputs } from "./automation-input";
 import { cancelInvalidTaskStartInputs } from "./task-input";
 import { signalSchedulerChange } from "./scheduler-signal";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
-import { clearRunActivity, settleRunActivity } from "../server/pi-host/run-activity";
+import {
+  clearRunActivity,
+  readRunReplyText,
+  settleRunActivity,
+  stripBrainResultMarker,
+} from "../server/pi-host/run-activity";
 import { interruptApprovalCardsForRunInput, stopApprovalCardsForRun } from "./approval-interrupt";
 
 import { handleRunOutcome } from "./fault-store";
@@ -971,20 +976,23 @@ export function completeAgentRun(
   body: string,
   stopReason: string,
   ctx: ProjectContext,
+  resultIds?: string[],
 ): AgentRun {
   if (stopReason !== "stop") throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
-  // The final reply carries the exact result IDs being presented, outside its public body.
-  const declaration = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/.exec(body);
-  let resultIds: string[] = [];
-  if (declaration) {
-    const parsed: unknown = JSON.parse(declaration[1]!);
-    if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
-      throw new AgentRunError("conflict", "大脑结果投递声明无效");
-    }
-    resultIds = parsed;
-    body = body.slice(0, declaration.index);
+  // Brain result IDs are structured facts from the runner, never parsed from public body text.
+  if (
+    resultIds !== undefined &&
+    (!Array.isArray(resultIds) || !resultIds.every((id) => typeof id === "string"))
+  ) {
+    throw new AgentRunError("conflict", "大脑结果投递声明无效");
   }
-  return settleAgentRun(id, { status: "completed", stopReason, reply: body, resultIds }, ctx);
+  // 回复流文本是唯一正文来源；runner 文本只在回复流为空时兜底，由 settleAgentRun 统一清洗。
+  const reply = readRunReplyText(id) ?? body;
+  return settleAgentRun(
+    id,
+    { status: "completed", stopReason, reply, resultIds: resultIds ?? [] },
+    ctx,
+  );
 }
 
 export function settleAgentRun(
@@ -1027,7 +1035,14 @@ export function settleAgentRun(
           .from(assistantBrainResult)
           .where(eq(assistantBrainResult.deliveryClaimRunId, id))
           .get();
-      const body = hasBrainClaim ? undefined : reply?.trim();
+      const streamedReply = readRunReplyText(id);
+      const body = hasBrainClaim
+        ? undefined
+        : streamedReply !== undefined
+          ? streamedReply
+          : reply === undefined
+            ? undefined
+            : stripBrainResultMarker(reply, true).trim();
       if (status === "completed" && (outcome.stopReason !== "stop" || !body))
         throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
       let assistantMessageId = row.assistantMessageId ?? undefined;
