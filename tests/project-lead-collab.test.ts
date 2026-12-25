@@ -13,12 +13,13 @@ process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
-const { createProject, setProjectLead } = await import("../src/domain/project");
-const { createAgentProfile, addProjectMember, removeProjectMember, forceRemoveProjectMember } =
+const { createProject } = await import("../src/domain/project");
+const { createAgentProfile, addProjectMember, getAgentProfile } =
   await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const runs = await import("../src/domain/agent-run");
 const collab = await import("../src/domain/collab");
+const delegation = await import("../src/domain/delegation");
 const fault = await import("../src/domain/fault-store");
 const assistant = await import("../src/domain/assistant");
 const approvals = await import("../src/domain/approval-card");
@@ -33,39 +34,51 @@ for (const user of [ctx.userId, otherCtx.userId])
     )
     .run(user, user, `${user}@example.test`);
 
+function ensureAssistantLead(
+  projectId: string,
+  base: { userId: string; requestId: string } = ctx,
+): string {
+  const before = sqlite
+    .prepare("select lead_profile_id from project where id=?")
+    .get(projectId) as { lead_profile_id: string | null };
+  if (!before.lead_profile_id) {
+    const created = createAgentProfile({ name: `助理-${projectId}`, purpose: "assistant" }, base);
+    addProjectMember(projectId, created.id, base);
+  }
+  const row = sqlite.prepare("select lead_profile_id from project where id=?").get(projectId) as {
+    lead_profile_id: string | null;
+  };
+  if (!row.lead_profile_id) throw new Error("project assistant missing");
+  chats.ensureProjectCrew(projectId);
+  return row.lead_profile_id;
+}
+
 const project = createProject({ name: "Lead project" }, ctx);
+const lead = ensureAssistantLead(project.id);
 const otherProject = createProject({ name: "Other project" }, otherCtx);
-const lead = createAgentProfile({ name: "Lead" }, ctx);
 const workerA = createAgentProfile({ name: "Worker A" }, ctx);
 const workerB = createAgentProfile({ name: "Worker B" }, ctx);
-const helper = createAgentProfile({ name: "Helper", purpose: "assistant" }, ctx);
+const helper = getAgentProfile(lead, ctx);
 const outsider = createAgentProfile({ name: "Outsider" }, otherCtx);
 const tempProfile = createAgentProfile({ name: "Not member" }, ctx);
-for (const profile of [lead, workerA, workerB, helper])
-  addProjectMember(project.id, profile.id, ctx);
+for (const profile of [workerA, workerB]) addProjectMember(project.id, profile.id, ctx);
 addProjectMember(otherProject.id, outsider.id, otherCtx);
 
-const dmLead = chats.createDirectChat(project.id, lead.id, ctx).chat;
+const dmLead = chats.createDirectChat(project.id, lead, ctx).chat;
 const dmA = chats.createDirectChat(project.id, workerA.id, ctx).chat;
 const dmB = chats.createDirectChat(project.id, workerB.id, ctx).chat;
-const dmHelper = chats.createDirectChat(project.id, helper.id, ctx).chat;
+const dmHelper = dmLead;
 const dmOut = chats.createDirectChat(otherProject.id, outsider.id, otherCtx).chat;
 
-function startRun(chatId: string, body = "start") {
-  chats.sendMessage(chatId, { senderKind: "human", senderId: ctx.userId, body }, ctx);
-  const run = runs.listAgentRuns(chatId, ctx)[0]!;
+function startRun(chatId: string, body = "start", base = ctx) {
+  chats.sendMessage(chatId, { senderKind: "human", senderId: base.userId, body }, base);
+  const all = runs.listAgentRuns(chatId, base);
+  const run = all.find((row) => row.status === "queued" || row.status === "running") ?? all[0]!;
   return run;
 }
 const runLead = startRun(dmLead.id);
 const runA = startRun(dmA.id);
-const runOut = (() => {
-  chats.sendMessage(
-    dmOut.id,
-    { senderKind: "human", senderId: otherCtx.userId, body: "start" },
-    otherCtx,
-  );
-  return runs.listAgentRuns(dmOut.id, otherCtx)[0]!;
-})();
+const runOut = startRun(dmOut.id, "start", otherCtx);
 const agentCtx = (
   profileId: string,
   run: { id: string; instanceId: string },
@@ -74,7 +87,7 @@ const agentCtx = (
   ...base,
   agent: { agentProfileId: profileId, instanceId: run.instanceId, runId: run.id },
 });
-const ctxLead = agentCtx(lead.id, runLead);
+const ctxLead = agentCtx(lead, runLead);
 const ctxA = agentCtx(workerA.id, runA);
 const ctxOut = agentCtx(outsider.id, runOut, otherCtx);
 const humanActor = { kind: "human" as const, userId: ctx.userId, ctx };
@@ -85,7 +98,7 @@ const count = (sql: string, ...params: unknown[]) =>
 const collabRuns = (chatId: string, profileId?: string) =>
   sqlite
     .prepare(
-      `select r.id as id, r.instance_id as instanceId, r.session_id as sessionId, i.agent_profile_id as profileId
+      `select r.id as id, r.instance_id as instanceId, r.session_id as sessionId, r.side as side, i.agent_profile_id as profileId
        from agent_run r join agent_instance i on i.id=r.instance_id
        where r.chat_id=? ${profileId ? "and i.agent_profile_id=?" : ""} order by r.queued_at, r.id`,
     )
@@ -93,6 +106,7 @@ const collabRuns = (chatId: string, profileId?: string) =>
     id: string;
     instanceId: string;
     sessionId: string;
+    side: string;
     profileId: string;
   }[];
 
@@ -101,62 +115,158 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe("Project Lead 任命与协作", () => {
-  it("首位普通 worker 自动任 Lead，Human 只能改任、不能清空或选非法目标", () => {
+// Simulate a damaged pre-migration database for delivery recovery tests.
+function simulateLegacyLead(projectId: string, profileId: string) {
+  const trigger = sqlite
+    .prepare("select sql from sqlite_master where name='project_lead_assistant_update'")
+    .get() as { sql: string };
+  sqlite.transaction(() => {
+    sqlite.exec("DROP TRIGGER project_lead_assistant_update");
+    sqlite.prepare("update project set lead_profile_id=? where id=?").run(profileId, projectId);
+    sqlite.exec(trigger.sql);
+  })();
+}
+
+describe("项目小助理负责人与协作", () => {
+  it("项目固定小助理负责人；Crew 创建即由小助理任 lead，不能改任或移出", () => {
     expect(
       sqlite.prepare("select lead_profile_id from project where id=?").get(project.id)!
         .lead_profile_id,
-    ).toBe(lead.id);
-    expect(setProjectLead(project.id, lead.id, ctx, now).leadProfileId).toBe(lead.id);
-    expect(setProjectLead(project.id, lead.id, ctx, now).leadProfileId).toBe(lead.id);
-    expect(() => setProjectLead(project.id, lead.id, otherCtx)).toThrow();
-    expect(() => setProjectLead(project.id, lead.id, ctxLead)).toThrow(/Agent/);
-    expect(() => setProjectLead(project.id, null as unknown as string, ctx)).toThrow(/不能清空/);
-    expect(() => setProjectLead(project.id, helper.id, ctx)).toThrow();
-    expect(() => setProjectLead(project.id, tempProfile.id, ctx)).toThrow();
+    ).toBe(lead);
+    expect(chats.readCrewLeadId(chats.ensureProjectCrew(project.id))).toBe(lead);
+    expect(() =>
+      sqlite.prepare("update project set lead_profile_id=? where id=?").run(workerA.id, project.id),
+    ).toThrow();
+
+    const crew = createCrewChat(
+      project.id,
+      {
+        projectId: project.id,
+        title: "Fixed lead crew",
+        members: [
+          { kind: "human", id: ctx.userId },
+          { kind: "agent", id: workerB.id },
+        ],
+        initialOwner: { kind: "agent", id: workerB.id },
+      },
+      humanActor,
+    );
+    expect(crew.leadProfileId).toBe(lead);
+    expect(chats.readCrewLeadId(crew.id)).toBe(lead);
+    expect(
+      count(
+        "select count(*) n from chat_member where chat_id=? and member_kind='agent' and member_id=?",
+        crew.id,
+        lead,
+      ),
+    ).toBe(1);
+    expect(() =>
+      chats.setCrewLead(crew.id, workerB.id, crew.governanceRevision, humanActor),
+    ).toThrow(/固定/);
+    expect(() =>
+      chats.removeCrewMember(
+        crew.id,
+        { kind: "agent", id: lead },
+        crew.governanceRevision,
+        humanActor,
+      ),
+    ).toThrow(/小助理/);
+    const removed = chats.removeCrewMember(
+      crew.id,
+      { kind: "agent", id: workerB.id },
+      crew.governanceRevision,
+      humanActor,
+    );
+    expect(removed.leadProfileId).toBe(lead);
+
+    const toAssistant = collab.createCollab(
+      {
+        projectId: project.id,
+        target: { kind: "agent", agentProfileId: lead },
+        body: "给固定小助理",
+        wake: false,
+      },
+      ctxA,
+      "req-fixed-assistant",
+      now,
+    );
+    expect(
+      collab
+        .getCollabSummary(project.id, toAssistant.collabChatId, ctxA)
+        .deliveries.find((row) => row.messageId === toAssistant.messageId)?.targetProfileId,
+    ).toBe(lead);
+    expect(() =>
+      collab.createCollab(
+        {
+          projectId: project.id,
+          target: { kind: "agent", agentProfileId: tempProfile.id },
+          body: "非成员不能作为协作目标",
+          wake: false,
+        },
+        ctxA,
+        "req-extra-assistant",
+        now,
+      ),
+    ).toThrow();
+    expect(() =>
+      collab.createCollab(
+        {
+          projectId: project.id,
+          target: { kind: "agent", agentProfileId: lead },
+          body: "小助理不能自己协作自己",
+          wake: false,
+        },
+        ctxLead,
+        "req-self-assistant",
+        now,
+      ),
+    ).toThrow(/自己/);
   });
 
-  it("并发加入保持首位 Lead；换任后移除/强制移除现任必须先换任", async () => {
-    const flow = createProject({ name: "Lead flow" }, ctx);
-    const assistantProfile = createAgentProfile(
-      { name: "Flow assistant", purpose: "assistant" },
+  it("普通 worker 加入与协作保持固定负责人；委派执行者只能是普通 worker", () => {
+    const flow = createProject({ name: "Worker flow" }, ctx);
+    const flowLead = ensureAssistantLead(flow.id);
+    const one = createAgentProfile({ name: "Flow One" }, ctx);
+    const two = createAgentProfile({ name: "Flow Two" }, ctx);
+    addProjectMember(flow.id, one.id, ctx);
+    addProjectMember(flow.id, two.id, ctx);
+    expect(
+      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
+        .lead_profile_id,
+    ).toBe(flowLead);
+
+    const crew = createCrewChat(
+      flow.id,
+      {
+        projectId: flow.id,
+        title: "Delegation crew",
+        members: [
+          { kind: "human", id: ctx.userId },
+          { kind: "agent", id: one.id },
+          { kind: "agent", id: two.id },
+        ],
+      },
+      humanActor,
+    );
+    expect(() =>
+      delegation.dispatchDelegation(
+        { chatId: crew.id, workerProfileId: flowLead, request: "小助理不能作为执行者" },
+        ctx,
+      ),
+    ).toThrow(/普通 worker/);
+    const dispatched = delegation.dispatchDelegation(
+      { chatId: crew.id, workerProfileId: two.id, request: "普通 worker 执行" },
       ctx,
     );
-    const first = createAgentProfile({ name: "Flow first" }, ctx);
-    const second = createAgentProfile({ name: "Flow second" }, ctx);
-    addProjectMember(flow.id, assistantProfile.id, ctx);
-    expect(
-      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
-        .lead_profile_id,
-    ).toBeNull();
-    await Promise.all([
-      Promise.resolve().then(() => addProjectMember(flow.id, first.id, ctx)),
-      Promise.resolve().then(() => addProjectMember(flow.id, second.id, ctx)),
-    ]);
-    expect(
-      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
-        .lead_profile_id,
-    ).toBe(first.id);
-    expect(setProjectLead(flow.id, second.id, ctx).leadProfileId).toBe(second.id);
-    expect(() => removeProjectMember(flow.id, second.id, ctx)).toThrow(/阻塞/);
-    expect(() =>
-      forceRemoveProjectMember(flow.id, second.id, { ...ctx, bootId: "boot-test", now }),
-    ).toThrow(/先换任/);
-    expect(() => setProjectLead(flow.id, null as unknown as string, ctx)).toThrow(/不能清空/);
-    // 唯一合格成员时保留现任，不进入可移除分支。
-    setProjectLead(flow.id, first.id, ctx);
-    expect(() => removeProjectMember(flow.id, first.id, ctx)).toThrow(/阻塞/);
-    expect(() =>
-      forceRemoveProjectMember(flow.id, first.id, { ...ctx, bootId: "boot-test", now }),
-    ).toThrow(/先换任/);
-    removeProjectMember(flow.id, second.id, ctx);
-    expect(
-      sqlite.prepare("select lead_profile_id from project where id=?").get(flow.id)!
-        .lead_profile_id,
-    ).toBe(first.id);
+    expect(dispatched.status).toBe("running");
+    expect(dispatched.created).toBe(true);
   });
 
   it("Agent 协作支持静默记录、显式唤醒、反向追加、幂等与两端读取", () => {
+    const collabsBefore = count(
+      "select count(*) n from chat where project_id=? and kind='collab' and collab_kind='agent'",
+      project.id,
+    );
     const created = collab.createCollab(
       {
         projectId: project.id,
@@ -203,7 +313,7 @@ describe("Project Lead 任命与协作", () => {
         "select count(*) n from chat where project_id=? and kind='collab' and collab_kind='agent'",
         project.id,
       ),
-    ).toBe(1);
+    ).toBe(collabsBefore + 1);
 
     const sent = collab.sendCollab(
       { projectId: project.id, collabChatId: created.collabChatId, body: "先唤醒你", wake: true },
@@ -269,7 +379,7 @@ describe("Project Lead 任命与协作", () => {
     expect(() => collab.listCollabEntries(project.id, dmB.id, ctxA)).toThrow(/当前入口/);
     expect(() => collab.listCollabEntries(project.id, dmA.id, ctxOut)).toThrow();
     expect(() => collab.getCollabSummary(project.id, created.collabChatId, ctxLead)).toThrow(
-      /参与方/,
+      /不是此协作的参与方/,
     );
     expect(() => collab.getCollabSummary(project.id, created.collabChatId, ctxOut)).toThrow();
     expect(() =>
@@ -300,24 +410,12 @@ describe("Project Lead 任命与协作", () => {
     ).toThrow();
   });
 
-  it("Crew 入口交给当前 Lead，Lead 缺席时保留等待投递，加入 Lead 后接手", () => {
-    const crew = createCrewChat(
-      project.id,
+  it("Crew 入口固定交给项目小助理；负责人缺失时等待，恢复后接手", () => {
+    const crewId = chats.ensureProjectCrew(project.id);
+    const delivered = collab.createCollab(
       {
         projectId: project.id,
-        title: "Crew target",
-        members: [
-          { kind: "human", id: ctx.userId },
-          { kind: "agent", id: workerB.id },
-        ],
-        initialOwner: { kind: "agent", id: workerB.id },
-      },
-      humanActor,
-    );
-    const toCrew = collab.createCollab(
-      {
-        projectId: project.id,
-        target: { kind: "crew", chatId: crew.id },
+        target: { kind: "crew", chatId: crewId },
         body: "给 Crew",
         wake: true,
       },
@@ -325,46 +423,48 @@ describe("Project Lead 任命与协作", () => {
       "req-crew-1",
       now,
     );
-    expect(toCrew.deliveryStatus).toBe("delivered");
-    expect(toCrew.targetProfileId).toBe(workerB.id);
+    expect(delivered.deliveryStatus).toBe("delivered");
+    expect(delivered.targetProfileId).toBe(lead);
+    const crewRun = collabRuns(delivered.collabChatId, lead)[0]!;
+    expect(crewRun).toBeTruthy();
+    expect(crewRun.side).toBe("working");
 
-    const emptyCrew = createCrewChat(
-      project.id,
-      {
-        projectId: project.id,
-        title: "Empty crew",
-        members: [{ kind: "human", id: ctx.userId }],
-        initialOwner: { kind: "human", id: ctx.userId },
-      },
-      humanActor,
-    );
-    const waiting = collab.createCollab(
-      {
-        projectId: project.id,
-        target: { kind: "crew", chatId: emptyCrew.id },
-        body: "等待 lead",
-        wake: true,
-      },
-      ctxA,
-      "req-crew-2",
-      now,
-    );
-    expect(waiting.deliveryStatus).toBe("waiting_lead");
-    const readyCrew = chats.addCrewMember(
-      emptyCrew.id,
-      { kind: "agent", id: workerA.id },
-      emptyCrew.governanceRevision,
-      humanActor,
-    );
-    expect(readyCrew.leadProfileId).toBe(workerA.id);
-    const summary = collab.getCollabSummary(project.id, waiting.collabChatId, ctxA);
-    expect(summary.deliveries.find((d) => d.messageId === waiting.messageId)?.status).toBe(
-      "delivered",
-    );
-    expect(collabRuns(waiting.collabChatId, workerA.id)).toHaveLength(1);
+    simulateLegacyLead(project.id, workerB.id);
+    try {
+      const waiting = collab.createCollab(
+        {
+          projectId: project.id,
+          target: { kind: "crew", chatId: crewId },
+          body: "负责人无效时等待",
+          wake: true,
+        },
+        ctxA,
+        "req-crew-2",
+        now,
+      );
+      expect(waiting.deliveryStatus).toBe("waiting_lead");
+      expect(
+        collab
+          .getCollabSummary(project.id, waiting.collabChatId, ctxA)
+          .deliveries.find((d) => d.messageId === waiting.messageId)?.status,
+      ).toBe("waiting_lead");
+    } finally {
+      simulateLegacyLead(project.id, lead);
+    }
+    collab.deliverPendingCollab(project.id, later(10 * 60_000));
+    expect(
+      collab.getCollabSummary(project.id, delivered.collabChatId, ctxA).deliveries.length,
+    ).toBeGreaterThan(0);
+    const pending = sqlite
+      .prepare(
+        "select status from collab_delivery where project_id=? and target_entry_chat_id=? and status='waiting_lead'",
+      )
+      .get(project.id, crewId) as { status: string } | undefined;
+    expect(pending).toBeUndefined();
+    expect(collabRuns(delivered.collabChatId, lead).length).toBeGreaterThanOrEqual(1);
   });
 
-  it("系统事件共用唯一系统协作，合并重复信号、保存事实并按 Lead 换任与恢复投递", () => {
+  it("系统事件共用唯一系统协作，合并重复信号、固定投递小助理并保留重试", () => {
     const leaseReport = {
       projectId: project.id,
       category: "lease_contention" as const,
@@ -393,8 +493,9 @@ describe("Project Lead 任命与协作", () => {
     expect(count("select count(*) n from agent_run_input where message_id=?", factMessage.id)).toBe(
       1,
     );
-    const leadRunInSystem = collabRuns(systemChatId, lead.id)[0]!;
+    const leadRunInSystem = collabRuns(systemChatId, lead)[0]!;
     expect(leadRunInSystem).toBeTruthy();
+    expect(leadRunInSystem.side).toBe("working");
 
     const network = fault.reportWorkerNetwork({
       projectId: project.id,
@@ -419,7 +520,7 @@ describe("Project Lead 任命与协作", () => {
         systemChatId,
         opened.event.id,
       ),
-    ).toBe(1); // 重复信号只更新活跃事件，不追加事实消息
+    ).toBe(1);
 
     const expanded = fault.recordSystemEvent(
       {
@@ -450,6 +551,10 @@ describe("Project Lead 任命与协作", () => {
     expect(resolved?.status).toBe("resolved");
 
     const initProject = createProject({ name: "System init project" }, ctx);
+    const initLead = ensureAssistantLead(initProject.id);
+    const placeholderWorker = createAgentProfile({ name: "Invalid lead worker" }, ctx);
+    addProjectMember(initProject.id, placeholderWorker.id, ctx);
+    simulateLegacyLead(initProject.id, placeholderWorker.id);
     const stored = fault.recordSystemEvent(
       {
         projectId: initProject.id,
@@ -464,10 +569,11 @@ describe("Project Lead 任命与协作", () => {
     );
     expect(stored.created).toBe(true);
     const initSystemChatId = stored.event.collabChatId;
-    const wakeWhileMissing = sqlite
+    const wakeWhileInvalid = sqlite
       .prepare("select state, last_error from system_collab_wake where event_id=?")
       .get(stored.event.id) as { state: string; last_error: string | null };
-    expect(wakeWhileMissing.state).toBe("waiting_lead");
+    expect(wakeWhileInvalid.state).toBe("waiting_lead");
+    expect(collabRuns(initSystemChatId)).toHaveLength(0);
     expect(
       count(
         "select count(*) n from message where chat_id=? and system_event_id=?",
@@ -475,24 +581,21 @@ describe("Project Lead 任命与协作", () => {
         stored.event.id,
       ),
     ).toBe(1);
-    expect(collabRuns(initSystemChatId)).toHaveLength(0);
 
-    // 首位普通 worker 加入即自动任命，待处理系统唤醒接着投递。
-    addProjectMember(initProject.id, workerB.id, ctx);
-    expect(
-      sqlite.prepare("select lead_profile_id from project where id=?").get(initProject.id)!
-        .lead_profile_id,
-    ).toBe(workerB.id);
+    simulateLegacyLead(initProject.id, initLead);
+    collab.deliverPendingCollab(initProject.id, later(10 * 60_000));
     const activated = sqlite
       .prepare("select state, message_id from system_collab_wake where event_id=?")
       .get(stored.event.id) as { state: string; message_id: string };
     expect(activated.state).toBe("delivered");
-    expect(collabRuns(initSystemChatId, workerB.id)).toHaveLength(1);
+    const leadRuns = collabRuns(initSystemChatId, initLead);
+    expect(leadRuns).toHaveLength(1);
+    expect(leadRuns[0]!.side).toBe("working");
     expect(
       count("select count(*) n from agent_run_input where message_id=?", activated.message_id),
     ).toBe(1);
 
-    const leadFailureRun = collabRuns(initSystemChatId, workerB.id).at(-1)!;
+    const leadFailureRun = leadRuns.at(-1)!;
     sqlite
       .prepare(
         "UPDATE agent_run SET status='failed', settled_at=?, error_code='conflict', error_message='lead failed' WHERE id=?",
@@ -516,8 +619,7 @@ describe("Project Lead 任命与协作", () => {
         retried.message_id,
       ),
     ).toBe(1);
-    expect(collabRuns(initSystemChatId, workerB.id).length).toBeGreaterThanOrEqual(2);
-    // 历史事件与系统协作会话在换任后保留
+    expect(collabRuns(initSystemChatId, initLead).length).toBeGreaterThanOrEqual(2);
     const history = collab.listSystemEvents(project.id, ctx, { limit: 50 });
     expect(history.some((event) => event.id === opened.event.id)).toBe(true);
     expect(history.find((event) => event.id === opened.event.id)?.status).toBe("resolved");
@@ -525,10 +627,9 @@ describe("Project Lead 任命与协作", () => {
     expect(initHistory.some((event) => event.id === stored.event.id)).toBe(true);
   });
 
-  it("系统事件中的 Lead 生成真实审批请求，Inbox 决定保留来源并可回到具体授权事件", () => {
+  it("系统事件中的小助理工作侧生成真实审批请求，Inbox 决定保留来源并可回到具体授权事件", () => {
     const lane = createProject({ name: "System approval project" }, ctx);
-    const leadProfile = createAgentProfile({ name: "Approval lead" }, ctx);
-    addProjectMember(lane.id, leadProfile.id, ctx);
+    const leadProfile = ensureAssistantLead(lane.id);
     const event = fault.recordSystemEvent(
       {
         projectId: lane.id,
@@ -542,7 +643,7 @@ describe("Project Lead 任命与协作", () => {
       { now },
     );
     const systemChatId = event.event.collabChatId;
-    const leadRun = collabRuns(systemChatId, leadProfile.id)[0]!;
+    const leadRun = collabRuns(systemChatId, leadProfile)[0]!;
     runs.transitionAgentRun(
       leadRun.id,
       "running",
@@ -558,19 +659,19 @@ describe("Project Lead 任命与协作", () => {
           cwd: "/tmp",
           sdkVersion: "protocol-stub",
           profile: {
-            id: leadProfile.id,
-            name: leadProfile.name,
-            persona: leadProfile.persona ?? "",
+            id: leadProfile,
+            name: "助理",
+            persona: "",
             harness: "pi",
-            model: leadProfile.model ?? "test/model",
-            effort: leadProfile.effort ?? "off",
-            updatedAt: leadProfile.updatedAt,
+            model: "test/model",
+            effort: "off",
+            updatedAt: now.toISOString(),
           },
         },
       },
       ctx,
     );
-    const agent = agentCtx(leadProfile.id, leadRun, ctx);
+    const agent = agentCtx(leadProfile, leadRun, ctx);
     const created = approvals.createApprovalCard(
       lane.id,
       {
@@ -642,7 +743,9 @@ describe("Project Lead 任命与协作", () => {
   });
 
   it("多个不同 run 同项目同上游失败才归并为疑似共同故障，成功 run 作为恢复依据", () => {
-    const failing = [workerA, workerB, lead];
+    const workerC = createAgentProfile({ name: "Worker C" }, ctx);
+    addProjectMember(project.id, workerC.id, ctx);
+    const failing = [workerA, workerB, workerC];
     const snapshotFor = (run: { sessionId: string }, profile: typeof workerA) => ({
       provider: "test",
       model: "test/model",
@@ -706,7 +809,7 @@ describe("Project Lead 任命与协作", () => {
     expect(failedRunIds.every((id) => !!id)).toBe(true);
   });
 
-  it("注册 bootstrap 直接插入默认成员时同时设为首位 Project Lead", async () => {
+  it("注册 bootstrap 直接插入默认小助理成员并设为固定 Project Lead", async () => {
     const { createDefaultProjectForHuman } = await import("../src/domain/bootstrap");
     sqlite
       .prepare(
@@ -721,10 +824,11 @@ describe("Project Lead 任命与协作", () => {
     const profile = sqlite
       .prepare("SELECT purpose FROM agent_profile WHERE id=?")
       .get(boot.agentProfileId) as { purpose: string };
-    expect(profile.purpose).toBe("worker");
+    expect(profile.purpose).toBe("assistant");
+    expect(chats.readCrewLeadId(chats.ensureProjectCrew(boot.projectId))).toBe(boot.agentProfileId);
   });
 
-  it("小助手向当前 Project Lead 提案，确认后投递到普通协作；换任后旧提案不可确认", () => {
+  it("小助理向固定负责人提案，确认后进入工作侧；目标不是有效负责人时拒绝", () => {
     chats.sendMessage(
       dmHelper.id,
       { senderKind: "human", senderId: ctx.userId, body: "请提案" },
@@ -785,26 +889,92 @@ describe("Project Lead 任命与协作", () => {
       later(70000),
     );
     expect(result.status).toBe("submitted");
-
-    setProjectLead(project.id, lead.id, ctx, later(70000));
-    const proposedAgain = assistant.createAssistantProposal(
-      source,
+    const summary = collab.getCollabSummary(project.id, proposed.target.chatId, ctx);
+    expect(
+      summary.deliveries.find((row) => row.messageId === result.messageId)?.targetProfileId,
+    ).toBe(lead);
+    expect(collabRuns(proposed.target.chatId, lead).some((run) => run.side === "working")).toBe(
+      true,
+    );
+    const rejected = createAgentProfile({ name: "Rejected lead", purpose: "worker" }, ctx);
+    addProjectMember(project.id, rejected.id, ctx);
+    const helperRunAgain = runs
+      .listAgentRuns(dmHelper.id, ctx)
+      .find((run) => run.status === "running")!;
+    const sourceAgain = assistant.assistantPrincipal(helperRunAgain.id, ctx.userId, ctx.requestId);
+    const draft = assistant.createAssistantProposal(
+      sourceAgain,
       { kind: "project_lead", projectId: project.id },
-      "新 Lead 接手",
+      "目标无效时不能确认",
       later(70000),
     );
-    setProjectLead(project.id, workerB.id, ctx, later(70000));
+    simulateLegacyLead(project.id, rejected.id);
+    try {
+      expect(() =>
+        assistant.confirmAssistantProposal(draft.proposalId, dmHelper.id, ctx, later(70000)),
+      ).toThrow();
+    } finally {
+      simulateLegacyLead(project.id, lead);
+    }
     expect(() =>
-      assistant.confirmAssistantProposal(proposedAgain.proposalId, dmHelper.id, ctx, later(70000)),
+      collab.createAssistantOperationCollab({
+        projectId: project.id,
+        assistantProfileId: helper.id,
+        assistantChatId: dmHelper.id,
+        leadProfileId: rejected.id,
+        ctx,
+        now: later(70000),
+        requestId: "req-bad-collab",
+      }),
     ).toThrow();
-    const initProject = createProject({ name: "No lead assistant target" }, ctx);
+  });
+
+  it("Human 只能只读协作，Crew 内 Human 可发言且代理资格不受影响", () => {
+    const activeRun = startRun(dmA.id, "readonly sender");
+    const ctxRole = agentCtx(workerA.id, activeRun);
+    const collabCreated = collab.createCollab(
+      {
+        projectId: project.id,
+        target: { kind: "agent", agentProfileId: workerB.id },
+        body: "只读协作",
+        wake: false,
+      },
+      ctxRole,
+      "req-human-readonly",
+      now,
+    );
     expect(() =>
-      assistant.createAssistantProposal(
-        source,
-        { kind: "project_lead", projectId: initProject.id },
-        "等待首位成员",
-        later(70000),
+      chats.sendMessage(
+        collabCreated.collabChatId,
+        { senderKind: "human", senderId: ctx.userId, body: "Human 不能写入协作" },
+        ctx,
       ),
-    ).toThrow(/还没有合格/);
+    ).toThrow(/只读/);
+    expect(
+      count("select count(*) n from message where chat_id=?", collabCreated.collabChatId),
+    ).toBe(1);
+
+    const crew = createCrewChat(
+      project.id,
+      {
+        projectId: project.id,
+        title: "Human speaks crew",
+        members: [
+          { kind: "human", id: ctx.userId },
+          { kind: "agent", id: workerB.id },
+        ],
+      },
+      humanActor,
+    );
+    const saved = chats.sendMessage(
+      crew.id,
+      { senderKind: "human", senderId: ctx.userId, body: "Crew 里 Human 可发言" },
+      ctx,
+      {},
+      [],
+      { wake: false },
+    );
+    expect(saved.body).toBe("Crew 里 Human 可发言");
+    expect(chats.readCrewLeadId(crew.id)).toBe(lead);
   });
 });

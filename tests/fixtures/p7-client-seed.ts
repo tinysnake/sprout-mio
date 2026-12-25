@@ -16,6 +16,8 @@ const agent = createAgentProfile(
 );
 addProjectMember(project.id, agent.id, ctx);
 const dm = createDirectChat(project.id, agent.id, ctx).chat;
+const assistantId = project.leadProfileId;
+if (!assistantId) throw new Error("P7 Project 缺少固定小助理 lead");
 const group = createCrewChat(
   project.id,
   {
@@ -23,12 +25,13 @@ const group = createCrewChat(
     title: "P7 Group",
     members: [
       { kind: "human", id: human.id },
+      { kind: "agent", id: assistantId },
       { kind: "agent", id: agent.id },
     ],
-    initialOwner: { kind: "human", id: human.id },
   },
   { kind: "human", userId: human.id, ctx },
 );
+if (group.leadProfileId !== assistantId) throw new Error("P7 Group 的 lead 必须是项目固定小助理");
 const machine = createMachine(
   { name: "P7 Machine" },
   { ...ctx, bootId: "p7-client", now: new Date() },

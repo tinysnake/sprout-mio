@@ -39,10 +39,10 @@ sqlite
 
 const human: ProjectContext = { userId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "Delegation" }, human);
-const lead = createAgentProfile({ name: "Lead", persona: "", harness: "pi" }, human);
+const lead = { id: project.leadProfileId! };
 const worker = createAgentProfile({ name: "Worker", persona: "", harness: "pi" }, human);
 const other = createAgentProfile({ name: "Other", persona: "", harness: "pi" }, human);
-for (const agent of [lead, worker, other]) addProjectMember(project.id, agent.id, human);
+for (const agent of [worker, other]) addProjectMember(project.id, agent.id, human);
 
 const crew = createCrewChat(
   project.id,
@@ -270,7 +270,7 @@ describe("Crew delegation", () => {
   it("holds a delivery for attention when the lead changed before completion", () => {
     const crewBefore = listMessages(crew.id, human).length;
     const result = dispatch("client-lead-change-1");
-    // 改任本身会被未结责任挡住；这里直接改库模拟历史数据里的 lead 变更。
+    // 负责人已固定为项目小助理，Human 不能改任；这里直接改库模拟历史数据里的 lead 变更。
     sqlite
       .prepare(
         "UPDATE chat SET lead_profile_id = ?, crew_epoch = crew_epoch + 1, governance_revision = governance_revision + 1 WHERE id = ?",

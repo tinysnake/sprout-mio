@@ -138,6 +138,10 @@ export type ReplyStreamTargetInput = {
   hasActiveRow: boolean;
   /** 已结束 run 落库的工具记录带出的产出消息；只取 runId 匹配的那条。 */
   settledAssistantMessageId?: string;
+  /** 已结束工作侧记录自带的独立回复流（没有最终消息）。 */
+  settledReplyText?: string;
+  /** 是否已有按 runId 匹配的已结束记录：没有消息的工作侧记录据此免去最终消息查询。 */
+  hasSettledRecord?: boolean;
   /** 轮询里最新的 run 摘要；仅当它就是本次 run 时采用。 */
   latestRun?: { id: string; assistantMessageId?: string | null } | null;
   /** run 摘要查询结果：undefined 表示尚未查询，空字符串表示已确认没有最终消息。 */
@@ -160,6 +164,8 @@ export function resolveReplyStreamTarget({
   runId,
   hasActiveRow,
   settledAssistantMessageId,
+  settledReplyText,
+  hasSettledRecord,
   latestRun,
   lookedUpMessageId,
   messages,
@@ -172,11 +178,13 @@ export function resolveReplyStreamTarget({
     (lookedUpMessageId ? lookedUpMessageId : undefined);
   const finalText = assistantMessageId
     ? messages?.find((message) => message.id === assistantMessageId)?.body
-    : undefined;
+    : settledReplyText;
+  const settled = hasSettledRecord ?? settledReplyText !== undefined;
   const needsRunLookup =
     !hasActiveRow &&
     !settledAssistantMessageId &&
     !latestAssistantMessageId &&
+    !settled &&
     lookedUpMessageId === undefined;
   return {
     ...(assistantMessageId ? { assistantMessageId } : {}),

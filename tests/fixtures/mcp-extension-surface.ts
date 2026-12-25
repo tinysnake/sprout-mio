@@ -383,13 +383,7 @@ assert(
   !chatTools.elements.some((element) => ts.isStringLiteral(element) && element.text === "mcp__*"),
   "对话侧不得继承 MCP wildcard",
 );
-const workingTools = sideAllowlist.whenFalse;
-assert(
-  ts.isConditionalExpression(workingTools) &&
-    ts.isIdentifier(workingTools.condition) &&
-    workingTools.condition.text === "brainMode",
-);
-const runnerAllowlist = workingTools.whenFalse;
+const runnerAllowlist = sideAllowlist.whenFalse;
 assert(ts.isArrayLiteralExpression(runnerAllowlist), "worker tools 必须为数组字面量");
 const runnerAllowlistHasMcpStar = runnerAllowlist.elements.some(
   (element) => ts.isStringLiteral(element) && element.text === "mcp__*",

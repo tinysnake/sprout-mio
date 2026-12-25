@@ -2,7 +2,7 @@ import { projectRunAttentionPolicy, runAttentionFacts } from "./run-attention";
 import { crewResourcesReady, hasCrewResourceGate, freezeCrewResources } from "./crew-resource";
 import { markChannelReplyIncomplete } from "./channel-delivery";
 import { cancelInvalidAssistantInputs } from "./assistant";
-import { completeAssistantBrainResultDeliveryForRun } from "./assistant-brain";
+import { isAssistantWorkingDm, relayAssistantWork } from "./assistant-dispatch";
 import { enrollChatWatches } from "./assistant-interest";
 import { automationSourceFor } from "./automation-source";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
@@ -25,7 +25,6 @@ import {
   agentRun,
   agentRunInput,
   approvalDelivery,
-  assistantBrainResult,
   chat,
   chatThread,
   diagnosticEvent,
@@ -46,7 +45,6 @@ import {
   clearRunActivity,
   readRunReplyText,
   settleRunActivity,
-  stripBrainResultMarker,
 } from "../server/pi-host/run-activity";
 import { interruptApprovalCardsForRunInput, stopApprovalCardsForRun } from "./approval-interrupt";
 
@@ -77,6 +75,7 @@ function toRun(row: typeof agentRun.$inferSelect): AgentRun {
     ...(attention ? { attention } : {}),
     id: row.id,
     side: row.side,
+    ...(row.originRunId ? { originRunId: row.originRunId } : {}),
     instanceId: row.instanceId,
     chatId: row.chatId,
     projectId: row.projectId,
@@ -135,7 +134,11 @@ function toChatRunSummary(row: typeof agentRun.$inferSelect): ChatRunSummary {
 }
 
 /** 详情页每 tick 只观察活跃 run：已结算的 run 状态不会再变。 */
-export function listActiveAgentRuns(chatId: string, ctx: ProjectContext): ChatRunSummary[] {
+export function listActiveAgentRuns(
+  chatId: string,
+  ctx: ProjectContext,
+  side?: AgentRun["side"],
+): ChatRunSummary[] {
   const current = getChat(chatId, ctx);
   return db
     .select()
@@ -144,6 +147,7 @@ export function listActiveAgentRuns(chatId: string, ctx: ProjectContext): ChatRu
       and(
         eq(agentRun.chatId, chatId),
         eq(agentRun.projectId, current.projectId),
+        side && eq(agentRun.side, side),
         inArray(agentRun.status, ["queued", "running"]),
       ),
     )
@@ -153,22 +157,28 @@ export function listActiveAgentRuns(chatId: string, ctx: ProjectContext): ChatRu
 }
 
 /** 状态标签与失败原因看的是最近一条 run，与它是否还在跑无关。 */
-export function latestAgentRun(chatId: string, ctx: ProjectContext): ChatRunSummary | null {
+export function latestAgentRun(
+  chatId: string,
+  ctx: ProjectContext,
+  side?: AgentRun["side"],
+): ChatRunSummary | null {
   const current = getChat(chatId, ctx);
   const row = db
     .select()
     .from(agentRun)
-    .where(and(eq(agentRun.chatId, chatId), eq(agentRun.projectId, current.projectId)))
+    .where(
+      and(
+        eq(agentRun.chatId, chatId),
+        eq(agentRun.projectId, current.projectId),
+        side && eq(agentRun.side, side),
+      ),
+    )
     .orderBy(desc(agentRun.queuedAt), desc(sql`rowid`))
     .limit(1)
     .get();
   return row ? toChatRunSummary(row) : null;
 }
 
-/**
- * 已结束 run 的工作记录：按产出消息归属，供消息底部回看。
- * 只返回有 assistantMessageId 的记录；没有产出消息的失败/中止 run 由 latest 摘要带出。
- */
 export function listChatRunActivities(chatId: string, ctx: ProjectContext): ChatRunActivity[] {
   const current = getChat(chatId, ctx);
   return db
@@ -179,18 +189,21 @@ export function listChatRunActivities(chatId: string, ctx: ProjectContext): Chat
         eq(agentRun.chatId, chatId),
         eq(agentRun.projectId, current.projectId),
         isNotNull(agentRun.activity),
-        isNotNull(agentRun.assistantMessageId),
+        or(isNotNull(agentRun.assistantMessageId), isNotNull(agentRun.originRunId)),
       ),
     )
     .orderBy(asc(agentRun.queuedAt), asc(sql`rowid`))
     .all()
     .flatMap((row: typeof agentRun.$inferSelect) =>
-      row.activity && row.assistantMessageId
+      row.activity && (row.assistantMessageId || row.originRunId)
         ? [
             {
               runId: row.id,
               instanceId: row.instanceId,
-              assistantMessageId: row.assistantMessageId,
+              side: row.side,
+              queuedAt: row.queuedAt.toISOString(),
+              ...(row.originRunId ? { originRunId: row.originRunId } : {}),
+              ...(row.assistantMessageId ? { assistantMessageId: row.assistantMessageId } : {}),
               status: row.status,
               ...(runAttentionFacts(row, new Date())
                 ? { attention: runAttentionFacts(row, new Date())! }
@@ -208,7 +221,7 @@ export function listAgentRunInputs(id: string, ctx: ProjectContext): AgentRunInp
     .select({ input: agentRunInput })
     .from(agentRunInput)
     .innerJoin(message, eq(message.id, agentRunInput.messageId))
-    .where(and(eq(agentRunInput.runId, id), ne(message.senderKind, "assistant_brain_wake")))
+    .where(and(eq(agentRunInput.runId, id), ne(message.senderKind, "assistant_work_input")))
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
     .all()
     .map(({ input }: { input: typeof agentRunInput.$inferSelect }) => ({
@@ -245,15 +258,17 @@ function diagnostic(
     .run();
 }
 
-/**
- * 同一 instance 的活跃 run（数据库部分唯一索引保证至多一条）；没有就排一条新的 queued run。
- * 排队是 `attachMessageToRun` 与「上一轮的未投递输入交给下一轮」共用的唯一入口。
- */
-function activeRunFor(
-  scope: { instanceId: string; chatId: string; projectId: string },
-  requestId: string,
-  now?: Date,
-): typeof agentRun.$inferSelect {
+type RunScope = {
+  instanceId: string;
+  chatId: string;
+  projectId: string;
+  side?: AgentRun["side"];
+  originRunId?: string;
+};
+
+function scopeSide(scope: RunScope): AgentRun["side"] {
+  if (scope.side === AGENT_SIDE.working) return AGENT_SIDE.working;
+  const current = db.select().from(chat).where(eq(chat.id, scope.chatId)).get();
   const instance = db
     .select()
     .from(agentInstance)
@@ -262,21 +277,33 @@ function activeRunFor(
   const profile =
     instance &&
     db.select().from(agentProfile).where(eq(agentProfile.id, instance.agentProfileId)).get();
-  const side = profile ? sideForChatRun(profile) : AGENT_SIDE.working;
-  const currentChat = db.select().from(chat).where(eq(chat.id, scope.chatId)).get();
-  if (side === AGENT_SIDE.chat && (currentChat?.kind !== "dm" || currentChat.ownerKind !== "human"))
-    throw new AgentRunError("conflict", "Assistant 只能在 Human DM 中运行");
+  const humanDm = current?.kind === "dm" && current.ownerKind === "human";
+  if (scope.side === AGENT_SIDE.chat && (!humanDm || !profile?.chatSideEnabled)) {
+    throw new AgentRunError("conflict", "对话侧只在已启用的 Human DM 中运行");
+  }
+  return profile && humanDm ? sideForChatRun(profile) : AGENT_SIDE.working;
+}
+
+/** 同一侧先接入运行中的 run，再复用最早排队的 run。每个 DM 交办单独排队。 */
+function activeRunFor(
+  scope: RunScope,
+  requestId: string,
+  now?: Date,
+): typeof agentRun.$inferSelect {
+  const side = scopeSide(scope);
   const active = db
     .select()
     .from(agentRun)
     .where(
       and(
         eq(agentRun.instanceId, scope.instanceId),
+        eq(agentRun.side, side),
         inArray(agentRun.status, ["queued", "running"]),
       ),
     )
+    .orderBy(desc(sql`${agentRun.status} = 'running'`), asc(agentRun.queuedAt), asc(sql`rowid`))
     .get();
-  if (active) {
+  if (active && !scope.originRunId) {
     if (active.chatId !== scope.chatId || active.projectId !== scope.projectId) {
       throw new AgentRunError("conflict", "Run 归属不一致");
     }
@@ -301,6 +328,7 @@ function activeRunFor(
       requestId,
       status: "queued",
       side,
+      originRunId: scope.originRunId,
       sessionId,
       ...(now ? { queuedAt: now } : {}),
     })
@@ -335,25 +363,30 @@ export function attachMessageToRun(
   current: Chat,
   instance: Pick<AgentInstance, "id">,
   ctx: ProjectContext,
-  options: { skipInterrupt?: boolean } = {},
+  options: { skipInterrupt?: boolean; side?: AgentRun["side"] } = {},
 ): void {
   if (runIdOfMessage(saved.id, instance.id)) return;
+  const scope = {
+    instanceId: instance.id,
+    chatId: current.id,
+    projectId: current.projectId,
+    side: options.side,
+  };
+  const side = scopeSide(scope);
   const activeBefore = db
     .select({ id: agentRun.id, status: agentRun.status })
     .from(agentRun)
     .where(
       and(
         eq(agentRun.instanceId, instance.id),
+        eq(agentRun.side, side),
         eq(agentRun.chatId, current.id),
         eq(agentRun.projectId, current.projectId),
         inArray(agentRun.status, ["queued", "running"]),
       ),
     )
     .get();
-  const run = activeRunFor(
-    { instanceId: instance.id, chatId: current.id, projectId: current.projectId },
-    ctx.requestId,
-  );
+  const run = activeRunFor({ ...scope, side }, ctx.requestId);
   db.insert(agentRunInput)
     .values({ runId: run.id, messageId: saved.id, disposition: "pending" })
     .run();
@@ -372,7 +405,7 @@ export function reattachMessageToRun(
   current: Chat,
   instance: Pick<AgentInstance, "id">,
   ctx: ProjectContext,
-  options: { skipInterrupt?: boolean } = {},
+  options: { skipInterrupt?: boolean; side?: AgentRun["side"] } = {},
 ): { runId: string; reusedActive: boolean } {
   const existing = db
     .select({
@@ -396,22 +429,27 @@ export function reattachMessageToRun(
       .where(and(eq(agentRunInput.runId, row.runId), eq(agentRunInput.messageId, messageId)))
       .run();
   }
+  const scope = {
+    instanceId: instance.id,
+    chatId: current.id,
+    projectId: current.projectId,
+    side: options.side,
+  };
+  const side = scopeSide(scope);
   const activeBefore = db
     .select({ id: agentRun.id })
     .from(agentRun)
     .where(
       and(
         eq(agentRun.instanceId, instance.id),
+        eq(agentRun.side, side),
         eq(agentRun.chatId, current.id),
         eq(agentRun.projectId, current.projectId),
         inArray(agentRun.status, ["queued", "running"]),
       ),
     )
     .get();
-  const run = activeRunFor(
-    { instanceId: instance.id, chatId: current.id, projectId: current.projectId },
-    ctx.requestId,
-  );
+  const run = activeRunFor({ ...scope, side }, ctx.requestId);
   db.insert(agentRunInput).values({ runId: run.id, messageId, disposition: "pending" }).run();
   if (activeBefore && !options.skipInterrupt) {
     interruptApprovalCardsForRunInput(run.id, messageId);
@@ -455,6 +493,7 @@ export function appendApprovalRunInput(
           instanceId: target.instanceId,
           chatId: target.chatId,
           projectId: target.projectId,
+          side: AGENT_SIDE.working,
         },
         requestId,
       );
@@ -479,7 +518,7 @@ export function attachDelegationInput(
   if (!current || current.projectId !== projectId)
     throw new AgentRunError("not_found", "委派对话不存在");
   const run = activeRunFor(
-    { instanceId, chatId: current.id, projectId: current.projectId },
+    { instanceId, chatId: current.id, projectId: current.projectId, side: AGENT_SIDE.working },
     "delegation-delivery",
   );
   const exists = db
@@ -501,7 +540,7 @@ export function ensureDelegationWorkerRun(
 ): string {
   const current = getChat(childChatId, ctx);
   const instance = ensureInstance(current.id, workerProfileId, ctx);
-  attachMessageToRun({ id: messageId }, current, instance, ctx);
+  attachMessageToRun({ id: messageId }, current, instance, ctx, { side: AGENT_SIDE.working });
   return runIdOfMessage(messageId, instance.id)!;
 }
 
@@ -536,7 +575,7 @@ export function appendTaskStartRunInput(messageId: string, ctx: ProjectContext):
       )
         throw new TaskError("conflict", "开始消息的负责人已变化");
       const instance = ensureInstance(current.id, responsibility.agentProfileId, ctx);
-      attachMessageToRun({ id: saved.id }, current, instance, ctx);
+      attachMessageToRun({ id: saved.id }, current, instance, ctx, { side: AGENT_SIDE.working });
       return runIdOfMessage(saved.id, instance.id)!;
     })
     .immediate();
@@ -563,7 +602,7 @@ export function appendSystemOwnerRunInput(
       if (!saved) throw new AgentRunError("not_found", "系统提醒消息不存在");
       const current = getChat(saved.chatId, ctx);
       const instance = ensureInstance(current.id, agentProfileId, ctx);
-      attachMessageToRun({ id: saved.id }, current, instance, ctx);
+      attachMessageToRun({ id: saved.id }, current, instance, ctx, { side: AGENT_SIDE.working });
       return runIdOfMessage(saved.id, instance.id)!;
     })
     .immediate();
@@ -589,12 +628,18 @@ export function appendEscrowTimeoutOwnerRunInput(
  * （2）人类停止不能被自动开的下一轮抵消（d10/d11，`o-turn-semantics` 也钉住 aborted 后 pending 仍为 pending）。
  * 这两类的处置语义归后续阶段，不在这里用猜测的理由取消。
  */
-function carryPendingInputsToNextRound(run: typeof agentRun.$inferSelect, requestId: string): void {
+function carryPendingInputsToNextRound(
+  run: typeof agentRun.$inferSelect,
+  requestId: string,
+  internalOnly: boolean,
+): void {
   const pending = db
     .select({ messageId: agentRunInput.messageId })
     .from(agentRunInput)
+    .innerJoin(message, eq(message.id, agentRunInput.messageId))
     .where(
       and(
+        internalOnly ? eq(message.senderKind, "assistant_work_input") : undefined,
         eq(agentRunInput.runId, run.id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
@@ -604,7 +649,7 @@ function carryPendingInputsToNextRound(run: typeof agentRun.$inferSelect, reques
   if (pending.length === 0) return;
   // 下一轮就是「同 instance 没有活跃 run」时新排的那条 run；所有未投递输入共用它。
   const next = activeRunFor(
-    { instanceId: run.instanceId, chatId: run.chatId, projectId: run.projectId },
+    { instanceId: run.instanceId, chatId: run.chatId, projectId: run.projectId, side: run.side },
     requestId,
   );
   for (const entry of pending) {
@@ -670,6 +715,7 @@ export function appendAutomationRunInput(
     current,
     instance,
     ctx,
+    { side: AGENT_SIDE.working },
   );
 }
 
@@ -772,13 +818,31 @@ type TransitionData = {
   errorCode?: string;
   errorMessage?: string;
   assistantMessageId?: string;
+  originRunId?: string;
 };
+
+function assistantDmOrigin(row: typeof agentRun.$inferSelect, ctx: ProjectContext) {
+  if (!isAssistantWorkingDm(row)) return undefined;
+  return (
+    latestAgentRun(row.chatId, ctx, AGENT_SIDE.chat)?.id ??
+    activeRunFor(
+      {
+        instanceId: row.instanceId,
+        chatId: row.chatId,
+        projectId: row.projectId,
+        side: AGENT_SIDE.chat,
+      },
+      row.requestId,
+    ).id
+  );
+}
 
 export function transitionAgentRun(
   id: string,
   status: AgentRunStatus,
   data: TransitionData,
   ctx: ProjectContext,
+  workReply?: string,
 ): AgentRun {
   let settledActivity: ChatRunActivity["activity"] | undefined;
   let endedAt: Date | undefined;
@@ -795,7 +859,14 @@ export function transitionAgentRun(
       ) {
         throw new AgentRunError("conflict", "Run 缺少实际执行配置");
       }
-      if (status === "completed" && (data.stopReason !== "stop" || !data.assistantMessageId)) {
+      const terminal = status !== "queued" && status !== "running";
+      const originRunId =
+        data.originRunId ?? row.originRunId ?? (terminal ? assistantDmOrigin(row, ctx) : undefined);
+      if (
+        status === "completed" &&
+        (data.stopReason !== "stop" ||
+          (!data.assistantMessageId && !(originRunId && workReply?.trim())))
+      ) {
         throw new AgentRunError("conflict", "Run 缺少正常完成结果");
       }
       if (status === "failed" && (!data.errorCode || !data.errorMessage?.trim())) {
@@ -803,14 +874,28 @@ export function transitionAgentRun(
       }
       // 收尾时把进程内的工作记录一并落库；终态之后的记录不再变化，
       // 因此由状态机自己取快照，调用方不需要记得传。收口时间与 settledAt 用同一个值。
-      if (status !== "queued" && status !== "running") {
+      if (terminal) {
         endedAt = new Date();
         settledActivity = settleRunActivity(id, status, endedAt.getTime());
+        if (originRunId) {
+          const updatedAt = endedAt.toISOString();
+          const reply = workReply ?? readRunReplyText(id);
+          settledActivity = {
+            current: null,
+            entries: [],
+            updatedAt,
+            ...settledActivity,
+            ...(reply
+              ? { responseStream: { text: reply, updatedAt }, latestKind: "response_stream" }
+              : {}),
+          };
+        }
       }
       const updated = db
         .update(agentRun)
         .set({
           ...data,
+          ...(originRunId ? { originRunId } : {}),
           ...(settledActivity ? { activity: settledActivity } : {}),
           status,
           ...(status === "running"
@@ -830,7 +915,12 @@ export function transitionAgentRun(
         `Agent run ${status}`,
         status === "failed" ? "error" : status === "interrupted" ? "warn" : "info",
       );
-      if (status !== "queued" && status !== "running") {
+      if (terminal) {
+        relayAssistantWork(
+          updated,
+          workReply ?? readRunReplyText(id) ?? data.errorMessage ?? "",
+          endedAt ?? new Date(),
+        );
         freezeCrewResources({ runId: id }, "run_terminal");
         if (endedAt) {
           db.update(chatThread)
@@ -854,12 +944,22 @@ export function transitionAgentRun(
 }
 
 /** Trusted internal allocator; callers revalidate control and responsibility under the writer lock. */
-export function allocateRunFor(
-  scope: { instanceId: string; chatId: string; projectId: string },
-  requestId: string,
-  now: Date,
-) {
+export function allocateRunFor(scope: RunScope, requestId: string, now: Date) {
   return activeRunFor(scope, requestId, now);
+}
+
+export function markAssistantWorkInputAdmitted(runId: string, messageId: string): void {
+  db.update(agentRunInput)
+    .set({ admittedAt: new Date() })
+    .where(
+      and(
+        eq(agentRunInput.runId, runId),
+        eq(agentRunInput.messageId, messageId),
+        eq(agentRunInput.disposition, "pending"),
+        isNull(agentRunInput.admittedAt),
+      ),
+    )
+    .run();
 }
 
 export function markRunInputDelivered(
@@ -976,29 +1076,17 @@ export function completeAgentRun(
   body: string,
   stopReason: string,
   ctx: ProjectContext,
-  resultIds?: string[],
 ): AgentRun {
   if (stopReason !== "stop") throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
-  // Brain result IDs are structured facts from the runner, never parsed from public body text.
-  if (
-    resultIds !== undefined &&
-    (!Array.isArray(resultIds) || !resultIds.every((id) => typeof id === "string"))
-  ) {
-    throw new AgentRunError("conflict", "大脑结果投递声明无效");
-  }
   // 回复流文本是唯一正文来源；runner 文本只在回复流为空时兜底，由 settleAgentRun 统一清洗。
   const reply = readRunReplyText(id) ?? body;
-  return settleAgentRun(
-    id,
-    { status: "completed", stopReason, reply, resultIds: resultIds ?? [] },
-    ctx,
-  );
+  return settleAgentRun(id, { status: "completed", stopReason, reply }, ctx);
 }
 
 export function settleAgentRun(
   id: string,
   outcome:
-    | { status: "completed"; stopReason: "stop"; reply: string; resultIds?: string[] }
+    | { status: "completed"; stopReason: "stop"; reply: string }
     | {
         status: "failed";
         errorCode: string;
@@ -1021,32 +1109,13 @@ export function settleAgentRun(
         )
       )
         throw new AgentRunError("conflict", `Run 不能从 ${row.status} 变为 ${outcome.status}`);
-      const { reply, status, ...outcomeData } = outcome;
-      const { resultIds = [], ...data } = {
-        resultIds: undefined as string[] | undefined,
-        ...outcomeData,
-      };
-      // An interrupted chat-side run may have streamed a result without completing
-      // the declaration and freshness transaction. Never publish that partial reply.
-      const hasBrainClaim =
-        status !== "completed" &&
-        db
-          .select({ id: assistantBrainResult.id })
-          .from(assistantBrainResult)
-          .where(eq(assistantBrainResult.deliveryClaimRunId, id))
-          .get();
-      const streamedReply = readRunReplyText(id);
-      const body = hasBrainClaim
-        ? undefined
-        : streamedReply !== undefined
-          ? streamedReply
-          : reply === undefined
-            ? undefined
-            : stripBrainResultMarker(reply, true).trim();
+      const { reply, status, ...data } = outcome;
+      const body = readRunReplyText(id) ?? reply?.trim();
       if (status === "completed" && (outcome.stopReason !== "stop" || !body))
         throw new AgentRunError("conflict", "Run 未返回有效的正常回复");
+      const assistantDmWork = row.originRunId !== null || isAssistantWorkingDm(row);
       let assistantMessageId = row.assistantMessageId ?? undefined;
-      if (row.status === "running" && body && !assistantMessageId) {
+      if (row.status === "running" && body && !assistantMessageId && !assistantDmWork) {
         const instance = db
           .select()
           .from(agentInstance)
@@ -1101,15 +1170,14 @@ export function settleAgentRun(
             `${uncertain.length} 条 Task 输入已尝试发送但未收到 ACK，保留原 run 且不重投`,
             "warn",
           );
-        if (assistantMessageId) {
-          completeAssistantBrainResultDeliveryForRun(id, assistantMessageId, resultIds, new Date());
-        }
       }
-      const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
+      const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx, body);
       if (status === "aborted") stopApprovalCardsForRun(id);
       // 正常结束时仍未投递的输入交给下一轮（A01）。先落终态再交接：交接要找「同 instance
       // 的活跃 run」，自己刚变成 completed 才算离开活跃集合，否则会把输入改挂回自己。
-      if (status === "completed") carryPendingInputsToNextRound(row, ctx.requestId);
+      if (status === "completed" || (row.side === AGENT_SIDE.chat && row.status === "running")) {
+        carryPendingInputsToNextRound(row, ctx.requestId, status !== "completed");
+      }
       return settled;
     })
     .immediate();
@@ -1139,8 +1207,16 @@ export function queuedRunWork(): {
       and(eq(agentInstance.id, agentRun.instanceId), eq(agentInstance.chatId, chat.id)),
     )
     .innerJoin(agentProfile, eq(agentProfile.id, agentInstance.agentProfileId))
-    .where(eq(agentRun.status, "queued"))
-    .orderBy(asc(agentRun.queuedAt))
+    .where(
+      and(
+        eq(agentRun.status, "queued"),
+        sql`not exists (
+      select 1 from agent_run as running where running.instance_id = ${agentRun.instanceId}
+      and running.side = ${agentRun.side} and running.status = 'running'
+    )`,
+      ),
+    )
+    .orderBy(asc(agentRun.queuedAt), asc(sql`${agentRun}.rowid`))
     .all()
     .filter(({ run }: { run: typeof agentRun.$inferSelect }) => crewResourcesReady(run.id));
 }
@@ -1197,6 +1273,18 @@ export function previousSessionFile(runId: string, ctx: ProjectContext): string 
 }
 
 /** 在 runtime 的恢复事务里执行，诊断失败必须回滚恢复。 */
+function queuedAssistantInput(row: typeof agentRun.$inferSelect): boolean {
+  if (row.status !== "queued") return false;
+  return Boolean(
+    db
+      .select({ id: message.id })
+      .from(agentRunInput)
+      .innerJoin(message, eq(message.id, agentRunInput.messageId))
+      .where(and(eq(agentRunInput.runId, row.id), eq(message.senderKind, "assistant_work_input")))
+      .get(),
+  );
+}
+
 export function recoverAgentRuns(): void {
   sqlite
     .transaction(() => {
@@ -1206,6 +1294,29 @@ export function recoverAgentRuns(): void {
         .where(inArray(agentRun.status, ["queued", "running"]))
         .all();
       for (const row of rows) {
+        if (queuedAssistantInput(row)) continue;
+        if (isAssistantWorkingDm(row) || row.side === AGENT_SIDE.chat) {
+          const current = db
+            .select({ ownerId: chat.createdBy })
+            .from(chat)
+            .where(eq(chat.id, row.chatId))
+            .get();
+          if (current) {
+            settleAgentRun(
+              row.id,
+              {
+                status: "interrupted",
+                errorCode: "host_interrupted",
+                errorMessage: "宿主上次未正常关闭",
+              },
+              {
+                userId: current.ownerId,
+                requestId: row.requestId,
+              },
+            );
+            continue;
+          }
+        }
         const admitted = db
           .select()
           .from(agentRunInput)
@@ -1240,6 +1351,7 @@ export function interruptActiveAgentRuns(replyOf?: (runId: string) => string | u
         .innerJoin(chat, and(eq(chat.id, agentRun.chatId), eq(chat.projectId, agentRun.projectId)))
         .where(inArray(agentRun.status, ["queued", "running"]))
         .all()) {
+        if (queuedAssistantInput(row)) continue;
         const ctx = { userId: ownerId, requestId: row.requestId };
         settleAgentRun(
           row.id,

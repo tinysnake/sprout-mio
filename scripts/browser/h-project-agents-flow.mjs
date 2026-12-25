@@ -239,16 +239,27 @@ await check("add_and_remove_member_roundtrip", async () => {
       ),
     agentName,
   );
-  await page.click(`[data-testid="member-remove"][data-agent-profile-id="${agentId}"]`);
-  await page.getByTestId("confirm-member-mutation").click();
-  const blocker = page.getByTestId("member-blocker-owner_duties");
-  await blocker.waitFor();
-  if (!(await blocker.innerText()).includes("先在该 Chat 变更负责人")) {
-    throw new Error("lead 移除必须显示负责人 blocker 与下一步说明");
+  // 项目负责人固定为小助理：不可移除、显示固定身份；普通 worker 可移除，不受负责人阻塞。
+  const assistantRow = page.locator('[data-testid="member-item"]', {
+    has: page.locator('[data-testid="member-item-name"]', { hasText: /^Lulu/ }),
+  });
+  await assistantRow.waitFor();
+  const assistantText = await assistantRow.innerText();
+  const assistantRemovable = (await assistantRow.getByTestId("member-remove").count()) > 0;
+  if (!assistantText.includes("小助理 · 项目负责人") || assistantRemovable) {
+    throw new Error("小助理成员必须显示固定身份且不可移除");
   }
-  await page.getByTestId("cancel-member-mutation").click();
-  const leadRow = page.locator(`[data-testid="member-item"][data-agent-profile-id="${agentId}"]`);
-  if (!(await leadRow.isVisible())) throw new Error("被 blocker 阻止的 lead 必须保留");
+  const workerRow = page.locator(`[data-testid="member-item"][data-agent-profile-id="${agentId}"]`);
+  await workerRow.getByTestId("member-remove").click();
+  await page.getByTestId("confirm-member-mutation").click();
+  const removedFeedbackLocator = page.getByTestId("members-feedback");
+  await removedFeedbackLocator.waitFor();
+  if (!(await removedFeedbackLocator.innerText()).includes("Agent 已从 Project 移除")) {
+    throw new Error("普通 worker 移除应直接成功，不再被负责人阻塞");
+  }
+  await workerRow.waitFor({ state: "detached" });
+  if ((await assistantRow.count()) !== 1) throw new Error("移除 worker 不能影响小助理成员");
+  await shot(page, "p2-h-project-members-after-worker-removal");
 
   await page.getByTestId("add-member-trigger").click();
   await page.getByTestId("add-member-select").selectOption({ label: removableName });
@@ -268,9 +279,9 @@ await check("add_and_remove_member_roundtrip", async () => {
     "add_and_remove_member_roundtrip",
     afterReload &&
       afterCancel &&
-      (await leadRow.isVisible()) &&
+      (await assistantRow.count()) === 1 &&
       pathOf() === `${projectPath}/members`,
-    `lead ${agentName} 移除显示 blocker；非 lead ${removableName} 加入刷新后保留、取消后保留、确认后消失`,
+    `小助理固定不可移除；普通 worker ${removableName} 加入刷新后保留、取消后保留、确认后消失`,
   );
 });
 

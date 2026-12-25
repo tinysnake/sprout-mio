@@ -16,9 +16,12 @@ export type ReplySession = {
 export function ReplyStream({
   text,
   onOpen,
+  align = "end",
 }: {
   text: string;
   onOpen?: (trigger: HTMLButtonElement) => void;
+  /** end：跟随运行末尾；start：从顶部阅读（工作 run 的历史回复流）。 */
+  align?: "end" | "start";
 }) {
   const textRef = useRef<HTMLSpanElement>(null);
   const [overflow, setOverflow] = useState(false);
@@ -44,8 +47,9 @@ export function ReplyStream({
       <Icon as={MessageSquareText} size={12} className="mt-1 shrink-0 text-muted-foreground" />
       <span
         className={cn(
-          "flex max-h-[5lh] min-w-0 flex-1 flex-col justify-end overflow-hidden",
-          clickable && "[mask-image:linear-gradient(transparent,black_1lh)]",
+          "flex max-h-[5lh] min-w-0 flex-1 flex-col overflow-hidden",
+          align === "start" ? "justify-start" : "justify-end",
+          clickable && (align === "start" ? "reply-stream-fade-bottom" : "reply-stream-fade-top"),
         )}
       >
         <span ref={textRef} className="shrink-0 wrap-anywhere whitespace-pre-wrap">
@@ -53,7 +57,12 @@ export function ReplyStream({
         </span>
       </span>
       {clickable && (
-        <span className="absolute top-0 left-1/2 grid h-4 w-6 -translate-x-1/2 place-items-center rounded-full bg-card text-muted-foreground group-hover:bg-hover group-hover:text-foreground">
+        <span
+          className={cn(
+            "absolute left-1/2 grid h-4 w-6 -translate-x-1/2 place-items-center rounded-full bg-card text-muted-foreground group-hover:bg-hover group-hover:text-foreground",
+            align === "start" ? "bottom-0" : "top-0",
+          )}
+        >
           <Icon as={ChevronUp} size={16} />
         </span>
       )}
@@ -62,10 +71,11 @@ export function ReplyStream({
   const layout =
     "relative flex w-full items-start gap-2 rounded-control text-left text-xs leading-5 text-foreground";
   return (
-    <div className="mx-3 border-b border-border py-2">
+    <div className="mx-3 border-b border-border py-2" data-reply-align={align}>
       {clickable ? (
         <button
           data-testid="reply-stream"
+          data-reply-align={align}
           type="button"
           aria-haspopup="dialog"
           aria-label="查看回复流全文"
@@ -78,7 +88,7 @@ export function ReplyStream({
           {content}
         </button>
       ) : (
-        <div data-testid="reply-stream" className={layout}>
+        <div data-testid="reply-stream" data-reply-align={align} className={layout}>
           {content}
         </div>
       )}

@@ -19,6 +19,7 @@ import type { ComposerEditorHandle } from "./composer-editor";
 import type { ComposerAttachment } from "./attachment-bar";
 import type { MentionMember } from "./mention-picker";
 import { MessageList } from "./message-list";
+import { conversationRunSide, sideRunState, type WorkingRunView } from "./chat-run-display";
 import { chatDisplayName } from "./chat-display";
 import { RunStatusPanel, isRunActive, runStatusLabel } from "./run-status";
 import { useReplyStreamOverlay } from "./reply-stream-host";
@@ -155,6 +156,8 @@ export function ChatThread({
   knownSenders,
   runFacts,
   runActivityByMessage,
+  settledRunsByRun,
+  workingRunsByOrigin,
   runActivitiesError,
   automationRuleLink,
   skills = { state: "unavailable", items: [] },
@@ -223,6 +226,10 @@ export function ChatThread({
   runFacts?: Map<string, readonly InfoHubRunSummary[]>;
   /** 已结束 run 的完整工作记录：键是产出该记录的 assistant 消息。 */
   runActivityByMessage?: ReadonlyMap<string, ChatRunActivity>;
+  /** 全部已结束记录按 runId 索引，供回复流弹窗定位无消息的工作侧记录。 */
+  settledRunsByRun?: ReadonlyMap<string, ChatRunActivity>;
+  /** 工作侧交办 run 按来源 chat-side runId 分组挂载。 */
+  workingRunsByOrigin?: ReadonlyMap<string, readonly WorkingRunView[]>;
   runActivitiesError?: string;
   skills?: import("../../contracts/skill").ChatSkillChoices;
   onSkillsRefresh?: () => void;
@@ -251,18 +258,21 @@ export function ChatThread({
   const anchorPage = useRef(-1);
   const [atBottom, setAtBottom] = useState(() => crewReturnAnchor(chat.id) === undefined);
   const count = messages.ok ? messages.data.length : 0;
-  const active = runState.ok ? isRunActive(runState.data) : false;
   const effectiveKind = kind ?? chat.kind;
+  const runSide = conversationRunSide(profile, effectiveKind);
+  const active = runState.ok ? isRunActive(runState.data, runSide) : false;
+  const primaryRuns = runState.ok ? sideRunState(runState.data, runSide) : null;
   const { openReplyStream, replyDialog } = useReplyStreamOverlay({
     chatId: chat.id,
     messages,
     runState,
     runActivityByMessage,
+    settledRunsByRun,
   });
   const composerStatusLabel = runState.ok
-    ? effectiveKind !== "dm" && runState.data.active.length > 0
-      ? `${runState.data.active.length} 个 Agent 进行中`
-      : runStatusLabel(runState.data)
+    ? effectiveKind !== "dm" && (primaryRuns?.active.length ?? 0) > 0
+      ? `${primaryRuns?.active.length ?? 0} 个 Agent 进行中`
+      : runStatusLabel(runState.data, runSide)
     : "";
   const first = useRef(crewReturnAnchor(chat.id) === undefined);
   const oldestId = messages.ok ? (messages.data[0]?.id ?? null) : null;
@@ -640,6 +650,8 @@ export function ChatThread({
               knownSenders={knownSenders}
               runFacts={runFacts}
               runActivityByMessage={runActivityByMessage}
+              workingRunsByOrigin={workingRunsByOrigin}
+              onOpenReplyStream={openReplyStream}
               automationRuleLink={automationRuleLink}
               onStartThread={onStartThread}
             />
@@ -657,6 +669,8 @@ export function ChatThread({
               knownSenders={knownSenders}
               runFacts={runFacts}
               runActivityByMessage={runActivityByMessage}
+              workingRunsByOrigin={workingRunsByOrigin}
+              onOpenReplyStream={openReplyStream}
               automationRuleLink={automationRuleLink}
               onStartThread={onStartThread}
             />
@@ -670,6 +684,8 @@ export function ChatThread({
               onStopRun={onStopRun}
               stoppingRunId={stoppingRunId}
               onOpenReplyStream={openReplyStream}
+              side={runSide}
+              workingRunsByOrigin={workingRunsByOrigin}
             />
           </>
         )}

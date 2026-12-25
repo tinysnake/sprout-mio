@@ -7,7 +7,7 @@
 | 用户要做什么 | 功能地图 | 涉及的入口 |
 | --- | --- | --- |
 | 登录后创建项目、配置项目、管理 Agent 和项目成员 | [Project 与 Agent](project-agents.md) | `/login`、`/projects`、`/agents`、项目设置与成员页 |
-| 自动任命/换任 Project Lead、查看普通协作与系统事件、在 Inbox 处理事件决策 | [Project Lead 与协作](project-lead-collab.md) | 项目设置、成员页、Chat 右栏「子会话」→「协作」、Inbox |
+| 查看固定小助理负责人、普通协作与系统事件，在 Inbox 处理事件决策 | [小助理负责人与协作](project-lead-collab.md) | 成员页、Chat 右栏「子会话」→「协作」、Inbox |
 | 发起 DM、发送消息、查看运行状态与恢复历史 | [Chat 与 Run](chat-runs.md) | 项目对话列表、新建 Chat、Info Hub 的 DM 链接、Chat 深链 |
 | 在当前上下文查看成员、Chat、Run 和租约事实 | [Info Hub](info-hub.md) | 项目和 Chat 的信息面板 |
 | 在 Chat 右侧栏浏览工作区文件并在中栏预览 markdown、代码、csv、html、图片、音视频与 pdf | [工作区文件](workspace-files.md) | Chat 右侧栏的文件页签、中栏文件页签与新标签页入口 |

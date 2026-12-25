@@ -65,11 +65,13 @@ it("upgrades legacy Agent settings, run history, brain attempts and grants to ex
         ('chat-grant',printf('%064d',1),'assistant','human','p','assistant-dm','assistant-instance','chat-run',1,2),
         ('worker-grant',printf('%064d',2),'worker','human','p','worker-dm','worker-instance','worker-run',1,2);
     `);
+    sqlite.pragma("foreign_keys = OFF");
     migrate(drizzle(sqlite), { migrationsFolder: "drizzle" });
+    sqlite.pragma("foreign_keys = ON");
     expect(sqlite.pragma("foreign_key_check")).toEqual([]);
     const profiles = sqlite
       .prepare(
-        "SELECT id, model, effort, chat_side_enabled, chat_side_model, chat_side_effort FROM agent_profile ORDER BY id",
+        "SELECT id, model, effort, chat_side_enabled, chat_side_model, chat_side_effort FROM agent_profile WHERE id IN ('assistant','worker') ORDER BY id",
       )
       .all();
     expect(profiles).toEqual([
@@ -95,8 +97,8 @@ it("upgrades legacy Agent settings, run history, brain attempts and grants to ex
       { id: "queued-chat-run", side: "chat", session_id: "assistant-session" },
       { id: "worker-run", side: "working", session_id: "worker-session" },
     ]);
-    expect(sqlite.prepare("SELECT side FROM assistant_brain_attempt").get()).toEqual({
-      side: "working",
+    expect(sqlite.prepare("SELECT state FROM assistant_work_archive").get()).toEqual({
+      state: "running",
     });
     expect(sqlite.prepare("SELECT id, side FROM remote_tool_grant ORDER BY id").all()).toEqual([
       { id: "chat-grant", side: "chat" },
@@ -116,7 +118,6 @@ it("upgrades legacy Agent settings, run history, brain attempts and grants to ex
     for (const statement of [
       "UPDATE agent_profile SET chat_side_enabled=2",
       "UPDATE agent_run SET side='unknown'",
-      "UPDATE assistant_brain_attempt SET side='chat'",
       "UPDATE remote_tool_grant SET side='unknown'",
     ])
       expect(() => sqlite.exec(statement)).toThrow(/CHECK constraint failed/);
@@ -318,20 +319,19 @@ describe("assistant brain 0081 data migration", () => {
       for (const later of migrations.filter((m) => m.tag > migration!.tag))
         for (const statement of later.statements) sqlite.exec(statement);
 
-      process.env.DATABASE_URL = join(directory, "brain.sqlite");
-      process.env.BETTER_AUTH_SECRET = "m".repeat(64);
-      process.env.SPROUT_PI_ENABLED = "false";
-      const brainDomain = await import("../src/domain/assistant-brain");
-      expect(brainDomain.getAssistantBrainResult("abr_00000002").deliveryStatus).toBe("delivered");
-      expect(brainDomain.getAssistantBrainResult("abr_00000003").deliveryStatus).toBe(
-        "acknowledged",
-      );
       expect(
-        brainDomain.listAssistantBrainResults("cht_m").map((item) => item.deliveryStatus),
-      ).toEqual(["pending", "delivered", "acknowledged", "superseded"]);
-      expect(brainDomain.listPendingAssistantBrainResults("cht_m").map((item) => item.id)).toEqual([
-        "abr_00000001",
-      ]);
+        sqlite
+          .prepare(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name GLOB 'assistant_brain*'",
+          )
+          .all(),
+      ).toEqual([]);
+      const archive = sqlite
+        .prepare("SELECT task_id, results FROM assistant_work_archive ORDER BY task_id")
+        .all() as { task_id: string; results: string }[];
+      expect(archive.map((row) => row.task_id)).toContain("abt_00000001");
+      expect(archive.flatMap((row) => JSON.parse(row.results))).toHaveLength(4);
+      expect(sqlite.pragma("foreign_key_check")).toEqual([]);
     } finally {
       sqlite.close();
     }

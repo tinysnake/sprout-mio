@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Real production page: Project Lead, collaboration rail, system events,
+# Real production page: fixed assistant project lead, collaboration rail, system events,
 # approval provenance and narrow layout on an isolated SQLite database.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -63,9 +63,9 @@ try {
       flow.once('error', reject)
       flow.once('exit', resolve)
     })
-    assert.equal(code, 0, 'project lead collab browser flow')
+    assert.equal(code, 0, 'project assistant lead collab browser flow')
   } finally { clearTimeout(timer) }
-  console.log(`Project Lead collab browser evidence: ${directory}`)
+  console.log(`Project assistant lead collab browser evidence: ${directory}`)
 } finally {
   server.kill('SIGTERM')
   const timer = setTimeout(() => server.kill('SIGKILL'), 15_000)

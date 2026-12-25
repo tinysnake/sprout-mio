@@ -41,28 +41,38 @@ sqlite
     "INSERT INTO runtime_boot(id,started_at,phase,pid,app_version) VALUES (?,1,'ready',1,'test')",
   )
   .run(bootId);
+const accountAssistantId = newId(ID_PREFIXES.agentProfile);
+sqlite
+  .prepare(
+    "INSERT INTO agent_profile(id,name,purpose,chat_side_enabled,chat_side_assistant,created_by) VALUES (?,?,'assistant',1,1,'owner')",
+  )
+  .run(accountAssistantId, "Lulu");
 function fixture() {
   const projectId = newId(ID_PREFIXES.project),
-    crewChatId = newId(ID_PREFIXES.chat);
-  sqlite
-    .prepare("INSERT INTO project(id,name,created_by) VALUES (?,'Resources','owner')")
-    .run(projectId);
+    crewChatId = newId(ID_PREFIXES.chat),
+    assistantProfileId = accountAssistantId;
   sqlite
     .prepare(
-      "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by) VALUES (?,?,'crew','human','owner','owner')",
+      "INSERT INTO project(id,name,created_by,lead_profile_id) VALUES (?,'Resources','owner',?)",
     )
-    .run(crewChatId, projectId);
+    .run(projectId, assistantProfileId);
+  sqlite
+    .prepare(
+      "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,lead_profile_id) VALUES (?,?,'crew','human','owner','owner',?)",
+    )
+    .run(crewChatId, projectId, assistantProfileId);
   const human = { userId: "owner", bootId, now: new Date(), requestId: newId(ID_PREFIXES.request) };
-  function actor(chatId: string, status = "queued") {
-    const profileId = newId(ID_PREFIXES.agentProfile),
+  function actor(chatId: string, status = "queued", existingProfileId?: string) {
+    const profileId = existingProfileId ?? newId(ID_PREFIXES.agentProfile),
       instanceId = newId(ID_PREFIXES.instance),
       runId = newId(ID_PREFIXES.run);
-    sqlite
-      .prepare("INSERT INTO agent_profile(id,name,created_by) VALUES (?, ?,'owner')")
-      .run(profileId, profileId);
+    if (!existingProfileId)
+      sqlite
+        .prepare("INSERT INTO agent_profile(id,name,created_by) VALUES (?, ?,'owner')")
+        .run(profileId, profileId);
     sqlite
       .prepare(
-        "INSERT INTO project_member(project_id,agent_profile_id,added_by) VALUES (?,?,'owner')",
+        "INSERT OR IGNORE INTO project_member(project_id,agent_profile_id,added_by) VALUES (?,?,'owner')",
       )
       .run(projectId, profileId);
     sqlite
@@ -92,8 +102,7 @@ function fixture() {
   sqlite
     .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'human','owner')")
     .run(crewChatId);
-  const lead = actor(crewChatId, "running");
-  sqlite.prepare("UPDATE chat SET lead_profile_id=? WHERE id=?").run(lead.profileId, crewChatId);
+  const lead = actor(crewChatId, "running", assistantProfileId);
   function worker() {
     const chatId = newId(ID_PREFIXES.chat),
       delegationId = newId(ID_PREFIXES.delegation);
@@ -303,6 +312,10 @@ test("lead change and member removal cannot discard active resource responsibili
   };
   assert.throws(() => setCrewLead(f.crewChatId, w.profileId, 0, actor));
   assert.throws(() => removeCrewMember(f.crewChatId, { kind: "agent", id: w.profileId }, 0, actor));
+  assert.throws(() =>
+    removeCrewMember(f.crewChatId, { kind: "agent", id: f.lead.profileId }, 0, actor),
+  );
+  assert.equal(row(r.id).state, "active");
   sqlite
     .prepare("DELETE FROM project_member WHERE project_id=? AND agent_profile_id=?")
     .run(f.projectId, w.profileId);

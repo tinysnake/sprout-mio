@@ -10,3 +10,11 @@
   vertical-align: -2px;
   background: var(--status-running);
 }
+
+/* 点击打开全文前，滚动方向上的渐变提示：end 渐变在顶部，start 渐变在底部。 */
+.reply-stream-fade-top {
+  mask-image: linear-gradient(transparent, black 1lh);
+}
+.reply-stream-fade-bottom {
+  mask-image: linear-gradient(black calc(100% - 1lh), transparent);
+}

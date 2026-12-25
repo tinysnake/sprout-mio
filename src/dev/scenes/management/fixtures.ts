@@ -33,15 +33,14 @@ export const demoProject: Project = {
 export const demoProfiles: AgentProfile[] = [
   {
     id: "agp_33333333",
-    name: "Amenda",
-    jobTitle: "全能秘书",
-    description: "整理上下文、拆解任务并盯住收口；把可独立验收的活拆给合适的成员。",
+    name: "Lulu",
+    description: "随和明快，主动接住杂事，把待办和上下文整理清楚。",
     persona:
-      "负责整理上下文、拆解任务并盯住收口。回答先给结论，再给依据；不确定的事实必须标注来源。",
+      "随和明快，说话简短。主动接住杂事，把待办和上下文整理清楚。需要判断的事先问，不替人做决定。",
     harness: "pi",
-    purpose: "worker",
-    chatSideEnabled: false,
-    chatSideAssistant: false,
+    purpose: "assistant",
+    chatSideEnabled: true,
+    chatSideAssistant: true,
     createdBy: "demo-human",
     createdAt: "2026-09-28T01:00:00.000Z",
     updatedAt: "2026-10-16T03:20:00.000Z",
@@ -178,7 +177,7 @@ const demoBlockedRunIds = { runId: "run_aaaa1111", instanceId: "ins_aaaa1111" };
 const demoBlockedChat = {
   chatId: "cnv_44444444",
   chatKind: "dm" as const,
-  title: "与 Amenda 的私聊",
+  title: "与 Lulu 的私聊",
 };
 export const demoOwnerChat = {
   chatId: "cnv_55555555",

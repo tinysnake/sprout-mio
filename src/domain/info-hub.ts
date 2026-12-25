@@ -716,7 +716,7 @@ export function getChatInfo(chatId: string, ctx: ProjectContext): ChatInfoView {
     .where(
       and(
         eq(message.chatId, chatId),
-        ne(message.senderKind, "assistant_brain_wake"),
+        ne(message.senderKind, "assistant_work_input"),
         visibleMessageCondition(chatId, chat.projectId, ctx),
       ),
     )

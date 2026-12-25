@@ -5,7 +5,6 @@ import {
   useRouter,
   useSearch,
 } from "@tanstack/react-router";
-import { BrainCollabPage } from "../../components/chat/brain-collab-page";
 import { ChatPane } from "../../components/chat/chat-pane";
 import { SelectedRunPanel } from "../../components/chat/run-status";
 import {
@@ -72,20 +71,6 @@ function ProjectChatDetailPage() {
         </Link>
         <ResultError error={loader.error} testId="chat-error" />
       </div>
-    );
-
-  if (loader.brainCollab)
-    return (
-      <BrainCollabPage
-        projectId={projectId}
-        chatId={chatId}
-        result={loader.brainCollab}
-        humanName={human?.name ?? ""}
-        inspectorOpen={open}
-        onToggleInspector={() => setOpen(!open)}
-        filesOpen={filesOpen}
-        onToggleFiles={toggleFiles}
-      />
     );
 
   const liveInfo = loader.info.ok

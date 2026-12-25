@@ -48,7 +48,8 @@ await startRuntime();
 const { sqlite } = await import("../src/db");
 const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
 const { createProject } = await import("../src/domain/project");
-const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
+const { createAgentProfile, addProjectMember, getAgentProfile } =
+  await import("../src/domain/agent");
 const { createCrewChat } = await import("./fixtures/crew-chat");
 const chats = await import("../src/domain/chat");
 const runs = await import("../src/domain/agent-run");
@@ -71,11 +72,11 @@ sqlite
   )
   .run(ctx.userId, ctx.userId, "start@test.example");
 const project = createProject({ name: "Delegation start" }, ctx);
-const lead = createAgentProfile({ name: "Lead", persona: "", harness: "pi" }, ctx);
+const lead = getAgentProfile(project.leadProfileId!, ctx);
 const worker = createAgentProfile({ name: "Worker", persona: "", harness: "pi" }, ctx);
 const otherWorker = createAgentProfile({ name: "Other Worker", persona: "", harness: "pi" }, ctx);
 const outsider = createAgentProfile({ name: "Outsider", persona: "", harness: "pi" }, ctx);
-for (const p of [lead, worker, otherWorker, outsider]) addProjectMember(project.id, p.id, ctx);
+for (const p of [worker, otherWorker, outsider]) addProjectMember(project.id, p.id, ctx);
 function crew() {
   return createCrewChat(
     project.id,

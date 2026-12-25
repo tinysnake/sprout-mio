@@ -2,29 +2,15 @@ import { waitForDelegationStart } from "../domain/delegation-start";
 import { coordinateCrewResource } from "./crew-resource-coordinator";
 import { CrewResourceError } from "../domain/crew-resource";
 import { assistantCallSchema } from "../contracts/assistant";
-import {
-  assistantBrainPrincipal,
-  chatSidePrincipal,
-  dispatchAssistantCall,
-} from "../domain/assistant";
-import {
-  assistantBrainControlInputSchema,
-  assistantBrainControlResponseSchema,
-  assistantBrainSubmitInputSchema,
-  assistantBrainSubmitResponseSchema,
-} from "../contracts/assistant-brain";
+import { dispatchAssistantCall } from "../domain/assistant";
 import { AGENT_SIDE, type AgentSide } from "../contracts/agent-execution";
-import { dispatchAssistantBrainControl } from "../domain/assistant-brain-chat-side";
-import {
-  getAssistantBrainAttemptRuntime,
-  resolveAssistantBrainContextSteerSequence,
-  recordAssistantBrainSubmission,
-} from "../domain/assistant-brain-runtime";
+import { dispatchAssistantWork } from "../domain/assistant-dispatch";
 import { readRunActivity } from "./pi-host/run-activity";
 import { randomBytes } from "node:crypto";
 import { and, eq, isNull, lt } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
+  assistantDispatchResponseSchema,
   remoteAgentRequestSchema,
   taskGetResponseSchema,
   taskListResponseSchema,
@@ -41,10 +27,6 @@ import { db, sqlite } from "../db";
 import {
   agentInstance,
   agentRun,
-  assistantBrain,
-  assistantBrainAttempt,
-  assistantBrainTask,
-  assistantBrainToolGrant,
   chat,
   chatEffectiveMember,
   project,
@@ -119,17 +101,6 @@ type LiveGrant = { runId: string; bootId: string; process: PiSessionProcess };
 const scope = globalThis as typeof globalThis & { sproutRemoteGrants?: Map<string, LiveGrant> };
 const registry = (scope.sproutRemoteGrants ??= new Map());
 const GRANT_TTL_MS = 15 * 60 * 1000;
-const BRAIN_GRANT_TTL_MS = 30 * 60 * 1000;
-type LiveBrainGrant = {
-  grantId: string;
-  attemptId: string;
-  bootId: string;
-  process: PiSessionProcess;
-};
-const brainScope = globalThis as typeof globalThis & {
-  sproutAssistantBrainGrants?: Map<string, LiveBrainGrant>;
-};
-const brainRegistry = (brainScope.sproutAssistantBrainGrants ??= new Map());
 function actor(runId: string) {
   const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
   const instance =
@@ -227,196 +198,11 @@ export function revokeRemoteToolGrant(runId: string, ctx: RuntimeContext): void 
     })
     .immediate();
 }
-export function issueAssistantBrainToolGrant(
-  taskId: string,
-  attemptId: string,
-  process: PiSessionProcess,
-  ctx: RuntimeContext,
-): RemoteToolGrant {
-  const snapshot = runtimeSnapshot();
-  if (!snapshot.ready || snapshot.bootId !== ctx.bootId || !process.pid)
-    throw new RemoteError("remote_run_inactive");
-  const secret = randomBytes(32).toString("base64url");
-  const grant = sqlite
-    .transaction(() => {
-      const attempt = db
-        .select()
-        .from(assistantBrainAttempt)
-        .where(eq(assistantBrainAttempt.id, attemptId))
-        .get();
-      const task =
-        attempt &&
-        db.select().from(assistantBrainTask).where(eq(assistantBrainTask.id, taskId)).get();
-      const brain = task
-        ? db.select().from(assistantBrain).where(eq(assistantBrain.id, task.brainId)).get()
-        : undefined;
-      if (!attempt || !task || !brain || attempt.taskId !== task.id || task.brainId !== brain.id)
-        throw new RemoteError("remote_run_inactive");
-      const chatRow = db.select().from(chat).where(eq(chat.id, brain.assistantChatId)).get();
-      if (
-        !chatRow ||
-        !chatRow.createdBy ||
-        !attempt ||
-        !task ||
-        !brain ||
-        attempt.status !== "running" ||
-        task.status !== "running"
-      )
-        throw new RemoteError("remote_run_inactive");
-      const ownerId = chatRow.ownerId ?? chatRow.createdBy;
-      assistantBrainPrincipal({
-        userId: ownerId,
-        projectId: brain.projectId,
-        chatId: brain.assistantChatId,
-        agentProfileId: brain.agentProfileId,
-        taskId: task.id,
-        attemptId: attempt.id,
-        requestId: ctx.requestId,
-      });
-      if (
-        db
-          .select()
-          .from(assistantBrainToolGrant)
-          .where(eq(assistantBrainToolGrant.attemptId, attemptId))
-          .get()
-      )
-        throw new RemoteError("remote_request_conflict");
-      const id = newId(ID_PREFIXES.remoteToolGrant);
-      const expiresAt = new Date(ctx.now.getTime() + BRAIN_GRANT_TTL_MS);
-      db.insert(assistantBrainToolGrant)
-        .values({
-          id,
-          secretHash: hashCredential(secret),
-          brainId: brain.id,
-          taskId: task.id,
-          attemptId: attempt.id,
-          userId: ownerId,
-          projectId: brain.projectId,
-          chatId: brain.assistantChatId,
-          issuedAt: ctx.now,
-          expiresAt,
-        })
-        .run();
-      return { id, projectId: brain.projectId, expiresAt };
-    })
-    .immediate();
-  brainRegistry.set(grant.id, {
-    grantId: grant.id,
-    attemptId,
-    bootId: ctx.bootId,
-    process,
-  });
-  return {
-    endpoint: new URL("/api/remote/agent", `http://127.0.0.1:${config.PORT}`).href,
-    secret,
-    expiresAt: grant.expiresAt.toISOString(),
-    projectId: grant.projectId,
-  };
-}
-
-export function revokeAssistantBrainToolGrant(attemptId: string, ctx: RuntimeContext): void {
-  for (const [id, live] of brainRegistry)
-    if (live.attemptId === attemptId) brainRegistry.delete(id);
-  sqlite
-    .transaction(() => {
-      const grant = db
-        .select()
-        .from(assistantBrainToolGrant)
-        .where(eq(assistantBrainToolGrant.attemptId, attemptId))
-        .get();
-      if (grant && !grant.revokedAt)
-        db.update(assistantBrainToolGrant)
-          .set({ revokedAt: new Date(Math.max(ctx.now.getTime(), grant.issuedAt.getTime())) })
-          .where(eq(assistantBrainToolGrant.id, grant.id))
-          .run();
-    })
-    .immediate();
-}
-
-type BrainRemoteContext = {
-  kind: "brain";
-  grantId: string;
-  brainId: string;
-  taskId: string;
-  attemptId: string;
-  userId: string;
-  projectId: string;
-  chatId: string;
-  agentProfileId: string;
-  requestId: string;
-  now: Date;
-};
-
-function authenticateBrain(request: Request, ctx: RuntimeContext): BrainRemoteContext | null {
-  const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
-  if (!bearer) return null;
-  const grant = db
-    .select()
-    .from(assistantBrainToolGrant)
-    .where(eq(assistantBrainToolGrant.secretHash, hashCredential(bearer[1])))
-    .get();
-  if (!grant) return null;
-  if (grant.revokedAt || grant.expiresAt <= ctx.now) throw new RemoteError("remote_grant_invalid");
-  const live = brainRegistry.get(grant.id);
-  if (
-    !live ||
-    live.attemptId !== grant.attemptId ||
-    live.bootId !== ctx.bootId ||
-    !live.process.pid
-  )
-    throw new RemoteError("remote_run_inactive");
-  const { attempt, task, brain } = getAssistantBrainAttemptRuntime(grant.attemptId);
-  if (
-    attempt.taskId !== grant.taskId ||
-    task.id !== grant.taskId ||
-    brain.id !== grant.brainId ||
-    brain.projectId !== grant.projectId ||
-    brain.assistantChatId !== grant.chatId ||
-    attempt.id !== grant.attemptId ||
-    attempt.status !== "running" ||
-    task.status !== "running"
-  )
-    throw new RemoteError("remote_run_inactive");
-  assistantBrainPrincipal({
-    userId: grant.userId,
-    projectId: grant.projectId,
-    chatId: grant.chatId,
-    agentProfileId: brain.agentProfileId,
-    taskId: grant.taskId,
-    attemptId: grant.attemptId,
-    requestId: ctx.requestId,
-  });
-  return {
-    kind: "brain",
-    grantId: grant.id,
-    brainId: grant.brainId,
-    taskId: grant.taskId,
-    attemptId: grant.attemptId,
-    userId: grant.userId,
-    projectId: grant.projectId,
-    chatId: grant.chatId,
-    agentProfileId: brain.agentProfileId,
-    requestId: ctx.requestId,
-    now: ctx.now,
-  };
-}
-
 function authenticateRequest(
   request: Request,
   ctx: RuntimeContext,
-): (AgentRemoteContext & { kind: "run"; side: AgentSide }) | BrainRemoteContext {
-  const bearer = /^Bearer ([A-Za-z0-9_-]{43})$/.exec(request.headers.get("authorization") ?? "");
-  if (bearer) {
-    const runGrant = db
-      .select({ id: remoteToolGrant.id })
-      .from(remoteToolGrant)
-      .where(eq(remoteToolGrant.secretHash, hashCredential(bearer[1])))
-      .get();
-    if (runGrant) return { kind: "run", ...authenticate(request, ctx) };
-  }
-  const brain = authenticateBrain(request, ctx);
-  if (brain) return brain;
-  throw new RemoteError("remote_grant_invalid");
+): AgentRemoteContext & { kind: "run"; side: AgentSide } {
+  return { kind: "run", ...authenticate(request, ctx) };
 }
 
 function renewApprovalWaitGrant(grantId: string, now: Date): void {
@@ -534,56 +320,20 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           (parsed.call.input as { projectId?: string }).projectId !== actorContext.projectId
         )
           throw new RemoteError("not_found");
-        if (actorContext.kind === "brain") {
-          const brainContext = {
-            userId: actorContext.userId,
-            projectId: actorContext.projectId,
-            chatId: actorContext.chatId,
-            agentProfileId: actorContext.agentProfileId,
-            taskId: actorContext.taskId,
-            attemptId: actorContext.attemptId,
-            requestId,
-          };
-          void brainContext;
-          if (assistant.success) throw new RemoteError("not_found");
-          if (parsed.call.type === "assistant_brain_submit") {
-            const input = assistantBrainSubmitInputSchema.parse(parsed.call.input);
-            if (input.contextSteerMessageIds === undefined) throw new RemoteError("conflict");
-            const steerSequence = resolveAssistantBrainContextSteerSequence(
-              actorContext.attemptId,
-              input.contextSteerMessageIds,
-            );
-            recordAssistantBrainSubmission(
-              actorContext.attemptId,
-              { kind: input.kind, text: input.text },
-              steerSequence,
-              current.now,
-            );
-            return assistantBrainSubmitResponseSchema.parse({ accepted: true });
-          }
-          throw new RemoteError("not_found");
-        }
         if (actorContext.side === AGENT_SIDE.chat) {
-          if (parsed.call.type === "assistant_brain_control") {
-            const input = assistantBrainControlInputSchema.parse(parsed.call.input);
-            const principal = chatSidePrincipal(
-              actorContext.runId,
-              actorContext.userId,
+          if (parsed.call.type === "dispatch") {
+            const { instance } = actor(actorContext.runId);
+            const projectContext: ProjectContext = {
+              userId: actorContext.userId,
               requestId,
-              { watch: true },
-            );
-            return assistantBrainControlResponseSchema.parse(
-              dispatchAssistantBrainControl(
-                {
-                  chatId: principal.current.id,
-                  projectId: principal.current.projectId,
-                  runId: principal.run.id,
-                  userId: actorContext.userId,
-                  requestId,
-                },
-                input,
-                current.now,
-              ),
+              agent: {
+                agentProfileId: instance.agentProfileId,
+                instanceId: actorContext.instanceId,
+                runId: actorContext.runId,
+              },
+            };
+            return assistantDispatchResponseSchema.parse(
+              dispatchAssistantWork(actorContext.runId, parsed.call.input.body, projectContext),
             );
           }
           if (!assistant.success) throw new RemoteError("not_found");
@@ -597,11 +347,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           );
         }
         if (assistant.success) throw new RemoteError("not_found");
-        if (
-          parsed.call.type === "assistant_brain_submit" ||
-          parsed.call.type === "assistant_brain_control"
-        )
-          throw new RemoteError("not_found");
+        if (parsed.call.type === "dispatch") throw new RemoteError("not_found");
         switch (parsed.call.type) {
           case "crew_resource":
             try {

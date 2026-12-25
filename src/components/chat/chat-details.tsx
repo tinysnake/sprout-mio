@@ -16,7 +16,6 @@ import {
   addCrewMemberFn,
   clearChatTitleFn,
   removeCrewMemberFn,
-  setCrewLeadFn,
   updateChatTitleFn,
 } from "../../server/functions/chat";
 import { Button } from "../ui/button";
@@ -113,7 +112,6 @@ export function ChatDetails({
   // Agent 当 owner 时，`canChangeOwner` 已经包含 d6 的 Project 创建者兜底。
   const governance = session.governance;
   const currentMembers: ChatMember[] = members.ok ? members.data : [];
-  const leadCandidates = currentMembers.filter((member) => member.memberKind === "agent");
   const governanceCopy = governanceNote(chat.kind, governance);
   // 资料块跟着成员行的选中态；默认不选中，Crew 里因此没有「第一个 Agent」的猜测。
   // DM 只有一个 Agent 成员、没有歧义，沿用 P4b 的默认展示。
@@ -365,17 +363,6 @@ export function ChatDetails({
                 </dd>
               </dl>
               <div className="flex flex-wrap items-center gap-2">
-                {governance.canChangeLead && leadCandidates.length > 0 && (
-                  <LeadDialog
-                    chatId={chat.id}
-                    currentLeadProfileId={chat.leadProfileId ?? ""}
-                    revision={chat.governanceRevision}
-                    members={leadCandidates}
-                    names={profileNames}
-                    note={governanceCopy}
-                    onChanged={onChanged}
-                  />
-                )}
                 {governance.canRenameTitle && (
                   <ChatTitleEditor
                     chat={chat}
@@ -387,9 +374,7 @@ export function ChatDetails({
                   />
                 )}
               </div>
-              {/* 治理提示随「变更负责人」入口走：能改的人打开对话框才看到规则；
-                  不能改的人没有那个入口，说明留在原处解释为什么。成员段只说成员规则。 */}
-              {!governance.canChangeLead && governanceCopy && (
+              {governanceCopy && (
                 <p
                   data-testid="chat-governance-note"
                   className="text-[10px] leading-5 text-muted-foreground"
@@ -737,116 +722,6 @@ function RemoveMemberButton({
   );
 }
 
-function LeadDialog({
-  chatId,
-  currentLeadProfileId,
-  revision,
-  members,
-  names,
-  note,
-  onChanged,
-}: {
-  chatId: string;
-  currentLeadProfileId: string;
-  revision: number;
-  members: ChatMember[];
-  names: Map<string, string>;
-  note: string;
-  onChanged: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const offeredSelection = currentLeadProfileId || (members[0]?.memberId ?? "");
-  const [selected, setSelected] = useState(offeredSelection);
-  const [pending, setPending] = useState(false);
-  const [error, setError] = useState<AppError | null>(null);
-
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!selected || selected === currentLeadProfileId || pending) return;
-    setPending(true);
-    setError(null);
-    try {
-      const result = await setCrewLeadFn({
-        data: { chatId, leadProfileId: selected, expectedRevision: revision },
-      });
-      if (!result.ok) {
-        setError(result.error);
-        return;
-      }
-      setOpen(false);
-      onChanged();
-    } catch (cause) {
-      setError(toAppError(cause, newId(ID_PREFIXES.request)));
-    } finally {
-      setPending(false);
-    }
-  }
-
-  return (
-    <Dialog
-      open={open}
-      onOpenChange={(nextOpen) => {
-        setOpen(nextOpen);
-        if (nextOpen) {
-          setSelected(offeredSelection);
-          setError(null);
-        }
-      }}
-    >
-      <DialogTrigger
-        data-testid="chat-lead-edit"
-        data-governance-action="lead_change"
-        render={<Button type="button" variant="secondary" size="sm" />}
-      >
-        更改 lead
-      </DialogTrigger>
-      <DialogContent data-testid="chat-lead-dialog">
-        <DialogHeader>
-          <DialogTitle>更改 lead</DialogTitle>
-        </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
-          {note && (
-            <p
-              data-testid="chat-governance-note"
-              className="text-[10px] leading-5 text-muted-foreground"
-            >
-              {note}
-            </p>
-          )}
-          <select
-            data-testid="chat-lead-select"
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-            className="min-h-8.5 w-full rounded-control border border-input bg-background px-2.5 text-xs"
-          >
-            {members.map((member) => (
-              <option key={member.memberId} value={member.memberId}>
-                {names.get(member.memberId) ?? "Agent"}
-                {member.memberId === currentLeadProfileId ? " · 当前 lead" : ""}
-              </option>
-            ))}
-          </select>
-          {error && <ChatErrorNotice error={error} testId="chat-lead-error" />}
-          <div className="flex justify-end gap-2">
-            <Button type="button" variant="secondary" onClick={() => setOpen(false)}>
-              取消
-            </Button>
-            <Button
-              type="submit"
-              data-testid="chat-lead-submit"
-              loading={pending}
-              disabled={!selected || selected === currentLeadProfileId}
-            >
-              保存更改
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-/** 成员资料块：DM 提到面板最上方，群聊里跟随选中的成员行。 */
 function MemberIdentity({
   name,
   profile,

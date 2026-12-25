@@ -69,6 +69,26 @@ async function sameText(page, id, expected) {
   await test(page, id).waitFor();
   assert.equal(await test(page, id).textContent(), expected, id);
 }
+// Project 自动带唯一小助理成员：成员与 Info Hub 面板都可能有多行，按 profile id 定位验收的那一行。
+async function sameMemberName(page, agentProfileId, expected) {
+  const name = page.locator(
+    `[data-testid="member-item"][data-agent-profile-id="${agentProfileId}"] [data-testid="member-item-name"]`,
+  );
+  await name.waitFor();
+  assert.equal(await name.textContent(), expected, "member-item-name");
+}
+async function infoAgentItem(page, agentProfileId, expected) {
+  const item = page.locator(
+    `[data-testid="info-agent-item"][data-agent-profile-id="${agentProfileId}"]`,
+  );
+  await item.waitFor();
+  assert.equal(
+    await item.getByTestId("info-agent-name").textContent(),
+    expected,
+    "info-agent-name",
+  );
+  return item;
+}
 async function sameInput(page, id, expected) {
   await test(page, id).waitFor();
   assert.equal(await test(page, id).inputValue(), expected, id);
@@ -356,9 +376,9 @@ async function before() {
   await test(page, "add-member-trigger").click();
   await test(page, "add-member-select").selectOption({ label: agentName });
   await test(page, "add-member-submit").click();
-  await sameText(page, "member-item-name", agentName);
+  await sameMemberName(page, agentProfileId, agentName);
   await goto(page, `${project.path}/chats`);
-  await test(page, "dm-start").click();
+  await page.locator(`[data-testid="dm-start"][data-agent-profile-id="${agentProfileId}"]`).click();
   await test(page, "chat-pane").waitFor();
   const chatPath = new URL(page.url()).pathname;
   const original = await chat(page);
@@ -432,7 +452,9 @@ async function before() {
   });
   await check("repeat_DM_keeps_chat_and_instance", page, async () => {
     await goto(page, `${project.path}/chats`);
-    await test(page, "dm-start").click();
+    await page
+      .locator(`[data-testid="dm-start"][data-agent-profile-id="${agentProfileId}"]`)
+      .click();
     assert.deepEqual(await chat(page), observed);
     return { chatId: observed.chatId, instanceId: observed.instanceId };
   });
@@ -443,7 +465,9 @@ async function before() {
     assert.equal(await test(page, "chat-empty-state").count(), 1);
     assert.equal(await test(page, "chat-empty-state").locator("h2").innerText(), "选择一条 Chat");
     assert.equal(await test(page, "chats-title").locator("h1").count(), 0);
-    await test(page, "chat-empty-state").getByTestId("dm-start").waitFor();
+    await test(page, "chat-empty-state")
+      .locator(`[data-testid="dm-start"][data-agent-profile-id="${agentProfileId}"]`)
+      .waitFor();
     return { entered: project.path, landed: new URL(page.url()).pathname };
   });
   const targets = [
@@ -465,14 +489,14 @@ async function before() {
         assert((facts.id ?? "").includes(project.id), `settings must show ${project.id}`);
         assert.equal(facts.name, project.name);
         await openProjectInfoHub(page);
-        await sameText(page, "info-agent-name", agentName);
-        assert.equal(await test(page, "info-agent-dm-link").getAttribute("href"), chatPath);
+        const item = await infoAgentItem(page, agentProfileId, agentName);
+        assert.equal(await item.getByTestId("info-agent-dm-link").getAttribute("href"), chatPath);
       },
     },
     {
       key: "members",
       path: `${project.path}/members`,
-      assert: () => sameText(page, "member-item-name", agentName),
+      assert: () => sameMemberName(page, agentProfileId, agentName),
     },
     {
       key: "chats",

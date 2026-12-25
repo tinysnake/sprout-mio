@@ -1,20 +1,18 @@
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
-import { agentProfile, chatMember, diagnosticEvent, project, projectMember } from "../db/schema";
+import { chatMember, diagnosticEvent, project, projectMember } from "../db/schema";
 import { ensureProjectCrew, initializeCrewLead } from "./chat";
+import {
+  DEFAULT_ASSISTANT_NAME,
+  DEFAULT_ASSISTANT_PERSONA,
+  ensureAccountAssistantProfile,
+} from "./project-assistant";
 
 /**
  * 默认 Agent 的固定内容。model 与 effort 留空，运行时沿用宿主 Pi 的默认值，
  * 因此这里不写入任何占位取值。
  */
 const DEFAULT_PROJECT_NAME = "我的项目";
-const DEFAULT_AGENT_NAME = "Amenda";
-const DEFAULT_AGENT_JOB_TITLE = "全能秘书";
-const DEFAULT_AGENT_PERSONA = [
-  "随和明快，说话简短。",
-  "主动接住杂事，把待办和上下文整理清楚。",
-  "需要判断的事先问，不替人做决定。",
-].join("\n");
 
 export type BootstrapResult = {
   projectId: string;
@@ -37,7 +35,7 @@ export function createDefaultProjectForHuman(
   return sqlite.transaction(() => {
     const at = new Date(Math.floor(now.getTime() / 1000) * 1000);
     const projectId = newId(ID_PREFIXES.project);
-    const agentProfileId = newId(ID_PREFIXES.agentProfile);
+    const agentProfileId = ensureAccountAssistantProfile(userId, at);
 
     db.insert(project)
       .values({
@@ -52,23 +50,9 @@ export function createDefaultProjectForHuman(
       })
       .run();
 
-    db.insert(agentProfile)
-      .values({
-        id: agentProfileId,
-        name: DEFAULT_AGENT_NAME,
-        jobTitle: DEFAULT_AGENT_JOB_TITLE,
-        persona: DEFAULT_AGENT_PERSONA,
-        harness: "pi",
-        model: null,
-        effort: null,
-        createdBy: userId,
-        createdAt: at,
-        updatedAt: at,
-      })
-      .run();
-
     db.insert(projectMember)
       .values({ projectId, agentProfileId, addedBy: userId, addedAt: at })
+      .onConflictDoNothing()
       .run();
 
     // 注册时的默认 Agent 是第一个 Project Agent，因此同时成为 Crew 的 lead。
@@ -99,7 +83,7 @@ export function createDefaultProjectForHuman(
 /** 供测试与文档引用，避免默认文案在多处重复。 */
 export const defaultProjectSeed = {
   projectName: DEFAULT_PROJECT_NAME,
-  agentName: DEFAULT_AGENT_NAME,
-  jobTitle: DEFAULT_AGENT_JOB_TITLE,
-  persona: DEFAULT_AGENT_PERSONA,
+  agentName: DEFAULT_ASSISTANT_NAME,
+  jobTitle: null,
+  persona: DEFAULT_ASSISTANT_PERSONA,
 } as const;

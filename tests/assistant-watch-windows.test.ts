@@ -14,7 +14,8 @@ const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
 const { createProject } = await import("../src/domain/project");
-const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
+const { createAgentProfile, addProjectMember, updateAgentProfile } =
+  await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const runs = await import("../src/domain/agent-run");
 const assistant = await import("../src/domain/assistant");
@@ -28,15 +29,14 @@ sqlite
     "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,0,1,1)",
   )
   .run(ctx.userId, "Human", "windows@test.example");
-const project = createProject({ name: "Window project" }, ctx);
 const instant = new Date(Date.now() + 2000);
 const at = (seconds: number) => new Date(instant.getTime() + seconds * 1000);
 let sequence = 0;
 function fixture() {
   const n = ++sequence;
-  const helper = createAgentProfile({ name: `Helper ${n}`, purpose: "assistant" }, ctx);
+  const project = createProject({ name: "Window project" }, ctx);
+  const helper = updateAgentProfile(project.leadProfileId!, { name: `Helper ${n}` }, ctx);
   const worker = createAgentProfile({ name: `Worker ${n}` }, ctx);
-  addProjectMember(project.id, helper.id, ctx);
   addProjectMember(project.id, worker.id, ctx);
   const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
   const target = chats.createDirectChat(project.id, worker.id, ctx).chat;
@@ -90,7 +90,7 @@ function fixture() {
       );
     return { msg, run };
   };
-  return { dm, target, worker, run, call, events, say };
+  return { project, dm, target, worker, run, call, events, say };
 }
 afterEach(() => {
   sqlite
@@ -106,7 +106,7 @@ describe("Chat watch digest windows", () => {
   it("waits 60s for multiple messages/terminal runs, persists one content digest and continues across windows", () => {
     const f = fixture();
     f.say("Historical content must stay out", -10);
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+    observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
     f.say("Investigate the upload timeout", 5);
     f.say("The retry limit should be three", 20);
     observer.sampleAssistantRuns(at(59));
@@ -146,12 +146,12 @@ describe("Chat watch digest windows", () => {
   });
   it("captures message-free terminal activity in the same SQLite timestamp second as consent exactly once", () => {
     const f = fixture();
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+    observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
     const instance = sqlite
       .prepare("SELECT id FROM agent_instance WHERE chat_id=?")
       .get(f.target.id) as { id: string };
     const run = runs.allocateRunFor(
-      { projectId: project.id, chatId: f.target.id, instanceId: instance.id },
+      { projectId: f.project.id, chatId: f.target.id, instanceId: instance.id },
       ctx.requestId,
       instant,
     );
@@ -187,10 +187,10 @@ describe("Chat watch digest windows", () => {
   });
   it("finds new activity beyond a page of unchanged active runs", () => {
     const f = fixture();
-    const target = chats.listChats(project.id, ctx).find((chat) => chat.kind === "crew")!;
+    const target = chats.listChats(f.project.id, ctx).find((chat) => chat.kind === "crew")!;
     const watch = observer.setAssistantWatch(
       f.dm.id,
-      project.id,
+      f.project.id,
       target.id,
       true,
       ctx,
@@ -205,7 +205,7 @@ describe("Chat watch digest windows", () => {
     const profiles = [f.worker];
     for (let i = 0; i < 50; i++) {
       const profile = createAgentProfile({ name: `Page worker ${sequence}-${i}` }, ctx);
-      addProjectMember(project.id, profile.id, ctx);
+      addProjectMember(f.project.id, profile.id, ctx);
       sqlite
         .prepare(
           "INSERT OR IGNORE INTO chat_member(chat_id,member_kind,member_id) VALUES (?, 'agent', ?)",
@@ -216,7 +216,7 @@ describe("Chat watch digest windows", () => {
     const observedRuns = profiles.map((profile, index) => {
       const instance = chats.ensureInstance(target.id, profile.id, ctx);
       const run = runs.allocateRunFor(
-        { projectId: project.id, chatId: target.id, instanceId: instance.id },
+        { projectId: f.project.id, chatId: target.id, instanceId: instance.id },
         ctx.requestId,
         at(2),
       );
@@ -239,7 +239,7 @@ describe("Chat watch digest windows", () => {
     const f = fixture();
     const watch = observer.setAssistantWatch(
       f.dm.id,
-      project.id,
+      f.project.id,
       f.target.id,
       true,
       ctx,
@@ -261,7 +261,7 @@ describe("Chat watch digest windows", () => {
       .run(Math.floor(at(10).getTime() / 1000), reply.id);
     const updated = observer.setAssistantWatch(
       f.dm.id,
-      project.id,
+      f.project.id,
       f.target.id,
       true,
       ctx,
@@ -283,7 +283,7 @@ describe("Chat watch digest windows", () => {
     const f = fixture();
     const watch = observer.setAssistantWatch(
       f.dm.id,
-      project.id,
+      f.project.id,
       f.target.id,
       true,
       ctx,
@@ -291,7 +291,7 @@ describe("Chat watch digest windows", () => {
       60,
     );
     const target = {
-      targetProjectId: project.id,
+      targetProjectId: f.project.id,
       targetChatId: f.target.id,
       sampledAt: at(1).toISOString(),
     };
@@ -334,7 +334,7 @@ describe("Chat watch digest windows", () => {
         kind: "decision",
         watchIntent: true,
         intervalSeconds: 60,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         sampledAt: instant.toISOString(),
         body: "Old confirmation",
@@ -387,7 +387,16 @@ describe("Chat watch digest windows", () => {
       assistant.assistantPanel(f.dm.id, ctx).decisions.some((decision) => decision.id === event.id),
     ).toBe(false);
     expect(() =>
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, at(2), 60, event.id),
+      observer.setAssistantWatch(
+        f.dm.id,
+        f.project.id,
+        f.target.id,
+        true,
+        ctx,
+        at(2),
+        60,
+        event.id,
+      ),
     ).toThrow(/关注意图已处理/);
     expect(f.call(true)).toMatchObject({ action: "enabled", active: true });
   });
@@ -398,7 +407,7 @@ describe("Chat watch digest windows", () => {
       assistantActionSchema.safeParse({
         action: "watch",
         chatId: f.dm.id,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         active: false,
         eventId: "",
@@ -407,7 +416,7 @@ describe("Chat watch digest windows", () => {
     expect(() =>
       observer.setAssistantWatch(
         f.dm.id,
-        project.id,
+        f.project.id,
         f.target.id,
         false,
         ctx,
@@ -419,7 +428,7 @@ describe("Chat watch digest windows", () => {
     expect(() =>
       observer.setAssistantWatch(
         f.dm.id,
-        project.id,
+        f.project.id,
         f.target.id,
         true,
         ctx,
@@ -440,7 +449,7 @@ describe("Chat watch digest windows", () => {
         kind: "decision",
         watchIntent: true,
         intervalSeconds: 60,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         sampledAt: instant.toISOString(),
         body: "Old confirmation",
@@ -451,7 +460,16 @@ describe("Chat watch digest windows", () => {
     const event = sqlite
       .prepare("SELECT id FROM assistant_event WHERE assistant_chat_id=? AND event_key=?")
       .get(f.dm.id, "legacy-confirmed-intent") as { id: string };
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60, event.id);
+    observer.setAssistantWatch(
+      f.dm.id,
+      f.project.id,
+      f.target.id,
+      true,
+      ctx,
+      instant,
+      60,
+      event.id,
+    );
     const changed = assistant.dispatchAssistantCall(
       f.run.id,
       ctx.userId,
@@ -481,7 +499,7 @@ describe("Chat watch digest windows", () => {
     expect(() =>
       observer.setAssistantWatch(
         f.dm.id,
-        project.id,
+        f.project.id,
         f.target.id,
         true,
         ctx,
@@ -493,7 +511,7 @@ describe("Chat watch digest windows", () => {
     expect(() =>
       observer.setAssistantWatch(
         f.dm.id,
-        project.id,
+        f.project.id,
         f.target.id,
         false,
         ctx,
@@ -506,7 +524,7 @@ describe("Chat watch digest windows", () => {
       action({
         action: "watch",
         chatId: f.dm.id,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         active: true,
         eventId: event.id,
@@ -516,7 +534,7 @@ describe("Chat watch digest windows", () => {
       action({
         action: "watch",
         chatId: f.dm.id,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         active: false,
         eventId: event.id,
@@ -527,7 +545,7 @@ describe("Chat watch digest windows", () => {
       action({
         action: "watch",
         chatId: f.dm.id,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         active: false,
       }),
@@ -575,13 +593,13 @@ describe("Chat watch digest windows", () => {
       assistant.assistantPanel(f.dm.id, ctx).watches.filter((w) => w.revokedAt === null),
     ).toEqual([]);
     expect(() =>
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, false, {
+      observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, false, {
         ...ctx,
         userId: "foreign",
       }),
     ).toThrow();
     expect(() =>
-      observer.setAssistantWatch(second.dm.id, project.id, second.target.id, false, {
+      observer.setAssistantWatch(second.dm.id, second.project.id, second.target.id, false, {
         ...ctx,
         userId: "foreign",
       }),
@@ -589,7 +607,7 @@ describe("Chat watch digest windows", () => {
   });
   it("bounds sampled content with traceable source IDs and does not replay the omitted remainder", () => {
     const f = fixture();
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+    observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
     const insert = sqlite.prepare(
       "INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES (?,?,'human',?,?,?)",
     );
@@ -616,7 +634,7 @@ describe("Chat watch digest windows", () => {
     const f = fixture();
     const channel = sqlite
       .prepare("SELECT id FROM chat WHERE project_id=? AND kind='crew' ORDER BY rowid LIMIT 1")
-      .get(project.id) as { id: string };
+      .get(f.project.id) as { id: string };
     assistant.captureAssistantFact(
       f.dm.id,
       "public-watch",
@@ -624,7 +642,7 @@ describe("Chat watch digest windows", () => {
         kind: "decision",
         watchIntent: true,
         intervalSeconds: 60,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: channel.id,
         sampledAt: instant.toISOString(),
         body: "关注公共频道",
@@ -635,7 +653,16 @@ describe("Chat watch digest windows", () => {
       .assistantPanel(f.dm.id, ctx)
       .decisions.find((e) => e.fact.watchIntent)!;
     expect(pending.targetLabel).toBe("Window project");
-    observer.setAssistantWatch(f.dm.id, project.id, channel.id, true, ctx, instant, 60, pending.id);
+    observer.setAssistantWatch(
+      f.dm.id,
+      f.project.id,
+      channel.id,
+      true,
+      ctx,
+      instant,
+      60,
+      pending.id,
+    );
     expect(assistant.assistantPanel(f.dm.id, ctx).watches[0].targetLabel).toBe(pending.targetLabel);
   });
   it("parses stop without overloading intervalSeconds", () => {
@@ -654,7 +681,7 @@ describe("Chat watch digest windows", () => {
     expect(
       assistantCallSchema.safeParse({
         type: "watch",
-        input: { projectId: project.id, chatId: "chat", intervalSeconds: 60 },
+        input: { projectId: "prj_0000000000000000", chatId: "chat", intervalSeconds: 60 },
       }).success,
     ).toBe(false);
     expect(
@@ -675,7 +702,7 @@ describe("Chat watch digest windows", () => {
     const f = fixture();
     const watch = observer.setAssistantWatch(
       f.dm.id,
-      project.id,
+      f.project.id,
       f.target.id,
       true,
       ctx,
@@ -727,7 +754,7 @@ describe("Chat watch digest windows", () => {
     expect(
       context.find((m: { sourceId: string; body: string }) => m.sourceId === claim.event.id)?.body,
     ).toBe(semantic);
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, false, ctx, at(63));
+    observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, false, ctx, at(63));
     expect(
       readAssistantNativeFacts(f.dm.id, ctx).some(
         (m: { sourceId: string }) => m.sourceId === claim.event.id,
@@ -741,7 +768,7 @@ describe("Chat watch digest windows", () => {
   it("recovers crashed leases with fenced attempts, bounded retries and exactly one explicit failure delivery", () => {
     settleWatchSummaries(at(10000));
     const f = fixture();
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+    observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
     f.say("A real progress update", 5);
     observer.sampleAssistantRuns(at(60));
     let [claim] = summaries.claimAssistantWatchSummaries(at(60));
@@ -783,7 +810,7 @@ describe("Chat watch digest windows", () => {
     settleWatchSummaries(at(10000));
     for (const phase of ["before claim", "after generation", "before delivery"] as const) {
       const f = fixture();
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+      observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
       f.say("Private watched material", 5);
       observer.sampleAssistantRuns(at(60));
       const claim =
@@ -847,7 +874,7 @@ describe("Chat watch digest windows", () => {
     const enabled = f.call();
     expect(enabled).toMatchObject({
       action: "enabled",
-      projectId: project.id,
+      projectId: f.project.id,
       target: { chatId: f.target.id, kind: "dm" },
       active: true,
       intervalSeconds: 60,
@@ -873,7 +900,7 @@ describe("Chat watch digest windows", () => {
     const blocked = fixture();
     observer.setAssistantWatch(
       blocked.dm.id,
-      project.id,
+      blocked.project.id,
       blocked.target.id,
       true,
       ctx,
@@ -904,7 +931,15 @@ describe("Chat watch digest windows", () => {
       .prepare("UPDATE assistant_watch_summary SET next_attempt_at=? WHERE event_id=?")
       .run(at(10000).getTime(), first.id);
     const ready = fixture();
-    observer.setAssistantWatch(ready.dm.id, project.id, ready.target.id, true, ctx, at(60), 60);
+    observer.setAssistantWatch(
+      ready.dm.id,
+      ready.project.id,
+      ready.target.id,
+      true,
+      ctx,
+      at(60),
+      60,
+    );
     ready.say("finished the discussion", 65);
     observer.sampleAssistantRuns(at(120));
     const [claim] = summaries.claimAssistantWatchSummaries(at(120));
@@ -924,7 +959,7 @@ describe("Chat watch digest windows", () => {
     const f = fixture();
     const watch = observer.setAssistantWatch(
       f.dm.id,
-      project.id,
+      f.project.id,
       f.target.id,
       true,
       ctx,
@@ -937,7 +972,7 @@ describe("Chat watch digest windows", () => {
       {
         kind: "periodic",
         watchId: watch.watchId,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         sampledAt: instant.toISOString(),
         body: "Human: old raw content",
@@ -964,12 +999,12 @@ describe("Chat watch digest windows", () => {
   });
   it("returns every accessible active watch beyond one page with real target kind and names", () => {
     const f = fixture();
-    observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+    observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
     for (let i = 0; i < 51; i++) {
       const group = createCrewChat(
-        project.id,
+        f.project.id,
         {
-          projectId: project.id,
+          projectId: f.project.id,
           title: `Watched Group ${i}`,
           members: [
             { kind: "human", id: ctx.userId },
@@ -979,12 +1014,12 @@ describe("Chat watch digest windows", () => {
         },
         { kind: "human", userId: ctx.userId, ctx },
       );
-      observer.setAssistantWatch(f.dm.id, project.id, group.id, true, ctx, instant, 60);
+      observer.setAssistantWatch(f.dm.id, f.project.id, group.id, true, ctx, instant, 60);
     }
     const publicChannel = sqlite
       .prepare("SELECT id FROM chat WHERE project_id=? AND kind='crew' ORDER BY rowid LIMIT 1")
-      .get(project.id) as { id: string };
-    observer.setAssistantWatch(f.dm.id, project.id, publicChannel.id, true, ctx, instant, 60);
+      .get(f.project.id) as { id: string };
+    observer.setAssistantWatch(f.dm.id, f.project.id, publicChannel.id, true, ctx, instant, 60);
     const active = assistant.assistantPanel(f.dm.id, ctx).watches;
     expect(active).toHaveLength(53);
     expect(active.find((w) => w.targetChatId === f.target.id)).toMatchObject({
@@ -1007,7 +1042,7 @@ describe("Chat watch digest windows", () => {
     settleWatchSummaries(at(10000));
     const fixtures = Array.from({ length: 3 }, () => fixture());
     for (const f of fixtures) {
-      observer.setAssistantWatch(f.dm.id, project.id, f.target.id, true, ctx, instant, 60);
+      observer.setAssistantWatch(f.dm.id, f.project.id, f.target.id, true, ctx, instant, 60);
       f.say("A bounded independent summary", 5);
     }
     observer.sampleAssistantRuns(at(60));
@@ -1027,12 +1062,7 @@ describe("Chat watch digest windows", () => {
     const { rescheduleWatch } = await import("../src/domain/assistant-interest");
     const f = fixture();
     const projectB = createProject({ name: "Window project B" }, ctx);
-    const helperB = createAgentProfile(
-      { name: `Helper B ${++sequence}`, purpose: "assistant" },
-      ctx,
-    );
     const workerB = createAgentProfile({ name: `Worker B ${++sequence}` }, ctx);
-    addProjectMember(projectB.id, helperB.id, ctx);
     addProjectMember(projectB.id, workerB.id, ctx);
     const targetB = chats.createDirectChat(projectB.id, workerB.id, ctx).chat;
     const action = (value: unknown) =>
@@ -1052,16 +1082,16 @@ describe("Chat watch digest windows", () => {
 
     // An ordinary chat-side DM (worker, not assistant) cannot use the legacy watch entry.
     const ordinary = createAgentProfile({ name: `Ordinary chat ${sequence} worker` }, ctx);
-    addProjectMember(project.id, ordinary.id, ctx);
+    addProjectMember(f.project.id, ordinary.id, ctx);
     sqlite
       .prepare("UPDATE agent_profile SET chat_side_enabled=1, chat_side_assistant=0 WHERE id=?")
       .run(ordinary.id);
-    const ordinaryDm = chats.createDirectChat(project.id, ordinary.id, ctx).chat;
+    const ordinaryDm = chats.createDirectChat(f.project.id, ordinary.id, ctx).chat;
     expect(
       action({
         action: "watch",
         chatId: ordinaryDm.id,
-        targetProjectId: project.id,
+        targetProjectId: f.project.id,
         targetChatId: f.target.id,
         active: true,
         intervalSeconds: 60,

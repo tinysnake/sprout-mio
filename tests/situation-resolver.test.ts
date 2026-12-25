@@ -14,7 +14,8 @@ migrateDatabase();
 const { sqlite } = await import("../src/db");
 const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { createProject } = await import("../src/domain/project");
-const { addProjectMember, createAgentProfile } = await import("../src/domain/agent");
+const { addProjectMember, createAgentProfile, getAgentProfile } =
+  await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const runs = await import("../src/domain/agent-run");
 const { dispatchDelegation } = await import("../src/domain/delegation");
@@ -30,6 +31,7 @@ sqlite
   .run(userId, "Owner", "situation@test.example");
 const human: ProjectContext = { userId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "Situation" }, human);
+const assistant = getAgentProfile(project.leadProfileId!, human);
 const lead = createAgentProfile({ name: "Lead", persona: "", harness: "pi" }, human);
 const worker = createAgentProfile({ name: "Worker", persona: "", harness: "pi" }, human);
 const other = createAgentProfile({ name: "Other", persona: "", harness: "pi" }, human);
@@ -102,20 +104,21 @@ describe("resolveRunSituation", () => {
         title: "阿尔法小队",
         members: [
           { kind: "human", id: userId },
+          { kind: "agent", id: assistant.id },
           { kind: "agent", id: lead.id },
           { kind: "agent", id: worker.id },
           { kind: "agent", id: other.id },
         ],
-        initialOwner: { kind: "agent", id: lead.id },
+        initialOwner: { kind: "agent", id: assistant.id },
       }),
       { kind: "human", userId, ctx: human },
     );
     chats.sendMessage(crew.id, { senderKind: "human", senderId: userId, body: "目标" }, human);
     const run = queuedRun(crew.id);
     expect(
-      resolveRunSituation(run.id, runContext(lead.id, run), {
-        id: lead.id,
-        name: lead.name,
+      resolveRunSituation(run.id, runContext(assistant.id, run), {
+        id: assistant.id,
+        name: assistant.name,
       }),
     ).toEqual({ kind: "crew_lead", crewName: "阿尔法小队" });
   });
@@ -128,10 +131,11 @@ describe("resolveRunSituation", () => {
         title: "贝塔小队",
         members: [
           { kind: "human", id: userId },
+          { kind: "agent", id: assistant.id },
           { kind: "agent", id: lead.id },
           { kind: "agent", id: worker.id },
         ],
-        initialOwner: { kind: "agent", id: lead.id },
+        initialOwner: { kind: "agent", id: assistant.id },
       }),
       { kind: "human", userId, ctx: human },
     );
@@ -142,7 +146,7 @@ describe("resolveRunSituation", () => {
     );
     const run = queuedRun(crew.id);
     expect(() =>
-      resolveRunSituation(run.id, runContext(lead.id, run), {
+      resolveRunSituation(run.id, runContext(assistant.id, run), {
         id: other.id,
         name: other.name,
       }),
@@ -157,10 +161,11 @@ describe("resolveRunSituation", () => {
         title: "委派小队",
         members: [
           { kind: "human", id: userId },
+          { kind: "agent", id: assistant.id },
           { kind: "agent", id: lead.id },
           { kind: "agent", id: worker.id },
         ],
-        initialOwner: { kind: "agent", id: lead.id },
+        initialOwner: { kind: "agent", id: assistant.id },
       }),
       { kind: "human", userId, ctx: human },
     );
@@ -182,7 +187,7 @@ describe("resolveRunSituation", () => {
     ).toEqual({
       kind: "delegation_worker",
       delegationId: dispatched.delegationId,
-      leadName: "Lead",
+      leadName: assistant.name,
     });
   });
 });

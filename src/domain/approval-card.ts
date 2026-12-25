@@ -1,3 +1,4 @@
+import { relayAssistantWork } from "./assistant-dispatch";
 import { and, asc, desc, eq, inArray, isNotNull, isNull, lt, lte, or, sql } from "drizzle-orm";
 import {
   APPROVAL_CARD_LIMITS,
@@ -503,6 +504,8 @@ export function createApprovalCard(
         .run();
       if (parsed.kind === "blocking") {
         insertBlockingDeliveryTx(cardRow(cardId)!, now, reserveWait);
+        const run = db.select().from(agentRun).where(eq(agentRun.id, agent.runId)).get();
+        if (run) relayAssistantWork(run, `${parsed.title}\n${parsed.description ?? ""}`, now, true);
       }
     })
     .immediate();
@@ -1673,6 +1676,7 @@ function deliveryAuthority(row: DeliveryRow): { ok: true } | { ok: false; reason
         eq(agentRun.instanceId, row.targetInstanceId),
         eq(agentRun.chatId, row.targetChatId),
         eq(agentRun.projectId, row.projectId),
+        eq(agentRun.side, "working"),
         inArray(agentRun.status, ["queued", "running"]),
       ),
     )

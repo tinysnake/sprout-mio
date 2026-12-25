@@ -255,7 +255,7 @@ describe("Project cron shared admission and durable cursor", () => {
     const input = inputFor(result.messageId);
     sqlite
       .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
-      .run(current.action.chatId, agent.id);
+      .run(current.action.chatId, project.leadProfileId);
     let sent = 0;
     admitAutomationInput(input.run_id, result.messageId, () => ++sent);
     expect(sent).toBe(0);
@@ -427,12 +427,10 @@ it("gates cron initial prompt and cross-rule active steer at the real transport 
       if (first.decision !== "accepted") throw new Error("expected accepted");
       const runId = inputFor(first.messageId).run_id;
       let second: ReturnType<typeof trial> | undefined;
-      // Crew 的自动化目标跟着 lead 走；撤掉 lead 会让进行中的自动化输入失效。
+      // 停止 Crew 会让尚未提交的自动化输入失效。
       const revoke = () =>
         sqlite
-          .prepare(
-            "UPDATE chat SET lead_profile_id=NULL, crew_epoch=crew_epoch+1, governance_revision=governance_revision+1 WHERE id=?",
-          )
+          .prepare("UPDATE crew_control SET mode='stopped' WHERE chat_id=?")
           .run(current.action.chatId!);
       class Transport extends PiSessionProcess {
         override async open(config: Parameters<InstanceType<typeof PiSessionProcess>["open"]>[0]) {

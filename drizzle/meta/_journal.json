@@ -603,6 +603,20 @@
       "when": 1798107394649,
       "tag": "0085_awesome_korvac",
       "breakpoints": true
+    },
+    {
+      "idx": 86,
+      "version": "6",
+      "when": 1798189640277,
+      "tag": "0086_assistant_work_runs",
+      "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "6",
+      "when": 1798190447874,
+      "tag": "0087_project_assistant_lead",
+      "breakpoints": true
     }
   ]
 }

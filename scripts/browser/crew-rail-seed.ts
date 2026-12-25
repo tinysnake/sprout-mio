@@ -8,13 +8,19 @@ import { createCrewChat } from "../../tests/fixtures/crew-chat";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 
 const projectId = process.env.CREW_RAIL_PROJECT_ID!;
-const owner = sqlite.prepare("SELECT created_by FROM project WHERE id=?").get(projectId) as {
+const owner = sqlite
+  .prepare("SELECT created_by, lead_profile_id FROM project WHERE id=?")
+  .get(projectId) as {
   created_by: string;
+  lead_profile_id: string | null;
 };
 const ctx = { userId: owner.created_by, requestId: "req_crew_rail_gate" };
-const lead = createAgentProfile({ name: "Lead", persona: "统筹验证", harness: "pi" }, ctx);
+const assistantId = owner.lead_profile_id;
+if (!assistantId) throw new Error("Crew rail Project 缺少固定小助理 lead");
+// 旧 worker「Lead」保留为普通成员，不再是负责人；真实负责人始终是项目固定小助理。
+const legacyWorker = createAgentProfile({ name: "Lead", persona: "统筹验证", harness: "pi" }, ctx);
 const worker = createAgentProfile({ name: "Researcher", persona: "检查接口", harness: "pi" }, ctx);
-for (const agent of [lead, worker]) addProjectMember(projectId, agent.id, ctx);
+for (const agent of [legacyWorker, worker]) addProjectMember(projectId, agent.id, ctx);
 const crew = createCrewChat(
   projectId,
   {
@@ -22,7 +28,8 @@ const crew = createCrewChat(
     title: "Crew · 右栏验收",
     members: [
       { kind: "human", id: ctx.userId },
-      { kind: "agent", id: lead.id },
+      { kind: "agent", id: assistantId },
+      { kind: "agent", id: legacyWorker.id },
       { kind: "agent", id: worker.id },
     ],
   },
@@ -51,6 +58,8 @@ const crewFacts = db
   .from(chat)
   .where(eq(chat.id, crew.id))
   .get()!;
+if (crew.leadProfileId !== assistantId || crewFacts.lead !== assistantId)
+  throw new Error("Crew lead 必须固定为项目小助理");
 const activeChildId = newId(ID_PREFIXES.chat);
 db.insert(chat)
   .values({

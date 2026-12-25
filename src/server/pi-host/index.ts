@@ -24,7 +24,12 @@ const reportFailure: PiHostDeps<HostWork>["reportFailure"] = (failure) => {
 };
 
 export const piHostLayer = makePiHostLayer<HostWork>({
-  loadWork: () => queuedRunWork().map((work) => ({ ...work, instanceId: work.run.instanceId })),
+  loadWork: () =>
+    queuedRunWork().map((work) => ({
+      ...work,
+      instanceId: work.run.instanceId,
+      side: work.run.side,
+    })),
   interruptActiveRuns: () => interruptActiveAgentRuns(readRunReplyText),
   reportFailure,
   prepareRun: (work, signals) => {

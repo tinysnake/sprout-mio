@@ -335,6 +335,8 @@ async function main() {
   const toolNames = restartRequests[0].tools.map((tool: any) => tool.function.name);
   assert(toolNames.includes("sprout_observe"));
   assert(toolNames.includes("sprout_watch"));
+  assert(toolNames.includes("sprout_dispatch"));
+  assert(!toolNames.includes("sprout_assistant_brain"));
   assert(!toolNames.includes("sprout_propose"));
   assert(!toolNames.includes("sprout_approve"));
   restarted.send({ type: "close", id: "run_00000001" });
@@ -483,11 +485,15 @@ async function main() {
   });
   assert(!workingTools.includes("sprout_observe"));
   assert(!workingTools.includes("sprout_watch"));
+  assert(!workingTools.includes("sprout_dispatch"));
+  assert(workingTools.includes("sprout_status"));
+  assert(workingTools.includes("sprout_remote_shell"));
   const genericDmTools = await surfaceTools("SURFACE_GENERIC_DM", {
     chatSide: { ...restarted.open.chatSide, assistantDm: false },
   });
   assert(genericDmTools.includes("sprout_observe"));
   assert(!genericDmTools.includes("sprout_watch"));
+  assert(!genericDmTools.includes("sprout_dispatch"));
   assert(!genericDmTools.includes("sprout_assistant_brain"));
   const crewTools = await surfaceTools("SURFACE_CREW", {
     chatSide: { ...restarted.open.chatSide, assistantDm: false },

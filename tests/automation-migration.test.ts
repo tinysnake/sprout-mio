@@ -101,6 +101,7 @@ describe("0037 webhook migration: populated upgrade and SQL counterexamples", ()
             ...(row as object),
             ...runAttentionMigrationDefaults,
             side: "working",
+            origin_run_id: null,
           })),
         );
         expect(

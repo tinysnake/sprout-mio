@@ -13,7 +13,8 @@ const { sqlite } = await import("../src/db");
 const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { chatMessagePreview } = await import("../src/contracts/chat-read");
 const { createProject } = await import("../src/domain/project");
-const { addProjectMember, createAgentProfile } = await import("../src/domain/agent");
+const { addProjectMember, createAgentProfile, getAgentProfile } =
+  await import("../src/domain/agent");
 const { createDirectChat } = await import("../src/domain/chat");
 const { listChatUnread, markChatRead, senderLabelFor } = await import("../src/domain/chat-read");
 import type { ProjectContext } from "../src/domain/access";
@@ -39,9 +40,8 @@ const ctxB: ProjectContext = { userId: userB, requestId: newId(ID_PREFIXES.reque
 
 const projectA = createProject({ name: "读标记 A" }, ctxA);
 createProject({ name: "读标记 B" }, ctxB);
-const agentA = createAgentProfile({ name: "Amenda", persona: "", harness: "pi" }, ctxA);
+const agentA = getAgentProfile(projectA.leadProfileId!, ctxA);
 const agentA2 = createAgentProfile({ name: "Boris", persona: "", harness: "pi" }, ctxA);
-addProjectMember(projectA.id, agentA.id, ctxA);
 addProjectMember(projectA.id, agentA2.id, ctxA);
 const chatB = createDirectChat(projectA.id, agentA2.id, ctxA).chat;
 
@@ -86,7 +86,7 @@ describe("已读游标与未读数", () => {
     const item = items.find((entry) => entry.chatId === chat.id);
     expect(item).toBeDefined();
     expect(item?.unreadCount).toBe(1);
-    expect(item?.lastMessage?.senderLabel).toBe("Amenda");
+    expect(item?.lastMessage?.senderLabel).toBe("Lulu");
     expect(item?.lastMessage?.preview).toBe("来自 Agent 的第一条");
   });
 
@@ -132,7 +132,7 @@ describe("已读游标与未读数", () => {
     expect(chatMessagePreview("短")).toBe("短");
 
     expect(senderLabelFor("human", userA)).toBe("Ada");
-    expect(senderLabelFor("agent", agentA.id)).toBe("Amenda");
+    expect(senderLabelFor("agent", agentA.id)).toBe("Lulu");
     expect(senderLabelFor("automation", "trg_x")).toBe("自动化");
     expect(senderLabelFor("assistant_event", "ae_x")).toBe("助手");
     expect(senderLabelFor("assistant_work", "ap_x")).toBe("助手");

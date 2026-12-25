@@ -1,5 +1,7 @@
 # 沟通渠道：核心范围与决策记录
 
+> [Stage 4 小助理担任项目负责人](plans/assistant-project-lead.md) 已明确协作只读旁观与话题、Crew 成员发言的区别。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 状态：讨论中。本文记录已确认的产品决定，不代表实现已经完成。分期以 core-scope.md 为准：一期为当前范围，二期明确要做，未来方向时间未定。
 
 ## 已确认的核心
@@ -18,7 +20,7 @@
 
 ### 一期：Project 成员移除与对话状态
 
-- Agent 有活动 runs、持有租约、担任 Crew lead 或其 DM 仍有 assigned Tasks 时阻止移除；Human 先手动停止、释放或交接、改任 lead、重新分配任务，再移除。
+- Agent 有活动 runs、持有租约、其 DM 仍有 assigned Tasks 时阻止移除；Human 先手动停止、释放或交接、重新分配任务，再移除。
 - 正常移除后，该 Agent 退出所在 Crew，其 DM 归档、不可继续聊天。旧 run、待处理唤醒和新消息不能恢复被撤销的参与权；历史、施工记录及已结束 Tasks 保留，其他 Projects 不受影响。
 - 同一 Agent 重新加入 Project 时，恢复既有 DM；不自动回到原 Crew，重新加入 Crew 需要 Human 显式添加。
 
@@ -30,8 +32,8 @@
 
 ### Crew 管理
 
-- 每个 Crew 有一位 lead，必须是本 Crew 的当前 Agent 成员。每个 Project 的 Crew 唯一，不提供创建、解散或合并。
-- 第一版只有 Human 可以调整 Crew 成员和改任 lead。
+- 每个 Project 的 Crew 由项目小助理负责。小助理以工作侧出现在 Crew 成员中。每个 Project 的 Crew 唯一。
+- Human 可以调整 Crew 的普通成员。项目小助理作为固定负责人。
 - Agent lead 可以组织工作、管理任务和协作说明，不能自行执行上述 Crew 管理变更。
 
 ### Crew 内的分工与回报

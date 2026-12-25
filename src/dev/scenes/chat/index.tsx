@@ -167,7 +167,7 @@ const messages: Message[] = [
     chatId: chats[0]!.id,
     senderKind: "human",
     senderId: "usr_demo",
-    body: "评审顺序：@林澈@Amenda 先看首页信息层级，再由 @Repo 分析员 核对证据链。\n@前端审阅 麻烦确认 390 宽下不会挤成两行；邮箱 hi@example.com 只是普通文字。",
+    body: "评审顺序：@林澈@Lulu 先看首页信息层级，再由 @Repo 分析员 核对证据链。\n@前端审阅 麻烦确认 390 宽下不会挤成两行；邮箱 hi@example.com 只是普通文字。",
     createdAt: "2026-06-18T02:30:00.000Z",
     skills: [],
     mentions: [
@@ -184,7 +184,7 @@ const messages: Message[] = [
     chatId: chats[0]!.id,
     senderKind: "agent",
     senderId: profiles[0]!.id,
-    body: "行尾与换行分开验：先说结论 @Amenda\n@Repo 分析员 接着补证据，最后 @林澈",
+    body: "行尾与换行分开验：先说结论 @Lulu\n@Repo 分析员 接着补证据，最后 @林澈",
     createdAt: "2026-06-18T02:31:00.000Z",
     skills: [],
     mentions: [

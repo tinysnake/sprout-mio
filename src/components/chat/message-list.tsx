@@ -9,6 +9,7 @@ import type { MentionSpan, Message, MessageAttachmentSpan } from "../../contract
 import type { InfoHubRunSummary } from "../../contracts/info-hub";
 import { ChatAvatar } from "./chat-avatar";
 import { clockLabel } from "./format";
+import { sourceRunIdForMessage, type WorkingRunView } from "./chat-run-display";
 import { RunActivityGroup } from "./run-activity";
 import { RUN_STATUS_LABELS } from "./run-status";
 import { senderKey } from "./chat-session-display";
@@ -44,6 +45,8 @@ export function MessageList({
   knownSenders,
   runFacts,
   runActivityByMessage,
+  workingRunsByOrigin,
+  onOpenReplyStream,
   breaks = [],
   automationRuleLink,
   projectId,
@@ -63,6 +66,10 @@ export function MessageList({
   runFacts?: MessageRunFacts;
   /** 已结束 run 的完整工作记录：键是产出它的 assistant 消息 id。 */
   runActivityByMessage?: ReadonlyMap<string, ChatRunActivity>;
+  /** 工作侧交办 run：键是来源 chat-side run id，按 runId 挂到来源回复底部。 */
+  workingRunsByOrigin?: ReadonlyMap<string, readonly WorkingRunView[]>;
+  /** 打开工作侧独立回复流全文弹窗；runId 区分每个交办。 */
+  onOpenReplyStream?: (runId: string, text: string, trigger: HTMLButtonElement) => void;
   /** 每页首条消息在全量列表里的下标；缺省时整段当成一页。 */
   breaks?: readonly number[];
   /** 自动化消息指向其来源规则的入口；容器提供可导航元素，缺省时不渲染。 */
@@ -166,6 +173,9 @@ export function MessageList({
     const links = runFacts?.get(message.id) ?? [];
     const activityRecord = runActivityByMessage?.get(message.id);
     const activity = activityRecord?.activity;
+    const sourceRunId = sourceRunIdForMessage(activityRecord, links);
+    const workingRuns =
+      agentMessage && sourceRunId ? (workingRunsByOrigin?.get(sourceRunId) ?? []) : [];
     return (
       <li
         key={message.id}
@@ -304,9 +314,40 @@ export function MessageList({
           )}
           {agentMessage && activity && (
             <div data-testid="message-run-activity" className="mt-2">
-              <RunActivityGroup activity={activity} />
+              <RunActivityGroup
+                activity={activity}
+                status={activityRecord?.status}
+                runId={activityRecord?.runId}
+                side={activityRecord?.side}
+                onOpenReplyStream={
+                  onOpenReplyStream &&
+                  activityRecord &&
+                  ((text, trigger) => onOpenReplyStream(activityRecord.runId, text, trigger))
+                }
+              />
             </div>
           )}
+          {workingRuns.map((work) => (
+            <div
+              key={work.runId}
+              data-testid="working-run"
+              data-run-id={work.runId}
+              data-origin-run-id={work.originRunId}
+              className="mt-2"
+            >
+              <RunActivityGroup
+                activity={work.activity}
+                status={work.status}
+                runId={work.runId}
+                side="working"
+                replyFromTop
+                onOpenReplyStream={
+                  onOpenReplyStream &&
+                  ((text, trigger) => onOpenReplyStream(work.runId, text, trigger))
+                }
+              />
+            </div>
+          ))}
         </div>
       </li>
     );

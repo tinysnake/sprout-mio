@@ -72,7 +72,9 @@ export function ProjectMembers({
 
   const byId = new Map(profiles.map((profile) => [profile.id, profile]));
   const memberIds = new Set(members.map((member) => member.agentProfileId));
-  const candidates = profiles.filter((profile) => !memberIds.has(profile.id));
+  const candidates = profiles.filter(
+    (profile) => profile.purpose === "worker" && !memberIds.has(profile.id),
+  );
   const chosen = candidates.some((profile) => profile.id === selected)
     ? selected
     : (candidates[0]?.id ?? "");
@@ -249,7 +251,9 @@ export function ProjectMembers({
                     <strong data-testid="member-item-name" className="text-sm font-medium">
                       {profile?.name ?? member.agentProfileId}
                     </strong>
-                    <span className="text-[0.6875rem] text-muted-foreground">Agent</span>
+                    <span className="text-[0.6875rem] text-muted-foreground">
+                      {profile?.purpose === "assistant" ? "小助理 · 项目负责人" : "Agent"}
+                    </span>
                   </span>
                   <span className="mt-1.5 block text-xs leading-6 text-muted-foreground">
                     {profile?.persona || "（无人设）"}
@@ -266,26 +270,28 @@ export function ProjectMembers({
                     加入于 {new Date(member.addedAt).toLocaleDateString("zh-CN")}
                   </time>
                 </span>
-                <Button
-                  type="button"
-                  variant="destructive"
-                  size="sm"
-                  data-testid="member-remove"
-                  data-agent-profile-id={member.agentProfileId}
-                  disabled={pending}
-                  onClick={() => {
-                    setError(null);
-                    setFeedback("");
-                    setOutcome(null);
-                    setBlockedError(null);
-                    setRemoving({
-                      id: member.agentProfileId,
-                      name: profile?.name ?? member.agentProfileId,
-                    });
-                  }}
-                >
-                  移除
-                </Button>
+                {profile?.purpose === "worker" && (
+                  <Button
+                    type="button"
+                    variant="destructive"
+                    size="sm"
+                    data-testid="member-remove"
+                    data-agent-profile-id={member.agentProfileId}
+                    disabled={pending}
+                    onClick={() => {
+                      setError(null);
+                      setFeedback("");
+                      setOutcome(null);
+                      setBlockedError(null);
+                      setRemoving({
+                        id: member.agentProfileId,
+                        name: profile?.name ?? member.agentProfileId,
+                      });
+                    }}
+                  >
+                    移除
+                  </Button>
+                )}
               </div>
             </li>
           );
@@ -360,8 +366,7 @@ export function ProjectMembers({
                 leadBlocked ? (
                   <>
                     「{removing?.name ?? ""}
-                    」是现任 Project Lead，不能直接移除。请先在项目设置中换任给其他普通 Agent
-                    成员，再回来移除；没有其他合格成员时保留现任。
+                    」是账号唯一的小助理，无法移除。
                   </>
                 ) : (
                   <>

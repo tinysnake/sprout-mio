@@ -76,3 +76,45 @@ it("prepareRun 抛出时同样上报，不留无人认领的子进程", async ()
     await runtime.dispose();
   }
 });
+
+it("同一分身可以同时启动对话侧和工作侧，同侧排队继续串行", async () => {
+  const started: string[] = [];
+  const queued = [
+    { instanceId: "inst_dual", side: "chat" as const, id: "chat-1" },
+    { instanceId: "inst_dual", side: "working" as const, id: "work-1" },
+    { instanceId: "inst_dual", side: "working" as const, id: "work-2" },
+  ];
+  const runtime = ManagedRuntime.make(
+    makePiHostLayer({
+      loadWork: () => queued,
+      prepareRun: (work) => {
+        started.push(work.id);
+        return {
+          runId: work.id,
+          pid: started.length,
+          // TestClock keeps both runs active across subsequent scheduling ticks.
+          body: Effect.never,
+          abort: () => {},
+          close: async () => {},
+        };
+      },
+      interruptActiveRuns: () => {},
+      reportFailure: (failure) => {
+        throw new Error(failure.message);
+      },
+    }),
+  );
+  try {
+    await runtime.runPromise(
+      Effect.gen(function* () {
+        const host = yield* PiHost;
+        yield* startPiHost;
+        yield* TestClock.adjust(200);
+        expect(started).toEqual(["chat-1", "work-1"]);
+        expect(host.snapshot().active).toHaveLength(2);
+      }).pipe(Effect.provide(TestClock.layer())),
+    );
+  } finally {
+    await runtime.dispose();
+  }
+});

@@ -84,42 +84,62 @@ try {
   const now = new Date();
   const sqlite = db.sqlite;
 
-  // 1. 等待首位 Agent：设置页说明 + 事件先落库
+  // 1. Project 创建即有小助理负责人；设置页没有换任入口
+  const assistantId = sqlite
+    .prepare("select lead_profile_id from project where id=?")
+    .get(projectId).lead_profile_id;
+  assert.ok(assistantId, "project creation assigns a lead");
+  const assistant = agentDomain.getAgentProfile(assistantId, ctx);
+  assert.equal(assistant.purpose, "assistant");
+  assert.equal(assistant.chatSideEnabled, true);
+  assert.equal(assistant.chatSideAssistant, true);
+  assert.equal(
+    sqlite
+      .prepare("select count(*) n from project_member where project_id=? and agent_profile_id=?")
+      .get(projectId, assistantId).n,
+    1,
+  );
+  fixtures.assistant = { id: assistant.id, name: assistant.name, purpose: assistant.purpose };
   const settingsPath = `/projects/${projectId}/settings`;
   await page.goto(`${BASE}${settingsPath}`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("project-lead-waiting").waitFor();
-  assert.match(await page.getByTestId("project-lead-waiting").innerText(), /等待首位 Agent/);
+  await page.getByTestId("project-settings-id").waitFor();
+  assert.equal(await page.getByTestId("project-lead-section").count(), 0);
+  assert.equal(await page.getByTestId("project-lead-waiting").count(), 0);
   assert.equal(await page.getByTestId("project-lead-reassign-open").count(), 0);
-  await shot("01-waiting-lead-wide");
-  record("waiting_lead_settings", settingsPath);
+  assert.equal(await page.getByTestId("project-lead-value").count(), 0);
+  assert.ok(!(await page.locator("body").innerText()).includes("换任"));
+  await shot("01-settings-no-lead-switch");
+  record("settings_no_lead_switch", settingsPath);
 
-  const waitingEvent = fault.recordSystemEvent(
+  const initialEvent = fault.recordSystemEvent(
     {
       projectId,
       category: "model_upstream",
-      scopeKey: "browser-waiting-lead",
+      scopeKey: "browser-assistant-lead",
       impact: "模型上游暂时不可用",
-      summary: "等待首位 Agent 时保存的故障事实",
+      summary: "小助理固定负责人时保存的故障事实",
       detail: { observed: true, upstream: "browser-test" },
       refs: { upstream: "browser-test" },
     },
     { now, wake: true },
   );
-  fixtures.systemChatId = waitingEvent.event.collabChatId;
-  fixtures.waitingEventId = waitingEvent.event.id;
-  const waitingList = collab.listSystemEvents(projectId, ctx, { limit: 50 });
+  fixtures.systemChatId = initialEvent.event.collabChatId;
+  fixtures.assistantEventId = initialEvent.event.id;
+  const initialList = collab.listSystemEvents(projectId, ctx, { limit: 50 });
   assert.equal(
-    waitingList.find((event) => event.id === waitingEvent.event.id)?.delivery?.state,
-    "waiting_lead",
+    initialList.find((event) => event.id === initialEvent.event.id)?.delivery?.state,
+    "delivered",
   );
-  await page.goto(`${BASE}${settingsPath}`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("project-lead-waiting").waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
-  await shot("01b-waiting-lead-narrow");
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  record("waiting_lead_event_persisted", waitingEvent.event.id);
+  const assistantSystemRun = sqlite
+    .prepare(
+      `select r.id as id from agent_run r join agent_instance i on i.id=r.instance_id
+       where r.chat_id=? and i.agent_profile_id=? order by r.queued_at desc, r.id desc limit 1`,
+    )
+    .get(fixtures.systemChatId, assistantId);
+  assert(assistantSystemRun, "system event run belongs to the assistant");
+  record("assistant_created_and_receives_system_event", `${assistantId} ${initialEvent.event.id}`);
 
-  // 2. 首位普通 Agent 自动任命，准备第二负责人与普通成员
+  // 2. 普通 worker 加入不改变固定小助理负责人
   const lead1 = agentDomain.createAgentProfile(
     { name: `Lead 甲 ${stamp}`, persona: "负责项目协调", harness: "pi" },
     ctx,
@@ -140,31 +160,24 @@ try {
   fixtures.worker = { id: worker.id, name: worker.name };
   assert.equal(
     sqlite.prepare("select lead_profile_id from project where id=?").get(projectId).lead_profile_id,
-    lead1.id,
+    assistantId,
   );
   const dmLead1 = chats.createDirectChat(projectId, lead1.id, ctx).chat;
   const dmLead2 = chats.createDirectChat(projectId, lead2.id, ctx).chat;
   const dmWorker = chats.createDirectChat(projectId, worker.id, ctx).chat;
+  const dmAssistant = chats.createDirectChat(projectId, assistantId, ctx).chat;
   threads.createThread({ parentChatId: dmWorker.id }, ctx);
   fixtures.dmLead1Id = dmLead1.id;
   fixtures.dmLead2Id = dmLead2.id;
   fixtures.dmWorkerId = dmWorker.id;
+  fixtures.dmAssistantId = dmAssistant.id;
 
   await page.goto(`${BASE}${settingsPath}`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("project-lead-value").waitFor();
-  assert.match(await page.getByTestId("project-lead-value").innerText(), new RegExp(lead1.name));
-  await shot("02-lead-auto-appointed");
-
-  // 等待期间记录的事件在 Lead 加入后真实投递给当前 Lead
-  const deliveredAfterJoin = collab.listSystemEvents(projectId, ctx, { limit: 50 });
-  assert.equal(
-    deliveredAfterJoin.find((event) => event.id === waitingEvent.event.id)?.delivery?.state,
-    "delivered",
-  );
-  record(
-    "first_agent_auto_lead_and_waiting_event_delivery",
-    `${lead1.id} ${deliveredAfterJoin.find((event) => event.id === waitingEvent.event.id)?.delivery?.state}`,
-  );
+  await page.getByTestId("project-settings-id").waitFor();
+  assert.equal(await page.getByTestId("project-lead-section").count(), 0);
+  assert.equal(await page.getByTestId("project-lead-reassign-open").count(), 0);
+  await shot("02-fixed-assistant-lead");
+  record("workers_join_keep_assistant_lead", `${assistantId} != ${lead1.id}`);
 
   // 3. 普通 Agent 协作：仅记录、运行中、唤醒失败、未投递、运行未完成
   chats.sendMessage(
@@ -243,20 +256,15 @@ try {
     invalid: invalidMsg.messageId,
     failed: failedMsg.messageId,
   };
-  await page.goto(`${BASE}${settingsPath}`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("project-lead-value").waitFor();
-  assert.match(await page.getByTestId("project-lead-value").innerText(), new RegExp(lead1.name));
-  await shot("02b-lead-reassign-open");
-
-  // 4. 换任弹窗：换到第二个普通 Agent，弹窗说明将迁移入口与未接手投递
+  // 4. 待重试的系统事件仍投递给固定小助理
   const future = Math.floor(Date.now() / 1000) + 30 * 60;
   const pendingEvent = fault.recordSystemEvent(
     {
       projectId,
       category: "lease_contention",
-      scopeKey: "browser-pending-reassign",
+      scopeKey: "browser-assistant-pending",
       impact: "Machine browser-machine 的租约被其他 Crew 持有",
-      summary: "换任前尚未接手的系统事件唤醒",
+      summary: "尚未接手的系统事件唤醒",
       detail: { observed: true, holder: "other" },
       refs: { machineId: "browser-machine" },
     },
@@ -268,38 +276,30 @@ try {
       "update system_collab_wake set state='pending', last_error='lead_wake_failed', next_attempt_at=? where event_id=?",
     )
     .run(future, pendingEvent.event.id);
-
-  await page.getByTestId("project-lead-reassign-open").click();
-  await page.getByTestId("project-lead-dialog").waitFor();
-  await page.getByTestId("project-lead-select").selectOption(lead2.id);
-  await page.getByTestId("project-lead-impact").waitFor();
-  assert.match(
-    await page.getByTestId("project-lead-impact").innerText(),
-    /系统事件入口与未接手的投递会移到新负责人。已开始的 run 由原执行者继续。/,
-  );
-  await shot("03-lead-reassign-dialog");
-  await page.getByTestId("project-lead-confirm").click();
-  await page.getByTestId("project-lead-feedback").waitFor();
-  assert.match(
-    await page.getByTestId("project-lead-feedback").innerText(),
-    new RegExp(`已换任 ${lead2.name}`),
-  );
-  await waitUntil(
-    async () => (await page.getByTestId("project-lead-value").innerText()).includes(lead2.name),
-    "settings reload to new Lead",
-  );
-  await shot("04-lead-reassigned");
   assert.equal(
-    sqlite.prepare("select lead_profile_id from project where id=?").get(projectId).lead_profile_id,
-    lead2.id,
+    collab
+      .listSystemEvents(projectId, ctx, { limit: 50 })
+      .find((event) => event.id === pendingEvent.event.id)?.delivery?.state,
+    "pending",
   );
+  collab.deliverPendingCollab(projectId, new Date((future + 1) * 1000), "browser-assistant-retry");
   const pendingAfter = collab
     .listSystemEvents(projectId, ctx, { limit: 50 })
     .find((event) => event.id === pendingEvent.event.id);
   assert.equal(pendingAfter?.delivery?.state, "delivered");
-  record("reassign_and_pending_event_migrated", `${lead1.id} -> ${lead2.id}`);
+  assert.equal(
+    sqlite
+      .prepare(
+        `select count(*) n from agent_run r join agent_instance i on i.id=r.instance_id
+         where r.chat_id=? and i.agent_profile_id<>?`,
+      )
+      .get(fixtures.systemChatId, assistantId).n,
+    0,
+    "system collaboration runs belong only to the assistant",
+  );
+  record("pending_event_retry_targets_assistant", `${pendingEvent.event.id} ${assistantId}`);
 
-  // 换任后准备普通协作各投递状态的展示夹具（服务端字段与真实状态机同形）：
+  // 准备普通协作各投递状态的展示夹具（服务端字段与真实状态机同形）：
   // 运行中沿用 live run；失败消息使用独立失败 run；queued/invalid 不改写消息。
   sqlite
     .prepare(
@@ -330,8 +330,8 @@ try {
     )
     .run(liveRun, liveCollab.messageId);
 
-  // 5. 新 Lead 系统事件入口与历史连续性
-  await page.goto(`${BASE}/projects/${projectId}/chats/${dmLead2.id}`, {
+  // 5. 小助理系统事件入口与其他 Agent 的历史连续性
+  await page.goto(`${BASE}/projects/${projectId}/chats/${dmAssistant.id}`, {
     waitUntil: "domcontentloaded",
   });
   await page.getByTestId("crew-rail").waitFor();
@@ -347,7 +347,7 @@ try {
   assert.equal(await systemRow.count(), 1);
   assert.equal(await systemRow.getAttribute("data-chat-id"), fixtures.systemChatId);
   assert.match(await systemRow.innerText(), /系统事件/);
-  await shot("05-system-entry-on-new-lead");
+  await shot("05-system-entry-on-assistant");
 
   await page.goto(`${BASE}/projects/${projectId}/chats/${dmLead1.id}`, {
     waitUntil: "domcontentloaded",
@@ -360,9 +360,9 @@ try {
   );
   assert(
     (await page.locator('[data-testid="collab-rail-row"]').count()) >= 2,
-    "old Lead keeps ordinary collaboration entries",
+    "ordinary worker keeps ordinary collaboration entries",
   );
-  record("system_entry_follows_new_lead_and_history_kept", fixtures.systemChatId);
+  record("system_entry_on_assistant_and_history_kept", fixtures.systemChatId);
 
   // 6. 上方上游事件：故障等待重试 -> 恢复证据
   const upstream = fault.recordSystemEvent(
@@ -392,12 +392,12 @@ try {
   await page.getByTestId("collab-readonly-notice").waitFor();
   assert.match(
     await page.getByTestId("collab-readonly-notice").innerText(),
-    /系统写入事实，Project Lead 记录判断与处置/,
+    /系统写入事实，项目小助理记录判断与处置/,
   );
   await page.getByTestId("system-event-list").waitFor();
   assert.equal(
     await page
-      .locator(`[data-testid="system-event-card"][data-event-id="${fixtures.waitingEventId}"]`)
+      .locator(`[data-testid="system-event-card"][data-event-id="${fixtures.assistantEventId}"]`)
       .count(),
     1,
   );
@@ -414,7 +414,7 @@ try {
   assert.match(await upstreamCard.getByTestId("system-event-handoff").innerText(), /待重试/);
   await upstreamCard.locator("[data-event-details] summary").click();
   assert.match(await upstreamCard.innerText(), /最近错误/);
-  assert.match(await upstreamCard.innerText(), /Project Lead 唤醒失败/);
+  assert.match(await upstreamCard.innerText(), /项目小助理唤醒失败/);
   await shot("06-system-events-fault");
 
   const resolved = fault.resolveSystemEvent({
@@ -453,8 +453,8 @@ try {
        where r.chat_id=? and i.agent_profile_id=?
        order by r.queued_at desc, r.id desc limit 1`,
     )
-    .get(fixtures.systemChatId, lead2.id);
-  assert(systemRun, "lead2 system collaboration run");
+    .get(fixtures.systemChatId, assistantId);
+  assert(systemRun, "assistant system collaboration run");
   runs.transitionAgentRun(
     systemRun.id,
     "running",
@@ -470,13 +470,13 @@ try {
         cwd: "/tmp",
         sdkVersion: "protocol-stub",
         profile: {
-          id: lead2.id,
-          name: lead2.name,
-          persona: lead2.persona ?? "",
+          id: assistant.id,
+          name: assistant.name,
+          persona: assistant.persona ?? "",
           harness: "pi",
-          model: lead2.model ?? "test/model",
-          effort: lead2.effort ?? "off",
-          updatedAt: lead2.updatedAt,
+          model: assistant.model ?? "test/model",
+          effort: assistant.effort ?? "off",
+          updatedAt: assistant.updatedAt,
         },
       },
     },
@@ -503,7 +503,11 @@ try {
     },
     {
       ...ctx,
-      agent: { runId: systemRun.id, instanceId: systemRun.instanceId, agentProfileId: lead2.id },
+      agent: {
+        runId: systemRun.id,
+        instanceId: systemRun.instanceId,
+        agentProfileId: assistant.id,
+      },
     },
     new Date(),
   );
@@ -663,7 +667,7 @@ try {
   );
   await sourceBack.click();
   await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmLead1.id}`);
-  record("ordinary_collab_lead_entry_and_statuses", fixtures.liveCollabId);
+  record("ordinary_collab_entry_and_statuses", fixtures.liveCollabId);
 
   // Worker 端入口打开同一个 Chat ID 与共享记录
   await page.goto(`${BASE}/projects/${projectId}/chats/${dmWorker.id}`, {
@@ -732,23 +736,135 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   record("narrow_rail_and_collab_detail", fixtures.liveCollabId);
 
-  // 13. 现任 Lead 移除阻塞：Members 现有流程说明与设置入口
+  // 13. 成员页：小助理显示固定身份且无移除按钮，普通 worker 可移除
   await page.goto(`${BASE}/projects/${projectId}/members`, { waitUntil: "domcontentloaded" });
-  const lead2Row = page.locator("li").filter({ hasText: lead2.name }).first();
-  await lead2Row.waitFor();
-  const removeButton = lead2Row.getByRole("button", { name: /移除/ });
-  await removeButton.first().click();
+  await page.getByTestId("member-list").waitFor();
+  const assistantRow = page.locator(
+    `[data-testid="member-item"][data-agent-profile-id="${assistant.id}"]`,
+  );
+  await assistantRow.waitFor();
+  assert.match(await assistantRow.innerText(), /小助理 · 项目负责人/);
+  assert.equal(await assistantRow.locator('[data-testid="member-remove"]').count(), 0);
+  assert.equal(
+    await page
+      .locator(`[data-testid="member-remove"][data-agent-profile-id="${assistant.id}"]`)
+      .count(),
+    0,
+  );
+  for (const id of [lead1.id, lead2.id, worker.id])
+    assert.equal(
+      await page.locator(`[data-testid="member-remove"][data-agent-profile-id="${id}"]`).count(),
+      1,
+    );
+  await shot("18-assistant-member-readonly");
+
+  const removedRow = page.locator(
+    `[data-testid="member-item"][data-agent-profile-id="${lead2.id}"]`,
+  );
+  await removedRow.getByTestId("member-remove").click();
   await page.getByTestId("confirm-member-mutation").click();
-  await page.getByTestId("members-blocked-note").waitFor();
-  const blocker = page.getByTestId("member-blocker-project_lead");
-  await blocker.waitFor();
-  assert.match(await blocker.innerText(), /现任 Project Lead 不能直接移除/);
-  assert.match(await blocker.innerText(), /前往项目设置换任/);
-  const link = page.getByTestId("member-blocker-project-lead-link");
-  assert.match(await link.getAttribute("href"), new RegExp(`/projects/${projectId}/settings$`));
-  assert.equal(await page.getByTestId("force-remove-member").count(), 0);
-  await shot("18-member-lead-blocked");
-  record("current_lead_removal_blocker_ui", lead2.name);
+  await page.getByTestId("members-feedback").waitFor();
+  assert.match(await page.getByTestId("members-feedback").innerText(), /Agent 已从 Project 移除/);
+  await removedRow.waitFor({ state: "detached" });
+  assert.equal(
+    await page
+      .locator(`[data-testid="member-item"][data-agent-profile-id="${assistant.id}"]`)
+      .count(),
+    1,
+  );
+  assert.equal(
+    sqlite.prepare("select lead_profile_id from project where id=?").get(projectId).lead_profile_id,
+    assistant.id,
+  );
+  assert.equal(
+    sqlite
+      .prepare("select count(*) n from project_member where project_id=? and agent_profile_id=?")
+      .get(projectId, lead2.id).n,
+    0,
+  );
+  await shot("19-worker-removed-assistant-stays");
+
+  const projects = await load("src/domain/project.ts");
+  const dispatch = await load("src/domain/assistant-dispatch.ts");
+  const activity = await load("src/server/pi-host/run-activity.ts");
+  const dualProject = projects.createProject({ name: `双侧工作记录验收 ${stamp}` }, ctx);
+  const dualProfile = agentDomain.getAgentProfile(dualProject.leadProfileId, ctx);
+  const dual = chats.createDirectChat(dualProject.id, dualProfile.id, ctx).chat;
+  chats.sendMessage(
+    dual.id,
+    { senderKind: "human", senderId: userId, body: "请整理发布摘要" },
+    ctx,
+  );
+  const talkRun = runs.latestAgentRun(dual.id, ctx, "chat");
+  const start = (run) =>
+    runs.transitionAgentRun(
+      run.id,
+      "running",
+      {
+        configSnapshot: {
+          provider: "test",
+          model: "test/model",
+          thinking: "off",
+          tools: ["read"],
+          extensions: ["sprout-extension"],
+          sessionId: run.sessionId,
+          sessionFile: `/tmp/${run.sessionId}.jsonl`,
+          cwd: "/tmp",
+          sdkVersion: "protocol-stub",
+          profile: { ...dualProfile, persona: dualProfile.persona ?? "" },
+        },
+      },
+      ctx,
+    );
+  start(talkRun);
+  const workRun = runs.getAgentRun(
+    dispatch.dispatchAssistantWork(talkRun.id, "整理发布摘要", ctx).runId,
+    ctx,
+  );
+  start(workRun);
+  activity.recordRunActivity(
+    talkRun.id,
+    {
+      type: "progress",
+      id: talkRun.id,
+      kind: "tool_start",
+      toolName: "sprout_dispatch",
+      toolCallId: "dispatch",
+      activity: { kind: "mcp", label: "交办工作", toolName: "sprout_dispatch" },
+    },
+    Date.now(),
+  );
+  const workReply = `已核对发布变更。\n${"逐项整理验收结果。\n".repeat(20)}工作侧末行：摘要已整理。`;
+  activity.recordRunActivity(
+    workRun.id,
+    { type: "progress", id: workRun.id, kind: "text_delta", text: workReply },
+    Date.now(),
+  );
+  runs.completeAgentRun(workRun.id, workReply, "stop", ctx);
+  runs.completeAgentRun(talkRun.id, "我已交给工作侧整理。", "stop", ctx);
+  const dualPath = `/projects/${dualProject.id}/chats/${dual.id}`;
+  await page.goto(`${BASE}${dualPath}`, { waitUntil: "domcontentloaded" });
+  const workRecord = page.locator(`[data-testid="working-run"][data-run-id="${workRun.id}"]`);
+  const chatActivity = page.locator(`[data-testid="run-activity"][data-run-id="${talkRun.id}"]`);
+  await workRecord.waitFor({ state: "visible" });
+  assert.equal(await workRecord.getAttribute("data-origin-run-id"), talkRun.id);
+  assert.match(await workRecord.getByTestId("run-activity-last").innerText(), /工作侧末行/);
+  assert.equal(await page.getByTestId("message-item").count(), 2);
+  await workRecord.getByTestId("run-activity-last").click();
+  assert.equal(
+    await workRecord.getByTestId("reply-stream").getAttribute("data-reply-align"),
+    "start",
+  );
+  assert.equal(await chatActivity.getAttribute("open"), null);
+  await workRecord.getByRole("button", { name: "查看回复流全文" }).click();
+  await page.getByRole("dialog").getByText("已核对发布变更。", { exact: false }).waitFor();
+  await shot("20-assistant-work-reply-desktop");
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await workRecord.waitFor({ state: "visible" });
+  await shot("21-assistant-work-reply-narrow");
+  record("assistant_dual_side_reply", `${talkRun.id} / ${workRun.id}`);
+  record("assistant_member_readonly_and_worker_removable", `${assistant.id} / -${lead2.id}`);
 
   writeFileSync(
     resolve(EVIDENCE, "results.json"),

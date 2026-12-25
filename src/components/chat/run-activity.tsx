@@ -1,4 +1,5 @@
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
+import type { AgentSide } from "../../contracts/agent-execution";
 import type { AgentRunStatus, RunActivity, RunActivityStep } from "../../contracts/agent-run";
 import { Icon } from "../ui/icon";
 import { ReplyStream } from "./reply-stream";
@@ -50,22 +51,35 @@ export function RunActivityGroup({
   activity,
   status,
   onOpenReplyStream,
+  runId,
+  side,
+  replyFromTop = false,
 }: {
   activity: RunActivity;
   status?: AgentRunStatus;
   onOpenReplyStream?: (text: string, trigger: HTMLButtonElement) => void;
+  /** 归属 run；挂在 messages/状态面板时用于按 runId 定位与测试。 */
+  runId?: string;
+  /** 所属运行侧；对话侧与工作侧各自独立展开。 */
+  side?: AgentSide;
+  /** 工作侧历史回复流从顶部阅读，对话侧保持跟随末尾。 */
+  replyFromTop?: boolean;
 }) {
   const last = activity.entries[0];
   const count = activity.entries.length;
   const fullText = activity.responseStream?.text ?? "";
   const text = fullText.trimEnd();
   if (!last && !text) return null;
-  const showReply = !last || (text && activity.latestKind === "response_stream");
+  // 落库的工作侧记录没有 latestKind：收起态直接露出回复流末行；
+  // 运行中明确最近一步是工具活动时仍显示最新工具摘要。
+  const showReply = !last || (text && activity.latestKind !== "activity");
   const replyStatus = status === "running" ? "running" : status === "failed" ? "error" : "done";
 
   return (
     <details
       data-testid="run-activity"
+      data-run-id={runId}
+      data-run-side={side}
       className="group rounded-lg border border-border bg-card text-[11px]"
     >
       <summary
@@ -112,6 +126,7 @@ export function RunActivityGroup({
         {text && (
           <ReplyStream
             text={text}
+            align={replyFromTop ? "start" : "end"}
             onOpen={onOpenReplyStream && ((trigger) => onOpenReplyStream(fullText, trigger))}
           />
         )}

@@ -34,9 +34,9 @@ const WAKE_REASON_LABELS: Record<string, string> = {
 const DELIVERY_ERROR_LABELS: Record<string, string> = {
   target_unavailable: "目标不可用",
   delivery_failed: "投递失败",
-  project_lead_missing: "项目尚未有 Project Lead",
-  project_lead_unavailable: "Project Lead 暂时不可用",
-  lead_wake_failed: "Project Lead 唤醒失败",
+  project_lead_missing: "项目小助理缺失",
+  project_lead_unavailable: "项目小助理暂时不可用",
+  lead_wake_failed: "项目小助理唤醒失败",
   fact_message_missing: "事件事实消息缺失",
   agent_not_participating: "目标 Agent 不再是协作参与方",
   crew_lead_missing: "Crew 还没有 Lead",
@@ -55,17 +55,17 @@ function systemDeliveryState(delivery: SystemEventDelivery | null | undefined): 
   if (!delivery) return { label: "尚未投递", result: "事件事实已保存。" };
   if (delivery.state === "waiting_lead") {
     return {
-      label: delivery.lastError === "project_lead_missing" ? "等待首位 Agent" : "等待 Project Lead",
+      label: "等待项目小助理",
       result:
         delivery.lastError === "project_lead_missing"
-          ? "事件事实已保存，首位 Agent 加入并成为 Project Lead 后继续投递。"
-          : `事件事实已保存，等待 Project Lead 接手。${delivery.lastError ? `（${errorLabel(delivery.lastError)}）` : ""}`,
+          ? "事件事实已保存，项目小助理恢复后继续投递。"
+          : `事件事实已保存，等待项目小助理接手。${delivery.lastError ? `（${errorLabel(delivery.lastError)}）` : ""}`,
     };
   }
   if (delivery.state === "delivered") {
     return {
-      label: "已交给 Project Lead",
-      result: `事件事实已写入，已向 Project Lead 投递（第 ${delivery.attempts} 次尝试）。`,
+      label: "已交给项目小助理",
+      result: `事件事实已写入，已向项目小助理投递（第 ${delivery.attempts} 次尝试）。`,
     };
   }
   return {
@@ -217,7 +217,7 @@ function deliveryState(delivery: CollabSummaryDelivery): { label: string; result
       label: "等待 Lead",
       result:
         delivery.lastError === "project_lead_missing"
-          ? "等待项目首位 Agent 成为 Project Lead 后继续。"
+          ? "等待项目小助理恢复后继续。"
           : "等待目标 Lead 接手。",
     };
   if (delivery.status === "invalid")

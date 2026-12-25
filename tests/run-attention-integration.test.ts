@@ -51,6 +51,8 @@ function seed(tag: string, owner: "human" | "self" | "agent" = "agent") {
     .run(human, tag, `${tag}@test.local`, Date.now(), Date.now());
   const ctx = { userId: human, requestId: newId(prefixes.request) };
   const project = projects.createProject({ name: tag }, ctx);
+  const leadProfileId = project.leadProfileId;
+  if (!leadProfileId) throw new Error("Project assistant lead missing");
   const agent = profiles.createAgentProfile(
     { name: `worker-${tag}`, persona: "work", harness: "pi" },
     ctx,
@@ -60,24 +62,29 @@ function seed(tag: string, owner: "human" | "self" | "agent" = "agent") {
     ctx,
   );
   for (const profile of [agent, manager]) profiles.addProjectMember(project.id, profile.id, ctx);
-  const group = createCrewChat(
-    project.id,
-    crewInput({
-      projectId: project.id,
-      title: tag,
-      initialOwner: {
-        kind: owner === "human" ? "human" : "agent",
-        id: owner === "human" ? human : owner === "self" ? agent.id : manager.id,
-      },
-      members: [
-        { kind: "human", id: human },
-        { kind: "agent", id: agent.id },
-        { kind: "agent", id: manager.id },
-      ],
-    }),
-    { kind: "human", userId: human, ctx },
-  );
-  const instance = chats.ensureInstance(group.id, agent.id, ctx);
+  // Human owner keeps a DM (DMs are human-owned); Stage 4 Crew lead is always the
+  // project assistant, independent of the legacy initialOwner.
+  const group =
+    owner === "human"
+      ? chats.createDirectChat(project.id, agent.id, ctx).chat
+      : createCrewChat(
+          project.id,
+          crewInput({
+            projectId: project.id,
+            title: tag,
+            initialOwner: {
+              kind: "agent",
+              id: owner === "self" ? agent.id : manager.id,
+            },
+            members: [
+              { kind: "human", id: human },
+              { kind: "agent", id: agent.id },
+              { kind: "agent", id: manager.id },
+            ],
+          }),
+          { kind: "human", userId: human, ctx },
+        );
+  const instance = chats.ensureInstance(group.id, owner === "self" ? leadProfileId : agent.id, ctx);
   const run = { id: newId(prefixes.run) };
   // A running row from before migration is lazily snapshotted by the real scheduler.
   sqlite
@@ -93,7 +100,7 @@ function seed(tag: string, owner: "human" | "self" | "agent" = "agent") {
       startedAt.getTime() / 1000,
       randomBytes(16).toString("hex"),
     );
-  return { human, project, ctx, agent, manager, group, instance, run };
+  return { human, project, ctx, agent, manager, leadProfileId, group, instance, run };
 }
 function row(id: string) {
   return sqlite.prepare("SELECT * FROM agent_run WHERE id=?").get(id) as Record<string, unknown>;
@@ -125,7 +132,7 @@ function finish(id: string) {
 }
 
 describe("run attention through the runtime scheduler", () => {
-  it("leaves a slow run alive after the old 600000ms deadline, wakes another owner once at 30m and escalates once at 60m", async () => {
+  it("leaves a slow run alive after the old 600000ms deadline, wakes the fixed project assistant once at 30m and escalates human once at 60m", async () => {
     const f = seed("other-owner");
     await advance(600_001);
     expect(row(f.run.id).status).toBe("running");
@@ -142,7 +149,9 @@ describe("run attention through the runtime scheduler", () => {
         "SELECT r.id,r.status,i.agent_profile_id FROM agent_run_input input JOIN agent_run r ON r.id=input.run_id JOIN agent_instance i ON i.id=r.instance_id WHERE input.message_id=?",
       )
       .get(ownerMessage.id) as { id: string; status: string; agent_profile_id: string };
-    expect(attached.agent_profile_id).toBe(f.manager.id);
+    expect(f.leadProfileId).toBe(f.project.leadProfileId);
+    expect(f.leadProfileId).not.toBe(f.manager.id);
+    expect(attached.agent_profile_id).toBe(f.leadProfileId);
     expect(attached.status).toBe("queued");
     await advance(1_800_000);
     expect(notices(f.group.id)).toHaveLength(1);

@@ -42,16 +42,12 @@ import type {
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
 import { abortAgentRun } from "./agent-run";
-import { stopAssistantBrainTasksForChats } from "./assistant-brain";
 import {
   getChat,
-  initializeCrewLead,
   revokeProjectAgentEnrollment,
   revokeProjectAgentEnrollmentUnchecked,
 } from "./chat";
 import { readChatEffectiveMembers } from "./chat-members";
-import { firstEligibleProjectLead, onProjectLeadChanged } from "./lead-state";
-import { deliverPendingCollab } from "./collab";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
 import type { MachineContext } from "./machine";
@@ -276,11 +272,11 @@ export function collectProjectMemberRemovalBlockers(
 }
 
 function profileModelFields(
-  { model, effort, brainModel, brainEffort }: UpdateAgentProfileInput,
+  { model, effort, workingModel, workingEffort }: UpdateAgentProfileInput,
   chatSideEnabled: boolean,
 ) {
   return chatSideEnabled
-    ? { model: brainModel, effort: brainEffort, chatSideModel: model, chatSideEffort: effort }
+    ? { model: workingModel, effort: workingEffort, chatSideModel: model, chatSideEffort: effort }
     : { model, effort };
 }
 
@@ -299,8 +295,8 @@ function toAgentProfile(row: typeof agentProfile.$inferSelect): AgentProfile {
     harness: row.harness,
     ...(model === null ? {} : { model }),
     ...(effort === null ? {} : { effort }),
-    ...(row.chatSideEnabled && row.model !== null ? { brainModel: row.model } : {}),
-    ...(row.chatSideEnabled && row.effort !== null ? { brainEffort: row.effort } : {}),
+    ...(row.chatSideEnabled && row.model !== null ? { workingModel: row.model } : {}),
+    ...(row.chatSideEnabled && row.effort !== null ? { workingEffort: row.effort } : {}),
     createdBy: row.createdBy,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -342,10 +338,6 @@ function setProjectAgentDirectChatsArchived(
   const updatedAt = new Date();
   // 只动归档事实，不碰 owner/wake 等治理字段：归档不是治理写入，不推 governance_revision。
   db.update(chat).set({ archivedAt, updatedAt }).where(inArray(chat.id, dmIds)).run();
-  // 归档/移除时在同一事务里停止该 DM 的活跃与排队大脑任务，保留大脑与历史；恢复时只取消归档。
-  if (archivedAt !== null) {
-    stopAssistantBrainTasksForChats(dmIds, "assistant_removed", archivedAt);
-  }
 }
 
 export function createAgentProfile(
@@ -358,6 +350,14 @@ export function createAgentProfile(
     { event: "agent_profile.created", message: "Agent profile 已创建" },
     () => {
       const chatSideEnabled = input.purpose === "assistant";
+      if (input.purpose === "assistant") {
+        const existingAssistant = db
+          .select({ id: agentProfile.id })
+          .from(agentProfile)
+          .where(and(eq(agentProfile.createdBy, ctx.userId), eq(agentProfile.purpose, "assistant")))
+          .get();
+        if (existingAssistant) throw new AgentError("conflict", "每个账号只能有一名小助理");
+      }
       const row = db
         .insert(agentProfile)
         .values({
@@ -440,12 +440,16 @@ export function addProjectMember(
     { event: "project_member.added", message: "Project 成员已添加", projectId },
     () => {
       assertProjectAccess(ctx, projectId);
-      getAgentProfile(agentProfileId, ctx);
-      const firstMember = !db
-        .select({ id: projectMember.agentProfileId })
-        .from(projectMember)
-        .where(eq(projectMember.projectId, projectId))
-        .get();
+      const candidate = getAgentProfile(agentProfileId, ctx);
+      if (candidate.purpose === "assistant") {
+        const currentLead = db
+          .select({ leadProfileId: project.leadProfileId })
+          .from(project)
+          .where(eq(project.id, projectId))
+          .get()?.leadProfileId;
+        if (currentLead !== candidate.id)
+          throw new AgentError("conflict", "每个账号只能有一名小助理");
+      }
       const row = db
         .insert(projectMember)
         .values({ projectId, agentProfileId, addedBy: ctx.userId })
@@ -453,52 +457,7 @@ export function addProjectMember(
         .returning()
         .get();
       if (!row) throw new AgentError("conflict", "Agent 已是 Project 成员");
-      if (firstMember) {
-        const initialCrew = db
-          .select()
-          .from(chat)
-          .where(and(eq(chat.projectId, projectId), eq(chat.kind, "crew")))
-          .get();
-        if (initialCrew && initialCrew.leadProfileId === null && initialCrew.crewEpoch === 0) {
-          db.insert(chatMember)
-            .values({ chatId: initialCrew.id, memberKind: "agent", memberId: agentProfileId })
-            .onConflictDoNothing()
-            .run();
-          initializeCrewLead(initialCrew.id, agentProfileId);
-        }
-      }
-      // 重新加入时恢复既有 DM（归档清除）；顺序在成员行之后，同事务内一起提交。
       setProjectAgentDirectChatsArchived(projectId, agentProfileId, null);
-      // 首位有效普通 worker 加入时在同一事务自动成为 Project Lead；已有任命不被后来的加入覆盖。
-      const currentLead = db
-        .select({ leadProfileId: project.leadProfileId })
-        .from(project)
-        .where(eq(project.id, projectId))
-        .get()?.leadProfileId;
-      if (currentLead === null) {
-        const firstLead = firstEligibleProjectLead(projectId);
-        if (firstLead) {
-          const at = new Date();
-          db.update(project)
-            .set({ leadProfileId: firstLead, updatedAt: at })
-            .where(eq(project.id, projectId))
-            .run();
-          db.insert(diagnosticEvent)
-            .values({
-              id: newId(ID_PREFIXES.diagnostic),
-              at,
-              level: "info",
-              event: "project.lead_changed",
-              requestId: ctx.requestId,
-              projectId,
-              message: "首位普通成员自动成为 Project Lead",
-              data: JSON.stringify({ previousLeadProfileId: null, leadProfileId: firstLead }),
-            })
-            .run();
-          onProjectLeadChanged(projectId, at);
-          deliverPendingCollab(projectId, at);
-        }
-      }
       return toProjectMember(row);
     },
     hooks,
@@ -803,10 +762,7 @@ export function forceRemoveProjectMember(
         .where(eq(project.id, projectId))
         .get()?.leadProfileId;
       if (currentLead === agentProfileId)
-        throw new AgentError(
-          "conflict",
-          "现任 Project Lead 需先换任后才能移除；没有其他候选时保留现任",
-        );
+        throw new AgentError("conflict", "Project 小助理不可移除");
       return writeIdentity(
         ctx,
         { event: "project_member.removed", message: "Project 成员已强制移除", projectId },

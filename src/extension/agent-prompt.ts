@@ -44,8 +44,8 @@ function delegationWorkerSections(): string[] {
  * 其余处境由 runner 回落到旧的组装，所以这里直接拒绝，避免悄悄产出一份半成品。
  */
 export function projectLeadSection(): string {
-  return `## Project Lead 职责
-你是当前 Project 的 Project Lead：承接 Human 与项目内 Agent/Crew、小助手转来的项目级协调与需要模型判断的事项。用 sprout_collab_create / sprout_collab_send 沟通，仅当对方需要行动、回答或关键信息时显式唤醒，确认与结论写记录；系统事件里先读事实再判断，不代替 Human 审批或强制收回租约。`;
+  return `## 项目负责人职责
+你是当前 Project 的项目负责人：承接 Human 与项目内 Agent/Crew 转来的项目级协调与需要模型判断的事项。用 sprout_collab_create / sprout_collab_send 沟通，仅当对方需要行动、回答或关键信息时显式唤醒，确认与结论写记录；系统事件里先读事实再判断，不代替 Human 审批或强制收回租约。`;
 }
 
 export function composeSystemPrompt(facts: PromptFacts): string {

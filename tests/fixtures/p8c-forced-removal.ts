@@ -21,6 +21,7 @@ import {
   leaseAuthorization,
   leaseMutation,
   environmentLease,
+  project,
   projectMember,
   task,
 } from "../../src/db/schema";
@@ -30,9 +31,9 @@ import {
   forceRemoveProjectMember,
   removeProjectMember,
 } from "../../src/domain/agent";
-import { createDirectChat, ensureInstance, getChat } from "../../src/domain/chat";
+import { createDirectChat, ensureInstance } from "../../src/domain/chat";
 import { saveProjectMachineBinding } from "../../src/domain/machine";
-import { createProject, setProjectLead } from "../../src/domain/project";
+import { createProject } from "../../src/domain/project";
 import { mutateTask } from "../../src/domain/task";
 import { openInitialMembership } from "../../src/server/membership";
 import { completeLeaseMutation } from "../../src/server/lease";
@@ -47,7 +48,7 @@ import {
   snapshot,
 } from "./p6c-member-fixture";
 import type { Fixture } from "./p6c-member-fixture";
-import { createCrewChat, setChatOwnerCompat, crewInput } from "./crew-chat";
+import { createCrewChat, crewInput } from "./crew-chat";
 
 type LeaseKey = { projectId: string; environmentId: string };
 
@@ -189,13 +190,7 @@ function insertDispatchedExecution(options: {
 
 /** Group owner 换成 Agent（owner 转接的正规输入）。 */
 function ownGroupByAgent(f: Fixture) {
-  const current = getChat(f.group.id, f.ctx);
-  if (current.leadProfileId === f.agent.id) return;
-  setChatOwnerCompat(f.group.id, { kind: "agent", id: f.agent.id }, current.governanceRevision, {
-    kind: "human",
-    userId: f.ctx.userId,
-    ctx: f.ctx,
-  });
+  sqlite.prepare("UPDATE chat SET lead_profile_id=? WHERE id=?").run(f.agent.id, f.group.id);
 }
 
 /**
@@ -212,22 +207,11 @@ function ownChannelByAgent(f: Fixture) {
  */
 const removalCtx = (f: Fixture) => ({ ...f.machineCtx, now: new Date() });
 
-/** 新契约下首位普通 worker 自动成为 Project Lead，移除前必须先换任给另一成员。 */
-function switchProjectLeadAway(f: Fixture) {
-  const replacement = createAgentProfile(
-    { name: "Staying project lead", persona: "", harness: "pi" },
-    f.ctx,
-  );
-  addProjectMember(f.project.id, replacement.id, f.ctx);
-  setProjectLead(f.project.id, replacement.id, f.ctx, new Date());
-}
-
 const sortedIds = (ids: readonly string[]) =>
   [...ids].sort((left, right) => left.localeCompare(right));
 
 function scenarioNormal() {
   const f = setup();
-  switchProjectLeadAway(f);
   const lease = seedLease(f, "held");
   // agent_run_one_active_instance 只允许每个 instance 一个活动 run，第二个 run 另开分身。
   const queuedRun = seedRun(f, "queued");
@@ -268,11 +252,14 @@ function scenarioNormal() {
   assert.notEqual(runStatusOf(runningRun)!.settledAt, null);
 
   // owner 转回 projectCreatedBy（Human），并且不再有 agent 的成员行。
-  assert.equal(chatRow(f.group.id)!.leadProfileId, null);
+  assert.equal(chatRow(f.group.id)!.leadProfileId, f.assistant.id);
   assert.equal(chatRow(f.group.id)!.ownerKind, "human");
-  assert.equal(chatRow(f.channel.id)!.leadProfileId, null);
+  assert.equal(chatRow(f.channel.id)!.leadProfileId, f.assistant.id);
   assert.equal(chatRow(f.channel.id)!.ownerKind, "human");
-  assert.deepEqual(agentMemberRows(f.group.id), []);
+  assert.deepEqual(
+    agentMemberRows(f.group.id).map((row: { memberId: string }) => row.memberId),
+    [f.assistant.id],
+  );
   assert.equal(agentMemberRows(f.dm.chat.id).length, 1);
 
   // 租约：确认撤权后释放，旧代次授权作废。
@@ -295,6 +282,18 @@ function scenarioNormal() {
   assert.equal(chatRow(f.dm.chat.id)!.archivedAt !== null, true);
   assert.equal(membershipRow(f.project.id, f.agent.id), undefined);
   assert.equal(diagnosticRows(f.project.id, "project_member.removed").length, 1);
+  assert.equal(
+    db
+      .select({ lead: project.leadProfileId })
+      .from(project)
+      .where(eq(project.id, f.project.id))
+      .get()?.lead,
+    f.assistant.id,
+  );
+  assert.ok(
+    membershipRow(f.project.id, f.assistant.id),
+    "removing an ordinary worker keeps the assistant",
+  );
 
   // 幂等：成员行已不在时不再写一行、不再中止一次。
   const afterFirst = snapshot();
@@ -309,7 +308,6 @@ function scenarioNormal() {
 
 function scenarioRetained() {
   const f = setup();
-  switchProjectLeadAway(f);
   const lease = seedLease(f, "held");
   const run = seedRun(f, "running");
   insertDispatchedExecution({
@@ -348,7 +346,6 @@ function scenarioRetained() {
 
 function scenarioFencing() {
   const f = setup();
-  switchProjectLeadAway(f);
   const fencing = seedLease(f, "fencing");
   const beforeLease = leaseRow(fencing.key);
   const beforeMutation = db
@@ -378,7 +375,6 @@ function scenarioFencing() {
  */
 function scenarioHandoff() {
   const f = setup();
-  switchProjectLeadAway(f);
   const holderAgent = createAgentProfile({ name: "Holder", persona: "", harness: "pi" }, f.ctx);
   addProjectMember(f.project.id, holderAgent.id, f.ctx);
   const holderDm = createDirectChat(f.project.id, holderAgent.id, f.ctx);
@@ -392,6 +388,7 @@ function scenarioHandoff() {
   const dmTask = seedTask(f, "assigned");
   const groupTask = seedTask(f, "assigned", f.group.id);
   ownGroupByAgent(f);
+  ownChannelByAgent(f);
 
   const handoffBefore = {
     lease: leaseRow(handoff.key),
@@ -435,14 +432,17 @@ function scenarioHandoff() {
     sortedIds(outcome.ownerTransferredChatIds),
     sortedIds([f.channel.id, f.group.id]),
   );
-  assert.equal(chatRow(f.group.id)!.leadProfileId, null);
+  assert.equal(chatRow(f.group.id)!.leadProfileId, f.assistant.id);
   assert.deepEqual(outcome.unassignedTaskIds, [dmTask]);
   assert.equal(taskRow(dmTask)!.status, "proposed");
   assert.equal(taskRow(dmTask)!.chatId, null);
   // 反证 7 的另外两半：Group 里的 Task 留在原对话、参与权被剥夺而 DM 成员行按 d14 保留。
   assert.equal(taskRow(groupTask)!.status, "assigned");
   assert.equal(taskRow(groupTask)!.chatId, f.group.id);
-  assert.deepEqual(agentMemberRows(f.group.id), []);
+  assert.deepEqual(
+    agentMemberRows(f.group.id).map((row: { memberId: string }) => row.memberId),
+    [f.assistant.id],
+  );
   assert.equal(agentMemberRows(f.dm.chat.id).length, 1);
   assert.equal(outcome.leases.length, 1);
   assert.equal(
@@ -506,7 +506,6 @@ function scenarioHandoff() {
 /** 同一台物理机上的另一个 Project：A 的移除不能碰 B 的任何一行。 */
 function scenarioIsolation() {
   const f = setup();
-  switchProjectLeadAway(f);
   const machine = f.makeMachine();
   insertHeldLease(machine, f.instance.id);
 

@@ -9,9 +9,6 @@ import {
   agentProfile,
   agentRun,
   agentRunInput,
-  assistantBrain,
-  assistantBrainAttempt,
-  assistantBrainTask,
   assistantInterest,
   assistantEvent,
   assistantWatchSummary,
@@ -137,56 +134,7 @@ export function chatSidePrincipal(
 export function assistantPrincipal(runId: string, userId: string, requestId: string) {
   return chatSidePrincipal(runId, userId, requestId);
 }
-/** 大脑调用只按 attempt/task/brain 与 DM 的实时有效状态授权。 */
-export function assistantBrainPrincipal(input: {
-  userId: string;
-  projectId: string;
-  chatId: string;
-  agentProfileId: string;
-  taskId: string;
-  attemptId: string;
-  requestId: string;
-}) {
-  const attempt = db
-    .select()
-    .from(assistantBrainAttempt)
-    .where(eq(assistantBrainAttempt.id, input.attemptId))
-    .get();
-  const task = db
-    .select()
-    .from(assistantBrainTask)
-    .where(eq(assistantBrainTask.id, input.taskId))
-    .get();
-  const brain = task
-    ? db.select().from(assistantBrain).where(eq(assistantBrain.id, task.brainId)).get()
-    : undefined;
-  if (
-    !attempt ||
-    !task ||
-    !brain ||
-    attempt.taskId !== task.id ||
-    attempt.side !== AGENT_SIDE.working ||
-    attempt.status !== "running" ||
-    task.status !== "running" ||
-    brain.id !== task.brainId ||
-    brain.assistantChatId !== input.chatId ||
-    brain.projectId !== input.projectId ||
-    brain.agentProfileId !== input.agentProfileId
-  )
-    throw new AssistantError("not_found");
-  const ctx = { userId: input.userId, requestId: input.requestId };
-  const source = assistantSource(input.chatId, ctx);
-  if (source.current.projectId !== input.projectId || source.profile.id !== input.agentProfileId)
-    throw new AssistantError("not_found");
-  return {
-    ...source,
-    ctx,
-    brain: { taskId: task.id, attemptId: attempt.id },
-  };
-}
-export type AssistantOperationSource =
-  | ReturnType<typeof assistantPrincipal>
-  | ReturnType<typeof assistantBrainPrincipal>;
+export type AssistantOperationSource = ReturnType<typeof assistantPrincipal>;
 function visibleTarget(projectId: string, chatId: string, ctx: ProjectContext) {
   assertProjectAccess(ctx, projectId);
   const target = getChat(chatId, ctx);
@@ -222,22 +170,18 @@ export function assertAssistantWatchRelation(
 }
 function resolveLeadProfileId(target: AssistantTarget, ctx: ProjectContext): string {
   if (target.kind !== "project_lead")
-    throw new AssistantError("conflict", "小助手的主动项目沟通只面向当前 Project Lead");
+    throw new AssistantError("conflict", "小助理只能向当前项目的工作侧交办");
   assertProjectAccess(ctx, target.projectId);
   const current = db.select().from(project).where(eq(project.id, target.projectId)).get();
   if (!current) throw new AssistantError("not_found");
-  if (!current.leadProfileId)
-    throw new AssistantError(
-      "conflict",
-      "这个 Project 还没有合格的普通 Agent 担任 Lead（等待首位成员加入）",
-    );
+  if (!current.leadProfileId) throw new AssistantError("conflict", "项目小助理缺失");
   const lead = db
     .select()
     .from(agentProfile)
     .where(eq(agentProfile.id, current.leadProfileId))
     .get();
-  if (!lead || lead.purpose !== "worker")
-    throw new AssistantError("conflict", "Project Lead 不是合格的普通 Agent，请改任");
+  if (!lead || lead.purpose !== "assistant" || !lead.chatSideAssistant)
+    throw new AssistantError("conflict", "项目小助理配置异常");
   const member = db
     .select()
     .from(projectMember)
@@ -248,7 +192,7 @@ function resolveLeadProfileId(target: AssistantTarget, ctx: ProjectContext): str
       ),
     )
     .get();
-  if (!member) throw new AssistantError("conflict", "Project Lead 不再是有效普通成员，请改任");
+  if (!member) throw new AssistantError("conflict", "小助理缺少项目成员身份");
   return current.leadProfileId;
 }
 
@@ -366,18 +310,7 @@ export function createAssistantProposal(
 ) {
   return sqlite
     .transaction(() => {
-      if ("run" in source)
-        assistantPrincipal(source.run.id, source.ctx.userId, source.ctx.requestId);
-      else
-        assistantBrainPrincipal({
-          userId: source.ctx.userId,
-          projectId: source.current.projectId,
-          chatId: source.current.id,
-          agentProfileId: source.profile.id,
-          taskId: source.brain.taskId,
-          attemptId: source.brain.attemptId,
-          requestId: source.ctx.requestId,
-        });
+      assistantPrincipal(source.run.id, source.ctx.userId, source.ctx.requestId);
       const leadProfileId = resolveLeadProfileId(requestedTarget, source.ctx);
       const operation = createAssistantOperationCollab({
         projectId: requestedTarget.projectId,
@@ -398,9 +331,7 @@ export function createAssistantProposal(
         .values({
           id: proposalId,
           assistantChatId: source.current.id,
-          sourceRunId: "run" in source ? source.run.id : null,
-          sourceBrainTaskId: "brain" in source ? source.brain.taskId : null,
-          sourceBrainAttemptId: "brain" in source ? source.brain.attemptId : null,
+          sourceRunId: source.run.id,
           humanId: source.ctx.userId,
           target,
           targetProjectId: target.projectId,
@@ -564,7 +495,7 @@ export function confirmAssistantProposal(
           targetProjectId: row.targetProjectId,
           targetChatId: row.targetChatId,
           sampledAt: now.toISOString(),
-          body: `Human 已确认提案 ${row.id}，工作输入 ${messageId} 已写入本次普通协作（投递：${delivery.deliveryStatus}）；等待 Project Lead 实际接收。\n${row.body}`,
+          body: `Human 已确认提案 ${row.id}，工作输入 ${messageId} 已写入本次普通协作（投递：${delivery.deliveryStatus}）；等待小助理工作侧接收。\n${row.body}`,
         },
         now,
       );
@@ -738,15 +669,6 @@ export function dispatchAssistantCall(
   }
   const source = chatSidePrincipal(runId, userId, requestId);
   return observeProject(source.current.projectId, source.ctx, call.input, now, liveActivity);
-}
-
-export function dispatchAssistantBrainCall(
-  input: Parameters<typeof assistantBrainPrincipal>[0],
-  _call: AssistantCall,
-  _liveActivity: (runId: string) => unknown,
-) {
-  assistantBrainPrincipal(input);
-  throw new AssistantError("not_found");
 }
 
 export function deliverAssistantEvents(now: Date) {

@@ -52,7 +52,8 @@ const { startRuntime, shutdownRuntime } = await import("../../src/server/runtime
 ({ remoteAgentResponse: dispatch } = await import("../../src/server/remote-agent-gateway"));
 ({ initializeRequestContext: initialize } = await import("../../src/server/request-context"));
 const { createProject } = await import("../../src/domain/project");
-const { createAgentProfile, addProjectMember } = await import("../../src/domain/agent");
+const { createAgentProfile, getAgentProfile, addProjectMember } =
+  await import("../../src/domain/agent");
 const chats = await import("../../src/domain/chat");
 const ctx = { userId: "feedback-human", requestId: "req_11111111" };
 const until = async <T>(read: () => T | undefined, label: string) => {
@@ -102,20 +103,12 @@ try {
     )
     .run(ctx.userId, "Human", "feedback@example.test");
   const project = createProject({ name: "Feedback native assistant" }, ctx);
-  const helper = createAgentProfile(
-    {
-      name: "Native assistant",
-      purpose: "assistant",
-      model: fixture.model("status"),
-      effort: "off",
-    },
-    ctx,
-  );
+  const helper = getAgentProfile(project.leadProfileId!, ctx);
   const worker = createAgentProfile(
     { name: "Amenda", model: fixture.model("chatMentioned"), effort: "off" },
     ctx,
   );
-  for (const profile of [helper, worker]) addProjectMember(project.id, profile.id, ctx);
+  addProjectMember(project.id, worker.id, ctx);
   const source = chats.createDirectChat(project.id, helper.id, ctx).chat;
   const targetChat = chats.createDirectChat(project.id, worker.id, ctx).chat;
   const initialDmCount = sqlite

@@ -141,6 +141,7 @@ describe("0025 Task migration from zero and populated 0024", () => {
           activity: null,
           ...runAttentionMigrationDefaults,
           side: "working",
+          origin_run_id: null,
         })),
       );
       expect(

@@ -12,8 +12,8 @@ const { createCrewChat } = await import("./fixtures/crew-chat");
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
 const { sqlite } = await import("../src/db");
-const { createProject, setProjectLead } = await import("../src/domain/project");
-const { createAgentProfile, addProjectMember, removeProjectMember } =
+const { createProject } = await import("../src/domain/project");
+const { createAgentProfile, getAgentProfile, addProjectMember, removeProjectMember } =
   await import("../src/domain/agent");
 const chats = await import("../src/domain/chat");
 const runs = await import("../src/domain/agent-run");
@@ -33,19 +33,16 @@ sqlite
   .run();
 const project = createProject({ name: "Assistant project" }, ctx);
 const worker = createAgentProfile({ name: "Worker" }, ctx);
-const helper = createAgentProfile({ name: "Helper" }, ctx);
-sqlite.prepare("UPDATE agent_profile SET chat_side_enabled=1 WHERE id=?").run(helper.id);
+const helper = getAgentProfile(project.leadProfileId!, ctx);
 addProjectMember(project.id, worker.id, ctx);
-addProjectMember(project.id, helper.id, ctx);
-sqlite.prepare("UPDATE agent_profile SET chat_side_assistant=1 WHERE id=?").run(helper.id);
 const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
 const work = chats.createDirectChat(project.id, worker.id, ctx).chat;
-const instant = new Date("2026-11-08T12:00:00Z");
+const instant = new Date();
 function activeHelper(chatId = dm.id) {
   chats.sendMessage(chatId, { senderKind: "human", senderId: ctx.userId, body: "Observe" }, ctx);
-  const run = runs.listAgentRuns(chatId, ctx)[0];
+  const run = runs.listActiveAgentRuns(chatId, ctx, "chat")[0]!;
   sqlite
-    .prepare("UPDATE agent_run SET status='running',started_at=? WHERE id=?")
+    .prepare("UPDATE agent_run SET status='running',started_at=max(queued_at, ?) WHERE id=?")
     .run(instant.getTime() / 1000, run.id);
   return assistant.assistantPrincipal(run.id, ctx.userId, ctx.requestId);
 }
@@ -109,7 +106,7 @@ describe("native assistant authority and durable work", () => {
       .prepare("SELECT kind,collab_kind FROM chat WHERE id=?")
       .get(proposed.target.chatId) as { kind: string; collab_kind: string };
     expect(collab).toEqual({ kind: "collab", collab_kind: "agent" });
-    expect(proposed.agentProfileId).toBe(worker.id);
+    expect(proposed.agentProfileId).toBe(helper.id);
     expect(proposed.target.chatId).not.toBe(work.id);
     expect(runs.listAgentRuns(proposed.target.chatId, ctx)).toEqual([]);
     expect(
@@ -120,7 +117,7 @@ describe("native assistant authority and durable work", () => {
       .find((row) => row.senderKind === "assistant_event");
     expect(notice?.senderKind).toBe("assistant_event");
     if (notice?.senderKind === "assistant_event") {
-      expect(notice.nativeSource.summary).toContain(worker.name);
+      expect(notice.nativeSource.summary).toContain(helper.name);
       expect(notice.nativeSource.summary).not.toMatch(/(?:msg|cnv|run|prj)_[a-z0-9]+/);
       expect(notice.nativeSource.summary).toContain("等待你确认");
       expect(notice.body).toContain("待确认工作");
@@ -179,9 +176,7 @@ describe("native assistant authority and durable work", () => {
     ).toBe(true);
   });
   it("keeps watch intervals and clocks independent with direct explicit activation", () => {
-    const profile = createAgentProfile({ name: "Interval helper", purpose: "assistant" }, ctx);
-    addProjectMember(project.id, profile.id, ctx);
-    const sourceChat = chats.createDirectChat(project.id, profile.id, ctx).chat;
+    const sourceChat = dm;
     const source = activeHelper(sourceChat.id);
     const other = createAgentProfile({ name: "Other watched worker" }, ctx);
     addProjectMember(project.id, other.id, ctx);
@@ -244,9 +239,9 @@ describe("native assistant authority and durable work", () => {
   });
   it("defaults purpose and freezes it at the database boundary", () => {
     expect(worker.purpose).toBe("worker");
-    expect(helper.purpose).toBe("worker");
-    expect(createAgentProfile({ name: "Preset", purpose: "assistant" }, ctx).chatSideEnabled).toBe(
-      true,
+    expect(helper.purpose).toBe("assistant");
+    expect(() => createAgentProfile({ name: "Preset", purpose: "assistant" }, ctx)).toThrow(
+      /每个账号只能有一名小助理/,
     );
     expect(() =>
       sqlite.prepare("UPDATE agent_profile SET purpose='assistant' WHERE id=?").run(worker.id),
@@ -254,9 +249,7 @@ describe("native assistant authority and durable work", () => {
     expect(sqlite.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
   });
   it("captures immutable bounded native facts per assistant Human input and requires its matching receipt", () => {
-    const profile = createAgentProfile({ name: "Steer helper", purpose: "assistant" }, ctx);
-    addProjectMember(project.id, profile.id, ctx);
-    const sourceChat = chats.createDirectChat(project.id, profile.id, ctx).chat;
+    const sourceChat = dm;
     const source = activeHelper(sourceChat.id);
     const target = { kind: "project_lead" as const, projectId: project.id };
     assistant.createAssistantProposal(source, target, "First fresh native decision", instant);
@@ -364,7 +357,7 @@ describe("native assistant authority and durable work", () => {
       sqlite.prepare("SELECT * FROM assistant_interest WHERE run_id=?").all(input.run_id),
     ).toHaveLength(0);
     sqlite
-      .prepare("UPDATE agent_run SET status='running',started_at=? WHERE id=?")
+      .prepare("UPDATE agent_run SET status='running',started_at=max(queued_at, ?) WHERE id=?")
       .run(instant.getTime() / 1000, input.run_id);
     let sent = 0;
     expect(assistant.admitAssistantInput(input.run_id, receipt.messageId, () => ++sent)).toBe(1);
@@ -414,7 +407,7 @@ describe("native assistant authority and durable work", () => {
         "Direct agent work",
         instant,
       ),
-    ).toThrow("只面向当前 Project Lead");
+    ).toThrow("只能向当前项目的工作侧交办");
     expect(() =>
       assistant.createAssistantProposal(
         source,
@@ -422,7 +415,7 @@ describe("native assistant authority and durable work", () => {
         "Crew work",
         instant,
       ),
-    ).toThrow("只面向当前 Project Lead");
+    ).toThrow("只能向当前项目的工作侧交办");
     expect(() =>
       assistant.createAssistantProposal(
         source,
@@ -476,7 +469,7 @@ describe("native assistant authority and durable work", () => {
       .prepare("SELECT run_id FROM agent_run_input WHERE message_id=? AND disposition='pending'")
       .get(receipt.messageId) as { run_id: string };
     sqlite
-      .prepare("UPDATE agent_run SET status='running',started_at=? WHERE id=?")
+      .prepare("UPDATE agent_run SET status='running',started_at=max(queued_at, ?) WHERE id=?")
       .run(Math.floor(now.getTime() / 1000), input.run_id);
     assistant.admitAssistantInput(input.run_id, receipt.messageId, () => {});
     expect(
@@ -660,7 +653,7 @@ describe("native assistant authority and durable work", () => {
         .prepare("SELECT count(*) AS n FROM agent_run_input WHERE message_id=?")
         .get(receipt.messageId),
     ).toEqual({ n: 1 });
-    expect(input.instance_id).toBe(chats.ensureInstance(pinned.target.chatId, worker.id, ctx).id);
+    expect(input.instance_id).toBe(chats.ensureInstance(pinned.target.chatId, helper.id, ctx).id);
     expect(
       sqlite.prepare("SELECT kind,collab_kind FROM chat WHERE id=?").get(pinned.target.chatId),
     ).toEqual({ kind: "collab", collab_kind: "agent" });
@@ -680,8 +673,7 @@ describe("native assistant authority and durable work", () => {
   it("carries only unadmitted proposal lineage and enrolls the real next run on admission", () => {
     const source = activeHelper();
     const lane = createProject({ name: "Lineage project" }, ctx);
-    const lead = createAgentProfile({ name: "Lineage lead" }, ctx);
-    addProjectMember(lane.id, lead.id, ctx);
+    const lead = getAgentProfile(lane.leadProfileId!, ctx);
     const leadDm = chats.createDirectChat(lane.id, lead.id, ctx).chat;
     const first = runs.allocateRunFor(
       {
@@ -754,14 +746,12 @@ describe("native assistant authority and durable work", () => {
   });
   it("delivers once to each DM and rolls back transient capture failures while suppressing revoked pending facts", () => {
     activeHelper();
-    const another = createAgentProfile({ name: "Second assistant", purpose: "assistant" }, ctx);
-    addProjectMember(project.id, another.id, ctx);
-    const second = chats.createDirectChat(project.id, another.id, ctx).chat;
+    const second = dm;
     const isolated = createAgentProfile({ name: "Watched worker" }, ctx);
     addProjectMember(project.id, isolated.id, ctx);
     const target = chats.createDirectChat(project.id, isolated.id, ctx).chat;
     const now = new Date();
-    for (const sourceId of [dm.id, second.id]) {
+    for (const sourceId of [dm.id]) {
       observer.setAssistantWatch(sourceId, project.id, target.id, true, ctx, now, 60);
     }
     chats.sendMessage(
@@ -791,7 +781,7 @@ describe("native assistant authority and durable work", () => {
     const sampledAt = new Date(time.getTime() + 1000);
     observer.sampleAssistantRuns(sampledAt, () => undefined);
     settleWatchSummaries(sampledAt);
-    for (const sourceId of [dm.id, second.id])
+    for (const sourceId of [dm.id])
       expect(
         sqlite
           .prepare(
@@ -894,14 +884,10 @@ describe("native assistant authority and durable work", () => {
   it("allows Human watch revocation after the target DM is archived", () => {
     const lane = createProject({ name: "Archived watch target" }, ctx);
     const targetWorker = createAgentProfile({ name: "Archived watched worker" }, ctx);
-    addProjectMember(lane.id, helper.id, ctx);
     addProjectMember(lane.id, targetWorker.id, ctx);
-    const source = chats.createDirectChat(lane.id, helper.id, ctx).chat;
+    const source = chats.createDirectChat(lane.id, lane.leadProfileId!, ctx).chat;
     const target = chats.createDirectChat(lane.id, targetWorker.id, ctx).chat;
     const watch = observer.setAssistantWatch(source.id, lane.id, target.id, true, ctx, instant);
-    const replacement = createAgentProfile({ name: "Archived watch replacement" }, ctx);
-    addProjectMember(lane.id, replacement.id, ctx);
-    setProjectLead(lane.id, replacement.id, ctx, instant);
     removeProjectMember(lane.id, targetWorker.id, ctx);
     expect(chats.getChat(target.id, ctx).archivedAt).not.toBeNull();
     expect(
@@ -931,13 +917,11 @@ describe("native assistant authority and durable work", () => {
   });
   it("advances the bounded undelivered scan past revoked sources without blocking another DM", () => {
     const lane = createProject({ name: "Observer scan progress" }, ctx);
-    const staleHelper = createAgentProfile({ name: "Revoked source", purpose: "assistant" }, ctx);
-    const freshHelper = createAgentProfile({ name: "Valid source", purpose: "assistant" }, ctx);
+    const freshProject = createProject({ name: "Valid observer" }, ctx);
     const targetWorker = createAgentProfile({ name: "Queued scan worker" }, ctx);
-    for (const profile of [targetWorker, staleHelper, freshHelper])
-      addProjectMember(lane.id, profile.id, ctx);
-    const stale = chats.createDirectChat(lane.id, staleHelper.id, ctx).chat;
-    const fresh = chats.createDirectChat(lane.id, freshHelper.id, ctx).chat;
+    addProjectMember(lane.id, targetWorker.id, ctx);
+    const stale = chats.createDirectChat(lane.id, lane.leadProfileId!, ctx).chat;
+    const fresh = chats.createDirectChat(freshProject.id, freshProject.leadProfileId!, ctx).chat;
     const stalePrincipal = activeHelper(stale.id);
     const freshPrincipal = activeHelper(fresh.id);
     const action = { kind: "project_lead" as const, projectId: lane.id };
@@ -950,16 +934,22 @@ describe("native assistant authority and durable work", () => {
       );
       assistant.confirmAssistantProposal(proposal.id, stale.id, ctx, instant);
     }
-    const proposal = proposalRecord(freshPrincipal, action, "Queued valid work", instant);
+    const proposal = proposalRecord(
+      freshPrincipal,
+      { ...action, projectId: freshProject.id },
+      "Queued valid work",
+      instant,
+    );
     assistant.confirmAssistantProposal(proposal.id, fresh.id, ctx, instant);
     const laneChats = sqlite.prepare("SELECT id FROM chat WHERE project_id=?").all(lane.id) as {
       id: string;
     }[];
+    laneChats.push({ id: proposal.target.chatId! });
     for (const chat of laneChats)
       for (const run of runs.listAgentRuns(chat.id, ctx))
         if (["queued", "running"].includes(run.status))
           runs.settleAgentRun(run.id, { status: "aborted" }, ctx);
-    removeProjectMember(lane.id, staleHelper.id, ctx);
+    sqlite.prepare("UPDATE chat SET archived_at=? WHERE id=?").run(Date.now(), stale.id);
     observer.sampleAssistantRuns(new Date(instant.getTime() + 1000));
     observer.sampleAssistantRuns(new Date(instant.getTime() + 2000));
     const outcome = sqlite
@@ -997,15 +987,16 @@ describe("native assistant authority and durable work", () => {
     const before = notice();
     expect(before?.body).toContain("Queued work");
     sqlite
-      .prepare("UPDATE agent_run SET status='running',started_at=? WHERE id=?")
+      .prepare("UPDATE agent_run SET status='running',started_at=max(queued_at, ?) WHERE id=?")
       .run(Math.floor(now.getTime() / 1000) + 90, run.id);
     expect(notice()).toEqual(before);
   });
-  it("keeps assistants out of inherited Public Channels, Group membership, and Task responsibility", async () => {
+  it("gives the assistant Task responsibility in DM and Crew", async () => {
     const { taskResponsibilityFacts } = await import("../src/domain/task-capabilities");
-    expect(() => taskResponsibilityFacts(dm.id, ctx)).toThrow(
-      "承接分身必须是 Project 内的工作 Agent",
-    );
+    expect(taskResponsibilityFacts(dm.id, ctx)).toMatchObject({
+      kind: "agent",
+      agentProfileId: helper.id,
+    });
     expect(taskResponsibilityFacts(work.id, ctx).kind).toBe("agent");
     expect(
       sqlite
@@ -1019,12 +1010,10 @@ describe("native assistant authority and durable work", () => {
       { projectId: project.id, members: [{ kind: "human", id: ctx.userId }] },
       { kind: "human", userId: ctx.userId, ctx },
     );
-    expect(() =>
-      chats.addCrewMember(crew.id, { kind: "agent", id: helper.id }, crew.governanceRevision, {
-        kind: "human",
-        userId: ctx.userId,
-        ctx,
-      }),
-    ).toThrow("Assistant 只能加入 Human DM");
+    expect(chats.readCrewLeadId(crew.id)).toBe(helper.id);
+    expect(taskResponsibilityFacts(crew.id, ctx)).toMatchObject({
+      kind: "agent",
+      agentProfileId: helper.id,
+    });
   });
 });

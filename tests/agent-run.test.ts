@@ -275,7 +275,7 @@ describe("Agent run 持久不变量", () => {
       const withSnapshot = await read();
       assert.equal(withSnapshot.latest.status, 'running');
       assert.equal(withSnapshot.latest.sessionFile, '/tmp/state-session.jsonl');
-      assert.deepEqual(withSnapshot.active, [{ id: withSnapshot.latest.id, instanceId: withSnapshot.latest.instanceId, status: 'running', attention: withSnapshot.latest.attention }]);
+      assert.deepEqual(withSnapshot.active, [{ id: withSnapshot.latest.id, instanceId: withSnapshot.latest.instanceId, status: 'running', side: 'working', queuedAt: withSnapshot.latest.queuedAt, attention: withSnapshot.latest.attention }]);
       assert.equal(withSnapshot.active[0].attention.awaitingHandling, false);
       assert.equal(Date.parse(withSnapshot.active[0].attention.humanReminderAt) - Date.parse(withSnapshot.active[0].attention.deadlineAt), 1800000);
       assert.equal('configSnapshot' in withSnapshot.latest, false);
@@ -390,15 +390,14 @@ describe("Agent run 持久不变量", () => {
     `);
   });
 
-  it("回复流为空时 runner 文本兜底，且 brain 标记不进入最终正文", () => {
+  it("回复流为空时 runner 文本兜底，保留正文中的普通 HTML 注释", () => {
     scenario(`
-      const marker = '兜底说明\\n<!-- sprout-brain-results: ["res_1"] -->';
+      const marker = '兜底说明\\n<!-- 示例 -->';
       runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
       runs.settleAgentRun(run.id,{status:'failed',errorCode:'test_error',errorMessage:'失败',reply:marker},ctx);
       const messages = dm.listMessages(run.chatId,ctx);
       assert.equal(messages.length,2);
-      assert.equal(messages[1].body,'兜底说明');
-      assert.equal(messages[1].body.includes('sprout-brain-results'),false);
+      assert.equal(messages[1].body,marker);
     `);
   });
 
@@ -429,12 +428,87 @@ describe("Agent run 持久不变量", () => {
     `);
   });
 
-  it("结构化 resultIds 拒绝非法形状，保留原有报错", () => {
+  it("同一小助理 DM 双侧独立运行，工作回复只进入对应记录并回传一次", () => {
     scenario(`
-      runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
-      assert.throws(()=>runs.completeAgentRun(run.id,'done','stop',ctx,[123]),e=>e.code==='conflict'&&e.message==='大脑结果投递声明无效');
-      assert.throws(()=>runs.completeAgentRun(run.id,'done','stop',ctx,'not-array'),e=>e.code==='conflict'&&e.message==='大脑结果投递声明无效');
-      assert.equal(runs.getAgentRun(run.id,ctx).status,'running');
+      const { dispatchAssistantWork, relayAssistantWork } = await import('./src/domain/assistant-dispatch.ts');
+      const helper = agents.getAgentProfile(project.leadProfileId,ctx);
+      const room = dm.createDirectChat(project.id,helper.id,ctx).chat;
+      const say = (body) => dm.sendMessage(room.id,{senderKind:'human',senderId:ctx.userId,body},ctx);
+      const configFor = (row) => ({...snapshot,sessionId:row.sessionId,profile:{...snapshot.profile,id:helper.id}});
+      say('交办');
+      const talk = runs.latestAgentRun(room.id,ctx,'chat');
+      runs.transitionAgentRun(talk.id,'running',{configSnapshot:configFor(talk)},ctx);
+      const sent = dispatchAssistantWork(talk.id,'整理待办',ctx);
+      assert.deepEqual(dispatchAssistantWork(talk.id,'整理待办',ctx),sent);
+      const work = runs.getAgentRun(sent.runId,ctx);
+      assert.equal(work.instanceId,talk.instanceId);
+      assert.equal(work.sessionId,work.instanceId);
+      assert.equal(talk.sessionId,talk.instanceId+'-chat');
+      assert.equal(work.side,'working');
+      assert.equal(work.originRunId,talk.id);
+      runs.transitionAgentRun(work.id,'running',{configSnapshot:configFor(work)},ctx);
+      const input = runs.firstPendingRunInput(work.id,ctx).message;
+      runs.markAssistantWorkInputAdmitted(work.id,input.id);
+      assert.equal(runs.firstPendingRunInput(work.id,ctx),undefined);
+      runs.markRunInputDelivered(work.id,input.id,ctx);
+      const second = dispatchAssistantWork(talk.id,'整理发布说明',ctx);
+      assert.notEqual(second.runId,sent.runId);
+      assert.equal(runs.getAgentRun(second.runId,ctx).status,'queued');
+      assert.ok(!runs.queuedRunWork().some(({run})=>run.id===second.runId));
+      say('工作时继续对话');
+      assert.equal(runs.listActiveAgentRuns(room.id,ctx,'chat')[0].id,talk.id);
+      assert.equal(runs.listActiveAgentRuns(room.id,ctx,'working')[0].id,work.id);
+      const settled = runs.completeAgentRun(work.id,'工作侧答复','stop',ctx);
+      assert.equal(settled.assistantMessageId,undefined);
+      const record = runs.listChatRunActivities(room.id,ctx).find((record) => record.runId===work.id);
+      assert.equal(record.originRunId,talk.id);
+      assert.equal(record.activity.responseStream.text,'工作侧答复');
+      assert.equal(dm.listMessages(room.id,ctx).some((message)=>message.body.includes('工作侧答复')),false);
+      const { db } = await import('./src/db/index.ts');
+      const { agentRun } = await import('./src/db/schema.ts');
+      const { eq } = await import('drizzle-orm');
+      relayAssistantWork(db.select().from(agentRun).where(eq(agentRun.id,work.id)).get(),'重复',new Date());
+      const internal = () => sqlite.prepare("select count(*) n from message where chat_id=? and sender_kind='assistant_work_input' and sender_id=?").get(room.id,work.id).n;
+      assert.equal(internal(),1);
+      assert.equal(runs.pendingRunInputs(talk.id,ctx).filter((input)=>input.senderKind==='assistant_work_input').length,1);
+      runs.completeAgentRun(talk.id,'对话侧答复','stop',ctx);
+      const next = runs.listActiveAgentRuns(room.id,ctx,'chat')[0];
+      assert.ok(next);
+      assert.notEqual(next.id,talk.id);
+      assert.equal(next.sessionId,talk.sessionId);
+      assert.equal(internal(),1);
+    `);
+  });
+
+  it("工作侧阻塞提问先回传，审批答案回到工作侧，恢复不重复回传", () => {
+    scenario(`
+      const { dispatchAssistantWork } = await import('./src/domain/assistant-dispatch.ts');
+      const approvals = await import('./src/domain/approval-card.ts');
+      const helper = agents.getAgentProfile(project.leadProfileId,ctx);
+      const room = dm.createDirectChat(project.id,helper.id,ctx).chat;
+      dm.sendMessage(room.id,{senderKind:'human',senderId:ctx.userId,body:'整理文档'},ctx);
+      const talk = runs.latestAgentRun(room.id,ctx,'chat');
+      const start = (row) => runs.transitionAgentRun(row.id,'running',{configSnapshot:{...snapshot,sessionId:row.sessionId}},ctx);
+      start(talk);
+      const dispatched = dispatchAssistantWork(talk.id,'整理待定文档',ctx);
+      const later = dispatchAssistantWork(talk.id,'整理已确认文档',ctx);
+      const work = runs.getAgentRun(dispatched.runId,ctx);
+      start(work);
+      const card = approvals.createApprovalCard(project.id,{
+        kind:'blocking',title:'请确认发布目标',questions:[{id:'destination',type:'short_text',html:'<p>发到哪里？</p>'}],
+      },{...ctx,agent:{agentProfileId:helper.id,instanceId:work.instanceId,runId:work.id}});
+      const waiting = runs.pendingRunInputs(talk.id,ctx).filter((input)=>input.senderKind==='assistant_work_input');
+      assert.equal(waiting.length,1);
+      assert.match(waiting[0].text,/需要 Human 回答/);
+      assert.match(waiting[0].text,/请确认发布目标/);
+      approvals.submitApprovalAnswer({cardId:card.cardId,expectedRevision:0,answers:[{questionId:'destination',value:'发布到 Project'}]},ctx);
+      const routed = sqlite.prepare("select distinct r.side from agent_run_input i join agent_run r on r.id=i.run_id join approval_delivery d on d.message_id=i.message_id where d.card_id=?").all(card.cardId);
+      assert.deepEqual(routed,[{side:'working'}]);
+      runs.recoverAgentRuns();
+      assert.equal(runs.getAgentRun(work.id,ctx).status,'interrupted');
+      assert.equal(runs.getAgentRun(later.runId,ctx).status,'queued');
+      assert.equal(sqlite.prepare("select count(*) n from message where chat_id=? and sender_id=? and sender_kind='assistant_work_input'").get(room.id,work.id).n,1);
+      assert.equal(runs.listActiveAgentRuns(room.id,ctx,'chat').length,1);
     `);
   });
 
@@ -455,7 +529,7 @@ describe("Agent run 持久不变量", () => {
 });
 
 describe("回复流 run-activity", () => {
-  it("聚合多块文本与流式未完成文本，剥 brain 标记、过滤空块，并按事件切换 latestKind", () => {
+  it("聚合多块文本与流式未完成文本，过滤空块，并按事件切换 latestKind", () => {
     const runId = `run-reply-stream-${Date.now()}`;
     const at = 1_700_000_000_000;
     try {
@@ -504,7 +578,7 @@ describe("回复流 run-activity", () => {
           type: "progress",
           id: runId,
           kind: "text_delta",
-          text: "\n第二块 <!-- sprout-brain-results:",
+          text: "\n第二块",
         },
         at + 4,
       );
@@ -515,23 +589,23 @@ describe("回复流 run-activity", () => {
 
       recordRunActivity(
         runId,
-        { type: "progress", id: runId, kind: "text_delta", text: ' ["res_1"] -->' },
+        { type: "progress", id: runId, kind: "text_delta", text: "文本" },
         at + 5,
       );
-      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块");
+      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块文本");
       recordRunActivity(
         runId,
         {
           type: "progress",
           id: runId,
           kind: "text_end",
-          text: '第二块 <!-- sprout-brain-results: ["res_1"] -->',
+          text: "第二块文本",
         },
         at + 6,
       );
-      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块");
+      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块文本");
       activity = readRunActivity(runId);
-      expect(activity?.responseStream?.updatedAt).toBe(new Date(at + 4).toISOString());
+      expect(activity?.responseStream?.updatedAt).toBe(new Date(at + 5).toISOString());
 
       const settled = settleRunActivity(runId, "completed", at + 7);
       expect(settled).toBeDefined();
@@ -543,17 +617,13 @@ describe("回复流 run-activity", () => {
     }
   });
 
-  it("纯标记前缀或空文本不产生回复流，也不算最新活动", () => {
+  it("空白输入或空文本不产生回复流，也不算最新活动", () => {
     const runId = `run-reply-stream-empty-${Date.now()}`;
     try {
       recordRunActivity(runId, { type: "progress", id: runId, kind: "text_delta", text: "   " }, 1);
       expect(readRunActivity(runId)).toBeUndefined();
       expect(readRunReplyText(runId)).toBeUndefined();
-      recordRunActivity(
-        runId,
-        { type: "progress", id: runId, kind: "text_delta", text: "\n<!-- sprout-brain-results:" },
-        2,
-      );
+      recordRunActivity(runId, { type: "progress", id: runId, kind: "text_delta", text: "\n " }, 2);
       expect(readRunActivity(runId)).toBeUndefined();
       expect(readRunReplyText(runId)).toBeUndefined();
       expect(settleRunActivity(runId, "failed", 3)).toBeUndefined();

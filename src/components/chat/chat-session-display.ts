@@ -27,7 +27,7 @@ export function sessionDisplayTitle(session: ChatSession, info?: ChatInfoView): 
 export function sessionSubtitle(session: ChatSession): string {
   if (session.kind === "dm") return "DM";
   if (session.kind === "collab")
-    return session.chat.collabKind === "system" ? "系统事件协作 · Project Lead" : "协作";
+    return session.chat.collabKind === "system" ? "系统事件协作 · 项目小助理" : "协作";
   return "Crew";
 }
 

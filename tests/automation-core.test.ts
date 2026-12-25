@@ -38,6 +38,17 @@ const beta = createAgentProfile({ name: "Beta", persona: "", harness: "pi" }, ct
 for (const agent of [alpha, beta]) addProjectMember(project.id, agent.id, ctx);
 const human = { kind: "human" as const, userId: ctx.userId, ctx };
 const baseUrl = "https://sprout.test";
+
+it("项目小助理能接收本项目自动化，非成员不能越权投递，其他项目按成员资格判定", async () => {
+  const { validateAutomationDmAgent } = await import("../src/domain/automation-target");
+  const helperId = project.leadProfileId!;
+  expect(validateAutomationDmAgent(project.id, helperId, ctx)).toBeNull();
+  const outsider = createAgentProfile({ name: "Outsider", persona: "", harness: "pi" }, ctx);
+  expect(validateAutomationDmAgent(other.id, outsider.id, ctx)).toBe("agent_not_participating");
+  // 同一账号唯一小助理跨 Project 共享；它在其他 Project 也是合法成员。
+  expect(validateAutomationDmAgent(other.id, helperId, ctx)).toBeNull();
+});
+
 function group(owner: "human" | "agent" = "agent") {
   return createCrewChat(
     project.id,
@@ -376,7 +387,7 @@ describe("Project webhook admission and single Chat input path", () => {
         .from(schema.agentInstance)
         .where(eq(schema.agentInstance.id, admitted.run.instanceId))
         .get()!;
-      expect(instance.agentProfileId).toBe(kind === "dm_agent" ? beta.id : alpha.id);
+      expect(instance.agentProfileId).toBe(kind === "dm_agent" ? beta.id : project.leadProfileId);
       expect(admitted.saved.senderKind).toBe("automation");
       const visible = chats.listMessages(current.id, ctx).find((m) => m.id === admitted.saved.id)!;
       expect(visible.automationSource).toEqual({
@@ -397,20 +408,13 @@ describe("Project webhook admission and single Chat input path", () => {
     },
   );
 
-  it("rejects a Crew action without a lead and follows the lead after configured worker removal", () => {
+  it("routes Crew actions to the fixed assistant after worker removal", () => {
     const current = group();
     const configured = rule({ kind: "crew", chatId: current.id });
-    sqlite.prepare("UPDATE chat SET lead_profile_id=NULL WHERE id=?").run(current.id);
-    expect(
-      automation.receiveWebhook(configured.rule.id, configured.secret, "leadless", {}),
-    ).toMatchObject({ decision: "skipped", reason: "crew_lead_missing" });
-    expect(() => rule({ kind: "crew", chatId: current.id })).toThrow(/crew_lead_missing/);
-    const restored = chats.setCrewLead(
-      current.id,
-      alpha.id,
-      chats.getChat(current.id, ctx).governanceRevision,
-      human,
-    );
+    expect(() =>
+      chats.setCrewLead(current.id, alpha.id, current.governanceRevision, human),
+    ).toThrow();
+    const restored = chats.getChat(current.id, ctx);
     chats.removeCrewMember(
       current.id,
       { kind: "agent", id: beta.id },
@@ -424,7 +428,7 @@ describe("Project webhook admission and single Chat input path", () => {
         .from(schema.agentInstance)
         .where(eq(schema.agentInstance.id, admitted.run.instanceId))
         .get()?.agentProfileId,
-    ).toBe(alpha.id);
+    ).toBe(project.leadProfileId);
   });
 
   it("rolls back the receipt and source on failed ordinary run admission", () => {
@@ -453,12 +457,12 @@ describe("Project webhook admission and single Chat input path", () => {
     expect(() =>
       chats.removeCrewMember(
         current.id,
-        { kind: "agent", id: alpha.id },
+        { kind: "agent", id: project.leadProfileId! },
         current.governanceRevision,
         human,
       ),
-    ).toThrow(/当前 lead/);
-    sqlite.prepare("UPDATE chat SET lead_profile_id=? WHERE id=?").run(beta.id, current.id);
+    ).toThrow(/不能被移出/);
+    sqlite.prepare("UPDATE crew_control SET mode='stopped' WHERE chat_id=?").run(current.id);
     let sent = 0;
     admitAutomationInput(admitted.run.id, admitted.saved.id, () => ++sent);
     expect(sent).toBe(0);
@@ -515,7 +519,7 @@ it("uses actual Pi prompt and active steer with provenance, no paid model, and l
           const snapshot = await super.open(config);
           if (mode === "owner_after_open")
             sqlite
-              .prepare("UPDATE chat SET lead_profile_id=NULL, crew_epoch=crew_epoch+1 WHERE id=?")
+              .prepare("UPDATE crew_control SET mode='stopped' WHERE chat_id=?")
               .run(current.id);
           return snapshot;
         }
@@ -530,7 +534,7 @@ it("uses actual Pi prompt and active steer with provenance, no paid model, and l
           expect(second.run.id).toBe(initial.run.id);
           if (mode === "revoke_before_steer") {
             sqlite
-              .prepare("UPDATE chat SET lead_profile_id=NULL, crew_epoch=crew_epoch+1 WHERE id=?")
+              .prepare("UPDATE crew_control SET mode='stopped' WHERE chat_id=?")
               .run(current.id);
             queueMicrotask(() => this.abortSession());
           }
@@ -572,7 +576,7 @@ it("uses actual Pi prompt and active steer with provenance, no paid model, and l
           expect(JSON.parse(command.text)).toMatchObject({
             origin: "project_webhook",
             ruleId: configured.rule.id,
-            recipientAgentProfileId: alpha.id,
+            recipientAgentProfileId: project.leadProfileId,
             ruleRevision: 0,
           });
           expect(command.text).toContain("/skill:danger");

@@ -360,9 +360,7 @@ function Editor({
     void readHistory(selected.id);
     if (kind === "webhooks") void readSecret(selected.id);
   }, [selected?.id]);
-  const eligible = agents.filter(
-    (a) => !a.chatSideEnabled && members.some((m) => m.agentProfileId === a.id),
-  );
+  const eligible = agents.filter((a) => members.some((m) => m.agentProfileId === a.id));
   const dirty = JSON.stringify(draft) !== JSON.stringify(selected ? edit(selected) : initial);
   const ready =
     bootSucceeded && !loading && currentTimezone !== null && (!ruleId || selected !== null);

@@ -1,5 +1,7 @@
 # Chat 与 Run
 
+> [Stage 4 小助理担任项目负责人](../plans/assistant-project-lead.md) 按侧查询活动。小助理 DM 的工作侧记录按 run 关联交办来源，保留回复流并显示在对话侧回复下方。其他 Chat 的工作侧照常生成消息。
+
 用户从项目成员发起 DM，在固定 Chat 中发送消息，查看运行状态并在刷新或重启后继续访问历史。契约见 [Chat DM](../p2/chat-dm.md)、[Pi session](../p3/pi-session.md)、[Turn semantics](../p3/turn-semantics.md)及 [Repo entry](../p3/repo-entry.md)。
 
 ## Crew delegation start 重试契约
@@ -64,7 +66,7 @@ Run 注意力验收入口：`bash scripts/verify/run-attention.sh`。SQLite 集�
 
 - 技能在保存时只做纯语法解析，不扫描 catalog；未知/已删除/关闭继承的技能投递保留原 token，并记结构化 warning。技能正文不落进消息；历史 span 与 chip 不因宿主文件变化而改变。输入框 `$` 与 `@` 共享触发状态，但完整技能 token 内的 `@` 不会成为 mention。
 - 消息成功持久化不代表模型已运行。协议 stub、真实模型和远程执行分别记录。
-- 工具工作记录来自 runner 的 progress 摘要（进程内保存，上限 200 条），回复流另存进程内快照（带 `responseStream` 与 `latestKind`，不占条目上限），二者在 `transitionAgentRun` 进入终态那一刻收口：工具记录整组落到 `agent_run.activity`（不含 `responseStream`/`latestKind`），随后清空内存；因此完成、失败、中止、中断的 run 都能在刷新后回看，未产出回复的中止 run 只有数据库记录、不挂消息。归属只认 `assistantMessageId` 外键，不按时间或相邻消息推断；最终消息不写 activity，仍由 `settleAgentRun` 发 Chat，正文优先用聚合回复流（runner `settled.text` 仅兜底，brain 结果经 `settled.resultIds` 结构化回传），有文本的非 completed 终态也落该 run 的消息。
+- 工具工作记录来自 runner 的 progress 摘要（进程内保存，上限 200 条），回复流另存进程内快照（带 `responseStream` 与 `latestKind`，不占条目上限），二者在 `transitionAgentRun` 进入终态那一刻收口：工具记录整组落到 `agent_run.activity`。小助理 DM 的工作侧同时持久化回复流，其他运行在终态清除临时回复流；因此完成、失败、中止、中断的 run 都能在刷新后回看，未产出回复的中止 run 只有数据库记录、不挂消息。归属只认 `assistantMessageId` 外键，不按时间或相邻消息推断；最终消息不写 activity，仍由 `settleAgentRun` 发 Chat，正文优先用聚合回复流（runner `settled.text` 仅兜底，brain 结果经 `settled.resultIds` 结构化回传），有文本的非 completed 终态也落该 run 的消息。
 - `sprout_chat_send` 暂未声明给模型：避免同一 run 既用工具发消息、又把最终文本再发一次。registry 与网关能力保留，后续跨 Chat / Agent 通信再启用；最终文本的 `@` mention 由 `sendMessage` 正常解析。
 - 人设保存、Chat 身份不变与下一轮实际使用新人设是三个断言，按改动分别证明。
 - 重启验证必须使用原数据库与状态文件。重新注册后进入空 Chat 无法证明历史持久性。

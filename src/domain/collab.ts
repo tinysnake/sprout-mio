@@ -30,9 +30,9 @@ import type {
 } from "../contracts/collab";
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
 import { ChatError, createDirectChat, ensureInstance, getChat, readCrewLeadId } from "./chat";
+import { isEligibleProjectAssistant, resolveProjectAssistantLead } from "./lead-state";
 import { visibleMessageCondition } from "./message-visibility";
 import { attachMessageToRun } from "./agent-run";
-import { listAssistantBrainCollabCards } from "./assistant-brain-collab";
 import { appendSystemFact, pendingWakeBackoff, setWakeDeliveryHandler } from "./fault-store";
 
 export class CollabError extends Error {
@@ -95,6 +95,38 @@ function runEndpoint(ctx: ProjectContext, projectId: string): RunEndpoint {
       runId: ctx.agent.runId,
     };
   }
+  if (current.kind === "collab") {
+    if (current.collabKind === "system")
+      return {
+        endpointKind: "agent",
+        endpointProfileId: scope.agentProfileId,
+        entryChatId: current.id,
+        profileId: scope.agentProfileId,
+        instanceId: scope.instanceId,
+        runId: ctx.agent.runId,
+      };
+    const participant = db
+      .select()
+      .from(collabParticipant)
+      .where(
+        and(
+          eq(collabParticipant.collabChatId, current.id),
+          eq(collabParticipant.entryChatId, current.id),
+          eq(collabParticipant.endpointKind, "agent"),
+        ),
+      )
+      .get();
+    if (!participant || participant.endpointProfileId !== scope.agentProfileId)
+      throw new CollabError("conflict", "当前入口不支持发起新的协作");
+    return {
+      endpointKind: "agent",
+      endpointProfileId: participant.endpointProfileId,
+      entryChatId: current.id,
+      profileId: scope.agentProfileId,
+      instanceId: scope.instanceId,
+      runId: ctx.agent.runId,
+    };
+  }
   if (current.kind === "crew" || current.kind === "delegation") {
     let root: ChatRow | undefined = current;
     while (root && root.kind === "delegation") {
@@ -147,7 +179,13 @@ function resolveTarget(
       .where(eq(agentProfile.id, target.agentProfileId))
       .get();
     if (!profile) throw new CollabError("not_found", "Agent 不存在");
-    if (profile.chatSideEnabled) throw new CollabError("conflict", "只能与工作 Agent 或 Crew 协作");
+    const qualifiedLead = resolveProjectAssistantLead(projectId);
+    if (profile.id === qualifiedLead) {
+      if (!isEligibleProjectAssistant(profile))
+        throw new CollabError("conflict", "项目小助理配置异常");
+    } else if (profile.chatSideEnabled || profile.purpose === "assistant") {
+      throw new CollabError("conflict", "只能与工作 Agent、项目小助理或 Crew 协作");
+    }
     const member = db
       .select()
       .from(projectMember)
@@ -161,7 +199,11 @@ function resolveTarget(
     if (!member) throw new CollabError("conflict", "目标 Agent 不在本 Project");
     const entryChatId =
       findAgentDm(projectId, target.agentProfileId) ??
-      createDirectChat(projectId, target.agentProfileId, ctx).chat.id;
+      createDirectChat(
+        projectId,
+        target.agentProfileId,
+        target.agentProfileId === qualifiedLead ? systemCtx(projectId, ctx.requestId) : ctx,
+      ).chat.id;
     return {
       endpointKind: "agent",
       endpointProfileId: target.agentProfileId,
@@ -282,15 +324,6 @@ function attemptDelivery(input: {
     targetProfileId = lead;
   }
   if (!input.wake) return { status: "recorded", profileId: targetProfileId, reason: null };
-  const targetHasChatSide = targetProfileId
-    ? db
-        .select({ chatSideEnabled: agentProfile.chatSideEnabled })
-        .from(agentProfile)
-        .where(eq(agentProfile.id, targetProfileId))
-        .get()?.chatSideEnabled
-    : undefined;
-  // 普通协作里的 assistant 端仅共建记录：assistant 只在 Human DM 中运行，不能把消息唤醒成协作 run。
-  if (targetHasChatSide) return { status: "recorded", profileId: targetProfileId, reason: null };
   const ctx = systemCtx(input.projectId, input.requestId);
   const currentCollab = rowChat(input.collabChatId);
   if (!currentCollab || !targetProfileId)
@@ -566,10 +599,14 @@ export function sendCollab(
         .from(collabParticipant)
         .where(eq(collabParticipant.collabChatId, input.collabChatId))
         .all();
-      const sender = participants.find((p: typeof collabParticipant.$inferSelect) => {
+      const matchingSenders = participants.filter((p: typeof collabParticipant.$inferSelect) => {
         if (p.endpointKind === "agent") return p.endpointProfileId === scope.agentProfileId;
         return readCrewLeadId(p.entryChatId) === scope.agentProfileId;
       });
+      const sender =
+        matchingSenders.find(
+          (p: typeof collabParticipant.$inferSelect) => p.entryChatId === scope.chatId,
+        ) ?? matchingSenders[0];
       if (!sender) throw new CollabError("forbidden", "当前 Agent 不是此协作的参与方");
       // 允许从当前协作会话继续，也允许从参与方自己的入口会话（DM / Crew）继续；
       // 普通 DM/Crew/第三方协作的 run 不能凭 Chat ID 注入消息。
@@ -627,7 +664,7 @@ export function deliverPendingCollab(
 ): void {
   const owner = rowProject(projectId);
   if (!owner) return;
-  const leadProfileId = owner.leadProfileId;
+  const leadProfileId = resolveProjectAssistantLead(projectId);
   const leadMember =
     leadProfileId !== null &&
     !!db
@@ -831,8 +868,8 @@ export function listCollabEntries(
     .filter((entry: CollabEntryCard) => entry.lastMessagePreview !== null);
   const systemRows: CollabEntryCard[] = [];
   if (entry.kind === "dm") {
-    const owner = rowProject(projectId);
-    const leadDm = owner?.leadProfileId ? findAgentDm(projectId, owner.leadProfileId) : undefined;
+    const projectLead = resolveProjectAssistantLead(projectId);
+    const leadDm = projectLead ? findAgentDm(projectId, projectLead) : undefined;
     if (leadDm === entryChatId) {
       const systemChat = db
         .select()
@@ -871,11 +908,7 @@ export function listCollabEntries(
       }
     }
   }
-  return [
-    ...systemRows,
-    ...listAssistantBrainCollabCards(projectId, entryChatId, ctx),
-    ...ordinary,
-  ];
+  return [...systemRows, ...ordinary];
 }
 
 /**
@@ -898,9 +931,14 @@ export function createAssistantOperationCollab(input: {
     .where(eq(agentProfile.id, input.assistantProfileId))
     .get();
   const lead = db.select().from(agentProfile).where(eq(agentProfile.id, input.leadProfileId)).get();
-  if (!assistant?.chatSideEnabled) throw new CollabError("conflict", "小助手来源无效");
-  if (!lead || lead.purpose !== "worker")
-    throw new CollabError("conflict", "Project Lead 不是合格普通 Agent");
+  if (!assistant || !isEligibleProjectAssistant(assistant))
+    throw new CollabError("conflict", "小助理来源无效");
+  if (
+    !lead ||
+    !isEligibleProjectAssistant(lead) ||
+    input.leadProfileId !== resolveProjectAssistantLead(input.projectId)
+  )
+    throw new CollabError("conflict", "项目负责人 不是有效小助理");
   const leadMember = db
     .select()
     .from(projectMember)
@@ -911,11 +949,13 @@ export function createAssistantOperationCollab(input: {
       ),
     )
     .get();
-  if (!leadMember) throw new CollabError("conflict", "Project Lead 不再是有效普通成员");
-  const leadEntryChatId =
-    findAgentDm(input.projectId, input.leadProfileId) ??
-    createDirectChat(input.projectId, input.leadProfileId, input.ctx).chat.id;
+  if (!leadMember) throw new CollabError("conflict", "项目负责人 不再是有效小助理成员");
   const collabChatId = newId(ID_PREFIXES.collab);
+  const leadEntryChatId =
+    input.assistantProfileId === input.leadProfileId
+      ? collabChatId
+      : (findAgentDm(input.projectId, input.leadProfileId) ??
+        createDirectChat(input.projectId, input.leadProfileId, owner).chat.id);
   db.insert(chat)
     .values({
       id: collabChatId,
