@@ -1,8 +1,10 @@
+import { useState } from "react";
 import { cn } from "cn";
 import type { AgentRunStatus, ChatRunState, ChatRunSummary } from "../../contracts/agent-run";
 import type { ChatKind, Message } from "../../contracts/chat";
 import type { AppResult } from "../../contracts/result";
-import { RunActivityGroup } from "./run-activity";
+import { RunActivityGroup, type RunActivityView } from "./run-activity";
+import { ReplyStreamDialog, type ReplySession } from "./reply-stream";
 import { RunAttentionNotice } from "./run-attention";
 
 export const RUN_STATUS_LABELS: Record<string, string> = {
@@ -136,13 +138,25 @@ export function RunStatusPanel({
     .filter((body): body is string => Boolean(body));
   // 宿主已启用且还没有 run 时属于空闲，不占一行；其余状态与未投递事实同排一行。
   const showStatus = !state.enabled || Boolean(run) || active.length > 0;
-  const activity =
-    active.find((row) => row.id === run?.id)?.activity ?? active[0]?.activity ?? run?.activity;
+  const activityRun =
+    active.find((row) => row.id === run?.id && row.activity) ??
+    (active[0]?.activity ? active[0] : run);
+  const [session, setSession] = useState<ReplySession | null>(null);
+  // 终态快照不再携带回复流，弹窗保留同一 run 最后一次可见的全文。
+  const snapshot: RunActivityView | undefined = session
+    ? active.find((row) => row.id === session.runId)?.activity
+    : undefined;
+  const liveText = snapshot?.responseStream?.text;
+  if (session && liveText && liveText !== session.text) setSession({ ...session, text: liveText });
+
+  function openReplyStream(runId: string) {
+    return (text: string, trigger: HTMLButtonElement) => setSession({ runId, text, trigger });
+  }
   const restoreBody = undelivered[undelivered.length - 1];
   const showRestore = Boolean(onRestoreDraft && restoreBody);
   const failureName = run ? agentNames?.get(run.instanceId) : undefined;
 
-  if (!showStatus && pending.length === 0 && !showRestore) return null;
+  if (!showStatus && pending.length === 0 && !showRestore && !session) return null;
 
   return (
     <section
@@ -223,7 +237,10 @@ export function RunStatusPanel({
                 <RunAttentionNotice attention={row.attention} status={row.status} />
                 {row.activity ? (
                   <div className="mt-1">
-                    <RunActivityGroup activity={row.activity} />
+                    <RunActivityGroup
+                      activity={row.activity}
+                      onOpenReplyStream={openReplyStream(row.id)}
+                    />
                   </div>
                 ) : (
                   <p className="mt-1 pl-7 text-[11px] text-muted-foreground">等待工具调用</p>
@@ -233,8 +250,14 @@ export function RunStatusPanel({
           })}
         </ul>
       ) : (
-        activity && <RunActivityGroup activity={activity} />
+        activityRun?.activity && (
+          <RunActivityGroup
+            activity={activityRun.activity}
+            onOpenReplyStream={openReplyStream(activityRun.id)}
+          />
+        )
       )}
+      {session && <ReplyStreamDialog session={session} onClose={() => setSession(null)} />}
       {run?.status === "failed" && (
         <div
           role="alert"
