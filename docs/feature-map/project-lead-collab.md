@@ -1,5 +1,7 @@
 # Project Lead 与协作
 
+> [Stage 4 小助理担任项目负责人](../plans/assistant-project-lead.md) 已明确移除换任入口和核对系统事件接收方的验收路径。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 项目首位普通 Agent 自动成为 Project Lead，已有项目回填；Human 可在 Project 设置换任。普通 Agent 之间的协作和系统事件协作都在 Chat 右栏「子会话」的「协作」区，双方入口打开同一条 Chat。产品契约见 [开发计划](../plans/project-lead-collab.md)，交付记录见 [PL 交付说明](../plans/project-lead-collab-pl-delivery.md)。
 
 ## Sub-features

@@ -1,5 +1,7 @@
 # Sprout 核心范围与分期
 
+> [Stage 4 小助理担任项目负责人](plans/assistant-project-lead.md) 已明确小助理作为项目只读成员承担协调与默认负责职责。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 Sprout Mio 是 Sprout 的简化重制版，大量代码和设计可以直接参考原项目。Sprout 的 GitHub 仓库是 [tinysnake/sprout](https://github.com/tinysnake/sprout)。
 
 本文汇总已确认的产品决定，并结合原 Sprout 源码和未完成 issues 给出实现取舍建议。本文不是实现完成记录，也不自动修改原仓库、roadmap 或 issue 状态。

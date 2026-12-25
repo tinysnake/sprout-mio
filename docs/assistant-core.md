@@ -1,5 +1,7 @@
 # 原生助理契约
 
+> [Stage 4 小助理担任项目负责人](plans/assistant-project-lead.md) 已明确同 DM 双侧独立运行、工作记录展示和单向内部回传。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 本单元在现有 Project DM 中实现独立助理。Feishu、语音和外部 channel 仍在后续范围。Human UI 体验确认保持 pending。
 
 ## Profile 与运行边界

@@ -1,5 +1,7 @@
 # Project Lead 与协作开发计划
 
+> [Stage 4 小助理担任项目负责人](../plans/assistant-project-lead.md) 已明确后续负责人身份和协作资格。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 状态：PL-1 到 PL-5、PL-UI 与 PL-6 技术集成已完成，待 Human 页面评审；技术验证记录见 [交付说明](project-lead-collab-pl-delivery.md)。Project Lead、协作和系统事件的产品方向已确认。
 
 ## 已确认的产品契约

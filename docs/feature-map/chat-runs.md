@@ -1,5 +1,7 @@
 # Chat 与 Run
 
+> [Stage 4 小助理担任项目负责人](../plans/assistant-project-lead.md) 已明确按侧查询活动、按 run 展示无消息工作记录的验收路径。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 用户从项目成员发起 DM，在固定 Chat 中发送消息，查看运行状态并在刷新或重启后继续访问历史。契约见 [Chat DM](../p2/chat-dm.md)、[Pi session](../p3/pi-session.md)、[Turn semantics](../p3/turn-semantics.md)及 [Repo entry](../p3/repo-entry.md)。
 
 ## Crew delegation start 重试契约

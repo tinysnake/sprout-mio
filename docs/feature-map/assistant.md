@@ -1,5 +1,7 @@
 # 原生个人助理
 
+> [Stage 4 小助理担任项目负责人](../plans/assistant-project-lead.md) 已明确交办后继续对话、展开工作记录和接收结果的验收路径。独立回复流合入后实施，以下保留实施前的契约与验证依据。
+
 Human 在 Agents 创建 purpose 为 Assistant 的独立 profile，配置自己的 model、effort 和 persona，再加入 Project 并打开普通 DM。小助手同时启用 chat-side 和 working-side；启用 chat-side 的其他 Agent 在 DM 与 Crew 使用同一套只读观察入口。
 
 - 所有启用 chat-side 的 Agent 在 DM 和 Crew 获得 `sprout_observe`，按当前 Project 回答四个视图：`project`（Agent、顶层 Chat 与一层直接子会话）、`chat`（上下级、近期消息、run 概况、委托状态与单 run 活动）、`task`（任务列表或详情、关联 Chat 与已有阻塞线索）、`attention`（待处理审批摘要、租约占用/待处理状态与已有阻塞原因）。结果有界分页、独立续页、确定排序并带 `observedAt`；每次读取按 Human 当前读取权限过滤对象、正文和关联引用，越权与不存在一致。
