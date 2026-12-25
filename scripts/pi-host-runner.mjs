@@ -17,6 +17,9 @@ let closing = false;
 let openId = "unknown";
 let turnContextPromptInputSchema;
 let assistantInputContextSchema;
+let buildPiRequestUsageReport;
+let usageTurnCounter = 0;
+let activeTurnUsage = null;
 let chatSideMode = false;
 let infoHubHintSchema;
 let observeExposureCounts = new Map();
@@ -38,7 +41,7 @@ working-side 回传会作为一条内部输入到达，它不是 Human 消息，
 const HTML_ARTIFACT_GUIDE = `
 消息里的 HTML 代码块在沙箱渲染成页面，用于交付图表、原型和报告。页面无应用样式与网络：不引用外部图片/字体/CDN，图片用 data URI，脚本内联。颜色用主题变量（深色自动换值，写死颜色在深色失真）：--background、--foreground、--muted、--muted-foreground、--border、--border-soft、--card、--card-foreground、--primary、--primary-foreground、--secondary、--accent、--accent-foreground、--destructive、--status-success、--status-warning、--status-failed、--chart-1~--chart-5、--radius、--font-body、--font-display、--font-sans、--font-mono。高度随内容自适应回填；不要给 html/body 设 100vh 或固定高度。整份文档或片段均可，片段会自动补外壳。`;
 
-function failure(id, code, message, stopReason, text) {
+function failure(id, code, message, stopReason, text, usage) {
   line({
     type: "failure",
     id,
@@ -46,6 +49,82 @@ function failure(id, code, message, stopReason, text) {
     message,
     ...(stopReason ? { stopReason } : {}),
     ...(text ? { text } : {}),
+    ...(usage?.length ? { usage } : {}),
+  });
+}
+
+function resolveUsageAssistantMessageId(message) {
+  try {
+    const entries = session?.sessionManager?.getBranch?.() ?? [];
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+      if (entry.type === "message" && entry.message === message) return entry.id;
+    }
+  } catch {}
+  return typeof message?.responseId === "string" && message.responseId.trim()
+    ? message.responseId.trim()
+    : null;
+}
+
+/** 只有带真实非零价格档位的模型目录才算有价；全零占位不等同于已知价格 0。 */
+function usageCatalogPriced() {
+  const cost = session?.model?.cost;
+  if (!cost || typeof cost !== "object") return false;
+  const priced = (row) =>
+    Boolean(row) &&
+    typeof row === "object" &&
+    [row.input, row.output, row.cacheRead, row.cacheWrite].every(
+      (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+    ) &&
+    [row.input, row.output, row.cacheRead, row.cacheWrite].some((value) => value > 0);
+  if (priced(cost)) return true;
+  return Array.isArray(cost.tiers) && cost.tiers.some((tier) => priced(tier));
+}
+
+function usageReportFor(record) {
+  const message = record.message;
+  const provider =
+    typeof message?.provider === "string" && message.provider.trim()
+      ? message.provider
+      : (session?.model?.provider ?? "unknown");
+  const modelId =
+    typeof message?.model === "string" && message.model.trim()
+      ? message.model
+      : (session?.model?.id ?? "unknown");
+  return buildPiRequestUsageReport({
+    turnIndex: record.turnIndex,
+    requestIndex: record.requestIndex,
+    assistantMessageId: resolveUsageAssistantMessageId(message),
+    provider,
+    model: modelId,
+    requestedAt: typeof message?.timestamp === "number" ? message.timestamp : null,
+    stopReason: typeof message?.stopReason === "string" ? message.stopReason : null,
+    usage: message?.usage,
+    catalogPriced: usageCatalogPriced(),
+  });
+}
+
+function usageReportsOf(turn) {
+  return turn ? turn.records.map(usageReportFor) : [];
+}
+
+/** 每个实际 assistant 消息对应一次 provider 请求；多工具步各记一次，不重复计算。 */
+function captureAssistantUsage(message) {
+  const turn = activeTurnUsage;
+  if (!turn || !buildPiRequestUsageReport) return;
+  if (turn.seen.has(message)) return;
+  turn.seen.add(message);
+  const record = {
+    turnIndex: turn.turnIndex,
+    requestIndex: turn.nextRequestIndex++,
+    message,
+  };
+  turn.records.push(record);
+  // message_end 先于 Pi 会话落盘；延后一个微任务以拿到持久条目的 assistantMessageId。
+  queueMicrotask(() => {
+    try {
+      line({ type: "request_usage", id: openId, reports: [usageReportFor(record)] });
+    } catch {}
   });
 }
 
@@ -131,6 +210,11 @@ async function open(config) {
   ({ turnContextPromptInputSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/turn-context.ts"),
   ));
+  ({ buildPiRequestUsageReport } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/pi-request-usage.ts"),
+  ));
+  usageTurnCounter = 0;
+  activeTurnUsage = null;
   ({ infoHubHintSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/info-hub-hint.ts"),
   ));
@@ -543,6 +627,8 @@ async function open(config) {
               }
             : {}),
         });
+      } else if (event.type === "message_end" && event.message?.role === "assistant") {
+        captureAssistantUsage(event.message);
       }
     });
   subscribeSession();
@@ -669,6 +755,13 @@ async function open(config) {
 
 async function prompt(command) {
   prompting = true;
+  const turn = {
+    turnIndex: ++usageTurnCounter,
+    nextRequestIndex: 1,
+    records: [],
+    seen: new WeakSet(),
+  };
+  activeTurnUsage = turn;
   const start = session.messages.length;
   const assistantMessages = () =>
     session.messages.slice(start).filter((entry) => entry.role === "assistant");
@@ -703,6 +796,7 @@ async function prompt(command) {
         "Pi 模型未正常完成本轮",
         failed.stopReason,
         text,
+        usageReportsOf(turn),
       );
       return;
     }
@@ -714,11 +808,19 @@ async function prompt(command) {
         "Pi 没有返回正常停止原因",
         last?.stopReason ?? "missing",
         text,
+        usageReportsOf(turn),
       );
       return;
     }
     if (!text) {
-      failure(command.id, "invalid_reply", "Pi 回复为空", last.stopReason);
+      failure(
+        command.id,
+        "invalid_reply",
+        "Pi 回复为空",
+        last.stopReason,
+        undefined,
+        usageReportsOf(turn),
+      );
       return;
     }
     line({
@@ -726,11 +828,20 @@ async function prompt(command) {
       id: command.id,
       text,
       stopReason: last.stopReason,
+      usage: usageReportsOf(turn),
     });
   } catch {
-    failure(command.id, "prompt_failed", "Pi prompt 调用失败", undefined, replyText());
+    failure(
+      command.id,
+      "prompt_failed",
+      "Pi prompt 调用失败",
+      undefined,
+      replyText(),
+      usageReportsOf(turn),
+    );
   } finally {
     prompting = false;
+    if (activeTurnUsage === turn) activeTurnUsage = null;
   }
 }
 
@@ -779,12 +890,28 @@ async function deliverSteer(command) {
 async function close() {
   if (closing) return;
   closing = true;
-  try {
-    await session?.abort();
-  } finally {
+  const finish = () => {
     session?.dispose();
     input.close();
     process.exit(0);
+  };
+  try {
+    await session?.abort();
+  } finally {
+    // 关停时把当前轮已产生的用量连同之前排队的所有帧一起等 stdout 冲刷后再退出，
+    // 避免管道缓冲被 process.exit 截断；无待发帧时写一个空行（宿主忽略空行）作为冲刷屏障。
+    const payload = activeTurnUsage?.records.length
+      ? `${JSON.stringify({
+          type: "request_usage",
+          id: openId,
+          reports: usageReportsOf(activeTurnUsage),
+        })}\n`
+      : "\n";
+    try {
+      process.stdout.write(payload, finish);
+    } catch {
+      finish();
+    }
   }
 }
 

@@ -12,6 +12,7 @@ import type {
   TurnContextSubmissionReceipt,
 } from "../../contracts/turn-context";
 import type { InfoHubHint } from "../../contracts/info-hub-hint";
+import type { PiRequestUsageReport } from "../../contracts/pi-request-usage";
 import { piHostEvent } from "./protocol";
 
 // 关闭请求发出后到强杀之间的宽限。宿主整体关机必须在 9 秒内给出结论，
@@ -58,6 +59,7 @@ export class PiSessionProcess {
   onConsumed: ((messageId: string) => void) | undefined;
   onRejected: ((messageId: string, reason: string) => void) | undefined;
   onProgress: ((event: PiHostProgress) => void) | undefined;
+  onRequestUsage: ((reports: PiRequestUsageReport[]) => void) | undefined;
 
   constructor(
     readonly id: string,
@@ -82,7 +84,8 @@ export class PiSessionProcess {
         this.fail(new PiHostFailure("runner_spawn_failed", "Pi runner 无法启动"));
         done({ code: 1, signal: null });
       });
-      this.child.once("exit", (code, signal) => {
+      // 等 stdio 关闭后再收尾，避免退出瞬间最后一条 stdout 帧（用量/结算）被截丢。
+      this.child.once("close", (code, signal) => {
         this.dispose();
         if (!this.exiting || code !== 0 || signal)
           this.fail(new PiHostFailure("runner_crashed", "Pi runner 异常退出"));
@@ -156,6 +159,22 @@ export class PiSessionProcess {
           // 忽略并继续接收后续事件。
         }
         continue;
+      }
+      if (event.type === "request_usage") {
+        try {
+          this.onRequestUsage?.(event.reports);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 请求用量保存失败"));
+        }
+        continue;
+      }
+      if ((event.type === "settled" || event.type === "failure") && event.usage?.length) {
+        // settle/failure 帧带全量用量：在唤醒或失败前同步落库，与逐请求用量按主键去重。
+        try {
+          this.onRequestUsage?.(event.usage);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 请求用量保存失败"));
+        }
       }
       if (event.type === "failure") {
         this.fail(new PiHostFailure(event.code, event.message, event.stopReason, event.text));
