@@ -89,7 +89,7 @@ function ApprovalListRow({
               data-unread-count="1"
               title="未读条目"
               aria-label="未读条目"
-              className="inline-flex min-w-[17px] shrink-0 items-center justify-center rounded-full bg-status-warning px-1.5 py-0.5 text-[9px] leading-3 font-medium text-[oklch(0.28_0.06_70)]"
+              className="inline-flex min-w-[17px] shrink-0 items-center justify-center rounded-full bg-status-warning px-1.5 py-0.5 text-[9px] leading-3 font-medium text-status-warning-foreground"
             >
               1
             </span>

@@ -1,27 +1,15 @@
-/*
- * 设计令牌的唯一所有者。
- *
- * 这里是颜色的唯一定义处：组件只使用语义层（--background、--foreground、
- * --border 等）。前端组件与开发演示共同使用本文件，不维护第二套数值。
- * design/archive/ 中的原型令牌只是冻结的历史快照，不再同步。
- *
- * 取值来自已确认的设计方向：中性暖底 + 单一橙色强调。浅暗两套主题沿用
- * 同一组语义名，只覆盖数值。
- */
-
 :root {
   color-scheme: light;
 
-  /* ── 基础色板（暖中性 + 品牌橙） ─────────────────────────────────── */
-  --bg: #f2f1ed; /* 页面画布 */
-  --surface: #e6e5e0; /* 卡片 / 抬起一层 */
-  --surface-warm: #ebeae5; /* 按钮默认底面 */
-  --fg: #26251e; /* 暖近黑，正文与标题 */
-  --fg-2: rgba(38, 37, 30, 0.9); /* 浅底上的实心标题 */
-  --meta: rgba(38, 37, 30, 0.4); /* 元信息、链接下划线 */
+  --bg: #f2f1ed;
+  --surface: #e6e5e0;
+  --surface-warm: #ebeae5;
+  --fg: #26251e;
+  --fg-2: rgba(38, 37, 30, 0.9);
+  --meta: rgba(38, 37, 30, 0.4);
 
-  --accent: #f54e00; /* 品牌橙：主要操作、运行中、单一强调 */
-  --accent-on: #ffffff; /* 橙色底上的文字 */
+  --accent: #f54e00;
+  --accent-on: #ffffff;
   --accent-hover: color-mix(in oklab, var(--accent), black 8%);
   --accent-active: color-mix(in oklab, var(--accent), black 14%);
 
@@ -29,8 +17,6 @@
   --warn: #eab308;
   --danger: #cf2d56;
 
-  /* ── 语义层 ─────────────────────────────────────────────────────── */
-  /* 连续内容与控件用 background；card 只留给独立卡片。 */
   --background: color-mix(in oklch, var(--bg) 35%, var(--accent-on));
   --foreground: var(--fg);
   --card: var(--secondary);
@@ -59,13 +45,12 @@
 
   --sidebar: var(--bg);
   --selected: var(--surface);
-  /* 技能标记：行内标记的橙调底，文字用达 AA 的加深橙，图标用品牌原色。 */
   --hover: var(--surface-warm);
   --overlay: oklch(0.15 0.005 90 / 0.38);
 
-  /* 状态色只表达事实，不复用按钮强调色。 */
   --status-success: oklch(0.44 0.085 165);
   --status-warning: oklch(0.46 0.085 70);
+  --status-warning-foreground: oklch(0.28 0.06 70);
   --status-running: var(--accent);
   --status-idle: var(--status-success);
   --status-queued: var(--status-warning);
@@ -75,7 +60,6 @@
   --status-unimplemented: var(--muted-foreground);
   --status-interrupted: var(--muted-foreground);
 
-  /* ── 形状与字体 ─────────────────────────────────────────────────── */
   --radius: 8px;
   --control-radius: 6px;
   --container-radius: 10px;
@@ -129,15 +113,15 @@
   --hover: oklch(0.27 0.005 90);
   --overlay: oklch(0.08 0.005 90 / 0.7);
 
-  /* 暗底上橙原色偏暗，状态文字改用提亮后的橙。 */
   --status-success: oklch(0.76 0.09 165);
   --status-warning: oklch(0.8 0.09 70);
+  --status-warning-foreground: oklch(0.28 0.06 70);
   --status-running: oklch(0.75 0.16 42);
 }
 
 @theme inline {
   /*
-   * 产品布局边界，数值来自 docs/frontend-design.md 的已确认行为：
+   * 产品布局边界：
    *   desktop / max-desktop: 901px 起为桌面布局，901px 以下才是窄屏；
    *   wide: 1200px 起回到宽侧栏。901–1199px 仍是桌面三栏，
    *         只是 inspector 打开时侧栏自动收成 64px 图标栏。
@@ -173,6 +157,8 @@
   --color-overlay: var(--overlay);
   --color-status-success: var(--status-success);
   --color-status-warning: var(--status-warning);
+  --color-status-warning-foreground: var(--status-warning-foreground);
+  --shadow-overlay: 0 3px 12px rgb(0 0 0 / 0.15);
   --color-status-running: var(--status-running);
   --color-status-idle: var(--status-idle);
   --color-status-queued: var(--status-queued);

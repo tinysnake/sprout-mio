@@ -71,14 +71,14 @@ export function ApprovalCapsuleDock({ clock = Date.now }: { clock?: () => number
           aria-label={`展开待答胶囊，${unreadCount} 条未读，${items.length} 条待答`}
           aria-expanded={open}
           onClick={expand}
-          className="pointer-events-auto flex min-h-[35px] items-center gap-1.5 rounded-full border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-foreground shadow-[0_3px_12px_rgb(0_0_0/0.15)] transition-colors outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="pointer-events-auto flex min-h-[35px] items-center gap-1.5 rounded-full border border-border bg-popover px-2.5 py-1 text-[11px] font-semibold text-foreground shadow-overlay transition-colors outline-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           {unreadCount > 0 ? (
             <span
               data-testid="approval-capsule-unread"
               data-unread-count={unreadCount}
               aria-label={`${unreadCount} 条未读条目`}
-              className="inline-flex min-w-[17px] items-center justify-center rounded-full bg-status-warning px-1.5 py-0.5 text-[9px] leading-3 font-semibold text-[oklch(0.28_0.06_70)]"
+              className="inline-flex min-w-[17px] items-center justify-center rounded-full bg-status-warning px-1.5 py-0.5 text-[9px] leading-3 font-semibold text-status-warning-foreground"
             >
               {unreadCount}
             </span>

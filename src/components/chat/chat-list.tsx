@@ -46,7 +46,6 @@ export function chatAgentName(
 ): string {
   const profileId = chatAgents.find((entry) => entry.chatId === chatId)?.agentProfileId;
   if (!profileId) return CHAT_AGENT_FALLBACK;
-  // profile 名缺失时退回通用名，不把裸 profile id 当人类可读文案。
   return names.get(profileId) ?? CHAT_AGENT_FALLBACK;
 }
 
@@ -73,7 +72,6 @@ export function filterChats(
   return chats.filter((chat) => {
     const name = chatListName(chat, chatAgents, names, aggregates);
     return (
-      // id 不作可见文案，但粘贴 id 仍能定位到对话，保留既有搜索能力。
       chat.id.toLowerCase().includes(needle) ||
       name.toLowerCase().includes(needle) ||
       Boolean(chat.title?.toLowerCase().includes(needle))
@@ -112,11 +110,6 @@ export function mostRecentOutOfViewUnread(
   return null;
 }
 
-/**
- * 总体未读提示：只在有未读项完全落在列表可见框外时出现，文案只说有新消息、不带数量。
- * 宽布局挂在类型筛选行右端（用户选的 B 位）；窄布局类型行隐藏，父级让它单独占那一档并居中
- * （窄列搜索行放不下：铃铛与新建各 24px，加间距之后再塞提示就会溢出）。
- */
 function ChatListUnreadHint({ className, onJump }: { className?: string; onJump: () => void }) {
   return (
     <button
@@ -170,7 +163,6 @@ export function ChatListPanel({
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const [outOfViewUnreadId, setOutOfViewUnreadId] = useState<string | null>(null);
   const approvalUnread = useChatApprovalUnread();
-  // 每次渲染后重算：筛选、搜索、未读集合或列表顺序变了，框外的未读也就变了。
   const refreshOutOfViewUnread = useCallback(() => {
     const container = scrollRef.current;
     if (!container || !unreadCounts) {
@@ -200,7 +192,6 @@ export function ChatListPanel({
     if (!container) return;
     const onViewportChange = () => refreshOutOfViewUnread();
     container.addEventListener("scroll", onViewportChange, { passive: true });
-    // 列表宽度或窗口尺寸变化都会换掉可见框；容器自身尺寸由 ResizeObserver 覆盖。
     const observer = new ResizeObserver(onViewportChange);
     observer.observe(container);
     window.addEventListener("resize", onViewportChange);
@@ -281,27 +272,19 @@ export function ChatListPanel({
             <ChatListUnreadHint className="ml-auto self-center" onJump={jumpToOutOfViewUnread} />
           )}
         </div>
-        {/*
-          窄列表列宽只有 160–199px，搜索行要同时放搜索框、提醒铃铛与新建入口；再塞一个
-          提示就会溢出（铃铛与新建各 24px 加间距 8px，提示本身 64px）。所以窄布局让提示
-          占类型行空出来的那一档并居中。
-        */}
         {narrow && outOfViewUnreadId && (
           <div className="mt-3 flex">
             <ChatListUnreadHint className="mx-auto" onJump={jumpToOutOfViewUnread} />
           </div>
         )}
       </div>
-      {/* 浏览器验收脚本按这个 testid 定位列表滚动容器。 */}
       <div
         ref={scrollRef}
         data-testid="chat-list-scroll"
         className="min-h-0 flex-1 overflow-y-auto px-2.25"
       >
         <p className="flex items-center justify-between gap-2 px-2 pt-3 pb-2.25 text-[10px] text-muted-foreground">
-          {/* 行尾时间是最近活动，不是最后消息时间：排序口径写在这里，免得两处时间看起来矛盾。 */}
           <span>按最近活动排序</span>
-          {/* 待处理不再是第二个列表，而是同一份列表上的筛选（页面反馈：同一 Chat 不该列两次）。 */}
           {pending.length > 0 && (
             <button
               type="button"
@@ -340,7 +323,6 @@ export function ChatListPanel({
               const aggregate = aggregateMap.get(chat.id);
               const unreadCount = unreadCounts?.get(chat.id) ?? 0;
               const approvalUnreadCount = approvalUnread.get(chat.id) ?? 0;
-              // 最近活动取 Chat 更新与最新 run 时间的较晚者，不等于右栏的最后消息时间。
               const shownAt = latestActivityAt(chat.updatedAt, aggregate?.latestRunAt);
               const kindLabel = chat.kind === "crew" ? "Crew" : chatSubtitleLabel(chat, agentName);
               const subtitle =
@@ -371,7 +353,6 @@ export function ChatListPanel({
                       >
                         {name}
                       </span>
-                      {/* 未读角标只在真的未读时占位，读完后行不跳动。 */}
                       {unreadCount > 0 && (
                         <span
                           data-testid="chat-unread-badge"
@@ -389,7 +370,7 @@ export function ChatListPanel({
                           data-unread-count={approvalUnreadCount}
                           title={`${approvalUnreadCount} 条未读条目`}
                           aria-label={`${approvalUnreadCount} 条未读条目`}
-                          className="shrink-0 rounded-full bg-status-warning px-1.5 text-[9px] leading-4 font-semibold text-[oklch(0.28_0.06_70)]"
+                          className="shrink-0 rounded-full bg-status-warning px-1.5 text-[9px] leading-4 font-semibold text-status-warning-foreground"
                         >
                           {approvalUnreadCount > 99 ? "99+" : approvalUnreadCount}
                         </span>
@@ -405,7 +386,6 @@ export function ChatListPanel({
                     </span>
                     <span className="flex items-center gap-1.75 text-[11px] text-muted-foreground">
                       <ChatAvatar small name={agentName} />
-                      {/* 副行给出对话对象，裸 chat id 只进 title 属性，不作可见文案。 */}
                       <span data-testid="chat-item-id" title={chat.id} className="min-w-0 truncate">
                         {subtitle}
                       </span>
