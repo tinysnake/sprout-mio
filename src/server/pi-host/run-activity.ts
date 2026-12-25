@@ -2,17 +2,20 @@ import type { RunActivity, RunActivityStep, RunActivityStatus } from "../../cont
 import { RUN_ACTIVITY_ENTRY_LIMIT } from "../../contracts/agent-run";
 import type { PiHostProgress } from "./protocol";
 
+export type RunLatestKind = "response_stream" | "activity";
+
 /** 进程内的 run 活动快照；时间存毫秒，读出时再转 ISO。 */
 export type RunActivitySnapshot = {
   current: RunActivityStep | null;
   entries: RunActivityStep[];
-  /** 正在流式接收的 assistant 文本；只在进程内聚合，不进入对外快照。 */
-  pendingText?: string;
+  /** 已收口的回复流文本块，逐块清理后以 \n\n 连接。 */
   replyText?: string;
+  /** 当前正在流式接收、尚未 text_end 的文本块原始内容。 */
+  pendingText?: string;
+  latestKind?: RunLatestKind;
+  streamUpdatedAt?: number;
   updatedAt: number;
 };
-
-const ASSISTANT_LABEL = "中间说明";
 
 const scope = globalThis as typeof globalThis & {
   sproutRunActivity?: Map<string, RunActivitySnapshot>;
@@ -29,8 +32,8 @@ function iso(at: number): string {
 const BRAIN_RESULT_DECLARATION = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/;
 const BRAIN_RESULT_MARKER_PREFIX = "<!-- sprout-brain-results:";
 
-/** 模型协议标记只供宿主解析，不能进入公开活动记录或中断时的兜底回复。 */
-function withoutBrainResultMarker(value: string, streaming = false): string {
+/** 模型协议标记只供宿主解析，不能进入公开活动记录或最终消息正文。 */
+export function stripBrainResultMarker(value: string, streaming = false): string {
   const complete = BRAIN_RESULT_DECLARATION.exec(value);
   if (complete) return value.slice(0, complete.index);
   if (!streaming) return value;
@@ -48,6 +51,16 @@ function withoutBrainResultMarker(value: string, streaming = false): string {
       return value.slice(0, markerStart);
   }
   return value;
+}
+
+/** 单个文本块统一清洗：剥离 brain 结果标记（含流式不完整前缀）后 trim。 */
+function cleanTextBlock(value: string): string {
+  return stripBrainResultMarker(value, true).trim();
+}
+
+function streamTextOf(snapshot: RunActivitySnapshot | undefined): string {
+  const pending = snapshot?.pendingText ? cleanTextBlock(snapshot.pendingText) : "";
+  return [snapshot?.replyText, pending].filter(Boolean).join("\n\n").trim();
 }
 
 function clipDetail(value: string): string {
@@ -110,8 +123,8 @@ function fromEvent(event: PiHostProgress, at: number, id: string): RunActivitySt
 }
 
 /**
- * 单条 progress 驱动的活动转移。工具调用照旧写工作记录；每个 assistant 文本块
- * 在 `text_end` 时落一条独立的「中间说明」，全文留在内存供服务器停止时收尾。
+ * 单条 progress 驱动的活动转移。工具调用写工作记录；assistant 文本块聚合成
+ * 一条持续更新的回复流，不再向 entries 写入「中间说明」条目。
  */
 export function reduceRunActivity(
   previous: RunActivitySnapshot | undefined,
@@ -121,74 +134,42 @@ export function reduceRunActivity(
   if (event.kind === "text_delta") {
     const delta = event.text ?? "";
     if (!delta) return undefined;
-    const previousEntries = previous?.entries ?? [];
-    const current = previous?.current ?? null;
-    const pendingText = `${previous?.pendingText ?? ""}${delta}`;
-    const detail = clipDetail(withoutBrainResultMarker(pendingText, true));
-    if (current?.kind === "assistant") {
-      const step = { ...current, detail };
-      return {
-        ...previous,
-        current: step,
-        entries: replaceEntry(previousEntries, step),
-        pendingText,
-        updatedAt: at,
-      };
-    }
-    const entries = closeCurrent(previousEntries, current, at);
-    const step: RunActivityStep = {
-      id: `assistant:${at}:${entries.length}`,
-      kind: "assistant",
-      label: ASSISTANT_LABEL,
-      detail,
-      toolName: "assistant",
-      startedAt: iso(at),
-      status: "running",
-    };
+    const snapshot = previous ?? { current: null, entries: [], updatedAt: at };
+    const pendingText = `${snapshot.pendingText ?? ""}${delta}`;
+    const blockText = cleanTextBlock(pendingText);
+    const nextText = [snapshot.replyText, blockText].filter(Boolean).join("\n\n").trim();
+    const previousText = streamTextOf(snapshot);
     return {
-      ...previous,
-      current: step,
-      entries,
+      ...snapshot,
       pendingText,
+      ...(blockText ? { latestKind: "response_stream" as const } : {}),
+      ...(nextText !== previousText ? { streamUpdatedAt: at } : {}),
       updatedAt: at,
     };
   }
 
   if (event.kind === "text_end") {
-    const text = withoutBrainResultMarker(event.text ?? previous?.pendingText ?? "", true).trim();
-    const entries = previous?.entries ?? [];
-    const current = previous?.current ?? null;
-    if (!text) {
-      return current?.kind === "assistant"
-        ? { ...previous, current: null, entries, pendingText: undefined, updatedAt: at }
-        : undefined;
+    const blockText = cleanTextBlock(event.text ?? previous?.pendingText ?? "");
+    if (!previous) {
+      if (!blockText) return undefined;
+      return {
+        current: null,
+        entries: [],
+        replyText: blockText,
+        pendingText: undefined,
+        latestKind: "response_stream",
+        streamUpdatedAt: at,
+        updatedAt: at,
+      };
     }
-    const step: RunActivityStep = {
-      ...finishedStep(
-        current?.kind === "assistant"
-          ? current
-          : {
-              id: `assistant:${at}:${entries.length}`,
-              kind: "assistant",
-              label: ASSISTANT_LABEL,
-              detail: clipDetail(text),
-              toolName: "assistant",
-              startedAt: iso(at),
-              status: "running",
-            },
-        at,
-        "done",
-      ),
-      detail: clipDetail(text),
-    };
+    const nextText = [previous.replyText, blockText].filter(Boolean).join("\n\n").trim();
+    const previousText = streamTextOf(previous);
     return {
       ...previous,
-      replyText: [previous?.replyText, text].filter(Boolean).join("\n\n"),
-      current: null,
-      entries: entries.some((entry) => entry.id === step.id)
-        ? replaceEntry(entries, step)
-        : prependEntry(entries, step),
+      replyText: nextText,
       pendingText: undefined,
+      ...(blockText ? { latestKind: "response_stream" as const } : {}),
+      ...(nextText !== previousText ? { streamUpdatedAt: at } : {}),
       updatedAt: at,
     };
   }
@@ -212,6 +193,7 @@ export function reduceRunActivity(
       ...previous,
       current,
       entries: prependEntry(entries, step),
+      latestKind: "activity",
       updatedAt: at,
     };
   }
@@ -222,13 +204,20 @@ export function reduceRunActivity(
     if (!step) return undefined;
     if (current?.id === step.id) {
       const same = { ...step, startedAt: current.startedAt };
-      return { ...previous, current: same, entries: replaceEntry(entries, same), updatedAt: at };
+      return {
+        ...previous,
+        current: same,
+        entries: replaceEntry(entries, same),
+        latestKind: "activity",
+        updatedAt: at,
+      };
     }
     const closed = closeCurrent(entries, current, at);
     return {
       ...previous,
       current: step,
       entries: prependEntry(closed, step),
+      latestKind: "activity",
       updatedAt: at,
     };
   }
@@ -244,6 +233,7 @@ export function reduceRunActivity(
       ...previous,
       current: current?.id === step.id ? null : current,
       entries: replaceEntry(entries, step),
+      latestKind: "activity",
       updatedAt: at,
     };
   }
@@ -256,6 +246,7 @@ export function reduceRunActivity(
     ...previous,
     current,
     entries: prependEntry(entries, finishedStep(step, at, status, event.durationMs)),
+    latestKind: "activity",
     updatedAt: at,
   };
 }
@@ -269,21 +260,29 @@ export function recordRunActivity(runId: string, event: PiHostProgress, at: numb
 /** 活动只在 run 仍在运行时有意义；run 收尾后由 executeRun 清掉。 */
 export function readRunActivity(runId: string): RunActivity | undefined {
   const snapshot = activityStore().get(runId);
-  if (!snapshot || snapshot.entries.length === 0) return undefined;
+  if (!snapshot) return undefined;
+  const text = streamTextOf(snapshot);
+  if (snapshot.entries.length === 0 && !text) return undefined;
   return {
     current: snapshot.current,
     entries: snapshot.entries,
     updatedAt: iso(snapshot.updatedAt),
+    ...(text
+      ? {
+          responseStream: {
+            text,
+            updatedAt: iso(snapshot.streamUpdatedAt ?? snapshot.updatedAt),
+          },
+        }
+      : {}),
+    ...(snapshot.latestKind ? { latestKind: snapshot.latestKind } : {}),
   };
 }
 
+/** 回复流聚合文本；与运行中的 responseStream.text 使用同一套清洗规则。 */
 export function readRunReplyText(runId: string): string | undefined {
   const snapshot = activityStore().get(runId);
-  const text = [snapshot?.replyText, snapshot?.pendingText?.trim()]
-    .filter(Boolean)
-    .map((part) => withoutBrainResultMarker(part!, true).trim())
-    .filter(Boolean)
-    .join("\n\n");
+  const text = streamTextOf(snapshot);
   return text || undefined;
 }
 
@@ -294,7 +293,7 @@ export function clearRunActivity(runId: string): void {
 /**
  * 收尾快照：把仍在执行的步骤收口成终态，并清掉 current。
  * 这里只取快照、不删内存；写入 run 行成功后由调用方 clearRunActivity，
- * 避免落库失败时把仅存的历史一起丢掉。
+ * 避免落库失败时把仅存的历史一起丢掉。回复流字段只存在于运行中快照，不落库。
  */
 export function settleRunActivity(
   runId: string,
@@ -303,7 +302,8 @@ export function settleRunActivity(
 ): RunActivity | undefined {
   const snapshot = activityStore().get(runId);
   if (!snapshot) return undefined;
-  snapshot.replyText = readRunReplyText(runId);
+  const reply = streamTextOf(snapshot);
+  snapshot.replyText = reply || undefined;
   snapshot.pendingText = undefined;
   const history =
     snapshot.current && !snapshot.entries.some((entry) => entry.id === snapshot.current?.id)

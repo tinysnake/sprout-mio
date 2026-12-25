@@ -161,6 +161,13 @@ export const chatRunActivitiesInput = chatIdInput;
  */
 export type ChatRunSummary = Omit<AgentRun, "configSnapshot"> & { sessionFile?: string };
 
+/** 运行中 reply stream 快照。终态落库前丢弃（最终消息已承载全文）。 */
+export type RunResponseStream = {
+  /** 到目前为止聚合出的完整回复流文本（已剥离协议标记、逐块 trim、空块过滤、\n\n 连接）。 */
+  text: string;
+  updatedAt: string;
+};
+
 /** 一条正在执行或刚结束的工具步骤；`detail` 是给人看的一句话摘要。 */
 export type RunActivityStep = {
   id: string;
@@ -188,6 +195,10 @@ export type RunActivity = {
   /** 本 run 的工作记录，最新在前；保留完整历史，上限见 RUN_ACTIVITY_ENTRY_LIMIT。 */
   entries: RunActivityStep[];
   updatedAt: string;
+  /** 仅运行中快照携带；历史落库 activity 没有该字段。 */
+  responseStream?: RunResponseStream;
+  /** 仅运行中快照携带：按事件顺序最近一次更新来自回复流还是工具活动，用于收起态二选一。缺省按 activity。 */
+  latestKind?: "response_stream" | "activity";
 };
 
 /** 活动 run 回答「哪个分身在跑、跑到哪个状态」，并按需带上即时活动。 */
