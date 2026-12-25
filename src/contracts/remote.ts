@@ -15,6 +15,7 @@ import {
   crewResourceTakeoverSchema,
 } from "./crew-resource";
 import { assistantCallSchema } from "./assistant";
+import { retrospectCallInputSchema } from "./retrospect";
 import {
   collabCreateInputSchema,
   collabSendInputSchema,
@@ -777,6 +778,10 @@ export const infoHubGetCall = z.strictObject({
   type: z.literal("info_hub_get"),
   input: infoHubGetInputSchema,
 });
+export const retrospectCall = z.strictObject({
+  type: z.literal("retrospect"),
+  input: retrospectCallInputSchema,
+});
 export const infoHubGetResponseSchema = infoHubViewSchema;
 export type InfoHubGetResponse = z.infer<typeof infoHubGetResponseSchema>;
 
@@ -791,6 +796,7 @@ export const remoteAgentRequestSchema = z.strictObject({
   version: z.literal(2),
   call: z.discriminatedUnion("type", [
     ...assistantCallSchema.options,
+    retrospectCall,
     z.strictObject({
       type: z.literal("dispatch"),
       input: assistantDispatchInputSchema,
@@ -869,6 +875,7 @@ const blockMsField = (fallbackMs: number) => ({
     ),
 });
 export const remoteToolInputSchemas = {
+  sprout_retrospect: retrospectCallInputSchema.omit({ projectId: true }),
   sprout_resource_request: crewResourceRequestSchema,
   sprout_resource_approve: crewResourceDecisionSchema,
   sprout_resource_revoke: crewResourceDecisionSchema,

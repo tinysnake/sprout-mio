@@ -189,10 +189,14 @@ async function open(config) {
   const chatSideToolNames = [
     "sprout_status",
     "sprout_observe",
+    "sprout_retrospect",
     ...(chatSide?.assistantDm ? ["sprout_watch", "sprout_dispatch"] : []),
   ];
   const { composeSystemPrompt, projectLeadSection } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/agent-prompt.ts"),
+  );
+  const { RETROSPECT_PROMPT_GUIDE } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/retrospect.ts"),
   );
   // worker 侧是 JS，TS 的 import 不提供运行时校验；未知字段会被 zod 剥掉，
   // 所以 situation 的形状只能由 src/contracts/prompt.ts 这一份 schema 说了算。
@@ -395,8 +399,8 @@ async function open(config) {
         : isChatSide && chatSidePrompt
           ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
           : isChatSide
-            ? `${config.profile.persona}${ASSISTANT_GUIDE}`
-            : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+            ? `${config.profile.persona}${ASSISTANT_GUIDE}\n\n${RETROSPECT_PROMPT_GUIDE}`
+            : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}\n\n${RETROSPECT_PROMPT_GUIDE}`,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();

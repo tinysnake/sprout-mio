@@ -3,6 +3,8 @@ import { coordinateCrewResource } from "./crew-resource-coordinator";
 import { CrewResourceError } from "../domain/crew-resource";
 import { assistantCallSchema } from "../contracts/assistant";
 import { dispatchAssistantCall } from "../domain/assistant";
+import { retrospectSession } from "./retrospect-session";
+import { RetrospectError } from "../domain/retrospect";
 import { AGENT_SIDE, type AgentSide } from "../contracts/agent-execution";
 import { dispatchAssistantWork } from "../domain/assistant-dispatch";
 import { readRunActivity } from "./pi-host/run-activity";
@@ -320,6 +322,17 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           (parsed.call.input as { projectId?: string }).projectId !== actorContext.projectId
         )
           throw new RemoteError("not_found");
+        // 回查只读任意 Sprout session 自己的 JSONL，跨 Project/Chat/分身/side 一律允许：
+        // 授权只依赖 live run grant，不按调用者 Project 再过滤目标 session。
+        if (parsed.call.type === "retrospect") {
+          try {
+            return retrospectSession(parsed.call.input);
+          } catch (error) {
+            if (error instanceof RetrospectError)
+              throw new RemoteError(error.code, error.message);
+            throw error;
+          }
+        }
         if (actorContext.side === AGENT_SIDE.chat) {
           if (parsed.call.type === "dispatch") {
             const { instance } = actor(actorContext.runId);

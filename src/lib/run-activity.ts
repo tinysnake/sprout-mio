@@ -186,6 +186,8 @@ function describeKnown(
       return describe(toolName, "code_mode", "Code Mode 脚本", hint(args, ["script", "code"]));
     case "sprout_status":
       return describe(toolName, "tool", "读取宿主状态");
+    case "sprout_retrospect":
+      return describe(toolName, "task", "回查历史记录", hint(args, ["query", "sessionId"]));
     case "sprout_info_hub_get":
       return describe(toolName, "task", "读取 Info Hub", hint(args));
     case "sprout_chat_get":

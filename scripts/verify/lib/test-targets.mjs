@@ -19,6 +19,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/feishu-lease.test.ts",
     "tests/feishu-server-boundary.test.ts",
     "tests/assistant-gateway.test.ts",
+    "tests/retrospect.test.ts",
     "tests/assistant-tools.test.ts",
     "tests/approval-card-domain.test.ts",
     "tests/approval-format.test.ts",
