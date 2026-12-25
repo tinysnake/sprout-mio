@@ -21,6 +21,7 @@ import type { MentionMember } from "./mention-picker";
 import { MessageList } from "./message-list";
 import { chatDisplayName } from "./chat-display";
 import { RunStatusPanel, isRunActive, runStatusLabel } from "./run-status";
+import { useReplyStreamOverlay } from "./reply-stream-host";
 
 /** 顶部自动加载更早消息的触发距离（像素）。 */
 const LOAD_OLDER_PX = 900;
@@ -252,6 +253,12 @@ export function ChatThread({
   const count = messages.ok ? messages.data.length : 0;
   const active = runState.ok ? isRunActive(runState.data) : false;
   const effectiveKind = kind ?? chat.kind;
+  const { openReplyStream, replyDialog } = useReplyStreamOverlay({
+    chatId: chat.id,
+    messages,
+    runState,
+    runActivityByMessage,
+  });
   const composerStatusLabel = runState.ok
     ? effectiveKind !== "dm" && runState.data.active.length > 0
       ? `${runState.data.active.length} 个 Agent 进行中`
@@ -662,6 +669,7 @@ export function ChatThread({
               agentNames={runAgentNames}
               onStopRun={onStopRun}
               stoppingRunId={stoppingRunId}
+              onOpenReplyStream={openReplyStream}
             />
           </>
         )}
@@ -747,6 +755,7 @@ export function ChatThread({
           inputRef={inputRef}
         />
       )}
+      {replyDialog}
     </section>
   );
 }

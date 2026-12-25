@@ -13,6 +13,7 @@ import { MessageComposer } from "@/components/chat/message-composer";
 import { MessageList } from "@/components/chat/message-list";
 import { LEASE_TIMEOUT_SENDER_ID } from "@/components/chat/lease-timeout-message";
 import { isRunActive, runStatusLabel, RunStatusPanel } from "@/components/chat/run-status";
+import { useReplyStreamOverlay } from "@/components/chat/reply-stream-host";
 import { ChatInspector } from "@/components/info-hub/chat-inspector";
 import { ChatWorkspace } from "@/components/layout/chat-workspace";
 import type { ChatAgent } from "@/components/chat/chat-loader";
@@ -612,17 +613,46 @@ function Frame({ title, note, children }: { title: string; note: string; childre
   );
 }
 
+const replyCases = ["长回复", "短回复", "工具更新", "仅回复"] as const;
+const demoReply = [
+  "我正在核对工作记录里的工具调用顺序。先查运行中的记录，再对照结束后保存的内容。",
+  "### 工具调用顺序",
+  "1. 读取运行记录，确认每条活动的开始时间。\n2. 核对编辑文件时保存的路径。\n3. 通过 Sentry 查询未解决的问题。\n4. 运行测试，检查记录的显示顺序。",
+  "工作记录把最近的活动排在最上面。按时间还原后，能看出读取文件发生在编辑之前。",
+  "我又核对了两处文件名，确认界面引用的字段和服务端返回的字段一致。",
+  "### 检查测试输出",
+  "命令行里能看到这轮运行的标识。我会用它找到对应的测试报告，避免把上一轮的结果算进来。",
+  "我会先检查活动列表的排序，再看刷新页面之后能否找回同一条记录。",
+  "如果有新活动到达，还要确认展开的回复仍然排在工具条目上面。",
+  "测试还覆盖了一次只返回文字的运行。没有工具调用时，计数应该保持为零。",
+  "我把这条记录在两个窗口里分别打开，再把其中一个窗口缩窄，检查长句折行后能否读到结尾。",
+  "最后还要比较运行前后的正文。两份记录里的换行和段落顺序应当一致。",
+  "### 查询结果",
+  "这次一共找到四条工具活动。文件读取和编辑都已完成。",
+  "Sentry 的请求失败了，测试命令还在运行。\n我检查了请求里的筛选条件。项目名和时间范围都正确。\n日志显示连接在返回结果前断开了。\n我会重试这次查询，再核对未解决的问题。\n等测试结束后，我会把两项结果一起发给你。",
+].join("\n\n");
+
 /** 消息区与输入区的演示：状态切换只改本地样例，不调用任何服务。 */
 function MessagesScene() {
-  const [scene, setScene] = useState<"idle" | "running" | "group" | "failed" | "disabled">(
-    "running",
-  );
+  const [scene, setScene] = useState<
+    "idle" | "running" | "stream" | "group" | "failed" | "disabled"
+  >("running");
   const [draft, setDraft] = useState("");
   const [sent, setSent] = useState<Message[]>([]);
   const [stoppedAt, setStoppedAt] = useState<string | null>(null);
   const [stoppedRuns, setStoppedRuns] = useState<string[]>([]);
+  const [reply, setReply] = useState<(typeof replyCases)[number]>("长回复");
+  const streamActivity: RunActivity = {
+    ...scenarioActivity,
+    ...(reply === "仅回复" && { entries: [], current: null }),
+    latestKind: reply === "工具更新" ? "activity" : "response_stream",
+    responseStream: {
+      text: reply === "短回复" ? "已读完运行记录。\n正在跑测试。" : demoReply,
+      updatedAt: scenarioActivity.updatedAt,
+    },
+  };
   const visibleMessages = [...messages, ...sent];
-  const base = scenarioRunState[scene]!;
+  const base = scenarioRunState[scene === "stream" ? "running" : scene]!;
   const state: ChatRunState = stoppedAt
     ? {
         enabled: true,
@@ -632,7 +662,9 @@ function MessagesScene() {
       }
     : {
         ...base,
-        active: base.active.filter((row) => !stoppedRuns.includes(row.id)),
+        active: base.active
+          .filter((row) => !stoppedRuns.includes(row.id))
+          .map((row) => (scene === "stream" ? { ...row, activity: streamActivity } : row)),
       };
   const agentNames =
     scene === "group"
@@ -641,13 +673,19 @@ function MessagesScene() {
           [scenarioSecondRun.instanceId, profiles[1]!.name],
         ])
       : undefined;
+  const { openReplyStream, replyDialog } = useReplyStreamOverlay({
+    chatId: chats[0]!.id,
+    messages: { ok: true, data: visibleMessages, requestId: "req_demo" },
+    runState: { ok: true, data: state, requestId: "req_demo" },
+    loadRun: null,
+  });
   return (
     <Frame
       title="消息与输入"
       note="消息层级、追加语义、运行状态与未投递输入。全部为演示样例，提交只在本地回显。"
     >
       <div className="mb-5 flex flex-wrap gap-2">
-        {(["idle", "running", "group", "failed", "disabled"] as const).map((value) => (
+        {(["idle", "running", "stream", "group", "failed", "disabled"] as const).map((value) => (
           <Button
             key={value}
             variant={scene === value ? "default" : "secondary"}
@@ -662,6 +700,20 @@ function MessagesScene() {
           </Button>
         ))}
       </div>
+      {scene === "stream" && (
+        <div className="mb-4 flex flex-wrap gap-2">
+          {replyCases.map((value) => (
+            <Button
+              key={value}
+              size="sm"
+              variant={reply === value ? "default" : "secondary"}
+              onClick={() => setReply(value)}
+            >
+              {value}
+            </Button>
+          ))}
+        </div>
+      )}
       <div className="rounded-container border border-border bg-background p-5">
         <MessageList
           projectId={PROJECT_ID}
@@ -676,7 +728,9 @@ function MessagesScene() {
           chatKind={scene === "group" ? "crew" : "dm"}
           agentNames={agentNames}
           onStopRun={(runId) => setStoppedRuns((ids) => [...ids, runId])}
+          onOpenReplyStream={openReplyStream}
         />
+        {replyDialog}
         <div className="mt-5">
           <MessageComposer
             agentName={profiles[0]!.name}

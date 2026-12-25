@@ -1,4 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
+import {
+  clearRunActivity,
+  readRunActivity,
+  readRunReplyText,
+  recordRunActivity,
+  settleRunActivity,
+} from "../src/server/pi-host/run-activity";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -353,5 +360,205 @@ describe("Agent run 持久不变量", () => {
       assert.equal(interrupted.activity.entries[0].status, 'error');
       assert.equal(activityStore.readRunActivity(run.id), undefined);
     `);
+  });
+
+  it("四种有文本终态都以回复流正文为准，落库 activity 不含运行中字段", () => {
+    scenario(`
+      const activityStore = await import('./src/server/pi-host/run-activity.ts');
+      const statuses = ['completed','failed','aborted','interrupted'];
+      for (const status of statuses) {
+        const current = runs.listAgentRuns(direct.chat.id,ctx).at(-1);
+        runs.transitionAgentRun(current.id,'running',{configSnapshot:{...snapshot,sessionId:current.sessionId}},ctx);
+        activityStore.recordRunActivity(current.id,{type:'progress',id:current.id,kind:'tool_start',toolCallId:'call_1',toolName:'bash',activity:{kind:'bash',label:'Bash 命令',detail:'pnpm test',toolName:'bash'}},Date.now());
+        const streamed = '回复流正文-' + status;
+        activityStore.recordRunActivity(current.id,{type:'progress',id:current.id,kind:'text_delta',text:streamed},Date.now());
+        const settled = status === 'completed'
+          ? runs.completeAgentRun(current.id,'runner 兜底','stop',ctx)
+          : status === 'aborted'
+            ? runs.abortAgentRun(current.id,ctx,'runner 兜底')
+            : runs.settleAgentRun(current.id,{status,reply:'runner 兜底',...(status === 'failed' ? {errorCode:'test_error',errorMessage:'工具失败'} : {errorCode:'host_stopping',errorMessage:'宿主正在关闭'})},ctx);
+        const messages = dm.listMessages(current.chatId,ctx);
+        assert.equal(messages.at(-1).body,streamed);
+        assert.equal(settled.assistantMessageId,messages.at(-1).id);
+        assert.ok(settled.activity);
+        assert.equal('responseStream' in settled.activity,false);
+        assert.equal('latestKind' in settled.activity,false);
+        assert.equal('responseStream' in JSON.parse(JSON.stringify(settled.activity)),false);
+        assert.equal(activityStore.readRunActivity(current.id),undefined);
+        if (status !== 'interrupted') send('next input for ' + status);
+      }
+    `);
+  });
+
+  it("回复流为空时 runner 文本兜底，且 brain 标记不进入最终正文", () => {
+    scenario(`
+      const marker = '兜底说明\\n<!-- sprout-brain-results: ["res_1"] -->';
+      runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
+      runs.settleAgentRun(run.id,{status:'failed',errorCode:'test_error',errorMessage:'失败',reply:marker},ctx);
+      const messages = dm.listMessages(run.chatId,ctx);
+      assert.equal(messages.length,2);
+      assert.equal(messages[1].body,'兜底说明');
+      assert.equal(messages[1].body.includes('sprout-brain-results'),false);
+    `);
+  });
+
+  it("收尾最终消息与活动回复流快照逐字一致，活动只留工具步骤", () => {
+    scenario(`
+      const activityStore = await import('./src/server/pi-host/run-activity.ts');
+      runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
+      const at = Date.now();
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'tool_start',toolCallId:'call_1',toolName:'bash',activity:{kind:'bash',label:'Bash 命令',detail:'pnpm test',toolName:'bash'}},at);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_delta',text:'第一块\\n'},at+1);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_end',text:'第一块'},at+2);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_delta',text:'  \\n  '},at+3);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_end',text:'  \\n  '},at+4);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_delta',text:'第二块'},at+5);
+      activityStore.recordRunActivity(run.id,{type:'progress',id:run.id,kind:'text_end',text:'第二块'},at+6);
+      const preview = activityStore.readRunActivity(run.id);
+      assert.equal(preview.responseStream.text,'第一块\\n\\n第二块');
+      assert.equal(preview.latestKind,'response_stream');
+      const done = runs.completeAgentRun(run.id,'runner 兜底正文','stop',ctx,[]);
+      const final = dm.listMessages(run.chatId,ctx).at(-1);
+      assert.equal(final.body, preview.responseStream.text);
+      assert.equal(done.assistantMessageId, final.id);
+      assert.equal(done.activity.entries.length,1);
+      assert.equal(done.activity.entries.some((entry)=>entry.kind==='assistant'),false);
+      assert.equal('responseStream' in done.activity,false);
+      assert.equal('latestKind' in done.activity,false);
+      assert.equal(activityStore.readRunActivity(run.id),undefined);
+    `);
+  });
+
+  it("结构化 resultIds 拒绝非法形状，保留原有报错", () => {
+    scenario(`
+      runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
+      assert.throws(()=>runs.completeAgentRun(run.id,'done','stop',ctx,[123]),e=>e.code==='conflict'&&e.message==='大脑结果投递声明无效');
+      assert.throws(()=>runs.completeAgentRun(run.id,'done','stop',ctx,'not-array'),e=>e.code==='conflict'&&e.message==='大脑结果投递声明无效');
+      assert.equal(runs.getAgentRun(run.id,ctx).status,'running');
+    `);
+  });
+
+  it("历史落库 activity 的旧 assistant 条目原样保留，不迁移不过滤", () => {
+    scenario(`
+      runs.transitionAgentRun(run.id,'running',{configSnapshot:snapshot},ctx);
+      const done = runs.completeAgentRun(run.id,'done','stop',ctx);
+      const legacy = { current:null, entries:[{id:'assistant:1',kind:'assistant',label:'中间说明',detail:'旧说明',toolName:'assistant',startedAt:new Date().toISOString(),status:'done'}], updatedAt:new Date().toISOString() };
+      sqlite.prepare('UPDATE agent_run SET activity=? WHERE id=?').run(JSON.stringify(legacy),run.id);
+      assert.deepEqual(runs.getAgentRun(run.id,ctx).activity,legacy);
+      const record = runs.listChatRunActivities(direct.chat.id,ctx).find((item)=>item.runId===done.id);
+      assert.equal(record.activity.entries[0].kind,'assistant');
+      assert.equal(record.activity.entries[0].detail,'旧说明');
+      assert.equal('responseStream' in record.activity,false);
+      assert.equal('latestKind' in record.activity,false);
+    `);
+  });
+});
+
+describe("回复流 run-activity", () => {
+  it("聚合多块文本与流式未完成文本，剥 brain 标记、过滤空块，并按事件切换 latestKind", () => {
+    const runId = `run-reply-stream-${Date.now()}`;
+    const at = 1_700_000_000_000;
+    try {
+      recordRunActivity(
+        runId,
+        { type: "progress", id: runId, kind: "text_delta", text: "第一块 " },
+        at,
+      );
+      let activity = readRunActivity(runId);
+      expect(activity?.entries).toEqual([]);
+      expect(activity?.responseStream?.text).toBe("第一块");
+      expect(activity?.latestKind).toBe("response_stream");
+      expect(readRunReplyText(runId)).toBe("第一块");
+
+      recordRunActivity(
+        runId,
+        { type: "progress", id: runId, kind: "text_end", text: "第一块 " },
+        at + 1,
+      );
+      recordRunActivity(
+        runId,
+        { type: "progress", id: runId, kind: "text_end", text: "   " },
+        at + 2,
+      );
+      recordRunActivity(
+        runId,
+        {
+          type: "progress",
+          id: runId,
+          kind: "tool_start",
+          toolCallId: "call_1",
+          toolName: "bash",
+          activity: { kind: "bash", label: "Bash 命令", detail: "pnpm test", toolName: "bash" },
+        },
+        at + 3,
+      );
+      activity = readRunActivity(runId);
+      expect(activity?.latestKind).toBe("activity");
+      expect(activity?.responseStream?.text).toBe("第一块");
+      expect(activity?.entries).toHaveLength(1);
+      expect(activity?.entries.some((entry) => entry.kind === "assistant")).toBe(false);
+
+      recordRunActivity(
+        runId,
+        {
+          type: "progress",
+          id: runId,
+          kind: "text_delta",
+          text: "\n第二块 <!-- sprout-brain-results:",
+        },
+        at + 4,
+      );
+      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块");
+      activity = readRunActivity(runId);
+      expect(activity?.latestKind).toBe("response_stream");
+      expect(activity?.responseStream?.text).toBe("第一块\n\n第二块");
+
+      recordRunActivity(
+        runId,
+        { type: "progress", id: runId, kind: "text_delta", text: ' ["res_1"] -->' },
+        at + 5,
+      );
+      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块");
+      recordRunActivity(
+        runId,
+        {
+          type: "progress",
+          id: runId,
+          kind: "text_end",
+          text: '第二块 <!-- sprout-brain-results: ["res_1"] -->',
+        },
+        at + 6,
+      );
+      expect(readRunReplyText(runId)).toBe("第一块\n\n第二块");
+      activity = readRunActivity(runId);
+      expect(activity?.responseStream?.updatedAt).toBe(new Date(at + 4).toISOString());
+
+      const settled = settleRunActivity(runId, "completed", at + 7);
+      expect(settled).toBeDefined();
+      expect(settled?.entries.some((entry) => entry.kind === "assistant")).toBe(false);
+      expect(settled && "responseStream" in settled).toBe(false);
+      expect(settled && "latestKind" in settled).toBe(false);
+    } finally {
+      clearRunActivity(runId);
+    }
+  });
+
+  it("纯标记前缀或空文本不产生回复流，也不算最新活动", () => {
+    const runId = `run-reply-stream-empty-${Date.now()}`;
+    try {
+      recordRunActivity(runId, { type: "progress", id: runId, kind: "text_delta", text: "   " }, 1);
+      expect(readRunActivity(runId)).toBeUndefined();
+      expect(readRunReplyText(runId)).toBeUndefined();
+      recordRunActivity(
+        runId,
+        { type: "progress", id: runId, kind: "text_delta", text: "\n<!-- sprout-brain-results:" },
+        2,
+      );
+      expect(readRunActivity(runId)).toBeUndefined();
+      expect(readRunReplyText(runId)).toBeUndefined();
+      expect(settleRunActivity(runId, "failed", 3)).toBeUndefined();
+    } finally {
+      clearRunActivity(runId);
+    }
   });
 });

@@ -76,7 +76,9 @@ async function control(action, extra) {
 }
 
 function settled(reply) {
-  out({ type: "settled", id: config.id, text: reply, stopReason: "stop", usage: { inputTokens: 3, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 7 } });
+  const declaration = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/.exec(reply);
+  const resultIds = declaration ? JSON.parse(declaration[1]) : undefined;
+  out({ type: "settled", id: config.id, text: reply, stopReason: "stop", ...(resultIds ? { resultIds } : {}), usage: { inputTokens: 3, outputTokens: 4, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 7 } });
 }
 
 async function handleBrainPrompt(text) {
@@ -1509,12 +1511,7 @@ describe("assistant brain M3 chat-side coordination", () => {
       "second pending result",
     );
     expect((await control(secret, { action: "claim", resultId: second.id })).body.ok).toBe(true);
-    completeAgentRun(
-      runId,
-      `Only second result\n<!-- sprout-brain-results: ${JSON.stringify([second.id])} -->`,
-      "stop",
-      ctx,
-    );
+    completeAgentRun(runId, "Only second result", "stop", ctx, [second.id]);
     expect(brain.getAssistantBrainResult(first.id).deliveryStatus).toBe("pending");
     expect(brain.getAssistantBrainResult(second.id).deliveryStatus).toBe("acknowledged");
     expect(publicMessages(dm.id).filter((m) => m.body === "Only second result")).toHaveLength(1);
@@ -1562,7 +1559,9 @@ describe("assistant brain M3 chat-side coordination", () => {
       },
       Date.now(),
     );
-    expect(activity.readRunActivity(markerRunId)?.entries[0]?.detail).toBe("公开说明");
+    expect(activity.readRunActivity(markerRunId)?.entries).toEqual([]);
+    expect(activity.readRunActivity(markerRunId)?.responseStream?.text).toBe("公开说明");
+    expect(activity.readRunActivity(markerRunId)?.latestKind).toBe("response_stream");
     expect(activity.readRunReplyText(markerRunId)).toBe("公开说明");
     activity.clearRunActivity(markerRunId);
 
@@ -1617,14 +1616,9 @@ describe("assistant brain M3 chat-side coordination", () => {
       { senderKind: "human", senderId: ctx.userId, body: "更新需求" },
       ctx,
     );
-    expect(() =>
-      completeAgentRun(
-        runId,
-        `Stale result text\n<!-- sprout-brain-results: ${JSON.stringify([result.id])} -->`,
-        "stop",
-        ctx,
-      ),
-    ).toThrow(/过期/);
+    expect(() => completeAgentRun(runId, "Stale result text", "stop", ctx, [result.id])).toThrow(
+      /过期/,
+    );
     expect(publicMessages(dm.id).every((m) => !m.body.includes("Stale result text"))).toBe(true);
     expect(brain.getAssistantBrainResult(result.id).deliveryStatus).toBe("pending");
     expect(brain.assistantBrainResultFreshnessView(dm.id, result).staleSinceMessageId).toBe(

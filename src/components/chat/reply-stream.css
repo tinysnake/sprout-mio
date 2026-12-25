@@ -1,0 +1,12 @@
+/*
+ * 弹窗处于流式输出时，在正文末尾跟一枚光标；正文块来自 MessageMarkdown 的最后一块。
+ */
+.reply-stream-live .markdown-content > :last-child::after {
+  content: "";
+  display: inline-block;
+  width: 2px;
+  height: 14px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  background: var(--status-running);
+}

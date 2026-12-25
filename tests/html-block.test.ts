@@ -8,6 +8,13 @@ import {
 } from "../src/components/chat/html-block";
 import { ARTIFACT_APPEARANCE_MESSAGE } from "../src/components/chat/html-artifact-theme";
 import { MessageMarkdown } from "../src/components/chat/message-markdown";
+import {
+  REPLY_STREAM_LOOKUP_RETRY_MS,
+  createReplyStreamRunLookup,
+  replyStreamView,
+  resolveReplyStreamTarget,
+  type ReplyStreamLookupResponse,
+} from "../src/components/chat/reply-stream-state";
 
 function render(body: string) {
   return renderToStaticMarkup(createElement(MessageMarkdown, { body, mentions: [], skills: [] }));
@@ -102,5 +109,300 @@ describe("消息里的 HTML", () => {
   it("完整文档判定不认普通片段", () => {
     expect(isCompleteHtmlDocument(document)).toBe(true);
     expect(isCompleteHtmlDocument("<div>片段</div>")).toBe(false);
+  });
+});
+
+describe("回复流弹窗正文", () => {
+  const base = { initialText: "打开时正文", streaming: true };
+
+  it("最终消息优先，并且不再显示流式光标", () => {
+    expect(
+      replyStreamView({
+        ...base,
+        initialText: "打开时正文",
+        liveText: "最新流式正文",
+        rememberedText: "记得的正文",
+        finalText: "最终消息正文",
+      }),
+    ).toEqual({ text: "最终消息正文", streaming: false });
+  });
+
+  it("终态先到时保留最近一次流式正文，不回退到打开时的旧文本", () => {
+    expect(
+      replyStreamView({
+        ...base,
+        liveText: undefined,
+        rememberedText: "终态前最后看到的正文",
+        finalText: undefined,
+        streaming: false,
+      }),
+    ).toEqual({ text: "终态前最后看到的正文", streaming: false });
+  });
+
+  it("最终消息延迟到达时继续显示已见正文，到达后换成完整最终消息", () => {
+    const delayed = replyStreamView({
+      ...base,
+      liveText: undefined,
+      rememberedText: "终态前最后看到的正文",
+      finalText: undefined,
+      streaming: false,
+    });
+    expect(delayed.text).toBe("终态前最后看到的正文");
+    expect(
+      replyStreamView({ ...base, rememberedText: delayed.text, finalText: "完整最终消息" }).text,
+    ).toBe("完整最终消息");
+  });
+
+  it("活动快照更新时显示最新流式正文并保留光标", () => {
+    expect(
+      replyStreamView({
+        ...base,
+        liveText: "新到的流式正文",
+        rememberedText: "早先的正文",
+      }),
+    ).toEqual({ text: "新到的流式正文", streaming: true });
+  });
+
+  it("尚无任何新正文时回退到打开弹窗时的正文", () => {
+    expect(replyStreamView({ ...base, streaming: false })).toEqual({
+      text: "打开时正文",
+      streaming: false,
+    });
+  });
+});
+
+describe("回复流最终消息查询调度", () => {
+  async function flush() {
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  function fakeClock() {
+    let time = 0;
+    let nextHandle = 1;
+    const tasks = new Map<number, { at: number; run: () => void }>();
+    return {
+      now: () => time,
+      schedule: (task: () => void, delayMs: number) => {
+        const handle = nextHandle++;
+        tasks.set(handle, { at: time + delayMs, run: task });
+        return handle;
+      },
+      cancel: (handle: unknown) => {
+        tasks.delete(handle as number);
+      },
+      advance(ms: number) {
+        time += ms;
+        for (const [handle, entry] of Array.from(tasks)) {
+          if (entry.at > time) continue;
+          tasks.delete(handle);
+          entry.run();
+        }
+      },
+      pending: () => tasks.size,
+    };
+  }
+
+  it("连续 4 次查询失败后不缓存空值，冷却后的轮询仍能拿到最终消息", async () => {
+    let response: ReplyStreamLookupResponse = { ok: false };
+    let calls = 0;
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    const lookup = createReplyStreamRunLookup({
+      load: async () => {
+        calls += 1;
+        return response;
+      },
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+      await flush();
+    }
+    expect(calls).toBe(4);
+    expect(clock.pending()).toBe(0);
+    expect(resolved).toEqual([]);
+
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+    response = { ok: true, status: "completed", assistantMessageId: "msg_a" };
+    lookup.poll();
+    await flush();
+    expect(calls).toBe(5);
+    expect(resolved).toEqual(["msg_a"]);
+  });
+
+  it("连续 queued/running 后不缓存空值，确认终态且没有消息才缓存空串", async () => {
+    let response: ReplyStreamLookupResponse = { ok: true, status: "queued" };
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    const lookup = createReplyStreamRunLookup({
+      load: async () => response,
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+      await flush();
+    }
+    expect(clock.pending()).toBe(0);
+    expect(resolved).toEqual([]);
+
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+    response = { ok: true, status: "running" };
+    lookup.poll();
+    await flush();
+    expect(resolved).toEqual([]);
+
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+    response = { ok: true, status: "completed" };
+    lookup.poll();
+    await flush();
+    expect(resolved).toEqual([""]);
+  });
+
+  it("冷却期内不重复查询，dispose 后忽略在途结果", async () => {
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    let calls = 0;
+    let resolveLoad: (result: ReplyStreamLookupResponse) => void = () => {};
+    const lookup = createReplyStreamRunLookup({
+      load: () => {
+        calls += 1;
+        return new Promise<ReplyStreamLookupResponse>((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    lookup.poll();
+    expect(calls).toBe(1);
+    resolveLoad({ ok: true, status: "completed", assistantMessageId: "msg_a" });
+    await flush();
+    expect(resolved).toEqual(["msg_a"]);
+
+    let resolveDisposed: (result: ReplyStreamLookupResponse) => void = () => {};
+    const disposed = createReplyStreamRunLookup({
+      load: () =>
+        new Promise<ReplyStreamLookupResponse>((resolve) => {
+          resolveDisposed = resolve;
+        }),
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    disposed.start();
+    disposed.dispose();
+    resolveDisposed({ ok: true, status: "completed", assistantMessageId: "msg_b" });
+    await flush();
+    expect(resolved).toEqual(["msg_a"]);
+  });
+
+  it("冷却未满时 poll 不重复查询，满 900ms 后才再查", async () => {
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    let calls = 0;
+    let response: ReplyStreamLookupResponse = { ok: false };
+    const lookup = createReplyStreamRunLookup({
+      load: async () => {
+        calls += 1;
+        return response;
+      },
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    await flush();
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS - 1);
+    lookup.poll();
+    await flush();
+    expect(calls).toBe(1);
+    expect(resolved).toEqual([]);
+
+    response = { ok: true, status: "completed", assistantMessageId: "msg_a" };
+    clock.advance(1);
+    lookup.poll();
+    await flush();
+    expect(calls).toBe(2);
+    expect(resolved).toEqual(["msg_a"]);
+  });
+});
+
+describe("回复流弹窗最终消息定位", () => {
+  const messages = [
+    { id: "msg_a", body: "A 的最终回复" },
+    { id: "msg_b", body: "B 的最终回复" },
+  ];
+
+  it("群聊并发 run：latest 指向别的 run 时不借用它的消息，改为按 runId 查询", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        messages,
+      }),
+    ).toEqual({ needsRunLookup: true });
+  });
+
+  it("按 runId 查询到最终消息后取对应正文，且不再重复查询", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        lookedUpMessageId: "msg_a",
+        messages,
+      }),
+    ).toEqual({ assistantMessageId: "msg_a", finalText: "A 的最终回复", needsRunLookup: false });
+  });
+
+  it("终态先到、最终消息尚未出现在列表里时继续按 runId 定位，不回退", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        latestRun: { id: "run_a", assistantMessageId: "msg_a" },
+        messages: [],
+      }),
+    ).toEqual({ assistantMessageId: "msg_a", needsRunLookup: false });
+  });
+
+  it("已结束 run 的工具记录带出产出消息时直接取正文，不需要查询", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        settledAssistantMessageId: "msg_a",
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        messages,
+      }),
+    ).toEqual({ assistantMessageId: "msg_a", finalText: "A 的最终回复", needsRunLookup: false });
+  });
+
+  it("run 仍在活动列表里时不查询，也不把其他 run 的消息当成最终正文", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: true,
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        messages,
+      }),
+    ).toEqual({ needsRunLookup: false });
   });
 });
