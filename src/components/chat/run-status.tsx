@@ -1,15 +1,8 @@
-import { useState } from "react";
 import { cn } from "cn";
-import type {
-  AgentRunStatus,
-  ChatRunActivity,
-  ChatRunState,
-  ChatRunSummary,
-} from "../../contracts/agent-run";
+import type { AgentRunStatus, ChatRunState, ChatRunSummary } from "../../contracts/agent-run";
 import type { ChatKind, Message } from "../../contracts/chat";
 import type { AppResult } from "../../contracts/result";
 import { RunActivityGroup } from "./run-activity";
-import { ReplyStreamDialog, type ReplySession } from "./reply-stream";
 import { RunAttentionNotice } from "./run-attention";
 
 export const RUN_STATUS_LABELS: Record<string, string> = {
@@ -109,7 +102,7 @@ export function RunStatusPanel({
   agentNames,
   onStopRun,
   stoppingRunId,
-  runActivityByMessage,
+  onOpenReplyStream,
 }: {
   state: ChatRunState;
   messages: Message[];
@@ -124,8 +117,8 @@ export function RunStatusPanel({
   /** 提供时，每个活动 run 可以单独停止。 */
   onStopRun?: (runId: string) => void;
   stoppingRunId?: string | null;
-  /** 已结束 run 的活动记录，按产出消息归属；用于把弹窗定格到最终正文。 */
-  runActivityByMessage?: ReadonlyMap<string, ChatRunActivity>;
+  /** 打开回复流弹窗；弹窗宿主挂在读取错误分支之外，不随面板卸载。 */
+  onOpenReplyStream?: (runId: string, text: string, trigger: HTMLButtonElement) => void;
 }) {
   const run = state.latest;
   const group = chatKind !== undefined && chatKind !== "dm";
@@ -149,34 +142,11 @@ export function RunStatusPanel({
   const activityRun =
     active.find((row) => row.id === run?.id && row.activity) ??
     (active[0]?.activity ? active[0] : run);
-  const [session, setSession] = useState<ReplySession | null>(null);
-  const sessionRow = session ? active.find((row) => row.id === session.runId) : undefined;
-  const liveText = sessionRow?.activity?.responseStream?.text;
-  const settledActivity = session
-    ? [...(runActivityByMessage?.values() ?? [])].find((record) => record.runId === session.runId)
-    : undefined;
-  const settledMessageId =
-    settledActivity?.assistantMessageId ??
-    (run && run.id === session?.runId ? run.assistantMessageId : undefined);
-  const finalText = settledMessageId
-    ? messages.find((message) => message.id === settledMessageId)?.body
-    : undefined;
-  const visibleSession: ReplySession | null = session
-    ? {
-        ...session,
-        text: liveText || finalText || session.text,
-        streaming: sessionRow?.status === "running" && Boolean(liveText),
-      }
-    : null;
-
-  function openReplyStream(runId: string) {
-    return (text: string, trigger: HTMLButtonElement) => setSession({ runId, text, trigger });
-  }
   const restoreBody = undelivered[undelivered.length - 1];
   const showRestore = Boolean(onRestoreDraft && restoreBody);
   const failureName = run ? agentNames?.get(run.instanceId) : undefined;
 
-  if (!showStatus && pending.length === 0 && !showRestore && !session) return null;
+  if (!showStatus && pending.length === 0 && !showRestore) return null;
 
   return (
     <section
@@ -260,7 +230,10 @@ export function RunStatusPanel({
                     <RunActivityGroup
                       activity={row.activity}
                       status={row.status}
-                      onOpenReplyStream={openReplyStream(row.id)}
+                      onOpenReplyStream={
+                        onOpenReplyStream &&
+                        ((text, trigger) => onOpenReplyStream(row.id, text, trigger))
+                      }
                     />
                   </div>
                 ) : (
@@ -275,12 +248,12 @@ export function RunStatusPanel({
           <RunActivityGroup
             activity={activityRun.activity}
             status={activityRun.status}
-            onOpenReplyStream={openReplyStream(activityRun.id)}
+            onOpenReplyStream={
+              onOpenReplyStream &&
+              ((text, trigger) => onOpenReplyStream(activityRun.id, text, trigger))
+            }
           />
         )
-      )}
-      {visibleSession && (
-        <ReplyStreamDialog session={visibleSession} onClose={() => setSession(null)} />
       )}
       {run?.status === "failed" && (
         <div

@@ -13,6 +13,7 @@ import { MessageComposer } from "@/components/chat/message-composer";
 import { MessageList } from "@/components/chat/message-list";
 import { LEASE_TIMEOUT_SENDER_ID } from "@/components/chat/lease-timeout-message";
 import { isRunActive, runStatusLabel, RunStatusPanel } from "@/components/chat/run-status";
+import { useReplyStreamOverlay } from "@/components/chat/reply-stream-host";
 import { ChatInspector } from "@/components/info-hub/chat-inspector";
 import { ChatWorkspace } from "@/components/layout/chat-workspace";
 import type { ChatAgent } from "@/components/chat/chat-loader";
@@ -672,6 +673,12 @@ function MessagesScene() {
           [scenarioSecondRun.instanceId, profiles[1]!.name],
         ])
       : undefined;
+  const { openReplyStream, replyDialog } = useReplyStreamOverlay({
+    chatId: chats[0]!.id,
+    messages: { ok: true, data: visibleMessages, requestId: "req_demo" },
+    runState: { ok: true, data: state, requestId: "req_demo" },
+    loadRun: null,
+  });
   return (
     <Frame
       title="消息与输入"
@@ -721,7 +728,9 @@ function MessagesScene() {
           chatKind={scene === "group" ? "crew" : "dm"}
           agentNames={agentNames}
           onStopRun={(runId) => setStoppedRuns((ids) => [...ids, runId])}
+          onOpenReplyStream={openReplyStream}
         />
+        {replyDialog}
         <div className="mt-5">
           <MessageComposer
             agentName={profiles[0]!.name}

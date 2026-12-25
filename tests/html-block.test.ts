@@ -8,6 +8,7 @@ import {
 } from "../src/components/chat/html-block";
 import { ARTIFACT_APPEARANCE_MESSAGE } from "../src/components/chat/html-artifact-theme";
 import { MessageMarkdown } from "../src/components/chat/message-markdown";
+import { replyStreamView } from "../src/components/chat/reply-stream-state";
 
 function render(body: string) {
   return renderToStaticMarkup(createElement(MessageMarkdown, { body, mentions: [], skills: [] }));
@@ -102,5 +103,64 @@ describe("消息里的 HTML", () => {
   it("完整文档判定不认普通片段", () => {
     expect(isCompleteHtmlDocument(document)).toBe(true);
     expect(isCompleteHtmlDocument("<div>片段</div>")).toBe(false);
+  });
+});
+
+describe("回复流弹窗正文", () => {
+  const base = { initialText: "打开时正文", streaming: true };
+
+  it("最终消息优先，并且不再显示流式光标", () => {
+    expect(
+      replyStreamView({
+        ...base,
+        initialText: "打开时正文",
+        liveText: "最新流式正文",
+        rememberedText: "记得的正文",
+        finalText: "最终消息正文",
+      }),
+    ).toEqual({ text: "最终消息正文", streaming: false });
+  });
+
+  it("终态先到时保留最近一次流式正文，不回退到打开时的旧文本", () => {
+    expect(
+      replyStreamView({
+        ...base,
+        liveText: undefined,
+        rememberedText: "终态前最后看到的正文",
+        finalText: undefined,
+        streaming: false,
+      }),
+    ).toEqual({ text: "终态前最后看到的正文", streaming: false });
+  });
+
+  it("最终消息延迟到达时继续显示已见正文，到达后换成完整最终消息", () => {
+    const delayed = replyStreamView({
+      ...base,
+      liveText: undefined,
+      rememberedText: "终态前最后看到的正文",
+      finalText: undefined,
+      streaming: false,
+    });
+    expect(delayed.text).toBe("终态前最后看到的正文");
+    expect(
+      replyStreamView({ ...base, rememberedText: delayed.text, finalText: "完整最终消息" }).text,
+    ).toBe("完整最终消息");
+  });
+
+  it("活动快照更新时显示最新流式正文并保留光标", () => {
+    expect(
+      replyStreamView({
+        ...base,
+        liveText: "新到的流式正文",
+        rememberedText: "早先的正文",
+      }),
+    ).toEqual({ text: "新到的流式正文", streaming: true });
+  });
+
+  it("尚无任何新正文时回退到打开弹窗时的正文", () => {
+    expect(replyStreamView({ ...base, streaming: false })).toEqual({
+      text: "打开时正文",
+      streaming: false,
+    });
   });
 });

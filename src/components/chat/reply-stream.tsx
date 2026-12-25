@@ -102,17 +102,28 @@ export function ReplyStreamDialog({
   useLayoutEffect(() => {
     following.current = true;
     if (!viewport || !body) return;
+    let frame: number | null = null;
     const scrollToEnd = () => {
       if (following.current) viewport.scrollTop = viewport.scrollHeight;
     };
     scrollToEnd();
     const observer = new ResizeObserver(() => {
       scrollToEnd();
-      requestAnimationFrame(scrollToEnd);
+      if (frame !== null) return;
+      frame = requestAnimationFrame(() => {
+        frame = null;
+        scrollToEnd();
+      });
     });
     observer.observe(viewport);
     observer.observe(body);
-    return () => observer.disconnect();
+    return () => {
+      observer.disconnect();
+      if (frame !== null) {
+        cancelAnimationFrame(frame);
+        frame = null;
+      }
+    };
   }, [session.runId, viewport, body]);
 
   return (
