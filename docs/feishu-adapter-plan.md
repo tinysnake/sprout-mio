@@ -123,7 +123,7 @@ F3 实现为 `d0029f0`，父线程门禁修正为 `f602517`，已 fast-forward �
 
 实际验证：`npx tsc --noEmit`、`npx vp check`（0 error，17 条既有 warning）、fmt、diff check 通过；全量 CI 143 文件、1280 项通过（`/tmp/feishu-f3-ci/run2.log`）。功能走查在隔离实例（`/tmp/feishu-f3-ui/app.sqlite`，端口 3311，假 appId 与假 secret）用真实浏览器完成：未绑定只列出 Jovi 的助理私聊且排除 worker 身份、发起绑定得到 4-4 分组码、刷新后不给码、重新发起生成新码、未在飞书确认时点击“我已在飞书确认”得到 conflict 提示、播种 slot 后显示已绑定与连接状态、换绑不出现与当前目标重复的选项、解绑确认后回到未绑定。1440 与 390 两档均无横向溢出，截图在 `.verify/feishu-ui/`（该目录已 gitignore）。
 
-真实评审实例（LAN `http://10.0.0.13:3300`，Project `prj_ad9fd1a5`）在合入后先报 `internal`，原因是该库只应用到 `0048`，缺 `0049`、`0050`、`0051` 三份迁移，飞书五张表不存在。补跑 `pnpm db:migrate`（迁移前备份到 `.verify/human-review/run.JtVeWy/backups/app-before-feishu-migrate.sqlite`）后，页面正确渲染「未配置」，标签间跳转保持 `tab` 参数。当时的环境变量配置说明已在 F4 删除；渠道配置现存于 Project 级 `channel_config`，本单元不提供配置表单。
+真实评审实例（LAN `http://192.168.1.10:3300`，Project `prj_ad9fd1a5`）在合入后先报 `internal`，原因是该库只应用到 `0048`，缺 `0049`、`0050`、`0051` 三份迁移，飞书五张表不存在。补跑 `pnpm db:migrate`（迁移前备份到 `.verify/human-review/run.JtVeWy/backups/app-before-feishu-migrate.sqlite`）后，页面正确渲染「未配置」，标签间跳转保持 `tab` 参数。当时的环境变量配置说明已在 F4 删除；渠道配置现存于 Project 级 `channel_config`，本单元不提供配置表单。
 
 已由 Human 答复的三点现在都已落地：换绑必须再走一次飞书确认（确认那一刻才关旧路由并建立新绑定）、待确认的确认码跨刷新保留（`feishu_challenge` 加明文 `code` 列）、绑定页显示已绑定账号的飞书昵称（`feishu_identity_slot.nickname`，确认后异步补写）。仍未验证：确认码过期分支的实际渲染（要等 10 分钟，逻辑由文案测试与注入时钟覆盖），以及真实租户是否授予 `contact:user.base:readonly` —— 昵称成功路径只有注入假 transport 的测试证据，读不到时界面回退为脱敏 open_id。
 
