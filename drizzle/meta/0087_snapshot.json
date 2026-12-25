@@ -246,6 +246,14 @@
             "name"
           ],
           "isUnique": true
+        },
+        "agent_profile_one_account_assistant": {
+          "name": "agent_profile_one_account_assistant",
+          "columns": [
+            "created_by"
+          ],
+          "isUnique": true,
+          "where": "\"agent_profile\".\"purpose\" = 'assistant'"
         }
       },
       "foreignKeys": {

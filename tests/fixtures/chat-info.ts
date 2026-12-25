@@ -5,7 +5,7 @@ import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { db, sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import { agentRun } from "../../src/db/schema";
-import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
+import { addProjectMember, createAgentProfile, getAgentProfile } from "../../src/domain/agent";
 import { createDirectChat, getChat, sendMessage } from "../../src/domain/chat";
 import type { ChatActor } from "../../src/domain/chat-actor";
 import { getChatSession } from "../../src/domain/chat-session";
@@ -31,6 +31,12 @@ sqlite
 const ctx = { userId: creatorId, requestId: newId(ID_PREFIXES.request) };
 const human: ChatActor = { kind: "human", userId: creatorId, ctx };
 const project = createProject({ name: "会话读模型门禁" }, ctx);
+const assistantId = project.leadProfileId;
+assert.ok(assistantId, "新建 Project 自带固定小助理 lead");
+const assistant = getAgentProfile(assistantId, ctx);
+assert.equal(assistant.purpose, "assistant");
+assert.equal(assistant.chatSideEnabled, true);
+assert.equal(assistant.chatSideAssistant, true);
 const agentA = createAgentProfile({ name: "Alpha", persona: "", harness: "pi" }, ctx);
 const agentB = createAgentProfile({ name: "Beta", persona: "", harness: "pi" }, ctx);
 const agentC = createAgentProfile({ name: "Gamma", persona: "", harness: "pi" }, ctx);
@@ -52,9 +58,13 @@ const crew = createCrewChat(
   human,
 );
 assert.equal(crew.kind, "crew");
-assert.equal(crew.leadProfileId, agentA.id, "首个 Agent 成员按约定成为 lead");
+assert.equal(
+  crew.leadProfileId,
+  assistantId,
+  "Crew lead 固定为项目真实小助理，不由首个 Agent 成员决定",
+);
 
-// 一条人类消息点名三名 Agent：只有 lead 被唤醒，其他成员不级联。
+// 一条人类消息点名三名 Agent：只有固定小助理 lead 被唤醒，普通 worker 成员不级联。
 sendMessage(
   crew.id,
   { senderKind: "human", senderId: creatorId, body: "@Alpha @Beta @Gamma 各写一段" },
@@ -69,15 +79,19 @@ assert.equal(
   sqlite
     .prepare("SELECT agent_profile_id FROM agent_instance WHERE id=?")
     .get(crewRuns[0]!.instanceId)?.agent_profile_id,
-  agentA.id,
-  "被唤醒的必须是 lead",
+  assistantId,
+  "被唤醒的必须是项目小助理 lead",
 );
 
 const crewSession = getChatSession(crew.id, ctx);
 assert.equal(crewSession.kind, "crew");
-assert.equal(crewSession.chat.leadProfileId, agentA.id);
-assert.equal(crewSession.instances.length, 1, "只有 lead 有 instance");
-assert.equal(crewSession.instances[0]!.agentProfileId, agentA.id);
+assert.equal(crewSession.chat.leadProfileId, assistantId);
+assert.equal(
+  crewSession.instances.length,
+  1,
+  "只有小助理 lead 有 instance，普通 worker 不因点名被唤醒",
+);
+assert.equal(crewSession.instances[0]!.agentProfileId, assistantId);
 assert.equal(crewSession.instances[0]!.activeRun?.runId, crewRuns[0]!.id);
 assert.equal(crewSession.instances[0]!.activeRun?.status, "queued");
 pass("crew.session-lead-only", {
@@ -86,8 +100,12 @@ pass("crew.session-lead-only", {
   lead: crewSession.chat.leadProfileId,
 });
 
-// 成员变更不改 lead；读模型里的成员来自 chat_member 的显式集合。
-assert.equal(getChat(crew.id, ctx).leadProfileId, agentA.id);
+// 成员变更不改 lead；读模型里的成员来自 chat_member 的显式集合（含自动绑定的固定小助理）。
+assert.equal(getChat(crew.id, ctx).leadProfileId, assistantId);
+const crewMembers = crewSession.members.map((member) => `${member.memberKind}:${member.memberId}`);
+assert.ok(crewMembers.includes(`agent:${assistantId}`), "Crew 成员里包含固定小助理 lead");
+for (const worker of [agentA, agentB, agentC])
+  assert.ok(crewMembers.includes(`agent:${worker.id}`), "普通 worker 保留显式 Crew 成员身份");
 
 // DM 读模型保持原样：多出 kind 与 governance，chat/instance 逐字段等于 getChat。
 const dm = createDirectChat(project.id, agentA.id, ctx);

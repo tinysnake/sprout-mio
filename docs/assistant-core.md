@@ -1,6 +1,6 @@
 # 原生助理契约
 
-每个 Project 自动配备一名不可移除的小助理。负责人提供项目协调、默认工作承接和系统事件处理。Human 在自己的小助理 DM 使用对话侧，在 Crew、话题和协作入口使用工作侧。详见[阶段契约](plans/assistant-project-lead.md)。
+每个账号有且仅有一名不可移除的小助理（豆芽 / Lulu），同一账号的所有 Project 共享该 Profile，并各自把 `leadProfileId` 指向它、把它作为只读成员。负责人提供项目协调、默认工作承接和系统事件处理。Human 在自己的小助理 DM 使用对话侧，在 Crew、话题和协作入口使用工作侧。详见[阶段契约](plans/assistant-project-lead.md)。
 
 ## Profile 与运行边界
 

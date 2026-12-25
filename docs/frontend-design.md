@@ -58,7 +58,7 @@
 - Project 二级菜单依次为 Inbox、Chats、Tasks、Members、Project settings；桌面和手机保持一致。Project 选择器提供切换和创建，不提供“查看全部 Projects”。
 - `/projects` 是入口分发点：零个 Project 显示创建入口，一个进入该 Project 的 Chats，多个才显示列表。多 Project 列表可由 URL 直接进入，不额外添加导航入口。
 - 没有独立 Project 详情页。Project ID、创建时间等基本事实并入 Project settings；Project 根地址进入 Chats 上下文。具体正式 path 由路由实现和交付矩阵记录，不照搬原型 hash。
-- 注册时尽力创建“我的项目”和 Amenda（职位“全能秘书”）；新建普通 Project 不自动添加 Agent。默认创建失败后的零 Project 入口必须可用。
+- 注册时尽力创建“我的项目”和账号唯一小助理 Lulu（中文名豆芽，无职位）；新建普通 Project 共享同一小助理并作为成员；普通 Agent 不自动添加。默认创建失败后的零 Project 入口必须可用。
 - 职位字段为 `jobTitle`，可空、最多 40 字、只展示分工、无权限语义；空值不显示职位徽标。`role` 保留给二期权限。model 与 effort 的空值表示使用宿主默认，不能编造可用模型选项。
 - 一期没有 Project 删除。不得为凑齐操作菜单添加删除入口或假实现。
 

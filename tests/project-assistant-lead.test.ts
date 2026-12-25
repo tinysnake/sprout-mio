@@ -77,7 +77,7 @@ afterAll(() => {
 });
 
 describe("Project 小助理 Lead 领域约束", () => {
-  it("创建 Project 时在同一事务创建 purpose=assistant 的成员并设为唯一 Lead", () => {
+  it("创建 Project 时在同一事务取得账号唯一助理并设为成员，所有 Project 复用同一 Profile", () => {
     const project = createProject({ name: "Assistant project" }, owner);
 
     expect(project.leadProfileId).not.toBeNull();
@@ -85,21 +85,19 @@ describe("Project 小助理 Lead 领域约束", () => {
     expect(profile).toMatchObject({
       id: project.leadProfileId,
       purpose: "assistant",
-      job_title: "全能秘书",
+      job_title: null,
       chat_side_enabled: 1,
       chat_side_assistant: 1,
       created_by: owner.userId,
     });
-    expect(profile?.name).toBe("Amenda");
+    expect(profile?.name).toBe("Lulu");
     expect(memberIds(project.id)).toEqual([project.leadProfileId]);
     expect(getProject(project.id, owner).leadProfileId).toBe(project.leadProfileId);
 
-    // 同一 owner 的第二个 Project 有各自独立的小助理，名字仍满足 owner 内唯一。
+    // 同一 owner 的第二个 Project 复用同一账号唯一助理，各 Project 仍独立维护成员关系。
     const second = createProject({ name: "Second assistant project" }, owner);
-    expect(second.leadProfileId).not.toBeNull();
-    expect(second.leadProfileId).not.toBe(project.leadProfileId);
+    expect(second.leadProfileId).toBe(project.leadProfileId);
     expect(profileRow(second.leadProfileId!)?.purpose).toBe("assistant");
-    expect(profileRow(second.leadProfileId!)?.name).not.toBe(profile?.name);
     expect(memberIds(second.id)).toEqual([second.leadProfileId]);
   });
 
@@ -115,7 +113,7 @@ describe("Project 小助理 Lead 领域约束", () => {
     expect(row.lead_profile_id).toBe(boot.agentProfileId);
     expect(profileRow(boot.agentProfileId)).toMatchObject({
       purpose: "assistant",
-      job_title: "全能秘书",
+      job_title: null,
       chat_side_enabled: 1,
       chat_side_assistant: 1,
       created_by: "pa-boot",
@@ -268,21 +266,24 @@ describe("Project 小助理 Lead 领域约束", () => {
     expect(profileRow(raw.lead_profile_id!)?.purpose).toBe("assistant");
     expect(profileRow(raw.lead_profile_id!)?.chat_side_enabled).toBe(1);
     expect(profileRow(raw.lead_profile_id!)?.chat_side_assistant).toBe(1);
-    expect(memberIds("pa-raw-project")).toEqual([raw.lead_profile_id]);
+    expect(memberIds("pa-raw-project")).toContain(raw.lead_profile_id);
   });
 
-  it("直接写入指向 assistant 的 Lead 时数据库自动补齐成员行", () => {
-    const explicit = createAgentProfile(
-      { name: "Explicit raw assistant", purpose: "assistant" },
-      owner,
-    );
+  it("直接写入指向账号 assistant 的 Lead 时数据库自动补齐成员行，且账号已有小助理", () => {
+    const assistantId = profileRow(
+      (
+        sqlite
+          .prepare("select lead_profile_id from project where created_by=? limit 1")
+          .get(owner.userId) as { lead_profile_id: string }
+      ).lead_profile_id,
+    )!.id;
     sqlite
       .prepare(
         "insert into project(id,name,kind,lead_profile_id,created_by,created_at,updated_at) values ('pa-raw-explicit','Raw explicit','coding',?,?,11,11)",
       )
-      .run(explicit.id, owner.userId);
-    expect(projectRow("pa-raw-explicit").lead_profile_id).toBe(explicit.id);
-    expect(memberIds("pa-raw-explicit")).toEqual([explicit.id]);
+      .run(assistantId, owner.userId);
+    expect(projectRow("pa-raw-explicit").lead_profile_id).toBe(assistantId);
+    expect(memberIds("pa-raw-explicit")).toEqual([assistantId]);
   });
 
   it("数据库拒绝把 Lead 指向非 assistant、清空 Lead、变更小助理 purpose", () => {
@@ -299,7 +300,7 @@ describe("Project 小助理 Lead 领域约束", () => {
     ).toThrow();
     expect(() =>
       sqlite.prepare("update agent_profile set purpose='worker' where id=?").run(lead),
-    ).toThrow(/project_assistant/);
+    ).toThrow(/immutable/);
   });
 });
 
@@ -405,11 +406,11 @@ describe("存量 Project 小助理迁移", () => {
     const p1Lead = leadOf("p1");
     expect(profileOf(p1Lead)).toMatchObject({
       purpose: "assistant",
-      job_title: "全能秘书",
+      job_title: null,
       chat_side_enabled: 1,
       chat_side_assistant: 1,
     });
-    expect(profileOf(p1Lead).name).toContain("p1");
+    expect(profileOf(p1Lead).name).toBe("Lulu");
     expect(membersOf("p1").map((row) => row.agent_profile_id)).toEqual(
       expect.arrayContaining([p1Lead, "w1", "w2"]),
     );
@@ -432,29 +433,28 @@ describe("存量 Project 小助理迁移", () => {
       ).n,
     ).toBe(1);
 
-    // p2: 多位小助理按最早加入 + id 稳定选择 a1，a2 与旧 worker 资料/历史保留。
+    // p2: 账号唯一助理按 created_at/id 稳定选择 a1；额外旧 assistant 转为普通 worker，资料与历史保留。
     expect(leadOf("p2")).toBe("a1");
     expect(membersOf("p2").map((row) => row.agent_profile_id)).toEqual(
       expect.arrayContaining(["a1", "w1"]),
     );
     expect(membersOf("p2").map((row) => row.agent_profile_id)).not.toContain("a2");
-    expect(profileOf("a2")).toMatchObject({ purpose: "assistant", job_title: "assistant two" });
+    expect(profileOf("a2")).toMatchObject({ purpose: "worker", job_title: "assistant two" });
 
-    // p3: 已有小助理沿用，不重复创建；旧空 Lead 回填为 a3。
-    expect(leadOf("p3")).toBe("a3");
-    expect(membersOf("p3")).toEqual([{ agent_profile_id: "a3" }]);
+    // p3: 同一账号的 Project 统一回填为账号唯一小助理 a1。
+    expect(leadOf("p3")).toBe("a1");
+    expect(membersOf("p3")).toEqual([{ agent_profile_id: "a1" }]);
 
-    // p4/p5: 缺失小助理分别创建，旧 worker 保留，名称不撞车。
+    // p4/p5: 同账号缺失小助理的项目共享同一个账号助理，旧 worker 保留。
     const p4Lead = leadOf("p4");
     const p5Lead = leadOf("p5");
-    expect(p4Lead).not.toBe(p5Lead);
-    expect(profileOf(p4Lead)).toMatchObject({ purpose: "assistant" });
-    expect(profileOf(p5Lead)).toMatchObject({ purpose: "assistant" });
-    expect(profileOf(p4Lead).name).not.toBe(profileOf(p5Lead).name);
+    expect(p4Lead).toBe("a1");
+    expect(p5Lead).toBe("a1");
+    expect(profileOf(p4Lead)).toMatchObject({ purpose: "assistant", name: "Lulu" });
     expect(membersOf("p4").map((row) => row.agent_profile_id)).toEqual(
       expect.arrayContaining([p4Lead, "w2"]),
     );
-    expect(membersOf("p5")).toEqual([{ agent_profile_id: p5Lead }]);
+    expect(membersOf("p5").map((row) => row.agent_profile_id)).toContain("a1");
 
     // 迁移后的小助理同样受数据库触发器保护。
     expect(() =>
@@ -465,6 +465,104 @@ describe("存量 Project 小助理迁移", () => {
     expect(() =>
       legacy.prepare("UPDATE project SET lead_profile_id='w1' WHERE id='p2'").run(),
     ).toThrow();
+    legacy.close();
+    rmSync(migrationDir, { recursive: true, force: true });
+  });
+  it("旧账号默认 worker Amenda 在没有小助理时转为账号唯一小助理 Lulu，原资料与其他成员保留", () => {
+    const migrationDir = mkdtempSync(join(tmpdir(), "project-assistant-amenda-"));
+    const migrations = join(migrationDir, "drizzle");
+    mkdirSync(join(migrations, "meta"), { recursive: true });
+    for (const file of readdirSync("drizzle")) {
+      if (file.endsWith(".sql")) cpSync(join("drizzle", file), join(migrations, file));
+    }
+    const journal = JSON.parse(readFileSync("drizzle/meta/_journal.json", "utf8")) as {
+      entries: { tag: string }[];
+    };
+    const before = {
+      ...journal,
+      entries: journal.entries.slice(
+        0,
+        journal.entries.findIndex((entry) => entry.tag === "0087_project_assistant_lead"),
+      ),
+    };
+    writeFileSync(join(migrations, "meta", "_journal.json"), JSON.stringify(before));
+    const databaseFile = join(migrationDir, "legacy.sqlite");
+    const legacy = new Database(databaseFile);
+    legacy.pragma("foreign_keys = OFF");
+    migrate(drizzle(legacy), { migrationsFolder: migrations });
+    legacy.exec(`INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES ('old','Old','old@e.test',0,1,1);
+      INSERT INTO project(id,name,kind,lead_profile_id,created_by,created_at,updated_at) VALUES ('op','我的项目','coding','amanda','old',10,10);
+      INSERT INTO agent_profile(id,name,purpose,job_title,description,persona,harness,model,effort,chat_side_enabled,chat_side_assistant,chat_side_model,chat_side_effort,created_by,created_at,updated_at)
+        VALUES ('amanda','Amenda','worker','全能秘书','旧默认助手','旧人设','pi',NULL,NULL,0,0,NULL,NULL,'old',10,10);
+      INSERT INTO project_member(project_id,agent_profile_id,added_by,added_at) VALUES ('op','amanda','old',10);
+      INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,created_at,updated_at) VALUES ('oc','op','dm','human','old','old',10,10);
+      INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES ('oc','human','old'),('oc','agent','amanda');
+      INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES ('oi','amanda','oc','op');
+      INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES ('om','oc','human','old','hello',11),('oma','oc','agent','amanda','hi',12);
+      INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,session_id,started_at,settled_at,stop_reason,config_snapshot,assistant_message_id) VALUES ('orun','oi','oc','op','req_legacy','completed','legacy-session',11,12,'stop','{}','oma');`);
+    writeFileSync(join(migrations, "meta", "_journal.json"), JSON.stringify(journal));
+    legacy.pragma("foreign_keys = OFF");
+    migrate(drizzle(legacy), { migrationsFolder: migrations });
+    expect(legacy.pragma("foreign_key_check")).toEqual([]);
+    legacy.pragma("foreign_keys = ON");
+    const lead = (
+      legacy.prepare("SELECT lead_profile_id FROM project WHERE id='op'").get() as {
+        lead_profile_id: string;
+      }
+    ).lead_profile_id;
+    expect(lead).toBe("amanda");
+    const profile = legacy.prepare("SELECT * FROM agent_profile WHERE id='amanda'").get() as {
+      name: string;
+      purpose: string;
+      job_title: string | null;
+      description: string | null;
+      persona: string;
+      created_by: string;
+      chat_side_enabled: number;
+      chat_side_assistant: number;
+      chat_side_model: string | null;
+      chat_side_effort: string | null;
+    };
+    expect(profile).toMatchObject({
+      name: "Lulu",
+      purpose: "assistant",
+      job_title: null,
+      description: null,
+      created_by: "old",
+      chat_side_enabled: 1,
+      chat_side_assistant: 1,
+      chat_side_model: null,
+      chat_side_effort: null,
+    });
+    expect(profile.persona).toContain("随和明快");
+    expect(
+      (
+        legacy
+          .prepare(
+            "SELECT count(*) n FROM project_member WHERE project_id='op' AND agent_profile_id='amanda'",
+          )
+          .get() as { n: number }
+      ).n,
+    ).toBe(1);
+    expect(
+      (legacy.prepare("SELECT count(*) n FROM message WHERE id='om'").get() as { n: number }).n,
+    ).toBe(1);
+    expect(
+      (
+        legacy.prepare("SELECT session_id FROM agent_run WHERE id='orun'").get() as {
+          session_id: string;
+        }
+      ).session_id,
+    ).toBe("legacy-session");
+    expect(
+      (
+        legacy
+          .prepare(
+            "SELECT count(*) n FROM agent_profile WHERE created_by='old' AND purpose='assistant'",
+          )
+          .get() as { n: number }
+      ).n,
+    ).toBe(1);
     legacy.close();
     rmSync(migrationDir, { recursive: true, force: true });
   });

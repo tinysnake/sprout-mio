@@ -366,7 +366,7 @@ export function ProjectMembers({
                 leadBlocked ? (
                   <>
                     「{removing?.name ?? ""}
-                    」是项目唯一的小助理，无法移除。
+                    」是账号唯一的小助理，无法移除。
                   </>
                 ) : (
                   <>

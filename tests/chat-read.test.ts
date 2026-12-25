@@ -86,7 +86,7 @@ describe("已读游标与未读数", () => {
     const item = items.find((entry) => entry.chatId === chat.id);
     expect(item).toBeDefined();
     expect(item?.unreadCount).toBe(1);
-    expect(item?.lastMessage?.senderLabel).toBe("Amenda");
+    expect(item?.lastMessage?.senderLabel).toBe("Lulu");
     expect(item?.lastMessage?.preview).toBe("来自 Agent 的第一条");
   });
 
@@ -132,7 +132,7 @@ describe("已读游标与未读数", () => {
     expect(chatMessagePreview("短")).toBe("短");
 
     expect(senderLabelFor("human", userA)).toBe("Ada");
-    expect(senderLabelFor("agent", agentA.id)).toBe("Amenda");
+    expect(senderLabelFor("agent", agentA.id)).toBe("Lulu");
     expect(senderLabelFor("automation", "trg_x")).toBe("自动化");
     expect(senderLabelFor("assistant_event", "ae_x")).toBe("助手");
     expect(senderLabelFor("assistant_work", "ap_x")).toBe("助手");

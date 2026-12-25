@@ -6,7 +6,7 @@
 
 ## 项目小助理与协作
 
-[Stage 4](plans/assistant-project-lead.md) 已确认项目自动配备唯一、不可移除的小助理。4a 移除人工任命，4b 贯通工作侧运行与回复，4c 迁移 DM 交办。此前普通协作和系统事件的验收见[交付记录](plans/project-lead-collab-pl-delivery.md)。
+[Stage 4](plans/assistant-project-lead.md) 已确认每个账号自动配备唯一、不可移除的小助理（豆芽 / Lulu），同一账号的所有 Project 共享它。4a 移除人工任命，4b 贯通工作侧运行与回复，4c 迁移 DM 交办。此前普通协作和系统事件的验收见[交付记录](plans/project-lead-collab-pl-delivery.md)。
 
 ## 一期交付状态
 

@@ -57,7 +57,7 @@ export const project = sqliteTable(
       .default("custom"),
     agentPrompt: text("agent_prompt"),
     description: text("description"),
-    /** 系统固定的小助理 Profile。迁移和创建时确保该成员存在。 */
+    /** 账号唯一小助理 Profile；同一账号的所有 Project 共享同一指针。 */
     leadProfileId: text("lead_profile_id").references((): AnySQLiteColumn => agentProfile.id),
     createdBy: text("created_by")
       .notNull()
@@ -290,9 +290,12 @@ export const agentProfile = sqliteTable(
       .default(sql`(unixepoch())`),
   },
   // Agent profile 名字是 @mention 的解析键，按 owner 唯一：同一个人的名下不能重名，
-  // 不同用户各自的默认 Agent 都叫 Amenda 才不会互相撞车。
+  // 不同用户各自的默认 Agent 都叫 Lulu 才不会互相撞车；每个账号最多一个 assistant。
   (table) => [
     uniqueIndex("agent_profile_owner_name_unique").on(table.createdBy, table.name),
+    uniqueIndex("agent_profile_one_account_assistant")
+      .on(table.createdBy)
+      .where(sql`${table.purpose} = 'assistant'`),
     check("agent_profile_chat_side_enabled_check", sql`${table.chatSideEnabled} IN (0, 1)`),
     check("agent_profile_chat_side_assistant_check", sql`${table.chatSideAssistant} IN (0, 1)`),
     check(

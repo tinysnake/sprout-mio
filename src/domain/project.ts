@@ -6,7 +6,7 @@ import { diagnosticEvent, project, projectMember } from "../db/schema";
 import { assertProjectAccess, ProjectAccessError, readRunScope } from "./access";
 import { publishProjectChange } from "./change-feed";
 import { ensureProjectCrew } from "./chat";
-import { insertProjectAssistantProfile } from "./project-assistant";
+import { ensureAccountAssistantProfile } from "./project-assistant";
 
 /**
  * 一次 Agent run 的执行身份。它是从 run 行与它引用的 instance 读出的，不由调用方传入：
@@ -69,7 +69,7 @@ export function createProject(
   return sqlite.transaction(() => {
     const at = new Date(Math.floor(now.getTime() / 1000) * 1000);
     const projectId = newId(ID_PREFIXES.project);
-    const assistantProfileId = insertProjectAssistantProfile(ctx.userId, projectId, at);
+    const assistantProfileId = ensureAccountAssistantProfile(ctx.userId, at);
     const created: Project = {
       id: projectId,
       name: input.name,

@@ -120,7 +120,7 @@ try {
   ]);
   assert.equal(projects.length, 1);
   assert.equal(projects[0].name, "我的项目");
-  const agent = profiles.find((profile) => profile.name === "Amenda");
+  const agent = profiles.find((profile) => profile.name === "Lulu");
   assert(agent);
   const projectId = projects[0].id;
   const direct = await call(context, "createDirectChatFn", { projectId, agentProfileId: agent.id });
@@ -174,7 +174,7 @@ try {
         title: "统一管理页布局",
         parent: "返回 Tasks",
       },
-      { path: `/agents/${agent.id}`, title: "Amenda", parent: "返回 Agents" },
+      { path: `/agents/${agent.id}`, title: "Lulu", parent: "返回 Agents" },
       { path: `/machines/${machineId}`, title: "布局验收 Mac", parent: "返回 Machines" },
       {
         path: `/machines/${machineId}/lease?projectId=${projectId}`,
@@ -561,7 +561,7 @@ try {
     await page.waitForSelector('[data-testid="mention-picker"]', { timeout: 15000 });
     // 按名字点，不按序号：候选表按名字排序，而慢机器上成员列表到达前可能只有部分选项，
     // 序号会点到别人身上。
-    const option = page.locator('[data-testid^="mention-option-"]', { hasText: "Amenda" }).first();
+    const option = page.locator('[data-testid^="mention-option-"]', { hasText: "Lulu" }).first();
     await option.waitFor({ timeout: 15000 });
     await option.click();
     const shape = await page.evaluate(() => {
@@ -579,13 +579,13 @@ try {
     assert.equal(shape.heading, "标题", `输入 # 就变成标题 ${JSON.stringify(shape)}`);
     assert.equal(shape.chipKind, "mention", `点名渲染成点名芯片 ${JSON.stringify(shape)}`);
     assert(
-      typeof shape.chip === "string" && shape.chip.includes("Amenda"),
+      typeof shape.chip === "string" && shape.chip.includes("Lulu"),
       `芯片显示成员名 ${JSON.stringify(shape)}`,
     );
     assert(shape.chipIcon === true, `芯片用图标集里的图标 ${JSON.stringify(shape)}`);
     assert(shape.chipEmoji === false, `芯片里不再有 emoji ${JSON.stringify(shape)}`);
     assert(
-      shape.text.includes("看") && shape.text.includes("Amenda"),
+      shape.text.includes("看") && shape.text.includes("Lulu"),
       `芯片两侧的正文仍在 ${JSON.stringify(shape)}`,
     );
     const chip = page.locator('[data-testid="message-input"] [data-testid="composer-chip"]');

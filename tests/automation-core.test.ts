@@ -39,11 +39,14 @@ for (const agent of [alpha, beta]) addProjectMember(project.id, agent.id, ctx);
 const human = { kind: "human" as const, userId: ctx.userId, ctx };
 const baseUrl = "https://sprout.test";
 
-it("项目小助理能接收本项目自动化，其他项目不能越权投递", async () => {
+it("项目小助理能接收本项目自动化，非成员不能越权投递，其他项目按成员资格判定", async () => {
   const { validateAutomationDmAgent } = await import("../src/domain/automation-target");
   const helperId = project.leadProfileId!;
   expect(validateAutomationDmAgent(project.id, helperId, ctx)).toBeNull();
-  expect(validateAutomationDmAgent(other.id, helperId, ctx)).toBe("agent_not_participating");
+  const outsider = createAgentProfile({ name: "Outsider", persona: "", harness: "pi" }, ctx);
+  expect(validateAutomationDmAgent(other.id, outsider.id, ctx)).toBe("agent_not_participating");
+  // 同一账号唯一小助理跨 Project 共享；它在其他 Project 也是合法成员。
+  expect(validateAutomationDmAgent(other.id, helperId, ctx)).toBeNull();
 });
 
 function group(owner: "human" | "agent" = "agent") {

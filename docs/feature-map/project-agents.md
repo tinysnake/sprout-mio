@@ -8,7 +8,7 @@
 - `project-create` 创建后进入项目，并能从项目选择器再次打开。
 - `project-config` 保存 Git remote、默认分支、工作目录、环境类型和容器镜像；刷新后保持。使用 worktree 前必须配置 Git remote 或工作目录。
 - `agent-profile` 新建与编辑人设，保持同一 Profile 标识。
-- `project-members` 自动创建唯一小助理，成员页显示“小助理 · 项目负责人”，没有移除入口。普通 Agent 可添加和移除，刷新后关系保持一致。
+- `project-members` 共享账号唯一小助理，成员页显示“小助理 · 项目负责人”，没有移除入口。普通 Agent 可添加和移除，刷新后关系保持一致。
 - `project-member-removal` 常规移除被四类责任阻塞（活动运行、Machine 租约、Chat 负责人、DM 已分配 Task）；一次确认的强制移除自动中止运行、收回能确认撤销的租约、转接负责人、把 Task 退回 `proposed`。
 - `ownership-boundary` 其他用户不能读取或修改本人的项目和 Profile。
 

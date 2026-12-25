@@ -54,7 +54,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 ## Project 隔离、成员与 Machine 归属
 
 - Project 是 Sprout 管理的 Agent 信息、上下文与操作授权的硬边界。Sprout 只向 Agent 提供当前 Project 的对话、Tasks、运行、租约及协调信息。Agent status 只汇总当前 Project 内的 runs。
-- 每个项目固定一名小助理，缺少时自动创建，禁止删除或移除。小助理负责项目协调、模型判断与故障处置。见[小助理担任项目负责人](plans/assistant-project-lead.md)。
+- 每个账号固定一名小助理（豆芽 / Lulu），同一账号的 Project 共享同一 Profile 与成员身份；每个项目的 `leadProfileId` 指向它，缺少时自动补齐，禁止删除、移除或换任。小助理负责项目协调、模型判断与故障处置。见[小助理担任项目负责人](plans/assistant-project-lead.md)。
 - Machine 加入 Project 后才供其分身查看和申请；同一物理 Machine 可以加入多个 Projects。
 - 租约互斥单位为 Project × Machine。一期同一 Project 内一台 Machine 只能由一个分身持有；二期挂靠期间也保持占用。不同 Projects 可以同时在同一物理 Machine 上持有独立租约。
 - 申请、直接交接、释放和收回均限于当前 Project；二期挂靠、领取和遇阻等待也遵守此边界。其他 Project 的租约不影响本项目申请或占用显示，也不暴露其工作信息。

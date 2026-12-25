@@ -17,7 +17,13 @@ import {
   projectMember,
 } from "../../src/db/schema";
 import { migrateDatabase } from "../../src/db/migrate";
-import { addProjectMember, createAgentProfile, removeProjectMember } from "../../src/domain/agent";
+import {
+  addProjectMember,
+  createAgentProfile,
+  forceRemoveProjectMember,
+  getAgentProfile,
+  removeProjectMember,
+} from "../../src/domain/agent";
 import { listAgentRunInputs, listAgentRuns, queuedRunWork } from "../../src/domain/agent-run";
 import {
   addCrewMember,
@@ -25,7 +31,9 @@ import {
   ensureInstance,
   getChat,
   getInstance,
+  isEffectiveMember,
   listChatMembers,
+  removeCrewMember,
   listMessages,
   sendMessage,
   ensureProjectCrew,
@@ -108,7 +116,14 @@ const ctx = { userId: creatorId, requestId: newId(ID_PREFIXES.request) };
 const human: ChatActor = { kind: "human", userId: creatorId, ctx };
 
 const project = createProject({ name: "移除门禁" }, ctx);
+const assistantId = project.leadProfileId;
+assert.ok(assistantId, "新建 Project 必须自带小助理 lead");
+const assistant = getAgentProfile(assistantId, ctx);
+assert.equal(assistant.purpose, "assistant", "Project lead 必须是 purpose=assistant 的真实小助理");
+assert.equal(assistant.chatSideEnabled, true);
+assert.equal(assistant.chatSideAssistant, true);
 const channelId = ensureProjectCrew(project.id);
+assert.equal(getChat(channelId, ctx).leadProfileId, assistantId, "默认 Crew lead 固定为项目小助理");
 const agentOwner = createAgentProfile({ name: "Owner", persona: "", harness: "pi" }, ctx);
 const agentBusy = createAgentProfile({ name: "Busy", persona: "", harness: "pi" }, ctx);
 const agentLeaving = createAgentProfile({ name: "Leaving", persona: "", harness: "pi" }, ctx);
@@ -168,48 +183,132 @@ const silentGroup = createCrewChat(
   human,
 );
 
-// ---------------------------------------------------------------- 1. 所有者阻断：整次移除被拒，成员仍在
-const eventsBeforeOwner = removalEvents(project.id);
-const ownerRejected = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
-assert.equal(
-  ownerRejected,
-  "project_member_removal_blocked",
-  "所有者的项目级移除必须先换 owner 再移",
+// ---------------------------------------------------------------- 1. 固定 lead：小助理不可移除、不可改任；旧 worker 可移除，旧坏数据显式 SQLite 模拟
+function setRawCrewLead(chatId: string, profileId: string) {
+  sqlite.prepare("UPDATE chat SET lead_profile_id=? WHERE id=?").run(profileId, chatId);
+}
+assert.equal(project.leadProfileId, assistantId);
+for (const crew of [ownedGroup, sharedGroup, silentGroup])
+  assert.equal(
+    getChat(crew.id, ctx).leadProfileId,
+    assistantId,
+    "每个 Crew 的 lead 都解析为项目小助理",
+  );
+assert.throws(
+  () =>
+    sqlite
+      .prepare("UPDATE project SET lead_profile_id=? WHERE id=?")
+      .run(agentOwner.id, project.id),
+  /project_lead_must_be_assistant_member/,
+  "数据库触发器拒绝把 project.leadProfileId 人工改任给 worker",
 );
-assert.ok(projectMemberOf(project.id, agentOwner.id), "被拒的移除不能删 project_member 行");
+const eventsBeforeAssistant = removalEvents(project.id);
+const assistantRejected = codeOf(() => removeProjectMember(project.id, assistantId, ctx));
+assert.equal(assistantRejected, "project_member_removal_blocked", "固定小助理不能走项目级移除");
+assert.ok(projectMemberOf(project.id, assistantId), "被拒的移除不能删小助理 project_member 行");
 assert.equal(
   getChat(ownedGroup.id, ctx).leadProfileId,
-  agentOwner.id,
+  assistantId,
   "被拒的移除不能改动 Crew lead",
 );
 assert.equal(
+  removalEvents(project.id),
+  eventsBeforeAssistant,
+  "被拒的移除不写 project_member.removed 诊断事件",
+);
+const assistantForceRejected = codeOf(() =>
+  forceRemoveProjectMember(project.id, assistantId, {
+    userId: creatorId,
+    requestId: newId(ID_PREFIXES.request),
+    bootId: "boot_i5_fixed_lead",
+    now: new Date(),
+  }),
+);
+assert.equal(assistantForceRejected, "conflict", "小助理不能强制移除");
+const assistantCrewRemove = codeOf(() =>
+  removeCrewMember(
+    ownedGroup.id,
+    { kind: "agent", id: assistantId },
+    getChat(ownedGroup.id, ctx).governanceRevision,
+    human,
+  ),
+);
+assert.equal(assistantCrewRemove, "conflict", "Crew 固定 lead 不能从成员里移出");
+
+// 旧历史坏数据：raw chat.lead_profile_id 仍指向旧 worker 时，不能绕过 owner_duties 阻断。
+setRawCrewLead(ownedGroup.id, agentOwner.id);
+setRawCrewLead(silentGroup.id, agentOwner.id);
+assert.equal(
+  getChat(ownedGroup.id, ctx).leadProfileId,
+  assistantId,
+  "读路径仍只认项目小助理 lead，不把 raw 坏数据当成有效 lead",
+);
+const eventsBeforeLegacyOwner = removalEvents(project.id);
+const legacyOwnerRejected = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
+assert.equal(
+  legacyOwnerRejected,
+  "project_member_removal_blocked",
+  "旧坏数据里 raw Crew lead 指向旧 worker 时由 owner_duties 明确阻断",
+);
+assert.ok(projectMemberOf(project.id, agentOwner.id), "被拒的移除保留旧 worker 的 Project 成员行");
+assert.equal(
   groupMemberRows(agentOwner.id).length,
-  3,
-  "被拒的移除不能删普通群的 chat_member 行（它只在 owner 群里）",
+  2,
+  "被拒的移除保留旧 worker 在 ownedGroup / silentGroup 的普通成员行",
 );
 assert.equal(
   removalEvents(project.id),
-  eventsBeforeOwner,
+  eventsBeforeLegacyOwner,
   "被拒的移除不写 project_member.removed 诊断事件",
 );
-pass("owner.blocked", {
-  code: ownerRejected,
-  projectMember: "retained",
-  groupOwner: agentOwner.id,
-  chatMemberRows: 1,
+// 修复旧坏数据：raw Crew lead 回到固定小助理后，旧 worker 只是普通成员，可直接移除。
+setRawCrewLead(ownedGroup.id, assistantId);
+setRawCrewLead(silentGroup.id, assistantId);
+const ownerRemoved = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
+assert.equal(ownerRemoved, "ok", "旧 worker 保留普通成员身份，无阻断时可正常移除");
+assert.equal(
+  projectMemberOf(project.id, agentOwner.id),
+  undefined,
+  "旧 worker 的 project_member 行删除",
+);
+assert.equal(groupMemberRows(agentOwner.id).length, 0, "旧 worker 的 Crew 成员行物理删除");
+assert.equal(
+  removalEvents(project.id),
+  eventsBeforeLegacyOwner + 1,
+  "一次真正生效的移除写一条 project_member.removed 诊断事件",
+);
+pass("assistant-lead.fixed-old-worker-removable", {
+  assistant: assistantId,
+  assistantRemoval: assistantRejected,
+  assistantForce: assistantForceRejected,
+  assistantCrewRemoval: assistantCrewRemove,
+  legacyOwner: legacyOwnerRejected,
+  oldWorker: ownerRemoved,
 });
 
 // ---------------------------------------------------------------- 2. 在途阻断：有活跃 run 时同样被拒，且不产生取消副作用
+// 人类消息在 Crew 只唤醒固定小助理；普通 worker 的待发输入由委派/测试夹具显式种入。
 const busyMessage = sendMessage(
   sharedGroup.id,
   { senderKind: "human", senderId: creatorId, body: "开始干活" },
   ctx,
 );
-const busyRunId = (
-  sqlite.prepare("SELECT run_id FROM agent_run_input WHERE message_id=?").get(busyMessage.id) as {
-    run_id: string;
-  }
-).run_id;
+const busyInstance = ensureInstance(sharedGroup.id, agentBusy.id, ctx);
+const busyRunId = newId(ID_PREFIXES.run);
+db.insert(agentRun)
+  .values({
+    id: busyRunId,
+    instanceId: busyInstance.id,
+    chatId: sharedGroup.id,
+    projectId: project.id,
+    requestId: ctx.requestId,
+    status: "queued",
+    sessionId: busyInstance.id,
+  })
+  .run();
+db.insert(agentRunInput)
+  .values({ runId: busyRunId, messageId: busyMessage.id, disposition: "pending" })
+  .run();
 const eventsBeforeBusy = removalEvents(project.id);
 const busyRejected = codeOf(() => removeProjectMember(project.id, agentBusy.id, ctx));
 assert.equal(
@@ -234,7 +333,7 @@ pass("active-run.blocked", {
   code: busyRejected,
   runStatus: "queued",
   disposition: "pending",
-  chatMemberRows: 1,
+  chatMemberRows: 2,
 });
 
 // ---------------------------------------------------------------- 3. 清理：普通群成员行消失、DM 行保留、pending 输入取消
@@ -327,7 +426,7 @@ db.update(agentRunInput)
 const channelMembersBefore = membersOf(channelId);
 assert.ok(
   channelMembersBefore.includes(`agent:${agentLeaving.id}`),
-  "移除前频道成员里必须有这名 Agent（视图来自 project_member）",
+  "移除前频道成员里必须有这名 Agent（Crew 显式 chat_member 与 Project 成员的交集）",
 );
 assert.equal(groupMemberRows(agentLeaving.id).length, 3, "移除前两个普通群各有一条成员行");
 assert.equal(
@@ -488,8 +587,23 @@ assert.equal(
   "not_found",
   "移除后拿不到新 instance",
 );
-// 三个对话的发言都用真实的 run 身份（N04）：群与频道的参与权已收回（not_found），
-// DM 的成员行保留，拒绝来自已结束 run 的发言资格（forbidden，冻结的错误码规则）。
+assert.equal(
+  isEffectiveMember(
+    {
+      kind: "agent",
+      agentProfileId: agentLeaving.id,
+      instanceId: leavingGroupInstance.id,
+      runId: groupHistory.runId,
+      ctx,
+    },
+    getChat(sharedGroup.id, ctx),
+  ),
+  false,
+  "移除后群/Crew 的有效成员视图不再包含它",
+);
+// 三个对话的发言都用已结束 run 的真实身份（N04）：群与频道的参与权已从有效成员视图收回，
+// getChat 先以 chat_effective_member 拒绝（not_found）；DM 的成员行保留（d14），
+// 拒绝来自已结束 run 的发言资格（forbidden，冻结的错误码规则）。
 const deniedSpeech = [
   codeOf(() =>
     sendMessage(
@@ -530,23 +644,32 @@ pass("history.readable.speech.denied", {
   denied: deniedSpeech,
 });
 
-// ---------------------------------------------------------------- 6. 频道成员随移除同步消失（端到端）
+// ---------------------------------------------------------------- 6. Crew 显式成员随移除同步消失（端到端）
 const channelMembersAfter = membersOf(channelId);
-const remainingAgentMembers = db
-  .select()
-  .from(projectMember)
-  .where(eq(projectMember.projectId, project.id))
-  .all()
-  .map((row: { agentProfileId: string }) => `agent:${row.agentProfileId}`);
+const expectedChannelMembers = [
+  `human:${creatorId}`,
+  `agent:${assistantId}`,
+  `agent:${agentBusy.id}`,
+].sort((left, right) => left.localeCompare(right));
 assert.deepEqual(
   [...channelMembersAfter].sort((left, right) => left.localeCompare(right)),
-  [`human:${creatorId}`, ...remainingAgentMembers].sort((left, right) => left.localeCompare(right)),
-  "频道成员是 Project 成员的派生事实：移除后同步消失，剩下的成员逐个对上",
+  expectedChannelMembers,
+  "频道（默认 Crew）只保留显式成员里的 Human、固定小助理 lead 与仍在项目的 worker",
 );
 assert.equal(
   channelMembersAfter.includes(`agent:${agentLeaving.id}`),
   false,
   "被移除的 Agent 不在频道成员里",
+);
+assert.equal(
+  channelMembersAfter.includes(`agent:${agentOwner.id}`),
+  false,
+  "先前移除的旧 worker 也不在频道成员里",
+);
+assert.equal(
+  channelMembersAfter.includes(`agent:${agentSilent.id}`),
+  false,
+  "从未加入频道的沉默成员不会被派生进频道",
 );
 assert.equal(
   channelMembersBefore.includes(`agent:${agentLeaving.id}`),
@@ -568,6 +691,8 @@ pass("channel.membership.synced", {
   before: channelMembersBefore.length,
   after: channelMembersAfter.length,
   human: `human:${creatorId}`,
+  assistant: `agent:${assistantId}`,
+  worker: `agent:${agentBusy.id}`,
 });
 
 // ---------------------------------------------------------------- 7. A02：移除后旧 DM 归档，Human 发言被明确拒绝

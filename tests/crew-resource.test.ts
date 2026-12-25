@@ -41,15 +41,16 @@ sqlite
     "INSERT INTO runtime_boot(id,started_at,phase,pid,app_version) VALUES (?,1,'ready',1,'test')",
   )
   .run(bootId);
+const accountAssistantId = newId(ID_PREFIXES.agentProfile);
+sqlite
+  .prepare(
+    "INSERT INTO agent_profile(id,name,purpose,chat_side_enabled,chat_side_assistant,created_by) VALUES (?,?,'assistant',1,1,'owner')",
+  )
+  .run(accountAssistantId, "Lulu");
 function fixture() {
   const projectId = newId(ID_PREFIXES.project),
     crewChatId = newId(ID_PREFIXES.chat),
-    assistantProfileId = newId(ID_PREFIXES.agentProfile);
-  sqlite
-    .prepare(
-      "INSERT INTO agent_profile(id,name,purpose,chat_side_enabled,chat_side_assistant,created_by) VALUES (?,?,'assistant',1,1,'owner')",
-    )
-    .run(assistantProfileId, `assistant-${assistantProfileId}`);
+    assistantProfileId = accountAssistantId;
   sqlite
     .prepare(
       "INSERT INTO project(id,name,created_by,lead_profile_id) VALUES (?,'Resources','owner',?)",

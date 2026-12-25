@@ -49,7 +49,7 @@ export function MemberRemovalBlockers({
             {blocker.kind === "project_lead" && (
               <>
                 <h3 className="font-medium">项目小助理</h3>
-                <p className="text-muted-foreground">每个项目必须保留一名小助理。</p>
+                <p className="text-muted-foreground">每个项目必须保留账号唯一的小助理。</p>
               </>
             )}
             {blocker.kind === "active_runs" && (

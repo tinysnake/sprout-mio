@@ -3,10 +3,9 @@ import { db, sqlite } from "../db";
 import { chatMember, diagnosticEvent, project, projectMember } from "../db/schema";
 import { ensureProjectCrew, initializeCrewLead } from "./chat";
 import {
-  DEFAULT_ASSISTANT_JOB_TITLE,
   DEFAULT_ASSISTANT_NAME,
   DEFAULT_ASSISTANT_PERSONA,
-  insertProjectAssistantProfile,
+  ensureAccountAssistantProfile,
 } from "./project-assistant";
 
 /**
@@ -36,7 +35,7 @@ export function createDefaultProjectForHuman(
   return sqlite.transaction(() => {
     const at = new Date(Math.floor(now.getTime() / 1000) * 1000);
     const projectId = newId(ID_PREFIXES.project);
-    const agentProfileId = insertProjectAssistantProfile(userId, projectId, at);
+    const agentProfileId = ensureAccountAssistantProfile(userId, at);
 
     db.insert(project)
       .values({
@@ -85,6 +84,6 @@ export function createDefaultProjectForHuman(
 export const defaultProjectSeed = {
   projectName: DEFAULT_PROJECT_NAME,
   agentName: DEFAULT_ASSISTANT_NAME,
-  jobTitle: DEFAULT_ASSISTANT_JOB_TITLE,
+  jobTitle: null,
   persona: DEFAULT_ASSISTANT_PERSONA,
 } as const;

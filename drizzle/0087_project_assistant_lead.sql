@@ -44,64 +44,114 @@ INSERT OR IGNORE INTO project_member (project_id, agent_profile_id, added_by, ad
 SELECT p.id, ap.id, p.created_by, p.created_at
 FROM project p JOIN agent_profile ap ON ap.id = p.lead_profile_id AND ap.purpose = 'worker';
 --> statement-breakpoint
-CREATE TEMP TABLE `__stage4a_assistant` (
-	`project_id` text PRIMARY KEY NOT NULL,
-	`profile_id` text NOT NULL,
-	`name` text NOT NULL
+DROP TRIGGER IF EXISTS `agent_profile_purpose_immutable`;--> statement-breakpoint
+CREATE TEMP TABLE `__stage4b_account_assistant` (
+	`owner_id` text PRIMARY KEY NOT NULL,
+	`profile_id` text NOT NULL
 );
 --> statement-breakpoint
-INSERT INTO `__stage4a_assistant` (`project_id`, `profile_id`, `name`)
-SELECT p.`id`,
-	'agp_' || lower(hex(randomblob(16))),
-	CASE
+CREATE TEMP TABLE `__stage4b_old_assistants` (`profile_id` text PRIMARY KEY NOT NULL);
+--> statement-breakpoint
+INSERT INTO `__stage4b_old_assistants` (`profile_id`)
+SELECT `id` FROM `agent_profile` WHERE `purpose` = 'assistant';
+--> statement-breakpoint
+-- Prefer an existing account assistant: earliest managed assistant if the
+-- owner has one, otherwise the original default worker (Amenda) if present,
+-- otherwise create one canonical Lulu assistant for the account.
+INSERT INTO `__stage4b_account_assistant` (`owner_id`, `profile_id`)
+SELECT o.`owner_id`,
+	COALESCE(
+		(SELECT ap.`id`
+		 FROM `agent_profile` ap
+		 WHERE ap.`created_by` = o.`owner_id` AND ap.`purpose` = 'assistant'
+		 ORDER BY ap.`created_at` ASC, ap.`id` ASC
+		 LIMIT 1),
+		(SELECT ap.`id`
+		 FROM `agent_profile` ap
+		 WHERE ap.`created_by` = o.`owner_id` AND ap.`purpose` = 'worker'
+		   AND ap.`name` IN ('Amenda', 'Amenda · ' || o.`owner_id`)
+		 ORDER BY ap.`created_at` ASC, ap.`id` ASC
+		 LIMIT 1),
+		'agp_' || lower(hex(randomblob(16)))
+	)
+FROM (
+	SELECT DISTINCT `created_by` AS `owner_id` FROM `project`
+	UNION
+	SELECT DISTINCT `created_by` AS `owner_id` FROM `agent_profile`
+	WHERE `purpose` = 'assistant'
+) o;
+--> statement-breakpoint
+UPDATE `agent_profile`
+SET `purpose` = 'assistant',
+	`name` = CASE
 		WHEN EXISTS (
-			SELECT 1 FROM `agent_profile` ap
-			WHERE ap.`created_by` = p.`created_by` AND ap.`name` = 'Amenda · ' || p.`id`
-		) THEN 'Amenda · ' || p.`id` || ' · ' || lower(hex(randomblob(4)))
-		ELSE 'Amenda · ' || p.`id`
-	END
-FROM `project` p
-WHERE NOT EXISTS (
-	SELECT 1 FROM `project_member` pm
-	JOIN `agent_profile` ap ON ap.`id` = pm.`agent_profile_id`
-	WHERE pm.`project_id` = p.`id` AND ap.`purpose` = 'assistant'
-      AND ap.created_by = p.created_by AND ap.chat_side_enabled = 1 AND ap.chat_side_assistant = 1
-);
+			SELECT 1 FROM `agent_profile` other
+			WHERE other.`created_by` = `agent_profile`.`created_by`
+			  AND other.`id` <> `agent_profile`.`id`
+			  AND other.`name` = 'Lulu'
+		) THEN 'Lulu · ' || substr(`id`, 5, 8)
+		ELSE 'Lulu'
+	END,
+	`job_title` = NULL,
+	`description` = NULL,
+	`persona` = '随和明快，说话简短。' || char(10) || '主动接住杂事，把待办和上下文整理清楚。' || char(10) || '需要判断的事先问，不替人做决定。',
+	`chat_side_enabled` = 1,
+	`chat_side_assistant` = 1,
+	`updated_at` = (SELECT COALESCE(MAX(p.`updated_at`), unixepoch()) FROM `project` p WHERE p.`created_by` = `agent_profile`.`created_by`)
+WHERE `id` IN (SELECT `profile_id` FROM `__stage4b_account_assistant`);
 --> statement-breakpoint
 INSERT INTO `agent_profile` (
 	`id`, `name`, `purpose`, `job_title`, `description`, `persona`, `harness`,
 	`model`, `effort`, `chat_side_enabled`, `chat_side_assistant`, `chat_side_model`,
 	`chat_side_effort`, `created_by`, `created_at`, `updated_at`
 )
-SELECT s.`profile_id`, s.`name`, 'assistant', '全能秘书', NULL,
+SELECT a.`profile_id`,
+	CASE
+		WHEN EXISTS (
+			SELECT 1 FROM `agent_profile` ap
+			WHERE ap.`created_by` = a.`owner_id` AND ap.`name` = 'Lulu'
+		) THEN 'Lulu · ' || substr(a.`profile_id`, 5, 8)
+		ELSE 'Lulu'
+	END,
+	'assistant', NULL, NULL,
 	'随和明快，说话简短。' || char(10) || '主动接住杂事，把待办和上下文整理清楚。' || char(10) || '需要判断的事先问，不替人做决定。',
 	'pi', NULL, NULL, 1, 1, NULL, NULL,
-	p.`created_by`, p.`created_at`, p.`updated_at`
-FROM `__stage4a_assistant` s
-JOIN `project` p ON p.`id` = s.`project_id`;
+	a.`owner_id`,
+	COALESCE((SELECT MIN(p.`created_at`) FROM `project` p WHERE p.`created_by` = a.`owner_id`), unixepoch()),
+	COALESCE((SELECT MAX(p.`updated_at`) FROM `project` p WHERE p.`created_by` = a.`owner_id`), unixepoch())
+FROM `__stage4b_account_assistant` a
+WHERE NOT EXISTS (SELECT 1 FROM `agent_profile` ap WHERE ap.`id` = a.`profile_id`);
 --> statement-breakpoint
-INSERT INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
-SELECT s.`project_id`, s.`profile_id`, p.`created_by`, p.`created_at`
-FROM `__stage4a_assistant` s
-JOIN `project` p ON p.`id` = s.`project_id`;
+-- One assistant per account: canonical assistant keeps the role; additional
+-- legacy assistant profiles remain as ordinary workers with their history.
+UPDATE `agent_profile`
+SET `purpose` = 'worker',
+	`chat_side_enabled` = 0,
+	`chat_side_assistant` = 0,
+	`updated_at` = unixepoch()
+WHERE `purpose` = 'assistant'
+  AND `id` NOT IN (SELECT `profile_id` FROM `__stage4b_account_assistant`);
+--> statement-breakpoint
+-- Ensure the canonical assistant is a member of every project owned by its account.
+INSERT OR IGNORE INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
+SELECT p.`id`, a.`profile_id`, p.`created_by`, p.`created_at`
+FROM `project` p
+JOIN `__stage4b_account_assistant` a ON a.`owner_id` = p.`created_by`;
 --> statement-breakpoint
 UPDATE `project`
 SET `lead_profile_id` = (
-	SELECT ap.`id`
-	FROM `project_member` pm
-	JOIN `agent_profile` ap ON ap.`id` = pm.`agent_profile_id`
-	WHERE pm.`project_id` = `project`.`id` AND ap.`purpose` = 'assistant'
-      AND ap.created_by = project.created_by AND ap.chat_side_enabled = 1 AND ap.chat_side_assistant = 1
-	ORDER BY pm.`added_at` ASC, ap.`id` ASC
-	LIMIT 1
+	SELECT a.`profile_id` FROM `__stage4b_account_assistant` a
+	WHERE a.`owner_id` = `project`.`created_by`
 );
 --> statement-breakpoint
-DROP TABLE `__stage4a_assistant`;--> statement-breakpoint
--- Keep every profile and its messages. Only the earliest assistant retains membership.
-DELETE FROM project_member
-WHERE agent_profile_id IN (SELECT id FROM agent_profile WHERE purpose = 'assistant')
-  AND agent_profile_id <> (SELECT lead_profile_id FROM project WHERE id = project_member.project_id);
+-- Retain every legacy profile row and its history. Extra assistant profiles are
+-- no longer project members and are not referenced by any active project.
+DELETE FROM `project_member`
+WHERE `agent_profile_id` IN (SELECT `profile_id` FROM `__stage4b_old_assistants`)
+  AND `agent_profile_id` <> (SELECT `lead_profile_id` FROM `project` WHERE `id` = `project_member`.`project_id`);
 --> statement-breakpoint
+DROP TABLE `__stage4b_old_assistants`;--> statement-breakpoint
+DROP TABLE `__stage4b_account_assistant`;--> statement-breakpoint
 CREATE TRIGGER project_one_assistant BEFORE INSERT ON project_member
 WHEN EXISTS (SELECT 1 FROM agent_profile WHERE id = NEW.agent_profile_id AND purpose = 'assistant')
  AND EXISTS (SELECT 1 FROM project WHERE id = NEW.project_id AND lead_profile_id IS NOT NULL AND lead_profile_id <> NEW.agent_profile_id)
@@ -116,13 +166,11 @@ BEGIN
 END;--> statement-breakpoint
 CREATE TRIGGER `project_lead_assistant_insert`
 BEFORE INSERT ON project
-WHEN NEW.`lead_profile_id` IS NOT NULL AND (EXISTS (
-  SELECT 1 FROM project WHERE lead_profile_id = NEW.lead_profile_id
-) OR NOT EXISTS (
+WHEN NEW.`lead_profile_id` IS NOT NULL AND NOT EXISTS (
 	SELECT 1 FROM `agent_profile`
 	WHERE `id` = NEW.`lead_profile_id` AND `purpose` = 'assistant' AND `created_by` = NEW.`created_by`
       AND chat_side_enabled = 1 AND chat_side_assistant = 1
-))
+)
 BEGIN
 	SELECT RAISE(ABORT, 'project_lead_not_assistant');
 END;--> statement-breakpoint
@@ -130,27 +178,43 @@ CREATE TRIGGER `project_auto_assistant_insert`
 AFTER INSERT ON project
 WHEN NEW.`lead_profile_id` IS NULL
 BEGIN
-	INSERT INTO `agent_profile` (
+	INSERT OR IGNORE INTO `agent_profile` (
 		`id`, `name`, `purpose`, `job_title`, `description`, `persona`, `harness`,
 		`model`, `effort`, `chat_side_enabled`, `chat_side_assistant`, `chat_side_model`,
 		`chat_side_effort`, `created_by`, `created_at`, `updated_at`
-	) VALUES (
-		'agp_' || NEW.`id`,
+	)
+	SELECT
+		'agp_' || lower(hex(randomblob(16))),
 		CASE
 			WHEN EXISTS (
 				SELECT 1 FROM `agent_profile`
-				WHERE `created_by` = NEW.`created_by` AND `name` = 'Amenda'
-			) THEN 'Amenda · ' || NEW.`id`
-			ELSE 'Amenda'
+				WHERE `created_by` = NEW.`created_by` AND `name` = 'Lulu'
+			) THEN 'Lulu · ' || substr(NEW.`id`, 5, 8)
+			ELSE 'Lulu'
 		END,
-		'assistant', '全能秘书', NULL,
+		'assistant', NULL, NULL,
 		'随和明快，说话简短。' || char(10) || '主动接住杂事，把待办和上下文整理清楚。' || char(10) || '需要判断的事先问，不替人做决定。',
 		'pi', NULL, NULL, 1, 1, NULL, NULL,
 		NEW.`created_by`, NEW.`created_at`, NEW.`updated_at`
+	WHERE NOT EXISTS (
+		SELECT 1 FROM `agent_profile`
+		WHERE `created_by` = NEW.`created_by` AND `purpose` = 'assistant'
 	);
-	INSERT INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
-	VALUES (NEW.`id`, 'agp_' || NEW.`id`, NEW.`created_by`, NEW.`created_at`);
-	UPDATE `project` SET `lead_profile_id` = 'agp_' || NEW.`id` WHERE `id` = NEW.`id`;
+	INSERT OR IGNORE INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
+	SELECT NEW.`id`, ap.`id`, NEW.`created_by`, NEW.`created_at`
+	FROM `agent_profile` ap
+	WHERE ap.`id` = (
+		SELECT a.`id` FROM `agent_profile` a
+		WHERE a.`created_by` = NEW.`created_by` AND a.`purpose` = 'assistant'
+		ORDER BY a.`created_at` ASC, a.`id` ASC LIMIT 1
+	);
+	UPDATE `project`
+	SET `lead_profile_id` = (
+		SELECT a.`id` FROM `agent_profile` a
+		WHERE a.`created_by` = NEW.`created_by` AND a.`purpose` = 'assistant'
+		ORDER BY a.`created_at` ASC, a.`id` ASC LIMIT 1
+	)
+	WHERE `id` = NEW.`id` AND `lead_profile_id` IS NULL;
 END;--> statement-breakpoint
 CREATE TRIGGER `project_ensure_lead_member_insert`
 AFTER INSERT ON project
@@ -164,12 +228,12 @@ BEGIN
 END;--> statement-breakpoint
 CREATE TRIGGER `project_lead_assistant_update`
 BEFORE UPDATE OF `lead_profile_id` ON project
-WHEN NEW.`lead_profile_id` IS NULL OR (OLD.lead_profile_id IS NOT NULL AND OLD.lead_profile_id <> NEW.lead_profile_id)
-	OR NOT EXISTS (
-		SELECT 1 FROM `agent_profile`
-		WHERE `id` = NEW.`lead_profile_id` AND `purpose` = 'assistant' AND `created_by` = NEW.`created_by`
+WHEN NEW.`lead_profile_id` IS NULL OR NOT EXISTS (
+	SELECT 1 FROM `agent_profile`
+	WHERE `id` = NEW.`lead_profile_id` AND `purpose` = 'assistant' AND `created_by` = NEW.`created_by`
       AND chat_side_enabled = 1 AND chat_side_assistant = 1
-	)
+)
+	OR (OLD.`lead_profile_id` IS NOT NULL AND OLD.`lead_profile_id` <> NEW.`lead_profile_id`)
 	OR NOT EXISTS (
 		SELECT 1 FROM `project_member`
 		WHERE `project_id` = NEW.`id` AND `agent_profile_id` = NEW.`lead_profile_id`
@@ -186,6 +250,7 @@ END;--> statement-breakpoint
 CREATE TRIGGER `project_assistant_profile_delete_forbidden`
 BEFORE DELETE ON agent_profile
 WHEN EXISTS (SELECT 1 FROM `project` WHERE `lead_profile_id` = OLD.`id`)
+	OR (OLD.`purpose` = 'assistant' AND OLD.`created_by` <> '')
 BEGIN
 	SELECT RAISE(ABORT, 'project_assistant_cannot_be_deleted');
 END;--> statement-breakpoint
@@ -200,11 +265,17 @@ BEGIN
 END;--> statement-breakpoint
 CREATE TRIGGER project_assistant_flags_immutable
 BEFORE UPDATE OF chat_side_enabled, chat_side_assistant, created_by ON agent_profile
-WHEN (NEW.chat_side_enabled <> 1 OR NEW.chat_side_assistant <> 1 OR NEW.created_by <> OLD.created_by)
- AND EXISTS (SELECT 1 FROM project WHERE lead_profile_id = OLD.id)
+WHEN (EXISTS (SELECT 1 FROM project WHERE lead_profile_id = OLD.id) OR OLD.purpose = 'assistant')
+ AND (
+  NEW.created_by <> OLD.created_by
+  OR (NEW.chat_side_enabled IN (0,1) AND NEW.chat_side_assistant IN (0,1)
+      AND (NEW.chat_side_enabled <> 1 OR NEW.chat_side_assistant <> 1))
+ )
 BEGIN
  SELECT RAISE(ABORT, 'project_assistant_flags_immutable');
 END;--> statement-breakpoint
+CREATE TRIGGER agent_profile_purpose_immutable BEFORE UPDATE OF purpose ON agent_profile WHEN NEW.purpose != OLD.purpose BEGIN SELECT RAISE(ABORT, 'agent purpose is immutable'); END;--> statement-breakpoint
+CREATE UNIQUE INDEX `agent_profile_one_account_assistant` ON `agent_profile` (`created_by`) WHERE `purpose` = 'assistant';--> statement-breakpoint
 INSERT OR IGNORE INTO chat_member(chat_id, member_kind, member_id, added_at)
 SELECT c.id, 'agent', p.lead_profile_id, c.created_at
 FROM chat c JOIN project p ON p.id = c.project_id WHERE c.kind = 'crew';

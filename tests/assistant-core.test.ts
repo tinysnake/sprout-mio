@@ -240,8 +240,8 @@ describe("native assistant authority and durable work", () => {
   it("defaults purpose and freezes it at the database boundary", () => {
     expect(worker.purpose).toBe("worker");
     expect(helper.purpose).toBe("assistant");
-    expect(createAgentProfile({ name: "Preset", purpose: "assistant" }, ctx).chatSideEnabled).toBe(
-      true,
+    expect(() => createAgentProfile({ name: "Preset", purpose: "assistant" }, ctx)).toThrow(
+      /每个账号只能有一名小助理/,
     );
     expect(() =>
       sqlite.prepare("UPDATE agent_profile SET purpose='assistant' WHERE id=?").run(worker.id),

@@ -350,6 +350,14 @@ export function createAgentProfile(
     { event: "agent_profile.created", message: "Agent profile 已创建" },
     () => {
       const chatSideEnabled = input.purpose === "assistant";
+      if (input.purpose === "assistant") {
+        const existingAssistant = db
+          .select({ id: agentProfile.id })
+          .from(agentProfile)
+          .where(and(eq(agentProfile.createdBy, ctx.userId), eq(agentProfile.purpose, "assistant")))
+          .get();
+        if (existingAssistant) throw new AgentError("conflict", "每个账号只能有一名小助理");
+      }
       const row = db
         .insert(agentProfile)
         .values({
@@ -433,8 +441,15 @@ export function addProjectMember(
     () => {
       assertProjectAccess(ctx, projectId);
       const candidate = getAgentProfile(agentProfileId, ctx);
-      if (candidate.purpose === "assistant")
-        throw new AgentError("conflict", "每个项目只能有一名小助理");
+      if (candidate.purpose === "assistant") {
+        const currentLead = db
+          .select({ leadProfileId: project.leadProfileId })
+          .from(project)
+          .where(eq(project.id, projectId))
+          .get()?.leadProfileId;
+        if (currentLead !== candidate.id)
+          throw new AgentError("conflict", "每个账号只能有一名小助理");
+      }
       const row = db
         .insert(projectMember)
         .values({ projectId, agentProfileId, addedBy: ctx.userId })

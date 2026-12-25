@@ -210,8 +210,11 @@ try {
   assert.equal(aPersonaEdit.data.persona, aPersonaEdited)
   const aConfigWrite = (await call(A, 'updateProjectProfileFn', { ...aConfiguration, projectId: aProject.data.id }, 'A-seed-configuration')).value
   assert.equal(aConfigWrite.ok, true, 'A seed configuration saved')
+  const aAssistantId = aProject.data.leadProfileId
+  assert.match(aAssistantId, /^agp_/, 'A project has a fixed assistant lead profile')
+  assert.notEqual(aAssistantId, aProfile.data.id, 'A ordinary worker profile is not the assistant lead')
   record('A_seed_objects_ready', true, {
-    projectId: aProject.data.id, agentProfileId: aProfile.data.id,
+    projectId: aProject.data.id, assistantProfileId: aAssistantId, agentProfileId: aProfile.data.id,
     chatId: aDm.data.chat.id, instanceId: aDm.data.instance.id,
     messages: aSent.map((entry) => entry.id),
   })
@@ -227,7 +230,7 @@ try {
   record('B_seed_objects_ready', true, { projectId: bProject.data.id, chatId: bDm.data.chat.id })
 
   const aTokens = [
-    aProject.data.id, aName, aDescription, aProfile.data.id, aProfileName,
+    aProject.data.id, aName, aDescription, aAssistantId, aProfile.data.id, aProfileName,
     aDm.data.chat.id, aDm.data.instance.id,
     ...aSent.map((entry) => entry.id), ...aMessages, aPersonaEdited,
     ...Object.values(aConfiguration), A.user.id, A.user.name, A.user.email,
@@ -251,7 +254,12 @@ try {
     aSnapshot[label] = label === 'messages' ? value.data.messages : value.data
   }
   writeFileSync(join(directory, 'a-snapshot.json'), JSON.stringify(aSnapshot, null, 2) + '\n')
-  assert.deepEqual(aSnapshot.members.map((entry) => entry.agentProfileId), [aProfile.data.id])
+  const aMemberIds = aSnapshot.members.map((entry) => entry.agentProfileId).sort()
+  // Stage 4：Project 自动带唯一小助理且固定为成员，另加普通 worker aProfile；不固定猜成员数组少 assistant。
+  assert.deepEqual(aMemberIds, [aAssistantId, aProfile.data.id].sort(), 'A members snapshot records assistant + worker')
+  assert(aSnapshot.members.every((entry) => [aAssistantId, aProfile.data.id].includes(entry.agentProfileId)), 'A members contain only assistant and seeded worker')
+  assert.deepEqual(aSnapshot.members.map((entry) => entry.agentProfileId).filter((id) => id === aAssistantId).length, 1, 'A has exactly one assistant member')
+  assert.equal(aSnapshot.project.leadProfileId, aAssistantId, 'A project lead is fixed to assistant')
   assert.deepEqual(aSnapshot.messages.map((entry) => entry.body), aMessages)
   assert.deepEqual(aSnapshot.config, {
     projectId: aProject.data.id,
@@ -261,7 +269,8 @@ try {
   })
   assert.equal(aSnapshot.profile.persona, aPersonaEdited)
   record('A_snapshot_matches_seed', true, {
-    members: aSnapshot.members.length, messages: aSnapshot.messages.length, config: aSnapshot.config,
+    members: aSnapshot.members.length, assistantProfileId: aAssistantId, workerProfileId: aProfile.data.id,
+    messages: aSnapshot.messages.length, config: aSnapshot.config,
   })
 
   const expectDenied = (name, fn, input, label) => check(name, async () => {
@@ -343,6 +352,7 @@ try {
     const { value, body } = await call(B, 'listAgentProfilesFn', {}, 'enum-listAgentProfiles', 'GET')
     assert.equal(value.ok, true)
     assert(!value.data.some((entry) => entry.id === aProfile.data.id))
+    assert(!value.data.some((entry) => entry.id === aAssistantId), 'B must not see A assistant profile')
     const leaked = aTokens.filter((token) => body.includes(token))
     assert.deepEqual(leaked, [])
     return { profiles: value.data.length, leaked }
@@ -430,7 +440,9 @@ try {
   }
   await check('A_members_unchanged_after_attacks', async () => {
     assert.deepEqual(aAfter.members, aSnapshot.members)
-    return { members: aAfter.members.length }
+    assert.deepEqual(aAfter.members.map((entry) => entry.agentProfileId).sort(), [aAssistantId, aProfile.data.id].sort())
+    assert(!aAfter.members.some((entry) => entry.agentProfileId !== aAssistantId && entry.agentProfileId !== aProfile.data.id), 'attacker profile not added')
+    return { members: aAfter.members.length, assistantProfileId: aAssistantId, workerProfileId: aProfile.data.id }
   })
   await check('A_messages_unchanged_after_attacks', async () => {
     assert.deepEqual(aAfter.messages, aSnapshot.messages)
@@ -474,6 +486,9 @@ try {
     const count = (sql, ...args) => probe.prepare(sql).get(...args).count
     assert.equal(count('SELECT count(*) AS count FROM agent_instance WHERE agent_profile_id = ? AND project_id = ?', aProfile.data.id, bProject.data.id), 0)
     assert.equal(count('SELECT count(*) AS count FROM project_member WHERE project_id = ? AND agent_profile_id = ?', bProject.data.id, aProfile.data.id), 0)
+    assert.equal(count('SELECT count(*) AS count FROM project_member WHERE project_id = ? AND agent_profile_id = ?', bProject.data.id, aAssistantId), 0)
+    assert.equal(count('SELECT count(*) AS count FROM project_member WHERE project_id = ? AND agent_profile_id IN (?, ?)', aProject.data.id, aAssistantId, aProfile.data.id), 2)
+    assert.equal(count("SELECT count(*) AS count FROM agent_profile WHERE id = ? AND purpose = 'assistant'", aAssistantId), 1)
     assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'dm'", bProject.data.id), 1)
     assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'crew'", bProject.data.id), 1)
     assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'public_channel'", bProject.data.id), 0)

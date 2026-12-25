@@ -11,7 +11,7 @@
 - 每个 Project 内的 DM 各自属于该 Project，另有 Project 唯一的 Crew；不同 Project 的对话和历史互不混用。
 - 同一组参与者在不同 Project 中有独立的对话，不合并为全局对话。
 - 分身仍由 Agent profile × Chat 唯一确定，因此不同 Project 对话中的分身也是独立个体。
-- Project 有且仅有一名担任项目负责人的小助理，系统在新建和迁移时补齐，禁止换任、移除和删除。普通 Agent 可以加入与退出。
+- 账号有且仅有一名担任项目负责人的小助理，同一账号的所有 Project 共享同一 Profile 与成员身份；每个 Project 的 `leadProfileId` 指向它，系统在新建和迁移时补齐，禁止换任、移除和删除。普通 Agent 可以加入与退出。
 - Crew 创建时由项目小助理担任 lead。Human 可添加本项目的普通 Agent，委派执行者只能是普通 worker。
 - 第一版仍不设置项目级 Agent 权限等级；Crew 成员与 lead 的管理以及未来申请批准机制见 communication-decisions.md。profile 的职位只是展示标签，不构成权限。
 - 从 Project 移除 Agent 时，该 Agent 退出所在 Crew；人类与其既有 DM 归档，不能继续聊天。
@@ -29,8 +29,9 @@
 
 ### 新建 Project 的默认内容
 
-- 注册即创建一个默认 Project，同一事务内创建职位为“全能秘书”的默认 Agent profile 并加入成员。两端都不靠事后补建，新账号和老账号因此一致。
-- 默认 Agent 名为 Amenda，职位“全能秘书”，人设随和明快。harness 为 pi，model 和 effort 留空，沿用宿主默认值。
+- 每个账号有且仅有一名小助理 Profile（中文名豆芽，英文名 Lulu，`purpose = "assistant"`），同一账号的所有 Project 共享同一 Profile 与成员关系；`project.lead_profile_id` 指向它。不得为同一账号再创建第二名小助理。
+- 注册即创建一个默认 Project，同一事务内确保账号小助理存在并加入成员。两端都不靠事后补建，新账号和老账号因此一致。老账号已有的默认 Amenda worker 在没有小助理时迁移为账号小助理并更新为 Lulu。
+- 小助理名为 Lulu，职位与描述留空，人设随和明快。harness 为 pi，model 和 effort 留空，沿用宿主默认值。
 - 默认内容的创建失败不影响注册成功；被回滚时由 `/projects` 分发点在零 Project 时提供新建入口。
 - 目标是让人注册完就能开会话，不必先手动建 Project 再建 Agent。Project 可改名，因此默认名称不当成长期约束。
 

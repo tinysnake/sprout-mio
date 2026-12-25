@@ -50,20 +50,23 @@ export async function p6bFixture(label: string) {
   );
   agents.addProjectMember(p.id, a.id, ctx);
   agents.addProjectMember(p.id, b.id, ctx);
+  if (!p.leadProfileId) throw new Error("P6b Project 缺少固定小助理 lead");
+  const assistantId = p.leadProfileId;
   const chat = createCrewChat(
     p.id,
     {
       projectId: p.id,
-      title: "Group",
+      title: "P6b Group",
       members: [
         { kind: "human", id: ctx.userId },
+        { kind: "agent", id: assistantId },
         { kind: "agent", id: a.id },
         { kind: "agent", id: b.id },
       ],
-      initialOwner: { kind: "agent", id: a.id },
     },
     { kind: "human", userId: ctx.userId, ctx },
   );
+  if (chat.leadProfileId !== assistantId) throw new Error("P6b Group 的 lead 必须是项目固定小助理");
   const instanceA = chats.ensureInstance(chat.id, a.id, ctx);
   const instanceB = chats.ensureInstance(chat.id, b.id, ctx);
   const neighbor = chats.createDirectChat(p.id, a.id, ctx).chat;
@@ -196,6 +199,7 @@ export async function p6bFixture(label: string) {
     INFO_HUB_LIMITS,
     ctx,
     p,
+    assistantId,
     a,
     b,
     chat,

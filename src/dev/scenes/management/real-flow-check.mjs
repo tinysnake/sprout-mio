@@ -81,7 +81,7 @@ await check("seeded_project_agents", async () => {
   await shot("03-agents-list");
   record(
     "seeded_project_agents",
-    names.includes("Amenda"),
+    names.includes("Lulu"),
     `Project ${projectId}，Agent ${JSON.stringify(names)}`,
   );
 });

@@ -35,7 +35,7 @@ for (const [id, name] of [
 
 const ctx = { userId: creatorId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "点名落库" }, ctx);
-const amenda = getAgentProfile(project.leadProfileId!, ctx);
+const lulu = getAgentProfile(project.leadProfileId!, ctx);
 const bento = createAgentProfile({ name: "Bento", persona: "", harness: "pi" }, ctx);
 // 在 Project 里但不在这个 group：名字出现在正文里也只当普通文字，不能被落成 mention。
 const outsider = createAgentProfile({ name: "Outsider", persona: "", harness: "pi" }, ctx);
@@ -50,7 +50,7 @@ const group = createCrewChat(
     members: [
       { kind: "human", id: creatorId },
       { kind: "human", id: guestId },
-      { kind: "agent", id: amenda.id },
+      { kind: "agent", id: lulu.id },
       { kind: "agent", id: bento.id },
     ],
     initialOwner: { kind: "human", id: creatorId },
@@ -85,25 +85,25 @@ function spanOf(body: string, text: string, member: { memberKind: "human" | "age
 
 describe("人类发消息写时解析 mention", () => {
   it("纯手打的 @名字 落库为一条 mention，offset 覆盖 @名字", () => {
-    const body = "@Amenda 请看这条";
+    const body = "@Lulu 请看这条";
     const saved = send(body);
     expect(rowsOf(saved.id)).toEqual([
-      { member_kind: "agent", member_id: amenda.id, start: 0, end: "@Amenda".length },
+      { member_kind: "agent", member_id: lulu.id, start: 0, end: "@Lulu".length },
     ]);
     expect(saved.mentions).toEqual([
-      { memberKind: "agent", memberId: amenda.id, start: 0, end: "@Amenda".length },
+      { memberKind: "agent", memberId: lulu.id, start: 0, end: "@Lulu".length },
     ]);
-    expect(body.slice(0, "@Amenda".length)).toBe("@Amenda");
+    expect(body.slice(0, "@Lulu".length)).toBe("@Lulu");
     expect(messageSchema.parse(saved)).toEqual(saved);
   });
 
   it("一条消息里两个不同成员（含 Human）各一条，按 position 排序", () => {
-    const body = "请 @Amenda、@Bento 和 @阿青 一起看";
+    const body = "请 @Lulu、@Bento 和 @阿青 一起看";
     const saved = send(body);
     const rows = rowsOf(saved.id);
     expect(rows).toEqual(
       [
-        spanOf(body, "@Amenda", { memberKind: "agent", id: amenda.id }),
+        spanOf(body, "@Lulu", { memberKind: "agent", id: lulu.id }),
         spanOf(body, "@Bento", { memberKind: "agent", id: bento.id }),
         spanOf(body, "@阿青", { memberKind: "human", id: guestId }),
       ].map((span) => ({
@@ -114,7 +114,7 @@ describe("人类发消息写时解析 mention", () => {
       })),
     );
     expect(saved.mentions.map((span) => body.slice(span.start, span.end))).toEqual([
-      "@Amenda",
+      "@Lulu",
       "@Bento",
       "@阿青",
     ]);

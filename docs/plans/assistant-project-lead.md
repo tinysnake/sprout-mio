@@ -6,9 +6,9 @@
 
 ### 身份与权限
 
-Project 的 `leadProfileId` 指向本项目小助理（`purpose = assistant`，启用 `chatSideEnabled` 和 `chatSideAssistant`）。它是只读、不可移除的项目成员。Human 无需任命或换任。旧负责人保留普通成员身份，加入顺序不再决定负责人。系统事件、主动沟通的 `project_lead`、Crew lead、Task 默认负责人和 `dispatchLeadProfileId` 都解析到同一个小助理。委派执行者仍须是普通 worker。
+Project 的 `leadProfileId` 指向账号唯一的小助理（豆芽 / Lulu，`purpose = assistant`，启用 `chatSideEnabled` 和 `chatSideAssistant`）。同一账号的所有 Project 共享同一 Profile 与成员身份；它在每个 Project 都是只读、不可移除的项目成员。Human 无需任命或换任。旧负责人保留普通成员身份，加入顺序不再决定负责人。系统事件、主动沟通的 `project_lead`、Crew lead、Task 默认负责人和 `dispatchLeadProfileId` 都解析到同一个小助理。委派执行者仍须是普通 worker。
 
-每个项目有且仅有一名小助理。新建项目或迁移旧项目缺少小助理时，在事务内自动创建并加入。禁止添加第二名、移除、强制移除或删除项目小助理。存量多位时按加入时间、Profile ID 稳定排序，保留首位的项目成员身份，其余 Profile 和历史记录保留。
+每个账号有且仅有一名小助理，不得再创建第二名。新建项目或迁移旧项目缺少小助理时，在事务内自动补齐并加入；老账号已有的默认 Amenda worker 在没有小助理时转为账号小助理（名称更新为 Lulu，职位与描述留空，人设改为默认）。存量多位小助理时按创建时间、Profile ID 稳定选择首位作为账号小助理，保留其成员身份；其余 Profile 转为普通 worker，成员关系与历史按迁移保留。禁止移除、强制移除或删除小助理。
 
 ### 入口与会话
 
@@ -30,7 +30,7 @@ Project 的 `leadProfileId` 指向本项目小助理（`purpose = assistant`，�
 
 仅小助理自身 Human DM 的工作侧在完成、失败、中止、中断或提出 Human 问题时触发。结束路径和提问路径共用同一写入操作。在状态落库事务中写内部输入，以 `(chatId, workingRunId)` 唯一约束去重，先提问后结束也只投一次。输入注明“这是你自己的工作侧结果”，附工作 run ID、状态、摘要或末次回复摘录及展开原记录查看全文的提示。只在原 Chat 内解析引用。对话侧结束不触发回传。
 
-输入自身保存排队与投递状态，重启后恢复未投递输入。对话侧忙时排队，禁止 steer 或打断当前回合。仅相邻成功结果可合并，失败和提问逐条处理。对话侧主动告知 Human 结果、问题或失败。内部输入从气泡、未读、预览、历史、搜索、话题锚点、观察和 watch 摘要中排除。回传无需调用 `sprout_observe`，该工具继续服务其他只读查询。[交办与回传](../../src/domain/assistant-dispatch.ts)共用持久输入和运行侧隔离。
+输入自身保存排队与投递状态，重启后恢复未投递输入。对话侧忙时排队，禁止 steer 或打断当前回合。仅相邻成功结果可合并，失败和提问逐条处理。对话侧主动告知 Human 结果、问题或失败。内部输入从气泡、未读、预览、历史、搜索、话题锚点、观察和 watch 摘要中排除。回传无需调用 `sprout_observe`，该工具继续服务其他只读查询。交办与回传共用持久输入和运行侧隔离。
 
 ## 编排单元与验收
 
@@ -39,7 +39,7 @@ Project 的 `leadProfileId` 指向本项目小助理（`purpose = assistant`，�
 ### 4a 固定项目负责人
 
 - 移除 `setProjectLead`、设置页换任与移除分支、首位 worker 自动任命和旧负责人移除保护。核对 [lead-state](../../src/domain/lead-state.ts)、[成员生命周期](../../src/domain/agent.ts)与[系统投递](../../src/domain/collab.ts)，同步所有负责人引用和资格检查。
-- 验收新建与存量项目、旧 worker 可移除、小助理不可移除、界面与服务端均无换任入口。核对每个默认目标及待投递事件重试，验证跨项目引用被拒绝。
+- 验收新建与存量项目、账号唯一小助理跨 Project 共享、旧默认 Amenda 迁移、旧 worker 可移除、小助理不可移除、界面与服务端均无换任入口。核对每个默认目标及待投递事件重试，验证跨项目引用按成员资格判定且非成员被拒绝。
 
 ### 4b 工作侧参与协作与同会话回传
 
