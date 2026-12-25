@@ -313,7 +313,6 @@ describe("远端 execution 阻塞等待工具", () => {
         message: expect.stringContaining("没有被取消"),
       },
     });
-    // 每 1 秒读一次，含截止时刻那一次。
     expect(reads).toBe(EXECUTION_WAIT_DEFAULT_MS / 1_000 + 1);
     expect(vi.getTimerCount()).toBe(0);
   });
@@ -546,7 +545,6 @@ describe("远端 Pi 工具边界", () => {
       "lease_get",
       "execution_get",
     ]);
-    // 挂靠 / 领取 / 撤销挂靠走同一个 lease_mutate 通道，action 由工具名推导。
     expect(
       requests
         .slice(4, 7)
@@ -674,7 +672,6 @@ describe("远端 Pi 工具边界", () => {
       claimedByInstanceId: null,
       claimedAt: null,
       claimedGeneration: null,
-      // I-P8b：超时事实是挂靠视图的必填部分，具体数值不是本用例的关注点。
       timeout: {
         deadlineAt: time,
         notifiedAt: null,
@@ -705,7 +702,6 @@ describe("远端 Pi 工具边界", () => {
           data: { lease: { generation: 2 }, escrow: { state: "escrowed" } },
         },
       });
-      // 跨 Machine 的挂靠收据不可冒充本次结果。
       reply = { lease, escrow: { ...escrow, environmentId: "env_11111111" } };
       expect(await tool.execute("probe", cases.sprout_lease_escrow)).toMatchObject({
         isError: true,
@@ -757,7 +753,6 @@ describe("远端 Pi 工具边界", () => {
     };
     const registered = tools({ projectId, request: async () => response });
     const cancel = registered.get("sprout_remote_execution_cancel")!;
-    // 送达不是已停：不算错，但 stopped 必须为 false，文案必须区分。
     const delivered = await cancel.execute("probe", cases.sprout_remote_execution_cancel);
     expect(delivered).toMatchObject({
       isError: false,
@@ -780,7 +775,6 @@ describe("远端 Pi 工具边界", () => {
       isError: false,
       details: { outcome: "exited_observed", stopped: true },
     });
-    // 跨执行响应不可信。
     response = {
       outcome: "response",
       result: {
@@ -842,8 +836,6 @@ describe("远端 Pi 工具边界", () => {
     const result = await registered.get("sprout_status")!.execute("probe", {});
     expect(result.details).toMatchObject({
       app: "sprout-mio",
-      // 进程与会话事实不再报「未实现」：独立 CLI 装载时 pid 就是当前进程，
-      // 装载方式是独立 CLI，会话身份由 Pi 自己写（这里没有 Pi 上下文，所以为 null）。
       worker: { pid: process.pid, loader: "standalone-cli" },
       piSession: { host: "none", id: null, file: null },
     });
@@ -856,7 +848,6 @@ describe("远端 Pi 工具边界", () => {
       },
     });
     expect(JSON.parse(notification)).toEqual(result.details);
-    // sprout_status 的结果按定义是单个 text 块；先断言块类型，再读它的 JSON。
     const [block] = result.content;
     expect(block.type).toBe("text");
     expect(JSON.parse((block as { type: "text"; text: string }).text)).toEqual(result.details);
@@ -1265,7 +1256,6 @@ describe("真实 HTTP transport", () => {
   });
 });
 
-// I-P8b：真正走工具调用路径的阻塞式等待（不是只跑域层单测）。
 const holderInstanceId = "ins_11111111";
 const freeLease: LeaseView = {
   projectId,
@@ -1357,7 +1347,6 @@ describe("阻塞式等待工具（sprout_lease_wait）", () => {
       requestedMs: 1_000,
     });
     expect(JSON.stringify(result.details)).toContain("自行决定");
-    // 等待期间只读；超时后只追加一条 lease_contention 事实，不改变租约归属。
     expect(requests.length).toBeGreaterThan(1);
     expect(requests.filter(({ call }) => call.type === "lease_get").length).toBeGreaterThan(1);
     const reports = requests.filter(({ call }) => call.type === "collab_system_report");
@@ -1377,7 +1366,6 @@ describe("阻塞式等待工具（sprout_lease_wait）", () => {
     let view: LeaseView = escrowedLease;
     const tool = waitTool({ projectId, instanceId, request: async () => leaseResponse(view) });
     const first = tool.execute("probe", { environmentId, waitMs: 1_000 });
-    // 第一处等待的下一轮会读到空闲，避免测试再多等一秒。
     view = freeLease;
     const second = await tool.execute("probe", { environmentId });
     expect(second.isError).toBe(true);

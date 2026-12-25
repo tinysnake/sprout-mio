@@ -1,5 +1,3 @@
-// F8b：在可声明的日志体量下，用现有 cursor 读取路径分页读完整日志，并测量 Worker outbox
-// 高/低水位回落。数据体量固定为产品保留上限 512 帧 × 1 KiB = 512 KiB；不新造协议。
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { createHash } from "node:crypto";
@@ -229,7 +227,6 @@ const pagination = {
   },
 };
 
-// Worker outbox：4 MiB 高水位暂停读取，确认后低于 1 MiB 低水位恢复；这是积压回落的现有条件。
 let paused = 0;
 let resumed = 0;
 const outbox = new ExecutionLog();

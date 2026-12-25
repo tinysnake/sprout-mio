@@ -91,7 +91,7 @@ export function SelectedRunPanel({ result }: { result: AppResult<ChatRunSummary>
 /**
  * run 事实与未投递输入：状态、未投递条数、失败原因与错误码全部来自
  * 领域查询，pending 输入永远显示为未投递，不冒充已处理。
- * 失败块只给文案与错误码：`requestId` 是内部标识（裁定 d43），页面不展示。
+ * 失败块只给文案与错误码：`requestId` 是内部标识，页面不展示。
  */
 export function RunStatusPanel({
   state,
@@ -134,7 +134,6 @@ export function RunStatusPanel({
         bodies?.get(input.messageId),
     )
     .filter((body): body is string => Boolean(body));
-  // 宿主已启用且还没有 run 时属于空闲，不占一行；其余状态与未投递事实同排一行。
   const showStatus = !state.enabled || Boolean(run) || active.length > 0;
   const activity =
     active.find((row) => row.id === run?.id)?.activity ?? active[0]?.activity ?? run?.activity;

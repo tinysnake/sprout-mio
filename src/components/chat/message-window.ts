@@ -111,7 +111,6 @@ export function prependOlder(state: ChatWindowState, window: MessageWindow): Cha
   if (fresh.messages.every((message) => known.has(message.id))) {
     return patchPage(state, 0, { hasOlder: false });
   }
-  // 这页之后一定还有东西（就是原来的首屏），所以它的 hasNewer 是事实，不是读回结果。
   return {
     pages: [{ ...fresh, hasNewer: true }, ...state.pages],
     anchor: state.anchor + 1,
@@ -126,7 +125,6 @@ export function appendNewer(state: ChatWindowState, window: MessageWindow): Chat
   if (tail === undefined) return fromWindow(window);
   if (fresh.messages.length === 0)
     return patchPage(state, state.pages.length - 1, { hasNewer: false });
-  // 这页之前一定还有东西，同理 hasOlder 是事实。
   return {
     ...state,
     pages: [...state.pages, { ...fresh, hasOlder: true }],
@@ -181,7 +179,6 @@ export function mergeNewest(state: ChatWindowState, window: MessageWindow): Chat
   const tail = state.pages.at(-1)!;
   const at = tail.messages.findIndex((message) => message.id === fresh.messages[0]!.id);
   if (at >= 0) {
-    // 重读页可能落在末页中间，尾巴上还挂着它之后才到的本地消息，那部分不能跟着重读一起丢。
     const kept = tail.messages.slice(0, at);
     const freshIds = new Set(fresh.messages.map((message) => message.id));
     let lastOverlap = tail.messages.length - 1;
@@ -238,7 +235,6 @@ export function evictFar(
   const kept = state.pages.slice(first, last + 1);
   const droppedBelow = last < state.pages.length - 1;
   return {
-    // 丢掉下方页之后，新的末页后面确实还有消息：不标这一下，「加载更新」就再也不会出现。
     pages: droppedBelow
       ? [...kept.slice(0, -1), { ...kept[kept.length - 1]!, hasNewer: true }]
       : kept,

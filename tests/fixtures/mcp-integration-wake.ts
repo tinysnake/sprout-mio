@@ -35,7 +35,6 @@ type Options = {
   process: Registration["processes"][number];
 };
 
-/** Control frames are labelled synthetic. They test hold timing, not MCP protocol success. */
 export async function measureWakeControls(o: Options) {
   const opened = (await readResponseForProbe(o.remote, {
     version: 2,
@@ -102,7 +101,6 @@ export async function measureWakeControls(o: Options) {
     const remote = { ...emptyWorkerRemote(), mcp: [frame] };
     o.workerContext.now = new Date();
     if (mode === "without_remote_wake") {
-      // Same production frame persistence; intentionally omit the remote.ts post-commit notifier.
       sqlite.transaction(() =>
         applyMcpExchange(remote, {
           session: o.worker,

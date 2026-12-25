@@ -1,9 +1,3 @@
-// I-P4d live handoff (no model): real production service, real macOS Worker,
-// real SQLite, real Agent HTTP boundary. It proves that handoff / grant
-// revocation / Project removal do not kill an in-flight command and that the
-// new holder can read the same execution and the log frames produced before
-// the handoff. All private rows, tickets, cookies and command bodies stay in
-// the temp directory; only shapes and outcomes are written to evidence.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -322,7 +316,6 @@ try {
     requestId: req(),
   });
   assert.equal(handed.state, "pending");
-  // Fencing window: A may still read its own origin execution; B must not read it yet.
   const aDuringFence = await call<ExecutionView>("execution_get", {
     ...key,
     executionId: inFlightA.executionId,
@@ -415,8 +408,6 @@ try {
   assert(maxGapMs(writesAfter) < 3000, `file write gap ${maxGapMs(writesAfter)}ms`);
   pass("process and periodic file writes stay continuous across handoff", facts.handoffContinuity);
 
-  // Cancelling the old origin execution from the new holder: record the real
-  // path's actual answer instead of pretending the server still says running.
   const cancelOldByB = await call<{ state: string }>(
     "execution_cancel",
     {
@@ -472,8 +463,6 @@ try {
   await until(() => !alive(pidAValue), "A command exits on its own after stop file", 30000);
   pass("cross-fence cancel outcomes recorded from the real boundary", facts.oldCancel);
 
-  // Real in-flight cancel that does not cross a fence: the current holder B
-  // cancels its own running command and the real Worker must apply the signal.
   const pidB = join(directory, "pid-b");
   const writesB = join(directory, "writes-b");
   const stopB = join(directory, "stop-b");
@@ -523,8 +512,6 @@ try {
     | undefined;
   assert.equal(executionOrigin?.authorization_generation, 2);
   await until(() => !alive(pidBValue), "real Worker terminates cancelled command", 30000);
-  // The process exit is observed first; the terminal row and the cancellation
-  // receipt may trail it. Record whichever the server actually reached.
   await until(
     () => {
       const row = sqlite
@@ -576,8 +563,6 @@ try {
     facts.realInFlightCancel,
   );
 
-  // Grant revocation and Project removal while a real command is running: the
-  // lease/membership actions must not clean up the process or its files.
   const pidC = join(directory, "pid-c");
   const writesC = join(directory, "writes-c");
   const stopC = join(directory, "stop-c");
@@ -689,9 +674,7 @@ try {
   for (const pid of pids) {
     try {
       if (alive(pid)) process.kill(pid, "SIGKILL");
-    } catch {
-      /* already gone */
-    }
+    } catch {}
   }
   if (server?.connected) await control("cleanup").catch(() => {});
   for (const child of [...children].reverse()) await stop(child);

@@ -57,7 +57,7 @@ async function scenario(name, signal, timeout, ci) {
     NITRO_PORT: String(port),
     NODE_ENV: "production",
     BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"),
-    SERVER_SHUTDOWN_TIMEOUT: "1", // Entry must coordinate even a shorter deployment value.
+    SERVER_SHUTDOWN_TIMEOUT: "1",
   };
   delete env.TEST;
   delete env.CI;
@@ -99,8 +99,6 @@ async function scenario(name, signal, timeout, ci) {
       `POST /api/auth/sign-up/email HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n` +
         body.slice(0, 1),
     );
-    // A connection with partial headers predates close(), but its request only
-    // enters the application after the signal. No verify-only production hook.
     const late = await connect();
     late.write(`POST /api/auth/sign-up/email HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
     await delay(150);
@@ -150,8 +148,6 @@ async function scenario(name, signal, timeout, ci) {
       signal,
     });
     if (!timeout) {
-      // Hold the real auth upload through drain; then allow parsing, scrypt,
-      // inserts and the response to complete normally.
       await delay(350);
       assert.deepEqual(boot(), { phase: "stopping", stopped_at: null });
       slow.write(body.slice(1));
@@ -164,11 +160,6 @@ async function scenario(name, signal, timeout, ci) {
         1,
       );
     }
-    // The product drains for 8s and only then shuts down; the outer observation
-    // window must outlast that budget plus the in-flight work it is meant to
-    // observe, otherwise a loaded machine reports a harness timeout for correct
-    // product behaviour. Timeout runs settle at the product deadline, so they
-    // keep the tighter window.
     const observationMs = timeout ? 10000 : 20000;
     const result = await Promise.race([
       completion,

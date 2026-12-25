@@ -42,7 +42,6 @@ export function ProjectAgentsPanel({
                   <p data-testid="info-agent-name" className="font-medium">
                     {agent.name}
                   </p>
-                  {/* 人设是列表里既有的身份事实，职位只是附加的第二个事实，两者都留着。 */}
                   <p
                     data-testid="info-agent-persona-summary"
                     className="text-sm text-muted-foreground break-words"

@@ -9,8 +9,6 @@ import type { ProjectContext } from "../src/domain/access";
 import type { TaskDetail } from "../src/contracts/task";
 import { ensureTestEnvironment } from "./fixtures/environment";
 
-// Same real-row fixture pattern as tests/fixtures/group-chat.ts: seed Humans, use domain
-// Project/Profile/Chat creation, and seed only the run identity which a host normally creates.
 const directory = mkdtempSync(join(tmpdir(), "p5b-task-domain-"));
 process.env.DATABASE_URL = join(directory, "domain.sqlite");
 const { createCrewChat, setChatOwnerCompat } = await import("./fixtures/crew-chat");

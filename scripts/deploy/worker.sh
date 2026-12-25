@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# 给某个实例准备一台 Worker：独立目录、独立 state、独立 launchd 作业。
-# Worker 只出站连接，不占端口；它提供执行环境，Pi 会话仍由实例自己托管。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

@@ -484,13 +484,11 @@ describe("assistant brain M3 chat-side coordination", () => {
     expect(classifyAssistantBrainHumanIntent("取消大脑任务")).toEqual({ kind: "cancel_active" });
     expect(classifyAssistantBrainHumanIntent("算了")).toEqual({ kind: "cancel_active" });
     expect(classifyAssistantBrainHumanIntent("帮我查一下")).toBeNull();
-    // 肯定命令的大小写、空白、标点变体仍命中。
     expect(classifyAssistantBrainHumanIntent(" 请使用 大脑：整理这个 ")?.kind).toBe("dispatch");
     expect(classifyAssistantBrainHumanIntent("CANCEL THE BRAIN!")?.kind).toBe("cancel_active");
     expect(classifyAssistantBrainHumanIntent("Stop   the   brain.")?.kind).toBe("cancel_active");
     expect(classifyAssistantBrainHumanIntent("Ask the BRAIN to summarize.")?.kind).toBe("dispatch");
     expect(classifyAssistantBrainHumanIntent("请让大脑帮我查怎么配置")?.kind).toBe("dispatch");
-    // 否定、引用、疑问、假设和讨论不能触发确定性副作用。
     for (const text of [
       "使用大脑思考的人需要休息。",
       "【使用大脑思考的人】需要休息。",
@@ -599,11 +597,9 @@ describe("assistant brain M3 chat-side coordination", () => {
     expect(claim.body.data.claimed).toBe(true);
     const ack = await control(secret, { action: "acknowledge", resultId: steeredResult.id });
     expect(ack.body.ok).toBe(true);
-    // 当前 run 尚未正常公开回复，acknowledge 是幂等检查，不能提前确认投递。
     expect(ack.body.data.result.deliveryStatus).toBe("pending");
     expect(brain.getAssistantBrainResult(steeredResult.id).deliveryStatus).toBe("pending");
 
-    // Fresh DM: busy queue + steer + cancel queued + cancel active leaves remaining queue untouched.
     const busy = setupAssistant(project);
     const busySecret = await startHeldChatSide(
       busy.profile.id,
@@ -744,7 +740,6 @@ describe("assistant brain M3 chat-side coordination", () => {
     expect(events.map((e) => e.kind)).toEqual(
       expect.arrayContaining(["result_delivered", "result_acknowledged"]),
     );
-    // Brain run never writes a public message via send_message: only structured submit is accepted for its principal.
     const brainOpen = logEntries().find(
       (e) => e.type === "open" && e.config.brain && e.config.instanceId === done.brainId,
     );
@@ -760,7 +755,6 @@ describe("assistant brain M3 chat-side coordination", () => {
       false,
     );
 
-    // Question is delivered by chat-side, then answer continues the same brain and session.
     const taskQ = brain.enqueueAssistantBrainTask(dm.id, {
       brief: "M3_QUESTION_TASK",
       context: [],
@@ -870,8 +864,6 @@ describe("assistant brain M3 chat-side coordination", () => {
       return t.status === "completed" ? t : undefined;
     }, "stale candidate completed");
     const result = brain.listAssistantBrainResults(dm.id)[0]!;
-    // Ensure the wake row exists first; then a new user message arrives while the chat-side
-    // is still busy with the old turn.
     await until(
       () =>
         sqlite
@@ -987,13 +979,11 @@ describe("assistant brain M3 chat-side coordination", () => {
     }
     expect(taskById(bActive.id).status).toBe("running");
 
-    // B's own chat-side run can read its state (isolation check is not a global lockout).
     const bStatus = await control(bSecret, { action: "status" });
     expect(bStatus.body.ok).toBe(true);
     expect(bStatus.body.data.activeTask.id).toBe(bActive.id);
     expect(bStatus.body.data.pendingResults.map((p: any) => p.result.id)).toContain(bResult.id);
 
-    // Brain principal and forged secrets cannot call the chat-side control tool.
     const bBrainOpen = await until(
       () =>
         logEntries().find(
@@ -1009,7 +999,6 @@ describe("assistant brain M3 chat-side coordination", () => {
     const forged = await control("B".repeat(43), { action: "status", projectId: project.id });
     expect(forged.body.ok).toBe(false);
 
-    // The chat-side tool is registered for the chat-side assistant and excluded from the brain allowlist.
     const chatSideRegistered: string[] = [];
     registerAssistantTools(
       { registerTool: (tool: { name: string }) => chatSideRegistered.push(tool.name) } as any,
@@ -1106,7 +1095,6 @@ describe("assistant brain M3 chat-side coordination", () => {
       "chat-side runner opened",
     );
     expect(maybe).toBeTruthy();
-    // 重复 tick 不重复公开或重复唤醒。
     await new Promise((resolve) => setTimeout(resolve, 350));
     expect(
       publicMessages(dm.id).filter(
@@ -1271,7 +1259,6 @@ describe("assistant brain M3 chat-side coordination", () => {
       "forge rejection reply surfaced",
     );
 
-    // Real Human reply cannot answer a question that was never publicly presented.
     const reply = chats.sendMessage(
       dm.id,
       {
@@ -1357,7 +1344,6 @@ describe("assistant brain M3 chat-side coordination", () => {
       .get(done.id) as { source_message_id: string | null };
     expect(taskRow.source_message_id).toBe(trigger.id);
 
-    // 未消费的新 Human 消息仍使结果 stale，不因支持已消费 steer 而放宽。
     const second = setupAssistant();
     const secondSecret = await startHeldChatSide(
       second.profile.id,

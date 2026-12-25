@@ -17,7 +17,6 @@ export const requestProjectLease = async (
   input: LeaseMutationInput,
   invalidate: () => Promise<unknown>,
 ): ReturnType<LeaseMutationHandler> => {
-  // 界面只提交强制收回；申请、释放与交接由持有租约的分身经 Agent 工具发起。
   if (input.action !== "reclaim")
     return fail({
       code: "validation_failed",

@@ -42,7 +42,6 @@ export function MachineEnrollmentPanel({
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const inFlight = useRef<object | null>(null);
-  // 渲染即推进，让迟到的结果在身份切换的同一提交里失效，不等下方 effect。
   const identity = useRef(machineId);
   const appliedIdentity = useRef(machineId);
   identity.current = machineId;

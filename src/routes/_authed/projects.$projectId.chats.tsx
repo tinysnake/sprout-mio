@@ -138,11 +138,9 @@ function ChatsLayout() {
     loader.infoHub.ok && loader.executions.ok
       ? {
           projectId,
-          // Machine 事实用 MachineDetail：摘要投影不能当详情用（bindings / rootDir 不在里面）。
           machines: loader.machines.ok ? loader.machines.data : [],
           leases: loader.infoHub.data.leases.items,
           holderNames: holderNames(loader.infoHub.data),
-          // 挂靠目标与领取者显示用 Info Hub 的权威名称，不在页面里重新推导。
           chatNames: chatNames(loader.infoHub.data),
           chatKinds: chatKinds(loader.infoHub.data),
           agentNames: agentNames(loader.infoHub.data),
@@ -150,7 +148,6 @@ function ChatsLayout() {
         }
       : null;
 
-  // 一个页面只挂一个 owner：有选中 Chat 时刷这个 Chat 的活动 run，列表页刷 Project 的 Chats 聚合。
   const liveQuery = chatId
     ? ({ view: "chat", chatId, section: "runs", limit: 25 } as const)
     : ({ view: "project", section: "chats", limit: 25 } as const);
@@ -159,7 +156,6 @@ function ChatsLayout() {
     <InfoHubLiveProvider
       projectId={projectId}
       query={liveQuery}
-      // transport 是真实 server function；页面只声明 scope，不自己拼请求。
       refresh={(input, signal) => unwrapRefreshResult(refreshInfoHubFn({ data: input, signal }))}
     >
       <ChildSessionsFactsContext.Provider value={setChildFacts}>
@@ -208,7 +204,6 @@ function ChatsLayout() {
                       infoHub={loader.infoHub}
                     />
                   )}
-                  {/* 轮询提示固定在列表底部并常驻一行高度：网络波动时列表内容不抖动。 */}
                   <div
                     data-testid="chat-list-polling-footer"
                     className="flex h-7 shrink-0 items-center overflow-hidden px-4 [&:not(:empty)]:border-t [&:not(:empty)]:border-border"

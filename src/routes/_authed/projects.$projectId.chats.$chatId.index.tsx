@@ -46,12 +46,9 @@ function ProjectChatDetailPage() {
   const focusEventId = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.event });
   const returnFrom = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.from });
   const inboxCardId = useSearch({ from: CHATS_ROUTE_ID, select: (search) => search.inboxCard });
-  // 右栏收起时也要能直接回到文件：按钮自带「再点收起」的切换语义。
   const { filesOpen, toggleFiles } = useChatFilesEntry(projectId, chatId);
   const live = useInfoHubLive();
   const watching = hasActiveRun(loader);
-  // 活跃 run 期间只重读消息与 run 状态，不再重跑整棵路由的 loader；
-  // run 一推进或收尾，这里回报一次 invalidate，让会话、关联 Task 与 inspector 快照跟上。
   const facts = useChatLive({
     chatId,
     projectId,
@@ -97,8 +94,6 @@ function ProjectChatDetailPage() {
     <>
       {loader.selectedRun && <SelectedRunPanel result={loader.selectedRun} />}
       <ChatPane
-        // 换一条对话就换一个实例：草稿、发送错误与停止 pending 都按 Chat 隔离，
-        // 旧对话的异步结果也不会写进新对话。
         key={chatId}
         projectId={projectId}
         session={loader.session}

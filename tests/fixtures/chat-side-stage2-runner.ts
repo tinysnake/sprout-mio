@@ -236,7 +236,6 @@ async function main() {
       : Array.isArray(content)
         ? content.map((part) => (typeof part === "string" ? part : (part.text ?? ""))).join("")
         : "";
-  // Request 1 has no observe result; request 2 and 3 carry result 1 full; request 4 carries it stale.
   const messagesAt = (index: number) => turnOneRequests[index].messages as any[];
   const toolResultsAt = (index: number) =>
     messagesAt(index).filter((message) => message.role === "tool");
@@ -340,9 +339,6 @@ async function main() {
   restarted.send({ type: "close", id: "run_00000001" });
   await once(restarted.child, "exit");
 
-  // Real fork: the session file keeps sibling branch A entries (where result 1 was
-  // already exposed twice), while branch B is created from result 1 itself.
-  // Restarting on branch B must count only entries on the active branch.
   const { sdkRoot } = await import(
     new URL("../../scripts/pi-host-skills.mjs", import.meta.url).href
   );

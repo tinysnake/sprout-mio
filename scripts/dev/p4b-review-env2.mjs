@@ -1,26 +1,4 @@
 #!/usr/bin/env node
-/**
- * A persistent, private P4b playground with a real fencing + Human force-reclaim scenario.
- *
- * Isolation: fresh private state directory, `listen(0)` port (3000 refused), private SQLite,
- * private Worker identity and a fresh account. Nothing is reused between runs.
- *
- * Fencing is produced only by real means, in the order the product produces it:
- *   1. the holder instance starts a remote `file_read` on a named pipe inside the Machine's
- *      project directory, so the Worker really blocks inside `open(2)`: a dispatched,
- *      non-terminal execution with no drain;
- *   2. the same holder requests `release` (the page's own action). Because an un-drained
- *      dispatched execution exists, the receipt stays `pending`, the lease parks in
- *      `fencing`, and only the Worker's fence acknowledgement could advance it;
- *   3. the Machine's real Worker process group is SIGKILLed, so that acknowledgement can
- *      never arrive, and after the stale window the server's own expiry marks the execution
- *      `unknown` / `worker_lost` with `drained_at` NULL.
- * This script never writes a lease, receipt or execution row: no drain is faked, nothing is
- * marked drained, and no state is edited to imitate fencing.
- *
- * stdout carries progress and file paths only; credentials exist solely inside the
- * `review-info.json` written for the Human (mode 0600).
- */
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -53,8 +31,6 @@ process.env.NO_PROXY = "127.0.0.1,localhost,::1";
 process.env.no_proxy = process.env.NO_PROXY;
 const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 const stateDir = realpathSync(mkdtempSync(join(tmpdir(), "sprout-p4b-review3-")));
-// The Human-facing document outlives the throwaway state directory, so cleanup can remove the
-// private SQLite and Worker state while the instructions stay readable.
 const infoDir = join(tmpdir(), "p4b-reviewenv3");
 mkdirSync(infoDir, { recursive: true, mode: 0o700 });
 const databasePath = join(stateDir, "private.sqlite");
@@ -84,7 +60,6 @@ function start(command, args, label, env = process.env) {
     cwd: repo,
     env,
     detached: true,
-    // Auth, Worker identity and remote results must never reach a log file.
     stdio: "ignore",
   });
   const record = {
@@ -180,7 +155,6 @@ function serverFunctionIds(directory, result = new Map()) {
   return result;
 }
 
-/** Read-only projection of the rows the assertions need; nothing here writes. */
 function readLeaseRow(machineId) {
   return db
     .prepare(
@@ -188,7 +162,6 @@ function readLeaseRow(machineId) {
     )
     .get(machineId);
 }
-/** The pending receipt id is derived by the product from the pending receipt, not stored. */
 function readPendingMutation(machineId) {
   return db
     .prepare(
@@ -196,7 +169,6 @@ function readPendingMutation(machineId) {
     )
     .get(machineId);
 }
-/** Lease rows are exposed without snake_case column names in the Human document. */
 function leaseProjection(row, pending) {
   if (!row) return null;
   return {
@@ -282,7 +254,6 @@ async function prepare() {
     NO_PROXY: process.env.NO_PROXY,
     no_proxy: process.env.no_proxy,
   };
-  // Always use the actual product Pi runner, even if the caller runs acceptance fixtures.
   delete env.SPROUT_PI_RUNNER;
   await run("pnpm", ["db:migrate"], "migrate", env);
   start(process.execPath, [".output/server/index.mjs"], "server", env);
@@ -363,8 +334,6 @@ async function prepare() {
   });
   const nextChat = nextChatResult.chat ?? nextChatResult;
 
-  // M1 settled holder for the deep-link/digest checks · M2 the implementer's fencing control ·
-  // M3 the fencing scene left untouched for the Human (also carries the survival sleep).
   const machines = [];
   for (let index = 1; index <= 3; index++) {
     const root = join(stateDir, `machine-${index}`, "root");
@@ -432,13 +401,10 @@ async function prepare() {
     machines.push({ index, id: machine.id, name: machine.name, root, workspace, workerStateDir });
     progress(`Machine ${index} (${machine.id}): open, capability reported`);
   }
-  // M1 stays a settled held lease for the digest/deep-link checks; it is only inspected
-  // through `machines[0]`, so it needs no local binding.
   const [, control, human] = machines;
 
   const markerPath = join(human.workspace, "p4b-survival.marker");
   const pidPath = join(human.workspace, "p4b-survival.pid");
-  // The remote shell becomes a detached, silent sleep that outlives its Worker and its lease.
   const survivalCommand = `touch ${quote(markerPath)}; printf '%s\\n' "$$" > ${quote(pidPath)}; exec /bin/sleep 86400`;
   const verifyCommand = `test -f ${quote(markerPath)} && test -f ${quote(pidPath)} && kill -0 "$(cat ${quote(pidPath)})" && ps -p "$(cat ${quote(pidPath)})" -o pid=,command=`;
   // Named pipes the Worker really blocks on: opening a FIFO for reading waits for a writer.
@@ -532,7 +498,6 @@ async function prepare() {
       pidFilePresent: existsSync(pidPath),
     };
   };
-  // Both blocking reads must be dispatched and un-drained before anything else happens.
   await until(
     () =>
       [control, human].every((machine, index) => {
@@ -557,7 +522,6 @@ async function prepare() {
   );
   if (survivalCheck().exitCode !== 0) throw new Error("Survival check failed before fencing");
 
-  // ------------------------------------- real fencing: release, then SIGKILL the Worker
   const releaseIds = [control, human].map(
     () => `req_${randomUUID().replaceAll("-", "").slice(0, 8)}`,
   );
@@ -620,8 +584,6 @@ async function prepare() {
     await until(() => record.exited, `Machine ${fact.machine.index} Worker death`, 20_000);
     killed.push({ machine: fact.machine, workerPid });
   }
-  // Polling the lease runs the product's own expiry, which is what turns the blocked read into
-  // `unknown` / `worker_lost` while keeping `drained_at` NULL. Nothing is written by this script.
   const expired = await until(
     async () => {
       const facts = [];
@@ -645,9 +607,6 @@ async function prepare() {
     if (isAlive(workerPid)) throw new Error(`Machine ${machine.index} Worker survived SIGKILL`);
   }
   for (const fact of expired) {
-    // Both reasons are real end-of-certainty: `worker_lost` when the stale connection is seen
-    // first, `deadline` when the execution deadline passes first. Either way it is unknown and
-    // not drained, which is what keeps the lease in fencing.
     if (!["worker_lost", "deadline"].includes(fact.execution.failure_reason))
       throw new Error(`Uncertain execution reason is ${fact.execution.failure_reason}`);
     if (fact.lease.holderInstanceId !== setupRun.instanceId)
@@ -851,7 +810,6 @@ function signalGroup(record, signal) {
   }
 }
 
-/** Idempotent: safe to run twice, and leaves no service, Worker or remote process behind. */
 async function cleanup() {
   shutdown.abort();
   const probePidDirectory = join(stateDir, "running-probe-pids");
@@ -869,9 +827,7 @@ async function cleanup() {
   }
   try {
     db?.close();
-  } catch {
-    /* already closed */
-  }
+  } catch {}
   const active = [...children.values()].filter((record) => !record.exited);
   for (const record of active) signalGroup(record, "SIGTERM");
   let timer;
@@ -884,14 +840,11 @@ async function cleanup() {
   clearTimeout(timer);
   for (const record of active) signalGroup(record, "SIGKILL");
   await Promise.all(active.map((record) => record.done));
-  // Detached remote processes are ours: this run's Workers started them.
   for (const pid of remotePids.values()) {
     for (const target of [-pid, pid]) {
       try {
         process.kill(target, "SIGKILL");
-      } catch {
-        /* already gone */
-      }
+      } catch {}
     }
   }
   const leftovers = [];
@@ -903,7 +856,6 @@ async function cleanup() {
       if (isAlive(pid)) leftovers.push(pid);
     }
   }
-  // Private SQLite, Pi data, Worker state, tickets, workspaces and the FIFOs never outlive the run.
   rmSync(stateDir, { recursive: true, force: true });
   progress(
     leftovers.length === 0
@@ -916,7 +868,6 @@ try {
   await prepare();
 } catch (error) {
   if (!shutdown.signal.aborted) {
-    // All errors generated here contain metadata only; never echo HTTP bodies or child output.
     const message =
       error instanceof Error && error.message.startsWith("fetch")
         ? "HTTP transport failed"

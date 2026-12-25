@@ -1,22 +1,4 @@
 #!/usr/bin/env node
-// 宿主机残留进程检查。进程的父进程退出后 ppid 变成 1，它就不再属于任何一次运行，却还占着端口、
-// 跑着计时器、写着自己的 worktree。verify runner 只能收掉它自己 spawn 的后代（见 scripts/verify/lib/
-// sandbox.mjs），跨运行存活的、detach 出去的那些得由这一层兜住。
-//
-// 判定条件（全部满足才算残留）：
-//   1. ppid === 1：启动它的会话已经退出；
-//   2. 命令行、环境或工作目录指向本仓库的某个 checkout / worktree；
-//   3. 命令行是本项目的运行进程（dev server、verify/harness 脚本、build 产物、迁移），
-//      或者它的环境属于一次已经结束的 verify 运行；
-//   4. 不属于一次仍在运行的 verify：SPROUT_VERIFY_RUN_DIR 下 context.json 的 ownerPid 还活着；
-//   5. 不是并发 verify 沙箱里正常工作的进程（沙箱私有树 + 它自己那次运行还活着）；
-//   6. 存活时间达到 --min-age（默认 1 小时）：刚起的后台命令跟残留长得一模一样（项目约定就鼓励用
-//      nohup 跑长命令），所以只把活过头一段时间的算失败；活着的 verify 运行属主及其祖先直接跳过。
-//
-// 反面清单同样重要：部署实例（环境里带 SPROUT_RUNTIME_ROOT 的 prod/drill）不归本检查管，agent / MCP /
-// 编辑器宿主进程一律不碰。所以这里只认本仓库的运行入口，而不是「凡是跟本仓库有关的进程」。
-//
-// 退出码：0 干净；1 发现残留（或 --fix 后仍有活着）；2 探针不可用（无法读进程表/环境，宁可失败也不假装干净）。
 
 import { execFileSync, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
@@ -32,11 +14,9 @@ const forceGraceMs = 3_000;
 const commandWidth = 160;
 const defaultMinimumStrayAgeSeconds = 3_600;
 
-// 不该被当成本项目运行进程的宿主：agent、MCP server、编辑器。误杀它们会打断人的工作。
 const foreignHostPattern =
   /\bmcp\b|mcp[-_]|cua-driver|vestigio|magpie|obelisk|openpencil|pi-stuff|pi-extensions|\/\.pi\/|t3-code|herdr|kitty|kitten|vim |nvim|emacs|Code Helper/i;
 
-// 「本项目的运行进程」正面清单：只看这些入口，避免把别人的 node 进程算成残留。
 const runtimePatterns = [
   /node_modules\/(?:\.bin\/)?(?:vite|vite-plus|vitest|playwright|playwright-core|tsx|drizzle-kit)\b/,
   /node_modules\/@playwright\b/,
@@ -48,7 +28,6 @@ const runtimePatterns = [
   /src\/db\/migrate\.ts\b/,
 ];
 
-// 部署实例的运行形态：<runtime root>/<实例>/app/.output/... 与 <runtime root>/<实例>/worker/app/dist/...
 const deployLayoutPattern =
   /\/[^/\s]+\/app\/\.output\/server\/index\.mjs\b|\/[^/\s]+\/worker\/app\/dist\/worker\/main\.js\b/;
 const deployEnvironmentPattern = /(?:^|\s)SPROUT_RUNTIME_ROOT=/;
@@ -66,7 +45,6 @@ export function looksLikeRuntimeProcess(command) {
   return inspectablePattern.test(command);
 }
 
-// ps 的 etime：SS、MM:SS、HH:MM:SS、DD-HH:MM:SS。
 export function parseElapsed(text) {
   const match = /^(?:(\d+)-)?(?:(\d+):)?(\d+):(\d+)$/.exec(String(text).trim());
   if (match === null) return null;
@@ -146,7 +124,6 @@ export function readRunContext(directory, { read = (file) => readFileSync(file, 
   }
 }
 
-// 一次 verify 运行的三个状态：live（runner 还活着）、stale（runner 已退出）、none（不属于任何一次运行）。
 export function verifyRunState(
   text,
   { readContext = readRunContext, isAlive = processAlive } = {},
@@ -172,8 +149,6 @@ function readRunDirectories(
   }
 }
 
-// 还活着的 verify run 的属主：每个 checkout 的 .verify/runs/<id>/context.json 里写着 runner 自己的 pid。
-// runner 常是被 nohup 起来的长命令，它自己的 ppid 就是 1，只看进程表跟残留没法区分。
 export function liveRunOwners(
   roots,
   { list = readRunDirectories, readContext = readRunContext, isAlive = processAlive } = {},
@@ -188,8 +163,6 @@ export function liveRunOwners(
   return owners;
 }
 
-// 活着的 verify run 属主及其存活祖先一并保护：`nohup bash -c '... bash scripts/verify.sh' &` 这样的
-// 包装 shell 在 ppid 变成 1 之后与残留长得一样，但它下面的运行还在干活。
 export function protectedProcesses(rows, ownerPids) {
   const byPid = new Map(rows.map((row) => [row.pid, row]));
   const protectedPids = new Set();
@@ -221,12 +194,10 @@ function mentionsRoot(text, roots) {
 }
 
 function mentionsRootInDirectory(directory, roots) {
-  // macOS 的 lsof 报 /private/... 而配置里常写 /tmp 这类符号链接形态，两边都试一次。
   const candidates = [directory, directory.replace(/^\/private/, ""), `/private${directory}`];
   return candidates.some((candidate) => mentionsRoot(candidate, roots));
 }
 
-// 纯函数：把进程表与收集到的事实（env、cwd）判成 related（本仓库相关）与 strays（残留）。
 export function selectStrays({
   rows,
   roots,
@@ -304,9 +275,7 @@ export function findRepositoryRoots(
     try {
       const real = realpathSync(candidate);
       if (real !== candidate) paths.push(real);
-    } catch {
-      // 路径可能已经被清掉，保留字面值即可。
-    }
+    } catch {}
   }
   return [...new Set(paths)];
 }
@@ -336,8 +305,6 @@ export function readProcessTable({ run = spawnSync } = {}) {
   return parseProcessTable(result.stdout);
 }
 
-// 一次 ps 调用取回这些进程的环境（`ps eww`）。macOS 对部分进程不给环境，这时返回的 blob 里
-// 就没有 KEY= 形态的内容，判定按「没有证据」处理，不会因此误判成残留。
 export function readEnvironments(pids, { run = spawnSync } = {}) {
   const environments = new Map();
   if (pids.length === 0) return environments;
@@ -376,8 +343,6 @@ export function readWorkingDirectories(pids, { run = spawnSync } = {}) {
   return directories;
 }
 
-// ownPgid 是检查进程自己所在进程组的 id。残留进程恰好与本检查同组时（同一次 shell 调用里留下的），
-// 只能按 pid 收，发进程组信号会把检查自己带走。ownPgid 未知时同样保守，只按 pid 收。
 function signalStray(stray, signal, { ownPgid = null } = {}) {
   const targets = new Set([stray.pid]);
   if (ownPgid !== null && stray.pgid !== ownPgid) targets.add(-stray.pgid);

@@ -6,12 +6,6 @@ import { XIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Icon } from "@/components/ui/icon";
 
-/*
- * Dialog 只负责外观：焦点进入与回到触发点、Escape、外部点击与滚动锁定
- * 都由 Base UI 提供，这里不手写 document 监听。遮罩用 --overlay 语义 token，
- * 关闭按钮的 accessible name 固定为中文，避免混入组件库默认的英文文案。
- */
-
 function Dialog({ ...props }: DialogPrimitive.Root.Props) {
   return <DialogPrimitive.Root data-slot="dialog" {...props} />;
 }

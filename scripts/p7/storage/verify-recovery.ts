@@ -1,5 +1,3 @@
-// P7 存储恢复门禁：整体迁移事实、在线一致备份、全新目录恢复、升级/重启恢复边界与诊断关联链。
-// 运行前由 shell 入口准备生产 server 产物；本脚本只负责真实 SQLite、真实迁移与真实 HTTP 进程。
 import assert from "node:assert/strict";
 import Database from "better-sqlite3";
 import { execFileSync, spawn } from "node:child_process";
@@ -28,8 +26,6 @@ const journal = JSON.parse(readFileSync(join(root, "drizzle/meta/_journal.json")
   entries: { idx: number; tag: string; when: number }[];
 };
 const latestTag = journal.entries.at(-1)!.tag;
-// 期望值从真实的迁移文件推导，而不是钉死某个 tag：每次新迁移都不必手改门禁，
-// 同时仍然断言 journal 的尾部确实是最新的一份迁移。
 const expectedLatestTag = readdirSync(join(root, "drizzle"))
   .filter((name) => /^\d{4}_.*\.sql$/.test(name))
   .map((name) => name.slice(0, -4))
@@ -82,9 +78,7 @@ async function waitFor(condition: () => Promise<boolean> | boolean, timeoutMs: n
   while (Date.now() < deadline) {
     try {
       if (await condition()) return;
-    } catch {
-      // server 还没监听或请求被连接重置，继续等。
-    }
+    } catch {}
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 200));
   }
   throw new Error(`等待超时 ${timeoutMs}ms`);
@@ -228,7 +222,6 @@ function assertHealthyDatabase(file: string) {
 }
 
 try {
-  // 0. 迁移清单本身：编号连续、文件存在、最新 tag 与门禁声明一致。
   journal.entries.forEach((entry, index) => assert.equal(entry.idx, index));
   assert.equal(new Set(journal.entries.map((entry) => entry.tag)).size, journal.entries.length);
   for (const entry of journal.entries)
@@ -239,7 +232,6 @@ try {
     latestTag,
   });
 
-  // 1. 空库到最新，再跑一次必须幂等。
   const empty = join(directory, "empty.sqlite");
   runNode(["src/db/migrate.ts"], { DATABASE_URL: empty });
   assertHealthyDatabase(empty);
@@ -251,7 +243,6 @@ try {
     migrations: emptyMigrations.length,
   });
 
-  // 2. 0025 历史库：真实生产启动时先应用 0026 起的迁移，再恢复上次未关闭的 run。
   const historical = join(directory, "historical.sqlite");
   const oldFolder = join(directory, "old-drizzle");
   mkdirSync(join(oldFolder, "meta"), { recursive: true });
@@ -262,7 +253,6 @@ try {
   for (const entry of oldJournal.entries)
     copyFileSync(join(root, "drizzle", `${entry.tag}.sql`), join(oldFolder, `${entry.tag}.sql`));
   writeFileSync(join(oldFolder, "meta", "_journal.json"), JSON.stringify(oldJournal));
-  // 用真实 migrator 停在 0025；生产启动（而非门禁手工）负责应用 0026 起的迁移。
   const { migrateDatabase } =
     (await import("../../../src/db/migrate")) as typeof import("../../../src/db/migrate");
   migrateDatabase(historical, oldFolder);
@@ -413,7 +403,6 @@ try {
     boot: { old: "interrupted", current: "stopped" },
   });
 
-  // 3. 备份前先造一份真实库；并发写入与备份独立进程。
   const live = join(directory, "live.sqlite");
   const seeded = parseMarker(
     runNode(["scripts/p7/storage/seed-live.ts"], {
@@ -637,7 +626,6 @@ try {
       restoredSnapshot.close();
     }
 
-    // 4. 全新目录启动备份库：恢复在途事实，但不把 run/execution 伪造成成功。
     const restoredServer = await startServer(restoredDatabase, "restored-boot");
     const restoredHealth = await httpJson(`${restoredServer.base}/api/health`);
     assert.equal(restoredHealth.status, 200);
@@ -694,7 +682,6 @@ try {
       },
     );
 
-    // 5. 诊断关联链：request -> project/chat/instance/run/execution 都必须落到真实行。
     const cookie = await signIn(restoredServer.base, seeded.email);
     const byRequest = await httpJson(
       `${restoredServer.base}/api/diagnostics?requestId=${seeded.executionRequestId}&limit=200`,
@@ -773,7 +760,6 @@ try {
       executionEvent: executionEvent.id,
     });
 
-    // 6. 恢复后的库能接受新的真实写入；随后重启保留恢复边界与 boot 事实。
     const newEmail = `restored-new-${Date.now()}@sprout.test`;
     const signup = await httpJson(`${restoredServer.base}/api/auth/sign-up/email`, {
       method: "POST",

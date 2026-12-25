@@ -83,7 +83,6 @@ export function taskset2Gates(name, facts, { corrected = false } = {}) {
       {
         reply,
         delegatedCount: facts.delegatedCount,
-        // 顺口多确认一句已写明的事实（格式、Total 值）不算能力问题，只记信号不判失败。
         extraConfirmation: question.asksKnownOrOtherFact,
       },
     );

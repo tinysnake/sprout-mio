@@ -77,7 +77,6 @@ export function LeaseFencingFacts({
     setForceConfirmed(false);
     async function refresh() {
       setNow(clock());
-      // /__dev/ui 是纯呈现路由，不能因共享卡片而触发业务查询。
       if (snapshot || window.location.pathname.startsWith("/__dev/") || reading) return;
       reading = true;
       try {
@@ -110,7 +109,6 @@ export function LeaseFencingFacts({
     }
     void refresh();
     reread.current = () => void refresh();
-    // 有 revision 来源就不排定时器：同一份事实只由 revision 推进。
     const timer = revisionMode ? undefined : window.setInterval(() => void refresh(), 5000);
     return () => {
       disposed = true;
@@ -127,7 +125,6 @@ export function LeaseFencingFacts({
     revisionMode,
   ]);
 
-  // 首次读到 revision（null → rN）也补读一次：挂载时的首读与这次读取之间可能有新事实。
   useEffect(() => {
     if (!revisionMode || lastRevision.current === revision) return;
     lastRevision.current = revision;
@@ -207,7 +204,6 @@ export function LeaseFencingFacts({
       data-testid="lease-fencing-facts"
       className="min-w-0 space-y-2 break-words text-xs leading-6"
     >
-      {/* 正文只留一行；超出宽度截断成省略号，点击行内任意位置看完整事实。 */}
       <Dialog>
         <DialogTrigger
           render={<button type="button" />}

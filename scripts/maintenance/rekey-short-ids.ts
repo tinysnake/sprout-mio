@@ -12,11 +12,6 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ID_PREFIXES } from "../../src/contracts/ids";
 
-/**
- * 一次性重写 `<prefix>_<uuid>` 形状的 id 到 `newId` 生成的短格式。
- * 映射先落库到 id_map，再由 id_map 驱动数据库与文件系统两侧的替换，因此两次运行
- * （以及--apply 之后单独跑 --fs）用的一定是同一份映射。
- */
 const REKEY_VERSION = "short-ids-v1";
 const MAP_TABLE = "id_map";
 const MARKER_TABLE = "__id_rekey_done";
@@ -26,7 +21,6 @@ const NEW_ID_VALUE = /^([a-z][a-z0-9]*)_[0-9a-f]{8,16}$/;
 const SHORT_LENGTHS = [8, 10, 12, 14, 16] as const;
 const MAX_REWRITE_BYTES = 64 * 1024 * 1024;
 
-/** 旧代码里没有登记在 ID_PREFIXES 的前缀，按同一份映射改到新前缀。 */
 const PREFIX_ALIASES: Record<string, string> = {
   repoc: "rco",
   repop: "rpn",
@@ -38,10 +32,6 @@ const FAMILY_TARGETS = new Map<string, string>([
   ...[...TARGET_PREFIXES].map((prefix): [string, string] => [prefix, prefix]),
   ...Object.entries(PREFIX_ALIASES),
 ]);
-/**
- * 散文列保留原样：id 出现在人类与模型写下的句子里，替换会改掉历史记录本身的内容，
- * 也不能保证句子仍然可读。代价是这些行继续引用旧 id，见报告。
- */
 const PROSE_COLUMNS = new Set(["message.body", "turn_context.serialized_text"]);
 
 export type ColumnCategory = "id" | "payload" | "prose" | "already-new" | "plain";
@@ -51,7 +41,6 @@ export type ColumnScan = {
   column: string;
   category: ColumnCategory;
   rows: number;
-  /** 该列里出现的旧 id 处数；散文列记的是原样保留的处数。 */
   references: number;
   oldIds: string[];
 };
@@ -114,10 +103,6 @@ function resolveFamily(name: string): { family: string; offset: number } | undef
   return best;
 }
 
-/**
- * 载荷列里的 id 常常紧贴前一个词（`agentagp_...`、JSON 转义后的 `\ntsk_...`），
- * 所以按“最长已知前缀是词尾”来归族，未知词尾才报成未知前缀。
- */
 function scanIds(text: string): IdScan {
   const ids: FoundId[] = [];
   const unknown: { name: string; id: string }[] = [];
@@ -266,10 +251,6 @@ function scanDatabase(sqlite: Database.Database): {
   };
 }
 
-/**
- * 同一前缀内取 uuid 随机段前 8 位；撞车就延长到 10、12 位，直到 16 位用尽。
- * 输入按 id 排序，所以同一份数据每次得到的映射完全一致。
- */
 export function buildMapping(
   oldIds: Iterable<string>,
   taken: Set<string>,
@@ -364,11 +345,6 @@ function readMarker(
     .get(REKEY_VERSION) as { version: string; completed_at: number } | undefined;
 }
 
-/**
- * 身份不可变的触发器（chat / task / message / turn_context 等）会拒绝任何 id 改动，
- * AFTER 触发器还会顺手改别的表。DDL 在同一事务里，改写期间摘掉、写完按 sqlite_master
- * 里的原文装回去，回滚时 schema 也跟着回滚。
- */
 function suspendTriggers(sqlite: Database.Database): { name: string; sql: string }[] {
   const triggers = sqlite
     .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND sql IS NOT NULL")
@@ -527,7 +503,6 @@ function listFiles(root: string): string[] {
   return files.sort();
 }
 
-/** 计划阶段只读，干跑与 --apply 走同一份计划。 */
 function planFilesystem(
   mapping: Map<string, string>,
   repoRoot: string | undefined,
@@ -590,7 +565,6 @@ function applyFilesystem(
     if (next.replacements === 0) continue;
     writeFileSync(rewrite.path, next.text);
   }
-  // 先深后浅：文件先改名，再改它们所在的目录，路径才不会中途失效。
   for (const rename of [...plan.renames].sort((a, b) => b.from.length - a.from.length)) {
     if (!existsSync(rename.from)) {
       log(`跳过已不存在的路径：${rename.from}`);
@@ -617,7 +591,6 @@ export function rekeyShortIds(options: RekeyOptions): RekeyResult {
       const fs = options.fs
         ? planFilesystem(mapping, options.repoRoot, options.piDataRoot)
         : undefined;
-      // 数据库已提交但文件系统阶段可能中断，所以已应用也要能单独重跑 --fs。
       if (fs && options.apply) applyFilesystem(fs, mapping, log);
       return {
         status: "already-applied",
@@ -659,7 +632,6 @@ export function rekeyShortIds(options: RekeyOptions): RekeyResult {
       };
     }
 
-    // PRAGMA foreign_keys 在事务里无效，必须在 BEGIN 之前落到连接上。
     sqlite.pragma("foreign_keys = OFF");
     sqlite.exec("BEGIN IMMEDIATE");
     try {
@@ -774,7 +746,6 @@ function main(): void {
     console.log("（干跑：没有写入任何改动；加 --apply 才落库，加 --fs 处理文件系统）");
 }
 
-// 部署目录可能是符号链接，realpath 之后再比，否则入口判断为假、脚本静默什么都不做却返回 0。
 const entryPath = process.argv[1];
 if (
   entryPath &&

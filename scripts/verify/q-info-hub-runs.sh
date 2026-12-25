@@ -13,7 +13,6 @@ import { createRequire } from 'node:module'
 import net from 'node:net'
 
 const directory = resolve('.verify/q-info-hub-runs')
-// 以前有验收轮在这里留下指向别处的符号链接：证据和协议桩都会被写到不受本门禁控制的目录。
 if (existsSync(directory) && lstatSync(directory).isSymbolicLink()) rmSync(directory, { force: true })
 mkdirSync(directory, { recursive: true })
 const databaseUrl = join(directory, 'info-hub-runs.sqlite')
@@ -259,7 +258,6 @@ try {
   assert.match(heldTurn.workspace.source, /p3d-main/)
   assert.equal(heldTurn.injectedIntoPrompt, false, 'turn context declares it is not injected into the model prompt')
   assert.deepEqual(heldHub.machines, [], 'unbound Project has a real empty Machine collection')
-  // P4b 之后 leases 是真实只读投影：available 恒为 true，无租约时 items 为空数组。
   assert.equal(heldHub.leases.available, true, 'leases are a real always-available projection')
   assert.deepEqual(heldHub.leases.items, [], 'unbound Project has a real empty lease list')
   pass('active run view: real status, pending input not shown as delivered, turn workspace from run provenance', {
@@ -282,17 +280,14 @@ try {
       mkdirSync(screenshotDir, { recursive: true })
 
       await page.goto(`${base}/projects/${main.projectId}/settings`, { waitUntil: 'domcontentloaded', timeout: 30000 })
-      // Project Info Hub 在 Settings 的折叠区，展开后才渲染 run 事实。
       if (await page.locator('[data-testid="info-hub-project-runs-recent"]').count() === 0) await page.locator('[data-testid="project-info-hub-toggle"]').first().click()
       await page.waitForSelector('[data-testid="info-hub-project-runs-recent"]', { timeout: 20000 })
       assert.equal(await page.locator('[data-testid="info-hub-project-runs-host-status"]').textContent(), '宿主已启用')
       const activeItem = page.locator('[data-testid="info-hub-project-runs-active-item"]')
       assert.equal(await activeItem.count(), 1)
       assert.match(await activeItem.textContent(), /运行中/)
-      // 历史 run 只保留聚合计数，不再逐条罗列每次开始与结束时间。
       const recentSummary = page.locator('[data-testid="info-hub-project-runs-recent"]')
       assert.match(await recentSummary.textContent(), /最近 \d+ 个 run：.*已完成 \d+/)
-      // 人类要求完成在前、失败在后，并用颜色区分两类结果。
       const summaryText = await recentSummary.textContent()
       if (summaryText.includes('失败')) {
         assert.ok(summaryText.indexOf('已完成') < summaryText.indexOf('失败'), 'completed counts come before failed counts')
@@ -307,12 +302,9 @@ try {
       const projectShot = join(screenshotDir, 'p3-d-info-hub-project-runs.png')
       await page.screenshot({ path: projectShot, fullPage: true })
 
-      // Chat 视角的 Info Hub 在 inspector 里，由 ?info=1 恢复。
       await page.goto(`${base}/projects/${main.projectId}/chats/${main.chatId}?info=1`, { waitUntil: 'domcontentloaded', timeout: 30000 })
-      // 轮初快照与注入收据 2026-11-11 起收在「本轮上下文与注入诊断」折叠块里：先展开再读。
       await page.waitForSelector('[data-testid="chat-turn-context-diagnostics"]', { timeout: 20000, state: 'attached' })
       await page.evaluate(() => {
-        // 右栏「活动」段默认收起，诊断块在它里面：先展开外层，再展开诊断本身。
         for (const id of ['chat-details-activity', 'chat-turn-context-diagnostics']) {
           const details = document.querySelector(`[data-testid="${id}"]`)
           if (details instanceof HTMLDetailsElement && !details.open) details.open = true
@@ -322,10 +314,6 @@ try {
       assert.match(await page.locator('[data-testid="info-chat-runs-active-pending"]').textContent(), /1 条输入未投递/)
       assert.equal(await page.locator('[data-testid="info-turn-workspace-commit"]').textContent(), bareHead)
       assert.equal(await page.locator('[data-testid="info-turn-workspace-fresh"]').textContent(), '宿主已更新工作树')
-      // 语义变化（P6a/P6b）：旧断言 `注入模型 prompt：否` 表达的是「声明不注入」；现在这一行
-      // 表达的是「按 runId 读到的持久化提交收据」。prepared 快照没有收据，所以既不能出现
-      // 「已注入」，也必须明确说出「尚无提交收据」。submitted 收据才允许展示提交事实
-      //（页面渲染由 bf-p6b-pages 的 submitted 用例覆盖）。
       const injection = await page.locator('[data-testid="info-turn-prompt-injection"]').textContent()
       assert.match(injection, /本次上下文尚无提交收据/, 'prepared snapshot states it has no submission receipt')
       assert.doesNotMatch(injection, /已注入/, 'prepared snapshot must not claim injection')
@@ -336,7 +324,6 @@ try {
       assert.deepEqual(consoleErrors, [], 'info hub pages must render without console errors')
       pass('real Chromium renders run facts, repo basis and turn context without console errors', { projectShot, chatShot })
     } catch (error) {
-      // Continue the independent persistence/carry/auth checks, then fail with the original UI error.
       browserFailure = error
       console.error(`FAIL HERMETIC browser: ${error.stack ?? error}`)
       const failedPage = browser.contexts()[0]?.pages()[0]
@@ -350,15 +337,10 @@ try {
   assert.equal(settledRead.kind, 'captured')
   const settledTurn = settledRead.record
   const settledInfo = await callOk('getChatInfoFn', { chatId: main.chatId })
-  // P6b snapshots are immutable per run; late inputs still move into the next queued run.
   assert.deepEqual(settledTurn, heldTurn, 'settlement cannot rewrite the captured run context')
   assert.equal(settledTurn.workspace.basis, 'run_provenance')
   assert.equal(settledTurn.workspace.commit, bareHead)
   assert.equal(settledTurn.injectedIntoPrompt, false, 'fixture runner emits no SDK receipt')
-  // 承载新一轮发生在 turn 落定之后。宿主是无上限并发（pi-host/host.ts 的 dispatch 一拍就准入），
-  // queued 只存在一拍的宽度，靠轮询视图去抓必然竞态；这里核对持久事实：同一条 pending 输入
-  // 被改挂到一条新 run（不复制、不丢失），并在该 run 准入后进入它自己的 captured 快照。
-  // 「queued 的视图文案与准入前不捕获」由 tests/info-hub-runs.test.ts 的领域级用例确定性覆盖。
   const pendingMessageId = inputs[1].message_id
   let carryWatch = null
   const carried = await until(
@@ -393,10 +375,6 @@ try {
   assert.notDeepEqual(carriedRead.record, heldTurn, 'the carry snapshot belongs to the new run, not the settled one')
   const checkout = db.prepare('SELECT * FROM repo_checkout WHERE project_id=?').get(main.projectId)
   assert.equal(checkout.commit, bareHead, 'ready checkout retains the real remote HEAD')
-  // settledInfo 是落定后立刻读的视图；同一条 pending 输入的 carry 也可能在这一刻起新 run。
-  // 精确断言「最近恰好 2 个」会和 carry 抢时序（CI Linux 上已经这样假红过），
-  // 所以只按 runId 认这两条已知的已落定 run：它们必须都在视图里且事实完整。
-  // carry 本身另有上面的持久事实断言，不靠这个列表的条数。
   const settledRuns = settledInfo.runs.recent.filter(run => run.runId === firstRun.id || run.runId === slowRun.id)
   assert.equal(settledRuns.length, 2, 'both completed runs appear in the chat view')
   for (const run of settledRuns) {

@@ -889,7 +889,6 @@ try {
     await test("machine-list").waitFor();
     await openControls(page);
     await test("machine-fail-create").check();
-    // 演示控制浮层固定在右下角，可能盖住页面顶部的按钮；点按钮前先收起，点完再展开。
     await closeControls(page);
     await test("new-machine-trigger").click();
     await test("machine-name-input").fill("演示建不出来的机器");

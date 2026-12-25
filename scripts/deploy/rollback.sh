@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 回滚：停服务 -> 备份当前 -> 恢复指定或最近一份备份 -> 回到上一个 tag -> 重启。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

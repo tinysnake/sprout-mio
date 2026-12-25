@@ -505,9 +505,6 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
   const { requestId } = getRequestContext(request);
   const headers = { [REQUEST_ID_HEADER]: requestId, "cache-control": "no-store" };
   try {
-    // 鉴权只有 grant 本身：每个 run 一份 43 字符 secret，且绑定 run/instance/chat/
-    // user 与本进程存活的 runner。request.url 的 origin 不能作为边界：实例在 TLS
-    // 终止代理之后运行，进程看到的是代理转发来的 http URL，与 APP_ORIGIN 永不相等。
     const runtime = await machineRuntimeContext();
     const ctx = { ...runtime, requestId };
     // Fail missing/invalid credentials before consuming body, then recheck in the

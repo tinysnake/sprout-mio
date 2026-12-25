@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 隐私数据不进仓库：忽略规则、tracked 路径、文件内容、实例 env 的值，四层各查一遍。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 

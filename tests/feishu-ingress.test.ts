@@ -31,7 +31,6 @@ type FakeClient = {
   status: () => { state: string };
 };
 
-/** 每个 owner 一份假 client：记录 SDK 回调与经过代数围栏的 handler。 */
 function harness(s: Scenario) {
   const clients: FakeClient[] = [];
   const opened: FeishuEpoch[] = [];
@@ -195,7 +194,6 @@ it("admits one p2p text into the native DM and treats a redelivery as a duplicat
   const event = messageEvent(s, "om_native_input", "帮我总结一下");
   expect(h.clients[0]!.handlers[FEISHU_MESSAGE_EVENT]!(event)).toEqual({});
   expect(nativeMessages(s.dm.id)).toBe(before + 1);
-  // 同一 event_id 再投一次：命中 receipt，不再造第二条原生消息。
   expect(h.clients[0]!.handlers[FEISHU_MESSAGE_EVENT]!(event)).toEqual({});
   expect(nativeMessages(s.dm.id)).toBe(before + 1);
   const bodies = f.sqlite
@@ -268,7 +266,6 @@ it("never admits input while the epoch is closed and never replays it after reco
   ).toEqual({});
   expect(nativeMessages(s.dm.id)).toBe(before);
 
-  // 假 client 的 getConnectionStatus 一直回 reconnecting：owner 不能据此改写已完成的重连。
   expect(h.clients[0]!.status().state).toBe("reconnecting");
   h.clients[0]!.callbacks.onReconnected();
   expect(h.owner.snapshot().phase).toBe("connected");
@@ -301,7 +298,6 @@ it("fences a replaced owner: stale callbacks cannot admit or change the current 
   second.clients[0]!.callbacks.onReady();
   expect(second.owner.snapshot().generation).toBe(1);
 
-  // 旧代号的回调即使晚到也进不了领域层。
   expect(stale.handlers[FEISHU_MESSAGE_EVENT]!(messageEvent(s, "om_stale", "迟到的输入"))).toEqual(
     {},
   );
@@ -340,7 +336,6 @@ it("ignores a stale reconnect instead of closing the current epoch", () => {
   stale.callbacks.onReconnected();
   expect(second.owner.snapshot().epochId).toBe(live.epochId);
   expect(second.owner.snapshot().phase).toBe(live.phase);
-  // 当前连接仍能收输入，说明旧代号没有把它关掉。
   const before = nativeMessages(s.dm.id);
   second.clients[0]!.handlers[FEISHU_MESSAGE_EVENT]!(messageEvent(s, "om_live", "还活着"));
   expect(nativeMessages(s.dm.id)).toBe(before + 1);
@@ -399,8 +394,6 @@ it("confirms a delivered card exactly once and answers without echoing results",
       .get(s.project.id, "确认后执行的工作"),
   ).toEqual({ n: 0 });
 
-  // 同一个 token 再来一次：已消费 → 只回「失效」，不会执行第二次。
-  // 重放同一个 token 幂等：返回同一次结果，但绝不执行第二次。
   const duplicate = handler(cardEvent(s, token)) as FeishuCardAck;
   expect(duplicate.toast?.type).toBe("success");
   const again = f.sqlite

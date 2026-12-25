@@ -194,9 +194,6 @@ function executionView(
     terminalAt: row.terminalAt?.toISOString() ?? null,
     failureReason: row.failureReason,
     recoveryReason: row.recoveryReason ?? null,
-    // Agent 读视图的契约是：未落终态就没有结果。Web 列表额外允许 waitMs 快照
-    // （exited:false）用于显示 pid，但执行本身仍是 running；一旦落成 unknown/failed，
-    // 快照不再是这次执行的结果，不能拿它冒充终态正文。
     result: (() => {
       const payload = result?.payloadJson;
       // waitMs 快照没有 `exited`；恢复事实带 `recovered`，它不是快照，不能当成空结果。
@@ -629,9 +626,6 @@ export function applyExecutionRecovery(
     !existing.payloadJson.exited;
   if (!existing || provisionalExisting) {
     const outcome = succeeded ? ("succeeded" as const) : ("failed" as const);
-    // 恢复事实只带退出码与信号，不重写原本就未知的输出正文；`recovered: true` 让视图与 UI
-    // 知道这份结果来自恢复而不是 runner 的原生报告，不把空正文当成「没有输出」。
-    // 只有 shell 有 runner result；其余操作没有第三层，不能凭空造退出正文。
     const recoveredPid = typeof recovery.pid === "number" ? recovery.pid : null;
     const shell = row.operationJson.kind === "shell" && recoveredPid !== null;
     const recoveredSuccess = shell
@@ -1673,9 +1667,6 @@ export function applyRemoteExchange(
     } else {
       const outcome = report.outcome;
       const payload = report.payload;
-      // shell 的 waitMs 快照（exited:false）只是「已启动」的观察：要把 pid/当前输出
-      // 交给工具面，但不能把执行落成终态，否则长命令在窗口后既不能取消也不再采日志。
-      // 真正的终态报告随后覆盖同一行结果，并把执行归约。
       const provisional =
         !("failureReason" in report.payload) &&
         report.payload.kind === "shell" &&

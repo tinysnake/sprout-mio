@@ -1,11 +1,3 @@
-// P6b 生产接线门禁：真实生产包 + 私有 SQLite + 真实 Chromium。
-//
-// 风险 → 证据
-// - 轮询控制器只在 fixture 里跑过 → 真实 Chat 页在推送连着时按提示的 revision 重读，隐藏时零请求；
-//   3 秒节拍只在推送断开时兜底，安全间隔内不轮询。
-// - 每个组件各自起一份轮询 → 一个页面的请求节奏是「一份 owner」的节奏，不是 N 份。
-// - 轮初块把「没有快照」说成「已注入」 → prepared/无快照时页面上没有「已注入」，只有「尚无提交收据」。
-// - 既有事实被新事实挤掉 → 同一页上 run 事实（宿主/活动 run）与轮初块同时在场。
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -83,7 +75,6 @@ function portIsFree(port) {
     socket.once("error", (error) => (error.code === "ECONNREFUSED" ? done(true) : fail(error)));
   });
 }
-/** 并行门禁会抢固定端口；从一段没有被任何门禁登记的端口里挑第一个空闲的。 */
 async function pickPort() {
   for (let port = 3300; port < 3320; port++) if (await portIsFree(port)) return port;
   throw new Error("没有空闲端口可用于 P6b 接线门禁");
@@ -101,7 +92,6 @@ async function health(base, child) {
   throw new Error("生产服务器未就绪；见 server.log");
 }
 
-/** server function 的 id 只在构建产物里；页面请求与 curl 用同一个地址。 */
 function serverFnIds() {
   const walk = (dir) =>
     readdirSync(dir, { withFileTypes: true }).flatMap((entry) =>
@@ -163,7 +153,6 @@ try {
       if (message.type() === "error") consoleErrors.push(message.text());
     });
     page.on("pageerror", (error) => consoleErrors.push(String(error)));
-    /** 只数 refreshInfoHubFn 的请求：别的 loader 请求不算轮询。 */
     const refreshRequests = [];
     page.on("request", (request) => {
       if (request.method() !== "POST") return;
@@ -177,7 +166,6 @@ try {
         expression: `Object.defineProperty(document, "visibilityState", { configurable: true, value: "${value}" }); document.dispatchEvent(new Event("visibilitychange"))`,
       });
 
-    // 真实注册 → 建 Project → 建 Agent → 加入 → 起 DM。
     const stamp = Date.now();
     await page.goto(`${base}/login`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector('input[name="email"]', { timeout: 30000 });
@@ -234,7 +222,6 @@ try {
     const chatPath = new URL(page.url()).pathname;
     pass("real_chat_page_reached", { projectId, chatPath, agentProfileId });
 
-    // (1) 挂上页面：进页面立刻有一次刷新，之后按 3 秒节奏。
     refreshRequests.length = 0;
     const requestsSeen = [];
     page.on("request", (request) => {
@@ -260,8 +247,6 @@ try {
     );
     pass("chat_page_polls_within_3s", { firstRequestAfterMs: firstAt });
 
-    // 进页面的头几次请求可能来自两个 scope（先列表后选中 Chat，各一次全量）。
-    // 等 1.6 秒让首屏结算，再从稳态开始数节奏。
     await delay(1600);
     refreshRequests.length = 0;
     console.log(`DIAG initial sequence ${JSON.stringify(requestsSeen.slice(0, 4))}`);
@@ -273,7 +258,6 @@ try {
     );
     pass("no_interval_poll_while_push_connected", { windowMs: 9600 });
 
-    // (3) 推送契约：真实写入（改对话标题）提交后，页面在 3 秒内按 revision 重读。
     const writeStarted = Date.now();
     const beforePush = refreshRequests.length;
     await page.locator('[data-testid="chat-title-edit"]').first().click();
@@ -294,7 +278,6 @@ try {
       bodies: pushed.map((item) => item.body.slice(0, 240)),
     });
 
-    // (3) 隐藏零请求 + 恢复立即全量。CDP 改 visibilityState，与既有件做法一致。
     await setVisibility("hidden");
     const hiddenFrom = Date.now();
     const beforeHidden = refreshRequests.length;
@@ -310,8 +293,6 @@ try {
     assert.equal(refreshRequests.length > beforeResume, true, "恢复可见必须立即发一次请求");
     const firstResume = refreshRequests[beforeResume];
     const resumeAt = firstResume.at - resumedAt;
-    // 重连后的 ready 会再补一次提醒（change-stream 的 notifyAll），第二次带 knownRevision 是设计；
-    // 这里断言的是恢复后的**首个**读是全量。
     assert.equal(
       firstResume.body.includes("knownRevision"),
       false,
@@ -319,7 +300,6 @@ try {
     );
     pass("visible_resume_single_full_refresh", { resumedAfterMs: resumeAt });
 
-    // (5) 一个页面一路轮询：恢复后的 9.6 秒里没有第二份定时读。
     const windowStart = Date.now();
     const baseline = refreshRequests.length;
     await delay(9600);
@@ -334,15 +314,12 @@ try {
       requests: windowRequests.length,
     });
 
-    // (5) 轮初块：prepared / 没有快照时不许出现「已注入」。
     await page.goto(`${base}${chatPath}?info=1`, { waitUntil: "domcontentloaded" });
-    // 轮初快照与注入收据 2026-11-11 起收在「本轮上下文与注入诊断」折叠块里：先展开再读。
     await page.waitForSelector('[data-testid="chat-turn-context-diagnostics"]', {
       timeout: 30000,
       state: "attached",
     });
     await page.evaluate(() => {
-      // 右栏「活动」段默认收起，诊断块在它里面：先展开外层，再展开诊断本身。
       for (const id of ["chat-details-activity", "chat-turn-context-diagnostics"]) {
         const details = document.querySelector(`[data-testid="${id}"]`);
         if (details instanceof HTMLDetailsElement && !details.open) details.open = true;
@@ -364,7 +341,6 @@ try {
       true,
       "还没有 run 的 Chat 必须显示轮初空态，而不是伪造快照",
     );
-    // 轮询正常态不许进视野：内部 state 与 asOf 只留在 data-* 上。
     const liveState = await page
       .locator("[data-info-hub-live-state]")
       .first()
@@ -396,7 +372,6 @@ try {
       true,
       "run 视角的宿主事实必须仍在同一面板上",
     );
-    // Human 摘要页从不把 Agent 的 changes 数当成合并次数展示。
     const body = await page.locator("body").innerText();
     assert.equal(/合并\s*\d+\s*条/.test(body), false, "不得把 changes.length 当合并次数展示");
     pass("turn_block_prepared_has_no_injection_claim", {
@@ -404,8 +379,6 @@ try {
       submittedCase: "bf-p6b-pages:submitted_has_receipt",
     });
 
-    // (6) Project settings 也只挂一个 owner：首读之后，推送连着的安全间隔内不再轮询。
-    // reset 放在 goto 之前：挂载时的首个全量读可能抢在 waitForSelector 之前到达。
     refreshRequests.length = 0;
     const settingsNavigatedAt = Date.now();
     await page.goto(`${base}/projects/${projectId}/settings`, { waitUntil: "domcontentloaded" });
@@ -413,7 +386,6 @@ try {
     while (refreshRequests.length === 0 && Date.now() - settingsNavigatedAt < 3500) await delay(25);
     assert.equal(refreshRequests.length >= 1, true, "Project settings 首读必须在 3.5 秒内发生");
     const settingsFirst = refreshRequests[0].at - settingsNavigatedAt;
-    // 首屏结算后再数 9.6 秒：project 的安全间隔是 30 秒，窗口内不应有定时读。
     await delay(1600);
     const settingsBaseline = refreshRequests.length;
     await delay(9600);

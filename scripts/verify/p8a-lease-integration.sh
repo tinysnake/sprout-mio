@@ -10,13 +10,7 @@ if [[ "$SPROUT_VERIFY_CHAT_MODE" == model-fixture && -n "${SPROUT_PI_RUNNER-}" ]
   echo 'model-fixture requires the real Pi runner; remove SPROUT_PI_RUNNER' >&2
   exit 2
 fi
-# 这条门禁需要宿主已安装的托管 Pi SDK（bin/pi 或 install/releases 任一形态）。先决条件不在时
-# 打印 SKIP 并退出 77，runner 会记为 skipped：不计失败，也不产生通过结论。
 node scripts/verify/lib/host-pi-sdk.mjs p8a-lease-integration || exit $?
-# I-P8a 集成线：挂靠 / 撤销挂靠的真实 Agent 工具链路；领取按 CR3 只剩拒绝一侧。
-# 生产 HTTP 服务 -> 真人消息 -> 真实 Pi runner -> sprout_lease_* 工具 -> 真实 macOS Worker。
-# 没有人类入口：三条命令都只由分身发起，人类只有可见性与强制收回。
-# 私有 SQLite、凭据、会话与命令正文都留在 mktemp 里。
 source "$(dirname "$0")/lib/ensure-worker-artifact.sh"
 ensure_worker_artifact
 [ -f .output/server/index.mjs ] || node scripts/verify/prepare.mjs server
@@ -24,7 +18,6 @@ node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { createCrewFixture } from './tests/fixtures/crew-live.mjs';
 import { spawn, spawnSync } from 'node:child_process';
-/** 第三层 runner 是进程组组长：命令 pid 自己的 pgid 才是要收的组。 */
 const processGroupOf = (pid) => { const r = spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], {encoding:'utf8'}); const g = Number(r.stdout.trim()); return Number.isSafeInteger(g) && g > 1 ? g : null; };
 import { createServer } from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -83,13 +76,11 @@ async function call(name, data) { const result = await rpc(name, data); if (!res
 async function signup(name) {
   const response = await fetch(`${base}/api/auth/sign-up/email`, { method: 'POST', headers: {'content-type': 'application/json', origin: base}, body: JSON.stringify({ name, email: `${randomUUID()}@lease.test`, password: randomBytes(20).toString('hex') }) });
   assert.equal(response.status, 200);
-  // Pi runner 的授权来自 Cookie 会话；用户 id 只用来把真人加进 Crew。
   const db = new Sqlite(env.DATABASE_URL, { readonly: true });
   try { humanId = db.prepare('SELECT id FROM user LIMIT 1').get()?.id; } finally { db.close(); }
   assert(typeof humanId === 'string' && humanId.length > 0, 'signed-up human id');
   return response.headers.getSetCookie().map(v => v.split(';')[0]).join('; ');
 }
-/** 聊天的 run 状态：只有 latest 的 inputs 能对上本次消息，所以按输入反查。 */
 async function sendAndSettle(chatId, body) {
   const sent = await call('sendMessageFn', { chatId, body });
   const run = await until(async () => {
@@ -120,14 +111,12 @@ async function leaseAction({ role, chatId, action, parameters }) {
   const { call, result } = toolCall(entries, `sprout_lease_${action}`, requestId);
   return { requestId, run, body, call, result };
 }
-/** 等一次真实工具的远端执行落地，返回带 result 的执行事实。 */
 async function executionFor(requestId, label) {
   return until(async () => {
     const found = (await call('listProjectExecutionsFn', { projectId, machineId, limit: 100 })).find(e => e.requestId === requestId);
     return found?.result ? found : null;
   }, label, 180000);
 }
-/** 一次真实工具调用（任意远端工具）：arm → 真实发送 → 读回真实 toolResult。 */
 async function toolRun({ role, chatId, tool, parameters, body }) {
   await settled(chatId);
   armTool(role, body, tool, parameters);
@@ -142,10 +131,8 @@ async function settled(chatId) {
     return !run || !['queued', 'running'].includes(run.status) ? (run ?? true) : null;
   }, 'previous real agent settles', 180000);
 }
-/** 期望被拒的一次真实工具调用：读回真实 HTTP 错误码并核对没有副作用。 */
 async function deniedLease({ role, chatId, action, parameters, code }) {
   const attempt = await leaseAction({ role, chatId, action, parameters });
-  // 服务端可验证的失败 envelope 由扩展原样保留为 rejected（含 HTTP status），不再折叠成 failed。
   assert.equal(attempt.result.details?.outcome, 'rejected', `${action} must be rejected`);
   assert.equal(typeof attempt.result.details?.status, 'number', `${action} keeps the HTTP status`);
   assert.equal(attempt.result.details?.error?.code, code, `real server error code for ${action}`);
@@ -176,7 +163,6 @@ async function allowedShell({ role, chatId, generation, holder, marker, label })
   const execution = await until(async () => (await call('listProjectExecutionsFn', { projectId, machineId, limit: 100 })).find(e => e.requestId === requestId && e.result), `${label} execution result`, 180000);
   await until(() => existsSync(marker) || null, `${label} writes on the real Worker`, 60000);
   assert.equal(readFileSync(marker, 'utf8'), label, `${label} private sentinel matches`);
-  // 记录下来的授权是撤销之后的那一代与那个持有者：执行本身已被真实 Worker 跑完。
   assert.equal(execution.holderInstanceId, holder, `${label} runs under the current holder`);
   assert.equal(execution.authorizationGeneration, generation, `${label} runs on the current generation`);
   writeFileSync(join(evidence, `allowed-${label}.json`), JSON.stringify({ generation, requestId, executionId: execution.id, state: execution.state, holder, authority: execution.authority }, null, 2));
@@ -224,7 +210,6 @@ try {
   await until(async () => (await call('getMachineFn',{machineId})).connection.kind==='online','Worker online');
   await until(async () => (await call('getMachineFn',{machineId,projectId})).bindings[0]?.observation?.fact?.result?.kind==='accessible','directory ready');
 
-  // 1) 分身 A 在自己 DM 里用真实工具取得租约。
   const acquired = await leaseAction({ role:'operator', chatId:chatA, action:'acquire', parameters:{environmentId, expectedGeneration:0} });
   assert.equal(acquired.result.details?.outcome, 'succeeded', 'acquire tool result');
   const held1 = await leaseNow();
@@ -234,7 +219,6 @@ try {
   pass('agent tool sprout_lease_acquire through a real Agent run holds the lease');
 
 
-  // 1b) 进程延续的前提：持有者通过真实工具启动一个长进程，记录 pid。
   const pidRequestId = reqId();
   const longCommand = 'sleep 900';
   const startBody = `Use sprout_remote_shell on environmentId ${environmentId}, authorizationGeneration ${held1.generation}, requestId ${pidRequestId}. command: ${JSON.stringify(longCommand)}. blockMs: 1000. Call sprout_remote_execution_get if necessary. Do not use the local bash tool. Do not release the lease.`;
@@ -245,7 +229,6 @@ try {
   process.kill(longPid, 0);
   pass('the holder leaves a real long-running process on the Machine before any escrow');
 
-  // 2) 目标范围：DM 与跨 Project 都必须被拒，且租约事实不变。
   await deniedLease({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:1, chatId:chatA}, code:'lease_escrow_dm_unsupported' });
   await deniedLease({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:1, chatId:chatQ}, code:'lease_escrow_cross_project' });
   const afterRefusals = await leaseNow();
@@ -253,7 +236,6 @@ try {
   snapshot('lease-2-refused-escrow.json', { generation: afterRefusals.generation, errors:['lease_escrow_dm_unsupported','lease_escrow_cross_project'] });
   pass('sprout_lease_escrow refuses DM and cross-Project targets through the real gateway');
 
-  // 3) 挂到 Crew：代次 +1，Machine 仍占用，持有者不变，操作权转 escrowed。
   const escrowAttempt = await leaseAction({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:1, chatId:chatG} });
   assert.equal(escrowAttempt.result.details?.outcome, 'succeeded', 'escrow tool result');
   const escrowData = escrowAttempt.result.details.data;
@@ -268,15 +250,11 @@ try {
   snapshot('lease-3-escrowed.json', { generation: escrowed.generation, holderInstanceId: escrowed.holderInstanceId, escrow: escrowRow });
   pass('escrow to the target Crew keeps the Machine occupied, bumps generation and hands over operation authority');
 
-  // 4) 旧凭据被拒：同一个真实 run 链路，只是换了当前代次。
   await deniedShell({ role:'operator', chatId:chatA, generation:2, code:'lease_not_holder', marker:join(root, projectId, 'escrowed-holder-must-not-exist'), label:'escrowed-holder' });
   const stillEscrowed = await leaseNow();
   assert.equal(stillEscrowed.generation, 2); assert.equal(stillEscrowed.escrow?.state, 'escrowed');
   pass('the escrowing holder is rejected as an operator with a real lease_not_holder response and no side effects');
 
-  // 5) 领取范围：只有挂靠目标 Crew 内的分身能领取，DM 发起者不行。
-  // CR3 之后 Crew 会话不暴露旧租约工具（`sprout_lease_*`），Crew 的资源由协调器分配；
-  // 这里能真实验证的是拒绝一侧：越界领取被服务端拒绝，且不动租约事实。
   await deniedLease({ role:'operator', chatId:chatA, action:'claim', parameters:{environmentId, expectedGeneration:2, escrowId}, code:'lease_claim_out_of_scope' });
   const unclaimed = await leaseNow();
   assert.deepEqual(
@@ -287,7 +265,6 @@ try {
   snapshot('lease-4-claim-refused.json', { generation: unclaimed.generation, error: 'lease_claim_out_of_scope', escrow: escrowId });
   pass('claiming from outside the escrowed Crew is refused and leaves the escrow in place');
 
-  // 6) 撤销挂靠：只有发起者能撤销，操作权回到发起者，Machine 不释放。
   const cancelAttempt = await leaseAction({ role:'operator', chatId:chatA, action:'escrow_cancel', parameters:{environmentId, expectedGeneration:2, escrowId} });
   assert.equal(cancelAttempt.result.details?.outcome, 'succeeded', 'escrow_cancel tool result');
   assert.equal(cancelAttempt.result.details.data.lease.holderInstanceId, instanceA, 'the cancel returns authority to the escrower');
@@ -300,7 +277,6 @@ try {
   snapshot('lease-5-authority-returned.json', { generation: returned.generation, holderInstanceId: returned.holderInstanceId, escrow: cancelledRow });
   pass('only the escrower can cancel; authority returns to it with generation +1 and the Machine stays occupied');
 
-  // 7) 回到手里的操作权是真的：真实远端写成功，并且看得见、控得住挂靠前留下的进程。
   const markerA = join(root, projectId, 'returned-holder-proof.txt');
   await allowedShell({ role:'operator', chatId:chatA, generation:returned.generation, holder:instanceA, marker:markerA, label:'returned-holder-proof' });
   pass('the returned holder runs a real remote operation after the cancel');
@@ -312,8 +288,6 @@ try {
   const listExecution = await executionFor(listRequestId, 'returned holder process list result');
   assert.equal(listExecution.operation.kind, 'process_list');
   const listed = listExecution.result.items;
-  // process_list 只回前 200 条（worker 用 ps -axo，按 pid 升序）：繁忙主机上 pid 可能被截掉，
-  // 所以「看得见」用 shell 精确复核，列表只记录条数与截断事实。
   const listNote = { count: listed.length, truncated: listExecution.result.truncated, containsPid: listed.some(item => item.pid === longPid) };
   const viewRequestId = reqId();
   const viewCommand = `ps -p ${longPid} -o pid=,comm=`;
@@ -332,7 +306,6 @@ try {
   snapshot('lease-6-process-continuity.json', { pid: longPid, list: listNote, viewed: true, signalled: true });
   pass('the returned holder views and signals the process it started before escrow');
 
-  // 8) 第二次挂靠：代次继续前进，旧代次的撤销被拒，只有当前代次能撤销。
   const secondEscrow = await leaseAction({ role:'operator', chatId:chatA, action:'escrow', parameters:{environmentId, expectedGeneration:returned.generation, chatId:chatG} });
   assert.equal(secondEscrow.result.details?.outcome, 'succeeded', 'second escrow tool result');
   const escrow2 = secondEscrow.result.details.data.escrow.escrowId;
@@ -353,7 +326,6 @@ try {
   snapshot('lease-7-cancelled.json', { generation: afterCancel2.generation, holderInstanceId: afterCancel2.holderInstanceId, escrow: cancelledRow2 });
   pass('the caller cancels again; authority returns once more with generation +1 and the Machine stays occupied');
 
-  // 9) 数据库侧事实：代次授权链与挂靠行状态。
   const factsDb = new Sqlite(env.DATABASE_URL, { readonly: true });
   try {
     const authorizations = factsDb.prepare('SELECT generation, state, reason FROM lease_authorization WHERE project_id=? AND environment_id=? ORDER BY generation').all(projectId, environmentId);

@@ -1,5 +1,3 @@
-// Private IPC harness for the server-owned grant issuer and real Human Fn boundary.
-// Starts the production service without adding a public force or grant test endpoint.
 import { PiSessionProcess } from "../../src/server/pi-host/process";
 import { issueRemoteToolGrant, revokeRemoteToolGrant } from "../../src/server/remote-agent-gateway";
 import { machineRuntimeContext } from "../../src/server/runtime";
@@ -26,8 +24,6 @@ process.on(
         );
         process.send?.({ id: message.id, ok: true, result });
       } else if (message.action === "issue" && message.runId) {
-        // Fixture grants are issued while queued just like production executeRun;
-        // the controller then explicitly transitions the fixture run to running.
         const runner = new PiSessionProcess(message.runId);
         const grant = issueRemoteToolGrant(message.runId, runner, ctx);
         runners.set(message.runId, runner);

@@ -187,7 +187,6 @@ export function MessageList({
               <strong data-testid="message-sender" className="text-xs font-semibold">
                 {name}
               </strong>
-              {/* 系统通知与自动化来源需要身份标识；Human/Agent 的名字已经说明身份，不再重复挂标签。 */}
               {(systemNotice || source) && (
                 <span
                   data-testid="message-kind"
@@ -312,8 +311,6 @@ export function MessageList({
     );
   };
 
-  // 页是渲染、锚点与卸载的单位；窗口只留离视口几页以内的内容，条目数因此有上限。
-  // 分组判定用全量列表的 index，所以跨页边界也不会把同一个人的连续发言拆成两段表头。
   const spans = (breaks.length > 0 ? breaks : [0]).map(
     (start, index, all) => [start, all[index + 1] ?? messages.length] as const,
   );

@@ -111,7 +111,6 @@ for (const [index, ref] of refs.entries()) {
       join(checkout, "scripts/verify-live/assistant-guide-ab"),
       { recursive: true },
     );
-    // 仅覆盖检查器；runner、extension、domain、theme 均来自被测 ref。
     const env = {
       ...process.env,
       AB_DRY: dry,

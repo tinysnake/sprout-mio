@@ -38,7 +38,6 @@ export function viewerUrlOf(source: WorkspaceSource, path: string, chatId?: stri
     params.set("chatId", source.chatId ?? "");
     return `/projects/${source.projectId}/files?${params.toString()}`;
   }
-  // 机器预览页的「回到对话」需要知道是哪个 Chat；从右栏点开时一定有。
   if (chatId) params.set("chatId", chatId);
   return `/projects/${source.projectId}/machines/${source.machineId}/files?${params.toString()}`;
 }

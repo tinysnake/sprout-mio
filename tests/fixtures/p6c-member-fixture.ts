@@ -234,7 +234,6 @@ export function seedLease(
   }
   return { key, pendingMutationId };
 }
-/** All persisted columns of all tables, including diagnostics and migration journal. */
 export function snapshot() {
   const tables = sqlite
     .prepare("SELECT name FROM sqlite_schema WHERE type='table' ORDER BY name")

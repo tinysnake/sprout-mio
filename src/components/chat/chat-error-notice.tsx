@@ -1,12 +1,6 @@
 import { cn } from "cn";
 import type { AppError } from "../../contracts/result";
 
-/**
- * Chat 页面的失败提示：只给可读文案与错误码，不显示 `requestId`。
- * 需要按请求追查时走 `/api/diagnostics` 或执行日志详情；页面不再把内部请求标识
- * 摊在使用者面前。它与 `ResultError` 的差别只有这一行，因此不复用那一个组件，
- * 也不改动其他页面仍在用的诊断呈现。
- */
 export function ChatErrorNotice({
   error,
   testId,

@@ -90,8 +90,6 @@ export interface PiMcpModule {
   McpClient: new (options: McpClientOptions) => McpClient;
   parseJsonRpcMessage(value: unknown): JsonRpcMessage;
   toLlmContent(result: McpCallToolResult): McpContentBlock[];
-  /** 实测解析到的 pi-mcp 安装目录，用于证据与报错。 */
   readonly root: string;
-  /** 实测导出名列表，用于报告核对。 */
   readonly exportNames: readonly string[];
 }

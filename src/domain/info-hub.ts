@@ -225,7 +225,7 @@ export function getProjectInfoHub(
     return {
       agentProfileId: profile.id,
       name: profile.name,
-      // 人设与职位是两件事实：P6b 之前列表只有人设，之后只有职位，这里两个都留着；工作描述是第三条。
+      // 人设与职位是两件事实：两个都留着；工作描述是第三条。
       personaSummary: profile.persona.slice(0, 600),
       ...(profile.description ? { description: profile.description.slice(0, 600) } : {}),
       ...(profile.jobTitle ? { jobTitle: profile.jobTitle } : {}),
@@ -291,7 +291,7 @@ function chatRunRows(projectId: string): ChatRunRow[] {
  *
  * 一次查询取齐 Project 内全部 instance 及其 run（`left join`），按会话在内存里分组；不在会话
  * 循环里再逐条查库。`agentCount` 只统计真实出过 run 的 Agent：`agent_profile_id` 去重，同一 Agent
- * 的多条 run 只计 1 个。不做分页与缓存（归 P6，followups 已记）。
+ * 的多条 run 只计 1 个。不做分页与缓存。
  */
 function chatRunsView(chats: Chat[], rows: ChatRunRow[]): ChatRunAggregate[] {
   const facts = new Map<

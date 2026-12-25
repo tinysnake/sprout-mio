@@ -36,7 +36,6 @@ const git = (...args) => {
     return '';
   }
 };
-// 历史断言只在 main 上成立：特性分支可以从 P2/P3 合入之前展开，距离断言会假红。
 const onMain = (() => {
   const ref = process.env.SPROUT_VERIFY_REF ?? '';
   if (ref) return ref === 'main' || ref === 'refs/heads/main';
@@ -48,13 +47,6 @@ const onMain = (() => {
 })();
 const slug = (heading) => heading.toLowerCase().replace(/<[^>]*>/g, '').replace(/[^\p{L}\p{N}_\-\s]/gu, '').replace(/ /g, '-');
 const withoutFences = (text) => text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, '');
-/**
- * 证据提交必须留在历史里，不只是留在对象库里。
- *
- * 只问 `cat-file -e` 会在工作副本里放过被 rebase 重写、分支又删掉的提交：那些对象
- * 还躺在本地，CI 全新克隆里却不存在，于是本地绿、CI 红。从任何一个 ref 都能走到的
- * 提交才和读文档的人看到的一致。
- */
 const historicalCommits = new Set(
   execFileSync('git', ['rev-list', '--all'], { encoding: 'utf8', maxBuffer: 128 * 1024 * 1024, timeout: 120000 })
     .split('\n')
@@ -258,7 +250,6 @@ const requireCommits = (commits, label) => {
   }
   totals.commits += commits.length;
 };
-// Phase One evidence can reference gates retired from the working tree.
 const phaseOneGateSnapshot = 'cd59230aa567e9c002c091fb26c2758e1c85faba';
 const historicalGatePaths = historicalCommits.has(phaseOneGateSnapshot)
   ? new Set(git('ls-tree', '-r', '--name-only', phaseOneGateSnapshot, '--', 'scripts/verify').split('\n'))
@@ -292,80 +283,60 @@ const resolveEvidence = (line, label, source, prefix) => {
 const checkP4aLine = (line, label, source) => {
   for (const { body } of resolveEvidence(line, label, source, 'docs/p4a')) evidenceIn(body, label);
 };
-// P4b 的五条交付行与 UI-P4b 的三条交付行必须指向 docs/p4b/summary.md 的真实小节，
-// 且与 P4a 同级：每个被引用小节自己必须带可解析的 Git commit 与存在的重跑命令。
-// 不设文档级 commit 兜底，一处无关提交不能替另一个交付小节作证；交叉引用的
-// 补充小节（如安全边界）同样按本节核验，不因为它是附带引用就放宽。
 const p4bEvidenceFile = path.resolve('docs/p4b/summary.md');
 const checkP4bLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p4b');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p4bEvidenceFile), `${label}: missing docs/p4b/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P4c 与 P4b 同级：被引用的 docs/p4c/summary.md 小节必须自带可解析提交与存在的重跑命令。
 const p4cEvidenceFile = path.resolve('docs/p4c/summary.md');
 const checkP4cLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p4c');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p4cEvidenceFile), `${label}: missing docs/p4c/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P4d 与 P4c 同级：被引用的 docs/p4d/summary.md 小节必须自带可解析提交与存在的重跑命令。
 const p4dEvidenceFile = path.resolve('docs/p4d/summary.md');
 const checkP4dLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p4d');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p4dEvidenceFile), `${label}: missing docs/p4d/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P5a 与 P4d 同级：被引用的 docs/p5a/summary.md 小节必须自带可解析提交与存在的重跑命令。
 const p5aEvidenceFile = path.resolve('docs/p5a/summary.md');
 const checkP5aLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p5a');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p5aEvidenceFile), `${label}: missing docs/p5a/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P5b 与 P5a 同级：每行交付与 UI 演示都必须指向 docs/p5b/summary.md 的真实小节，
-// 该小节自己带可解析提交与存在的重跑命令。AFK 期间的设计裁定不等于 Human 体验确认，
-// 所以技术小节与 human-体验确认 分开核验，后者仍按确认记录模式检查。
 const p5bEvidenceFile = path.resolve('docs/p5b/summary.md');
 const checkP5bLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p5b');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p5bEvidenceFile), `${label}: missing docs/p5b/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P6a 与 P5b 同级，但 P6a 的章节结论把三份验收/加固报告留在编排目录（不进仓库），
-// 所以这里只要求行内证据指向 docs/p6a/summary.md 的真实小节，小节自己带可解析提交与存在的重跑命令。
 const p6aEvidenceFile = path.resolve('docs/p6a/summary.md');
 const checkP6aLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p6a');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p6aEvidenceFile), `${label}: missing docs/p6a/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P6b 与 P6a 同一处置：行内证据必须指向 docs/p6b/summary.md 的真实小节，
-// 小节自己带可解析提交与存在的重跑命令；编排目录的报告不进仓库，只能作为纯文本提及。
 const p6bEvidenceFile = path.resolve('docs/p6b/summary.md');
 const checkP6bLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p6b');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p6bEvidenceFile), `${label}: missing docs/p6b/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P6c 与 P6a/P6b 同一处置：行内证据必须指向 docs/p6c/summary.md 的真实小节。
 const p6cEvidenceFile = path.resolve('docs/p6c/summary.md');
 const checkP6cLine = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p6c');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p6cEvidenceFile), `${label}: missing docs/p6c/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P7 与 P6a/P6b/P6c 同一处置：行内证据必须指向 docs/p7/summary.md 的真实小节，
-// 小节自己带可解析提交与存在的重跑命令。真机与 Human 确认没做，就不许把第 4 条勾上。
 const p7EvidenceFile = path.resolve('docs/p7/summary.md');
 const checkP7Line = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p7');
   check(targets.some(({ document }) => document && path.resolve(document.file) === p7EvidenceFile), `${label}: missing docs/p7/summary.md evidence`);
   for (const { body } of targets) evidenceIn(body, label);
 };
-// P8 与 P7 同一处置：行内证据必须指向 docs/p8/summary.md 的真实小节，那一节自己带可解析提交与
-// 存在的重跑命令；缺席的交付不能靠别的提交充数。Human 确认只有落在
-// docs/p8/summary.md#human-体验确认 里的确认记录才算数，计划里的勾选只是结果。
 const p8EvidenceFile = path.resolve('docs/p8/summary.md');
 const checkP8Line = (line, label, source) => {
   const targets = resolveEvidence(line, label, source, 'docs/p8');

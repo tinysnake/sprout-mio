@@ -22,7 +22,6 @@ function readLedger() {
   return entries;
 }
 
-// 账本可能是空的（更早的运行发生在记账之前）：把残留报告补进来，不漏历史。
 function backfill() {
   if (!existsSync(runsDirectory)) return [];
   const entries = [];

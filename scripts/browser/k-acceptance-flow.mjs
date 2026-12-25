@@ -73,20 +73,13 @@ async function sameInput(page, id, expected) {
   await test(page, id).waitFor();
   assert.equal(await test(page, id).inputValue(), expected, id);
 }
-// 宿主状态的文案来自 src/components/info-hub/run-facts.tsx：`活动 run` 标题与宿主状态同排给出。
 const HOST_ENABLED = "宿主已启用";
 const HOST_DISABLED = "宿主未启用";
-// 期望值来自服务进程真实的 SPROUT_PI_ENABLED（脚本通过 EXPECTED_HOST_ENABLED 传入），
-// 页面只要与之不一致就是缺陷，两个取值都不许被写死成唯一正确。
 const EXPECTED_HOST_STATE =
   process.env.EXPECTED_HOST_ENABLED === "false" ? HOST_DISABLED : HOST_ENABLED;
-// Chat 运行状态行的标签来自 src/components/chat/run-status.tsx 的 RUN_STATUS_LABELS（含无 run 时的「尚未运行」）。
-// DM 显示当前 run 的状态。
 const RUN_STATUS_LABELS = /^(尚未运行|排队中|运行中|已完成|失败|已停止|已中断)$/;
 const flat = (text) => text.replace(/\s+/g, " ").trim();
-// 消息项自带 data-sender-kind 与正文：按既有字段区分人类与 Agent，不靠正文内容猜。
 async function messageItems(page) {
-  // 新 Chat 可能还没有消息：等消息列表或空态出现，再读现有条目（可能为空）。
   await page
     .locator('[data-testid="message-list"], [data-testid="messages-empty"]')
     .first()
@@ -111,11 +104,6 @@ async function agentBodies(page) {
     .filter((item) => item.senderKind === "agent")
     .map((item) => item.body);
 }
-/**
- * 人类发言必须以同样的正文、同样的顺序出现，且不存在第三个人类发言。
- * Agent 的真实回执是 run 追加的事实，条数随宿主执行增长，因此只断言人类发言的投影，
- * 不要求整张列表只有两条，也不允许用「包含某子串」代替逐条比对。
- */
 async function assertHumanMessages(page, expected) {
   const items = await messageItems(page);
   assert(
@@ -129,10 +117,6 @@ async function assertHumanMessages(page, expected) {
   );
   return { total: items.length, human: expected.length, agent: items.length - expected.length };
 }
-/**
- * 注入事实必须与同一面板上的持久化收据一致（文案与状态均来自 src/components/info-hub/run-facts.tsx）：
- * 只有 submitted 收据能把上下文读作已注入，prepared/failed/没有快照都只能读作未注入。
- */
 async function assertTurnPromptInjectionHonest(page) {
   const injection = await test(page, "info-turn-prompt-injection").textContent();
   const delivered =
@@ -156,7 +140,6 @@ async function assertTurnPromptInjectionHonest(page) {
   return { delivered, injection };
 }
 async function assertHostState(page, runFacts, expected) {
-  // 右栏「活动」段现在默认收起：先展开，innerText 才读得到标题与宿主状态。
   await page.evaluate(() => {
     const details = document.querySelector('[data-testid="chat-details-activity"]');
     if (details instanceof HTMLDetailsElement && !details.open) details.open = true;
@@ -175,7 +158,6 @@ async function assertHostState(page, runFacts, expected) {
   );
   return { runFacts, hostStatus: expected, heading };
 }
-/** 连续发言合并后只有首条消息有时间标签；用最后一条已渲染消息的 ID 关联持久化时间。 */
 async function assertLatestMessageTimeMatchesRendered(page) {
   let last = null;
   const chatId = await test(page, "chat-details").getAttribute("data-chat-id");
@@ -207,7 +189,6 @@ async function registerProject(page, role) {
     .fill(`k-${role}-${randomBytes(8).toString("hex")}@example.test`);
   await page.locator('input[name="password"]').fill(randomBytes(24).toString("base64url"));
   await page.locator('button[type="submit"]').click();
-  // 注册播种的 Project 让 `/` 分发到它的 Chats；验收对象是随后真实创建的那个 Project。
   await waitForChats(page);
   const name = `P2-K Project ${role}`;
   const project = await createProject(page, { name, description: `独立验收 ${role}` });
@@ -222,10 +203,7 @@ async function config(page) {
 }
 async function chat(page) {
   await test(page, "chat-pane").waitFor();
-  // 建群 / 发起 DM 走客户端导航：右栏在 revalidate 回来之前仍渲染上一条对话，
-  // 先等它声明自己属于当前 URL 的 Chat，再读 Instance、消息与分身名。
   await waitForRailChat(page, new URL(page.url()).pathname);
-  // 身份事实现在只在会话详情（Info Hub 视角）里展示：打开 `?info=1` 后读这份数据。
   if (
     !(await test(page, "inspector-instance-id")
       .isVisible()
@@ -277,14 +255,11 @@ function noLeaks(body, tokens) {
   return leaked;
 }
 async function unavailable(page, target, expectedHumanMessages) {
-  // Project Info Hub 在 Settings 的折叠区，只有该目标承载项目面板与 run / Machine 视角。
   if (target.key === "settings") await openProjectInfoHub(page);
   let summary = null;
   const body = await page.locator("body").innerText();
   assert(!/0 个活动 run|无活动 run|无 Machine/.test(body));
   if (target.key === "settings") {
-    // P4b 之后租约区投影真实事实：这里没有租约，渲染明确空态；管理动作改在 Machine 详情页，
-    // Project settings 只给摘要与可跳转入口。原断言保护的真实集合、空值文案与宿主状态全部保留。
     await assertHostState(page, "info-hub-project-runs", EXPECTED_HOST_STATE);
     await test(page, "info-hub-project-runs-active").waitFor();
     await test(page, "info-hub-leases").waitFor();
@@ -305,17 +280,14 @@ async function unavailable(page, target, expectedHumanMessages) {
   }
   if (target.key === "chat") {
     await assertHostState(page, "info-chat-runs", EXPECTED_HOST_STATE);
-    // run 事实与轮初快照是两件事：快照是否存在由交付状态决定，注入文案必须与之一致。
     await assertTurnPromptInjectionHonest(page);
     await test(page, "pi-host-status").waitFor();
     if (EXPECTED_HOST_STATE === HOST_ENABLED) {
-      // 宿主已启用：运行状态行给出真实 run 标签，不再声称「宿主未启用」。
       assert.match(
         (await test(page, "pi-host-status").textContent()) ?? "",
         RUN_STATUS_LABELS,
         "pi-host-status",
       );
-      // run-status 里除了分身运行状态还会有 Task 信息；只要求状态行存在，不假设它是首行。
       assert.match(flat(await test(page, "run-status").innerText()), /分身运行状态：/);
     } else {
       await sameText(page, "pi-host-status", HOST_DISABLED);
@@ -460,7 +432,6 @@ async function before() {
       assert: async () => {
         await test(page, "config-project-source").waitFor();
         assert.deepEqual(await config(page), configuration);
-        // Project 基本事实已并入 Settings，Project Info Hub 面板也在这里的折叠区。
         const facts = await readProjectFacts(page);
         assert((facts.id ?? "").includes(project.id), `settings must show ${project.id}`);
         assert.equal(facts.name, project.name);
@@ -482,14 +453,12 @@ async function before() {
         const listed = await test(page, "chat-item").evaluateAll((nodes) =>
           nodes.map((node) => node.dataset.chatId),
         );
-        // Project 出生即带唯一 Crew：列表恒为「最新更新的 DM + Crew」。
         assert.equal(listed.length, 2);
         assert.equal(listed[0], observed.chatId);
       },
     },
     {
       key: "chat",
-      // Chat 视角的 Info Hub 在 inspector 里，由 `?info=1` 恢复后才渲染。
       entry: chatInspectorPath(chatPath),
       path: chatPath,
       assert: async () => {
@@ -497,7 +466,6 @@ async function before() {
         await sameText(page, "inspector-instance-id", observed.instanceId);
         await assertHumanMessages(page, messages);
         await assertLatestMessageTimeMatchesRendered(page);
-        // DM 右栏不渲染成员清单（只有两位参与者）：对话对象由顶部对方资料块承载。
         assert.equal(
           await test(page, "chat-details-counterpart")
             .locator('[data-testid="inspector-agent-name"]')
@@ -513,7 +481,6 @@ async function before() {
       key: "agents",
       path: "/agents",
       assert: async () => {
-        // 注册已播种一个默认 Agent profile，列表不止一个，按名称定位本次新建的那一个。
         await page.getByTestId("agent-item-name").getByText(agentName, { exact: true }).waitFor();
         const ids = await test(page, "agent-item").evaluateAll((nodes) =>
           nodes.map((node) => node.dataset.agentProfileId),
@@ -635,7 +602,6 @@ async function before() {
       assert.equal(value.ok, true);
       assert(Array.isArray(value.data));
       if (name === "listProjectsFn")
-        // B 注册时拿到一个默认 Project，所以列表含它自己建的那个和默认项，但不含 A 的。
         assert(
           value.data.some((item) => item.id === own.id),
           "B must see its own project",
@@ -672,7 +638,6 @@ async function after() {
   const page = await newPage(context);
   await goto(page, state.chatPath);
   const actual = await chat(page);
-  // 重启前库里已提交的 Agent 回执，必须在重启后的页面上逐字按原序渲染。
   const persistedReceipts = JSON.parse(readFileSync(join(directory, "receipts.json"), "utf8"));
   await check("restart_agent_receipts_preserved", page, async () => {
     const receipts = await agentBodies(page);
@@ -718,10 +683,6 @@ async function after() {
     return { before: [before.chatId], after: list };
   });
 }
-/**
- * 宿主关闭时的诚实表达：`SPROUT_PI_ENABLED=false` 的服务实例必须让页面说「宿主未启用」，
- * 并给出与「活动 run」标题同排的状态，不伪造运行中的 run。默认启用态由 deep_* / unavailable_* 证明。
- */
 async function hostDisabled() {
   const state = JSON.parse(readFileSync(join(directory, "state.json"), "utf8"));
   const before = JSON.parse(readFileSync(join(directory, "before.json"), "utf8"));

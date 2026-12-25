@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Risk → assertion:
-# - UI lifecycle can diverge from SQLite → every visible transition checks task row and revision.
-# - Assignment can imply execution → unchecked startNow writes no start record/run; checked writes start.
-# - Stale revisions can overwrite work → a concurrent domain write forces a visible conflict/reload path.
-# - Completion can hide ongoing work → finished detail retains independent Chat run and Machine lease facts.
-# - Agent ownership can leak authority → real member-scoped capabilities disable complete/cancel with exact codes.
-# - Reopen can reuse stale results → sticky notice labels the prior record historical and chip says 重开.
-# - Narrow screens / long titles can overflow → 768/390 document and content widths are asserted.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
@@ -71,7 +63,6 @@ async function overlayText() {
     return (details || source.textContent || '(empty overlay)').trim().slice(0, 4000)
   })
 }
-// dev 服务器的报错浮层会盖住页面、吞掉点击，最后只剩一条 60 秒超时。先把它自己说的话记下来。
 async function assertNoOverlay(where) {
   const text = await overlayText()
   assert.equal(text, null, `dev server error overlay at ${where}: ${text}`)
@@ -276,7 +267,7 @@ try {
     }
     pass(`responsive_${width}_no_horizontal_overflow`)
   }
-  // Real Agent scope feeds the same view; browser authentication remains Human-only in P5b.
+  // Real Agent scope feeds the same view; browser authentication remains Human-only.
   const worker = createAgentProfile({ name: 'Task UI Worker', persona: '普通 Crew 成员能力验收' }, ctx)
   addProjectMember(projectId, worker.id, ctx)
   const groupChat = createCrewChat(projectId, { projectId, title: '非 owner 成员', members: [{ kind: 'human', id: ctx.userId }, { kind: 'agent', id: agent.id }, { kind: 'agent', id: worker.id }], initialOwner: { kind: 'agent', id: agent.id } }, { kind: 'human', userId: ctx.userId, ctx })

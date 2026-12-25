@@ -53,7 +53,6 @@ type MessageMarkdownProps = {
 };
 
 export function MessageMarkdown(props: MessageMarkdownProps) {
-  // 退回到原文的这条路在 hooks 之前分岔：超长正文不值得再跑一遍切片与哨兵回填。
   if (exceedsHtmlLimit(props.body)) return <OversizeHtml body={props.body} />;
   return <MessageMarkdownBody {...props} />;
 }
@@ -88,7 +87,6 @@ function MessageMarkdownBody({
     () => componentsWithSentinels(sentinels, attachmentsById),
     [sentinels, attachmentsById],
   );
-  // 不含 HTML 的消息多挂两个插件只是白花解析时间，按需启用。
   const hasHtml = useMemo(() => containsHtml(body), [body]);
   const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
     () => (hasHtml ? [rehypeRaw, [rehypeSanitize]] : []),
@@ -136,7 +134,6 @@ function componentsWithSentinels(
     fillSentinels(children, sentinels, attachmentsById);
   const components: Record<string, (props: SentinelProps) => ReactNode> = {};
   for (const tag of TEXT_TAGS) {
-    // react-markdown 会额外传 node；它不是 DOM 属性，不能落到元素上。
     components[tag] = ({ children, node: _node, ...rest }) =>
       createElement(tag as ElementType, rest, fill(children));
   }
@@ -246,7 +243,6 @@ function SentinelMark({
     return (
       <span data-testid="message-skill" className="markdown-chip">
         <Icon as={BookOpen} size={13} className="markdown-chip__icon" />
-        {/* 技能芯片与输入区同一副样：图标加名字，正文里那个 `📖` 不再重复一遍。 */}
         <span className="markdown-chip__name">{segment.skill.name}</span>
       </span>
     );
@@ -260,7 +256,6 @@ function SentinelMark({
         className="markdown-chip"
       >
         <Icon as={AtSign} size={13} className="markdown-chip__icon" />
-        {/* 芯片用 @ 图标表达点名，正文里那个 `@` 不再重复一遍。 */}
         <span className="markdown-chip__name">{segment.text.replace(/^@/u, "")}</span>
       </span>
     );

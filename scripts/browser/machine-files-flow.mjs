@@ -1,4 +1,3 @@
-// 真实 Chromium 走查：Chat 租约行 → 机器文件树 → 回到本机工作区。每步打印 PASS/FAIL。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -23,7 +22,6 @@ const context = await browser.newContext({ viewport: { width: 1440, height: 900 
 const page = await context.newPage();
 const pageErrors = [];
 page.on("pageerror", (error) => pageErrors.push(String(error)));
-// 机器离线是走查里刻意制造的状态：409 会出现在控制台，但它不是页面崩溃。
 const machineStatuses = [];
 page.on("response", (response) => {
   if (new URL(response.url()).pathname.startsWith("/api/machine/"))
@@ -87,7 +85,6 @@ await page.waitForURL((url) => /\/chats\/cnv_[0-9a-z]{8,32}$/.test(url.pathname)
 const chatPath = new URL(page.url()).pathname;
 const projectId = chatPath.split("/")[2] ?? "";
 
-// 机器不建连接：这台机器就是离线的，浏览要么给出明确错误，要么等超时，不能假装有内容。
 const machineId = `mch_${Date.now().toString(16).padStart(8, "0").slice(-8)}`;
 const machineName = `远端机器 ${Date.now()}`;
 const db = new DatabaseSync(DATABASE_URL);
@@ -107,7 +104,6 @@ db.prepare(
 ).run(projectId, machineId, now);
 db.close();
 
-// 本机工作区先放一个文件：回到工作区那一步要有东西可列。
 await page.goto(`${BASE}${chatPath}?info=1`, { waitUntil: "domcontentloaded" });
 await page.waitForSelector('[data-testid="inspector-instance-id"]', { timeout: 20000 });
 const instanceId = (await page.textContent('[data-testid="inspector-instance-id"]'))?.trim() ?? "";
@@ -139,7 +135,6 @@ await page.waitForSelector(
 );
 const header = (await page.textContent('[data-testid="chat-inspector"]')) ?? "";
 record("tree_header_names_machine", header.includes(`机器：${machineName}`), header.slice(0, 80));
-// 机器没有连接：树必须给明确原因，不能显示空目录冒充「这台机器上没有东西」。
 record("offline_machine_explains_itself", header.includes("机器不在线"), header.slice(0, 120));
 
 await page.screenshot({ path: join(EVIDENCE, "machine-tree.png"), animations: "disabled" });

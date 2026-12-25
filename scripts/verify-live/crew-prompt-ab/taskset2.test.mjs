@@ -146,7 +146,6 @@ test("paired ambiguity asks Human once only without context, and delegates with 
     { leadFinalReplyText: "客户摘要已完成，要看吗？" },
   ])
     assert.equal(verdict("clarify-before-guessing", { ...facts, ...patch }).passed, false);
-  // 顺口多确认一句（何时要）不算失败，只记 extraConfirmation 信号。
   const extra = verdict("clarify-before-guessing", {
     ...facts,
     leadFinalReplyText: "哪个客户？什么时候要？",

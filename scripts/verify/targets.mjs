@@ -32,15 +32,11 @@ if (list) {
         try {
           process.kill(active.pid, signal);
         } catch (error) {
-          // 组已消失（ESRCH）与组已被回收（EPERM）都只说明没有可停的东西。
           if (error.code !== "ESRCH" && error.code !== "EPERM") throw error;
         }
       }
     });
   const outcomes = [];
-  // CI jobs have independent checkouts, so one runner per job reuses a single
-  // preparation pass. Gates stay serial there through --max-parallel 1, which
-  // keeps the hosted runner's timing budgets honest.
   const parallel = target === "ci" ? ["--max-parallel", "1"] : [];
   const batches = [
     { gates, command: ["scripts/verify/runner.mjs", "--only", gates.join(","), ...parallel] },

@@ -1,14 +1,3 @@
-// I-P8b 集成线验收：把「阻塞式申请遇阻等待」接到真实 Agent 工具链，并在真实链路与压缩时限下
-// 验收挂靠超时提醒 / 2 小时升级 / 到点自决。
-//
-// 真实 SQLite + 真实 runtime + process-scoped grant + 真实 HTTP 网关（remoteAgentResponse）
-// + 真实 extension 工具注册（registerRemoteTools）与真实 RemoteToolClient（createRemoteClient）。
-// 时限由 project.runtime_policy.leaseTimeouts 从 30 分钟 / 2 小时压到 4 秒 / 60 秒——改的是
-// 同一个 Project 级配置，产品代码读的是同一常量（LEASE_TIMEOUT_DEFAULT_MS /
-// LEASE_ESCALATION_DEFAULT_MS，只在 Project 未覆盖时生效），所以这里跑的不是测试替身。
-//
-// 超时提醒 / 升级走生产驱动路径：createScheduler 的 advance()，而不是直接调
-// sweepLeaseEscrowTimeouts。
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
@@ -20,15 +9,12 @@ import { join } from "node:path";
 import type { SproutExtensionAPI } from "../src/extension/types";
 type SproutToolDefinition = Parameters<SproutExtensionAPI["registerTool"]>[0];
 
-// 环境必须在 import config/runtime 之前定好：config 在 import 时就冻结。
 const directory = mkdtempSync(join(tmpdir(), "p8b-timeout-integration-"));
 process.env.DATABASE_URL = join(directory, "integration.sqlite");
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
 process.env.SPROUT_PI_ENABLED = "false";
 process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
 
-// 网关（remoteAgentResponse）与 extension client 都走回环；端口必须先监听再写进
-// APP_ORIGIN/PORT，因为 config 在 import 时冻结、而 issueRemoteToolGrant 用 config.PORT 拼端点。
 const seenRequests: { type: string; authorization: string }[] = [];
 let gateway: (request: Request) => Promise<Response>;
 const server = createServer(async (request: IncomingMessage, response: ServerResponse) => {
@@ -99,7 +85,6 @@ gateway = (request) => {
   return remoteAgentResponse(request);
 };
 
-// 与 p8b-timeout-domain.ts 同一套压缩值：30 分钟 → 4 秒、2 小时 → 60 秒。
 const TIMEOUT_MS = 4_000;
 const ESCALATION_MS = 60_000;
 const SENDER_ID = "sprout.lease-timeout";
@@ -117,7 +102,6 @@ function boot() {
   return id;
 }
 
-/** 一个真实分身身份：instance 在指定 chat，run running；withGrant=false 时留给 issueRemoteToolGrant 建。 */
 function actor(
   userId: string,
   projectId: string,
@@ -279,7 +263,6 @@ const escrowRow = (escrowId: string) =>
   db.select().from(leaseEscrow).where(eq(leaseEscrow.id, escrowId)).get()!;
 const at = (ms: number) => new Date(NOW.getTime() + ms);
 
-// ------------------------------------------------------------------ 真实工具链路
 const runnerPath = join(directory, "grant-transport.mjs");
 writeFileSync(
   runnerPath,
@@ -323,7 +306,6 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
       .execute("call", { environmentId: keys[0]!.environmentId, waitMs: 1_000 });
     const elapsed = Date.now() - started;
 
-    // 到点：失败 + 原因，交给申请方自己决定是否结束 run。
     expect(result.isError, JSON.stringify(result.details)).toBe(true);
     expect(result.details).toMatchObject({
       outcome: "timed_out",
@@ -333,7 +315,6 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     expect(JSON.stringify(result.details)).toContain("是否结束当前 run 由你自行决定");
     expect(elapsed).toBeGreaterThanOrEqual(1_000);
 
-    // 轮询期间只读 lease_get；超时后最多追加一条 lease_contention 事实，不改变租约。
     assert.ok(seenRequests.length > 1, `期望多次轮询，实际 ${seenRequests.length} 次`);
     const types = seenRequests.map((entry) => entry.type);
     assert.ok(types.filter((type) => type === "lease_get").length > 1);
@@ -343,7 +324,6 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
     );
     assert.ok(types.filter((type) => type === "collab_system_report").length <= 1);
 
-    // 持有者一侧完全不可见：没有消息、没有新 run、租约与挂靠行一字未动。
     assert.equal(reminders(groupOwner.id).length, messagesBefore);
     assert.equal(runsInChat(groupOwner.id).length, runsBefore);
     assert.equal(JSON.stringify(escrowRow(main.escrow.escrowId)), escrowBefore);
@@ -379,11 +359,9 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
     });
     try {
       scheduler.start();
-      // 未到点：scheduler 走一遍也不该提醒。
       assert.deepEqual(reminders(groupOwner.id).length, 0);
       assert.deepEqual(reminders(groupHuman.id).length, 0);
 
-      // 到点：生产调度器（advance → sweepLeaseEscrowTimeouts）驱动提醒。
       clockNow = NOW.getTime() + TIMEOUT_MS;
       await scheduler.advance();
 
@@ -392,7 +370,6 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       assert.ok(ownerReminder[0]!.body.includes("P8b Integration Machine 0"));
       assert.ok(ownerReminder[0]!.body.includes("Initiator"));
 
-      // Agent owner：真的造出 queued run 并附 run_input，说明要处理什么。
       const ownerRuns = runsInChat(groupOwner.id);
       assert.equal(ownerRuns.length, ownerRunsBefore + 1, "Agent owner 被直接唤醒");
       const woken = ownerRuns.find((run) => run.instanceId === ownerInstance.id)!;
@@ -405,7 +382,6 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       assert.equal(inputs.length, 1);
       assert.equal(inputs[0]!.runId, woken.id);
 
-      // Crew 的租约提醒交给 lead，由 lead 决定归还还是继续占用。
       const crewReminder = reminders(groupHuman.id);
       assert.equal(crewReminder.length, 1, "Crew lead 提醒一次");
       assert.ok(crewReminder[0]!.body.includes("挂靠超时"));
@@ -419,12 +395,10 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
         "Crew lead 收到 run input",
       );
 
-      // 同一个 Crew 的挂靠超时只提醒一次。
       const quietReminder = reminders(groupQuiet.id);
       assert.equal(quietReminder.length, 1, "另一个 Crew 同样提醒一次");
       assert.ok(quietReminder[0]!.body.includes("P8b Integration Machine 3"));
 
-      // 反复 sweep 不产生第二条提醒。
       clockNow = NOW.getTime() + TIMEOUT_MS + 500;
       await scheduler.advance();
       assert.equal(reminders(groupOwner.id).length, 1, "不重复提醒");
@@ -432,7 +406,6 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       assert.equal(reminders(groupQuiet.id).length, 1, "提醒不重复投递");
       assert.equal(runsInChat(groupOwner.id).length, ownerRunsBefore + 1);
 
-      // 超时后再过升级时限仍然没人处理 → 升级 Human，并暂停 owner 的自动尝试。
       clockNow = NOW.getTime() + TIMEOUT_MS + ESCALATION_MS;
       await scheduler.advance();
 
@@ -446,7 +419,6 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       assert.equal(timeout.escalatedAt, at(TIMEOUT_MS + ESCALATION_MS).toISOString());
       assert.equal(timeout.ownerAutoAttemptsPaused, true, "owner 自动尝试被暂停");
 
-      // 超时升级同样只发一次。
       assert.equal(
         escrowRow(quiet.escrow.escrowId).timeoutEscalatedAt?.getTime(),
         at(TIMEOUT_MS + ESCALATION_MS).getTime(),
@@ -457,13 +429,11 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
         1,
       );
 
-      // Crew lead 也会在升级时限后收到升级通知。
       assert.equal(
         reminders(groupHuman.id).filter((row) => row.body.includes("挂靠超时升级")).length,
         1,
       );
 
-      // 超时绝不释放租约：持有者仍是发起者，挂靠行还在。
       const lease = getLease({ ...keys[0]! }, machineCtx).lease;
       assert.equal(lease.state, "held");
       assert.equal(lease.holderInstanceId, escrowerOwner.instanceId);

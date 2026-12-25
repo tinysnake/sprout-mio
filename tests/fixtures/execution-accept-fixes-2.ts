@@ -1,7 +1,3 @@
-// 真实 SQLite + 真实 OS 子进程 + 真实 Worker 侧登记表：第二轮独立验收 R1/R2 的修复与反证。
-// R1 走真实领域边界（enqueueCancellation / cancelExecution）；R2 走真实协议往返：
-// RemoteDispatcher 的 outbox、runner 的 claim/result 都是真实文件，命令是真实子进程。
-// 私有库、runner token、state-dir 与命令正文都留在 mktemp，不进日志。
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
@@ -75,7 +71,6 @@ const rowCount = () =>
 const diagnosticCount = () =>
   (sqlite.prepare("SELECT COUNT(*) AS n FROM diagnostic_event").get() as { n: number }).n;
 const suspend = (ms: number) => new Promise((done) => setTimeout(done, ms));
-/** 只看内核还认不认这个 pid：命令组没有任何残留才叫收尸完毕。 */
 
 acquireLease({ ...key, action: "acquire", requestId: req(), expectedGeneration: 0 }, firstHolder);
 const secret = "b".repeat(43);
@@ -120,7 +115,6 @@ const exchange = (remote: Record<string, unknown> = {}) => {
   return { used, response };
 };
 exchange();
-/** durable 退出证据在终态 ACK 之前快照：ACK 之后 outbox（含 result.json）就该被清掉。 */
 const watched = new Set<string>();
 function round(worker: RemoteDispatcher) {
   const outgoing = worker.outgoing(1048576);
@@ -168,7 +162,6 @@ const executionFiles = (executionId: string) => {
   const directory = join(stateDirectory, "executions", executionId);
   return existsSync(directory) ? readdirSync(directory) : [];
 };
-/** 取消事实可能被 holder 之外的读取挡住，直接在真实表上读同一条行。 */
 function cancellationOf(executionId: string): ExecutionCancellationView | null {
   const row = sqlite
     .prepare("SELECT * FROM execution_cancellation WHERE execution_id = ?")
@@ -188,7 +181,6 @@ function cancellationOf(executionId: string): ExecutionCancellationView | null {
     failureReason: row.failure_reason as ExecutionCancellationView["failureReason"],
   };
 }
-/** 终态报告的身份来自真实执行行；投递会话就是当初下发它的那一代。 */
 function reportIdentity(executionId: string) {
   const row = sqlite.prepare("SELECT * FROM remote_execution WHERE id = ?").get(executionId) as {
     project_id: string;
@@ -212,7 +204,6 @@ function reportIdentity(executionId: string) {
   };
 }
 
-// ── R1：取消幂等重放不得跳过代次与租约核对 ────────────────────────────────────
 const cancellable = submit(firstHolder, 1, "true");
 exchange();
 const cancelInput = {
@@ -242,7 +233,6 @@ assert.equal(rowCount(), 1);
 assert.equal(diagnosticCount(), beforeDiagnostics);
 pass("R1 反证：幂等重放声明错代次（2 与 4）都是 lease_stale_generation，不写行、不写诊断");
 
-// 执行到终态：终态报告先把它 drain 掉（真实租约动作要求没有未 drain 的下发）。
 exchange({
   results: [
     {
@@ -264,7 +254,6 @@ exchange({
 });
 assert.notEqual(view(cancellable.executionId).terminalAt, null);
 assert.equal(cancellationOf(cancellable.executionId)!.state, "already_exited");
-// 已终态的执行：同一代次的新 requestId 报已终态，而原 requestId 的幂等重放仍返回原取消事实。
 assert.throws(
   () => enqueueCancellation({ ...cancelInput, requestId: req() }, firstHolder),
   fail("cancellation_already_terminal"),
@@ -274,13 +263,11 @@ pass(
   "R1 正证：执行已终态时，原 requestId 的同代次重放仍是同一取消事实，新 requestId 才是 already_terminal",
 );
 
-// 同一 requestId 换个分身重放：没有幂等命中，通道核对说它不是 holder。
 const rowsBeforeSibling = rowCount();
 assert.throws(() => enqueueCancellation(cancelInput, nextHolder), fail("lease_not_holder"));
 assert.equal(rowCount(), rowsBeforeSibling);
 pass("R1 反证：另一个分身拿同一 requestId 重放被拒（不是 holder），不新增取消行");
 
-// 释放到下一代次、由另一个分身接手后，原代次与原 requestId 的重放必须被拒。
 const beforeRows = rowCount();
 releaseLease({ ...key, action: "release", requestId: req(), expectedGeneration: 1 }, firstHolder);
 acquireLease({ ...key, action: "acquire", requestId: req(), expectedGeneration: 2 }, nextHolder);
@@ -292,7 +279,6 @@ assert.throws(
 assert.equal(rowCount(), beforeRows);
 pass("R1 反证：租约换代次换 holder 后，原代次的重放与新建都被拒且不写取消行");
 
-// 人类路径按当前授权管理旧执行；该执行已有终态，必须拒绝新增取消。
 assert.throws(
   () =>
     cancelExecution(
@@ -314,8 +300,6 @@ assert.throws(
 );
 pass("R1 反证：另一用户取消同一执行是 not_found");
 
-// ── R2：快速大输出不得丢尾部却声称完整 ────────────────────────────────────────
-// 释放 + 重新 acquire 之后租约在代次 3，由 nextHolder 持有。
 const generation = 3;
 const burst = submit(nextHolder, generation, "head -c 1800000 /dev/zero | tr '\\0' 'x'", 1000);
 const worker = makeDispatcher();
@@ -336,7 +320,6 @@ for (let index = 0; index < 400; index++) {
   await suspend(1);
 }
 const burstView = view(burst.executionId, nextHolder);
-// 被裁剪之后，不带游标的读取从可读起点开始，并如实说是裁剪，不冒充完整历史。
 assert.ok((burstView.availableFromSequence ?? 1) > 1, "1.8 MB 输出必须触发前缀裁剪");
 const burstFirstPage = readExecutionLog(
   { ...key, executionId: burst.executionId, cursor: null, limitBytes: 65536 },
@@ -348,7 +331,6 @@ assert.ok(
   burstFirstPage.frames.every((frame) => frame.sequence >= burstView.availableFromSequence!),
   "不带游标时不得从被裁掉的前缀开始",
 );
-// 显式早于可读起点的游标仍要报 gap，不静默从新起点续读。
 assert.throws(
   () =>
     readExecutionLog(
@@ -404,7 +386,6 @@ pass(
   `R2 正证：1.8 MB 快速输出共 ${burstLog.producedThroughSequence} 帧，终态 ACK 时已确认 ${ackedAtSettle} 帧（产出位点 ${producedAtSettle}），最终 truncated + availableFrom=${burstLog.availableFromSequence}`,
 );
 
-// R2 反证：终态 ACK 后立刻重启 Worker，遗留帧仍能被新一代连接补送。
 const restarted = submit(nextHolder, generation, "head -c 1800000 /dev/zero | tr '\\0' 'y'", 1000);
 const beforeRestartWorker = makeDispatcher();
 round(beforeRestartWorker);
@@ -426,7 +407,6 @@ assert.ok(
   executionFiles(restarted.executionId).includes("frames.jsonl"),
   "终态 ACK 时 outbox 必须还在，否则补送无从谈起",
 );
-// 真实重启：新连接代次 + 新登记表实例，共用同一个 state-dir。
 session = openWorker({ ...wire, attemptId: randomUUID() }, firstHolder).session;
 seq = 0;
 exchange();

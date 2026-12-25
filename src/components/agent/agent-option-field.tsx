@@ -34,8 +34,6 @@ export function AgentOptionField({
   const [custom, setCustom] = useState(value !== "");
   const mode = custom || value !== "" ? "custom" : "default";
 
-  // 换了对象或服务端事实变化时，模式回到该对象自身的状态，
-  // 不让上一个 profile 的「自定义」意图留在新对象上。
   const syncedInitial = useRef(initial);
   useEffect(() => {
     if (syncedInitial.current === initial) return;

@@ -320,7 +320,7 @@ function runIdOfMessage(messageId: string, instanceId: string): string | undefin
  * 把一条人类消息挂到某个 instance 的活跃 run 上；没有活跃 run 就排队一条新 run。
  * DM 与群/频道派发共用这一步，保证「同一 instance 串行」只有一份实现。
  *
- * 幂等（N01）：同一 (message, agentProfile) 在整条生命周期里至多一条 run、一条输入
+ * 幂等：同一 (message, agentProfile) 在整条生命周期里至多一条 run、一条输入
  * （instance 与 agent profile 在一条对话里一一对应，因此按 instance 判即可）。
  * 重复投递同一个已保存的消息——活跃 run 上重投、或两条 run 都已终结后重投——
  * 返回既有结果，既不抛 `SQLITE_CONSTRAINT_PRIMARYKEY`，也不为每个 Agent 再开第二条 run。
@@ -537,16 +537,6 @@ export function appendTaskStartRunInput(messageId: string, ctx: ProjectContext):
     .immediate();
 }
 
-/**
- * I-P8b T3/T7：挂靠超时提醒唤醒 Group 的 Agent owner。
- *
- * 这是「直接唤醒」：不经 LLM/JEV 判定，直接把提醒消息挂到 owner 在本对话的 instance 上
- * （与人工消息共用一个原语，因此幂等与「同一 instance 串行」的语义完全一致）。
- * 排队出来的 run 由 `queuedRunWork` 交给执行面，唤醒内容就是那条提醒消息本身。
- *
- * 失败（owner 已不在本对话的成员表里、或对话不可达）会抛出，由调用方按 T8 复用既有
- * 重试规则重试；这里不新造退避与次数。
- */
 export function appendSystemOwnerRunInput(
   messageId: string,
   agentProfileId: string,
@@ -572,18 +562,6 @@ export function appendEscrowTimeoutOwnerRunInput(
   return appendSystemOwnerRunInput(messageId, agentProfileId, ctx);
 }
 
-/**
- * `completed` 的 run 把仍未投递的输入交给同一 instance 的下一轮
- * （`docs/communication-decisions.md` 的「当前一轮结束前仍未处理的消息进入下一轮」）。
- *
- * 这是 A01 的唯一解释点：交接靠**改挂输入行**（`run_id` 换成下一轮的 run），不是复制——
- * 一条消息在整条生命周期里只有一条 `agent_run_input`，否则「每条人类消息恰一条输入」就不再成立。
- *
- * 边界：只有 `completed` 交接。`failed` / `aborted` / `interrupted` 保持现状不动，
- * 因为（1）失败可能发生在输入投递之前，自动开下一轮会变成无限重试（A02 的必败 run 就是这种）；
- * （2）人类停止不能被自动开的下一轮抵消（d10/d11，`o-turn-semantics` 也钉住 aborted 后 pending 仍为 pending）。
- * 这两类的处置语义归后续阶段，不在这里用猜测的理由取消。
- */
 function carryPendingInputsToNextRound(run: typeof agentRun.$inferSelect, requestId: string): void {
   const pending = db
     .select({ messageId: agentRunInput.messageId })
@@ -615,14 +593,6 @@ function carryPendingInputsToNextRound(run: typeof agentRun.$inferSelect, reques
   );
 }
 
-/**
- * DM 里唯一的 Agent 是否还在这条对话上（A02）：对话未归档，且该 Agent 仍是 Project 成员。
- *
- * 不能只靠 `chat_effective_member`：它的 DM 分支为了让历史可读，对历史成员放行、不查
- * `project_member`（d19 在 `sendMessage` 里已经补了同一层判定，这是排队入口的那一份）。
- * 少了它，Agent 移出 Project 后旧 DM 仍会接受 Human 消息、落库、排一条必败的 run——
- * 先成功再失败（`remote_run_inactive`），正是 A02 的缺陷。
- */
 function assertDmAgentParticipates(current: Chat, agentProfileId: string): void {
   if (current.archivedAt) throw new AgentRunError("conflict", "对话已归档，不能继续发送消息");
   const membership = db
@@ -1092,7 +1062,7 @@ export function settleAgentRun(
       }
       const settled = transitionAgentRun(id, status, { ...data, assistantMessageId }, ctx);
       if (status === "aborted") stopApprovalCardsForRun(id);
-      // 正常结束时仍未投递的输入交给下一轮（A01）。先落终态再交接：交接要找「同 instance
+      // 正常结束时仍未投递的输入交给下一轮。先落终态再交接：交接要找「同 instance
       // 的活跃 run」，自己刚变成 completed 才算离开活跃集合，否则会把输入改挂回自己。
       if (status === "completed") carryPendingInputsToNextRound(row, ctx.requestId);
       return settled;

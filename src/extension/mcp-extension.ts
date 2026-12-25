@@ -40,11 +40,6 @@ export interface SproutMcpExtension {
   readonly tools: readonly string[];
   /** 诊断通道：最后一次失败文本（`sprout_status` 读它）。 */
   readonly lastError: string | null;
-  /**
-   * 按 catalog 重新对齐连接，并重新读每个连接的 `tools/list`。
-   * 与旧实现的区别见 `orchestrate/sprout-mio-r1/reports/remediation-extension.md`：
-   * 已对齐的连接**不重连**，所以 server 侧的 `list_changed` 不会被一次重连丢掉。
-   */
   refresh(): Promise<SproutMcpRefreshResult>;
   close(): Promise<void>;
 }
@@ -73,7 +68,7 @@ export function mcpSurfaceDiagnostics(): { lastError: string | null } {
 
 /**
  * 一条连接与它的 catalog 身份：只有三者都相同才能复用同一条连接。
- * 身份一变就必须换连接——目标消失不得改投别的 process（standing order 6）。
+ * 身份一变就必须换连接，目标消失不得改投别的 process。
  */
 function connectionKey(registration: McpRegistration, processId: string | undefined): string {
   return [registration.registrationId, registration.registrationRevision, processId ?? ""].join(
@@ -91,25 +86,6 @@ function surfaceError(tools: readonly string[]): Error {
   );
 }
 
-/**
- * 把显式登记的远端 MCP server 装进 Pi 的工具面。
- *
- * 在 `session_start` 或显式租约目标更新时按 `mcp_catalog_get` 的结果连接，绝不扫描宿主
- * `~/.pi/agent/mcp.json`（standing order 7）。每个登记只用它自己那条 process identity，
- * 目标消失就报错，不改投同名 server。
- *
- * 接线位置：与 `registerRemoteTools(pi, remoteClient)` 并列调用一次即可
- * （`scripts/pi-host-runner.mjs` 的 `extensionFactories` 里）。
- *
- * 工具面生效链路（B2 根因，证据见 `reports/remediation-extension.md`）有三段，缺一段
- * 就会「注册成功但对模型不可见」：
- *   1. `registerTool` 进 registry —— Pi 1.4.0 运行期允许，且会 `refreshTools()`；
- *   2. 进 active set（= `getActiveTools()`，即声明给模型）—— 受 `createAgentSession({tools})`
- *      的 allowlist 约束：精确名 allowlist 不含 `mcp__` 条目时 Pi 只保留 registry 不声明；
- *   3. server 真的改了目录 —— 必须先订阅 `notifications/tools/list_changed` 再重列，
- *      否则重连会把新工具一起丢掉。
- * 这里对三段都负责：连接复用、`list_changed` 订阅、以及向 Pi 核对第 2 段。
- */
 export async function registerSproutMcp(
   pi: Pick<SproutExtensionAPI, "registerTool"> &
     SessionEvents &

@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 在临时运行根目录里把部署链路演一遍：首次部署、升级、回滚，全部用本地裸远端。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 REPO_ROOT="$PWD"
@@ -13,8 +12,6 @@ export SPROUT_PORT_PROD=3322
 export SPROUT_DEPLOY_REMOTE="$work/remote.git"
 
 assert_port_free "$(port_for prod)"
-# 演练远端从空裸库开始：直接克隆工作仓库会把它的 main 和标签带进来，
-# 之后推送自造的 main/tag 会因与仓库历史分叉或标签重名而失败。
 git init --quiet --bare --initial-branch=main "$SPROUT_DEPLOY_REMOTE"
 git clone --quiet --shared . "$work/src"
 git -C "$work/src" remote set-url origin "$SPROUT_DEPLOY_REMOTE"

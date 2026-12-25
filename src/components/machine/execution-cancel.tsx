@@ -49,7 +49,6 @@ export function ExecutionCancelControl({
       if (result.ok) onCancelled?.(result.data);
       else setError(result.error);
     } catch {
-      // 抛错不等于取消成功：不写终态，只报没收到结果。
       setError({
         code: "cancellation_delivery_unconfirmed",
         message: "没有收到取消结果，命令可能仍在运行。",

@@ -54,7 +54,6 @@ export function createMachineRefreshSchedule({
     try {
       await refresh();
     } catch {
-      // Retry quietly on the next cycle; manual refresh stays available.
     } finally {
       running = false;
       if (!stopped) {
@@ -66,8 +65,6 @@ export function createMachineRefreshSchedule({
     }
   }
 
-  // 定时分支与原来一致：重新可见只重新排一个周期，不立刻补一次。
-  // revision 分支没有时钟可等，隐藏期间的变化必须靠重新可见补读。
   function onVisibilityChange() {
     if (!visible()) {
       if (revision === undefined) clearTimer();
@@ -93,7 +90,6 @@ export function createMachineRefreshSchedule({
       revision = next;
       if (next === undefined) arm();
       else if (wasInterval) {
-        // 从定时分支切过来：不必立即重取，等 revision 真的变化或重新可见。
         clearTimer();
       } else void run();
     },

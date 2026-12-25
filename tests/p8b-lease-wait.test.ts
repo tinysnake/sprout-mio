@@ -1,5 +1,3 @@
-// I-P8b 的纯域验收（不落库）：等待判定、时长参数与钳断、时限默认值与项目级覆盖、
-// 「等待期间该身份不接其他工作」。这些是 T1/N1–N8 里不依赖数据库的那几面。
 import { expect, test } from "vite-plus/test";
 import {
   DEFAULT_LEASE_TIMEOUTS,
@@ -42,7 +40,6 @@ test("时限默认是 30 分钟与 2 小时，项目级覆盖可压到秒级", (
   expect(LEASE_ESCALATION_DEFAULT_MS).toBe(7_200_000);
   expect(resolveLeaseTimeouts(undefined)).toEqual(DEFAULT_LEASE_TIMEOUTS);
   expect(resolveLeaseTimeouts({})).toEqual(DEFAULT_LEASE_TIMEOUTS);
-  // JSON 列里的旧行没有这个字段、或被写坏，都必须回落到默认值，而不是让读取失败。
   expect(resolveLeaseTimeouts({ other: true })).toEqual(DEFAULT_LEASE_TIMEOUTS);
   expect(resolveLeaseTimeouts({ timeoutMs: 1_000 })).toEqual(DEFAULT_LEASE_TIMEOUTS);
   expect(resolveLeaseTimeouts({ timeoutMs: 1_000, escalationMs: 2_000 })).toEqual({
@@ -186,7 +183,6 @@ test("等待期间该身份不接其他工作：同身份的第二次等待被�
     },
   });
   expect(second).toEqual({ ok: false, reason: "identity_busy" });
-  // 另一个身份不受影响：等待是每个身份自己的事。
   expect(leaseWaitBusy("ins_other")).toBe(false);
   release!();
   const settled = await first;

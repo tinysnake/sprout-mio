@@ -1,6 +1,3 @@
-// UI review 反馈 7 的浏览器自证：从 chat inspector 的 profile 链接进入 agent 详情后，
-// 「返回对话」必须回到同一个 chat（保留 chatId 与 inspector），直接打开 /agents/:id
-// 时返回目标只能是 /agents 列表，不凭空造 chatId。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
 import { chatInspectorPath, createProject, waitForChats } from "./ui-navigation.mjs";

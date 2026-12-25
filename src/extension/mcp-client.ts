@@ -59,20 +59,6 @@ export function relayBinding(
   };
 }
 
-/**
- * 建一个 Pi 原生 MCP 客户端，transport 是 Sprout 中继。
- *
- * 顺序在这里是设计要点，不能重排：
- *   1. `new McpClient(...)`（capabilities 里只宣告真装了 handler 的 sampling/elicitation）
- *   2. `setRequestHandler("roots/list" | "sampling/createMessage" | "elicitation/create")`
- *   3. `await client.connect(transport)` —— `initialize` 此刻才发
- *
- * 只有先装 handler 再 connect，`initialize` 的 capabilities 才带得上 sampling，服务端
- * 才会在握手后向我们发起反向请求。`McpClient.connect()` 会读 `options.capabilities` 组装
- * `initialize` 参数（pi-mcp `client.js:125-138`），装晚了那一轮就没有宣告，而
- * `createMcpExtension` 既不暴露 client 也不给 transport 工厂注入点，所以这里必须自己
- * `new McpClient`。改动顺序会静默丢掉反向请求能力，请勿「顺手重排」。
- */
 export async function connectSproutMcp(
   piMcp: PiMcpModule,
   remote: RemoteToolClient,

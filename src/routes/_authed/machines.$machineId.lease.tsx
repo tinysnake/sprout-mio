@@ -35,8 +35,6 @@ export const Route = createFileRoute("/_authed/machines/$machineId/lease")({
       getProjectInfoHubFn({ data: { projectId: deps.projectId } }),
       listProjectsFn(),
     ]);
-    // 执行事实受 Project × Machine 的范围约束：Machine 不属于这个 Project 时，服务端会按
-    // 范围规则拒绝列表请求，页面不该因此显示一个原始错误码。范围以租约事实为准。
     const inScope =
       info.ok && info.data.leases.items.some((item) => item.machineId === params.machineId);
     const executions = inScope
@@ -55,12 +53,9 @@ function MachineLeasePage() {
   const { projectId } = Route.useSearch();
   const navigate = useNavigate();
   const canGoBack = useCanGoBack();
-  // 租约页的事实也走同一条 revision：机器状态、租约、执行、fencing 收据都在里面。
   const activity = useMachineActivity({ machineId, ...(projectId ? { projectId } : {}) });
   const router = useMachineRefresh({ revision: activity.revision });
   const { enrollment, setEnrollment } = useMachineEnrollment();
-  // 执行列表在 loader 里已经查过；日志读取、取消与连接事实都接到真实服务端入口，
-  // 不在页面里另造在线状态或取消结果。
   const executionsResult = data?.executions ?? null;
   const executions = executionsResult?.ok ? executionsResult.data : [];
   const executionsError = executionsResult && !executionsResult.ok ? executionsResult.error : null;
@@ -69,15 +64,11 @@ function MachineLeasePage() {
     executions,
     listError: executionsError,
   });
-  // 从长页面（如 Project settings 底部）点进来时，滚动容器会沿用上一页的位置，
-  // 导致租约页直接停在底部。进入本页时把页面滚动回顶部；返回时不干涉历史恢复。
   useEffect(() => {
     const scroller = document.querySelector<HTMLElement>('[data-testid="machine-lease-page"]');
     if (scroller) scroller.scrollTop = 0;
     if (typeof window !== "undefined") window.scrollTo({ top: 0 });
   }, [machineId, projectId]);
-  // 租约页有多条入口路径（Machines 列表、Machine 详情、Project settings），
-  // 返回必须沿真实历史回去，不能硬编码某一个来源；只有直接打开（无历史）才用 fallback。
   const back = (
     <PageBackButton
       testId="machine-detail-back"

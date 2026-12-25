@@ -1,7 +1,3 @@
-/*
- * 变量桥接：control-ui 的 tree.css 用一层自己的变量（--cui-*、--hover-fill 等）。
- * 这里把它们逐一指向项目的语义 token，样式规则本身不动，避免两套色板打架。
- */
 [data-control-family="tree"] {
   --radius-popup-item: var(--control-radius);
   --hover-fill: var(--hover);

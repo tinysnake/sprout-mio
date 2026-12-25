@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 停止实例：先 SIGTERM，十秒不退再 SIGKILL。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

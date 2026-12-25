@@ -26,16 +26,12 @@ describe("工具链接口门禁", () => {
   });
 
   it("参与判断的时间只能注入，不能就地读时钟", () => {
-    // 注入的默认值写成 now = Date.now（引用），就地读时钟写成 Date.now()（调用）。
-    // 只有后者能让一段时间参与分支，所以这里只禁后者。
     const reads = sourceFiles()
       .map((file) => ({
         file: relative(sourceRoot, file),
         reads: readFileSync(file, "utf8").match(/Date\.now\(\)/g)?.length ?? 0,
       }))
       .filter(({ reads }) => reads > 0);
-    // domain/project.ts 那一处已改为参数注入，domain 层不再就地读时钟。
-    // 新增的每一处都必须改成参数注入或走 Effect 的 Clock，见 docs/architecture-direction.md。
     expect(reads).toEqual([]);
   });
 });

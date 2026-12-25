@@ -1,5 +1,3 @@
-// 真实生产入口造一份可备份的库：账号、Project、群聊消息、Task、租约、运行中的 run 与已下发执行。
-// 只用于 p7 存储门禁；所有写入都经过 src 的领域/服务层，不为门禁直写业务行。
 import { randomUUID } from "node:crypto";
 import { ID_PREFIXES, newId } from "../../../src/contracts/ids";
 import { sqlite } from "../../../src/db";

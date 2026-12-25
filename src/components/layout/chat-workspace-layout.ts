@@ -1,20 +1,3 @@
-/**
- * Chat 工作区的纯布局计算：列宽、断点与 inspector 的拖拽边界。
- * 这里不依赖 React 或路由，浏览器与单元测试读同一份规则。
- *
- * 公式取自归档原型的实测几何（design/archive/opendesign-p1p2 的
- * useInfoHubWidth），不另立「最小聊天宽度」之类的任意数字：
- *
- *   railHub 时列表 = clamp(viewport * 0.18, 160, 220)
- *   常规列表      = viewport >= 1360 ? 272 : clamp(viewport * 0.2, 220, 272)
- *   chatFloor     = viewport >= 1200 ? 560 : 460
- *   hubMax        = max(240, min(480, floor(viewport - sidebarWidth - list - chatFloor)))
- *   hub           = clamp(preferred(默认 320), 240, hubMax)
- *
- * 断点与 docs/frontend-design.md 的已确认行为同值，也与 theme.css 的
- * desktop(901px) / wide(1200px) 一致。窄桌面打开 inspector 时侧栏先让位
- * 成 64px 图标栏（AppShell 完成），列表继续保留并压到 160–220px。
- */
 export const CHAT_LAYOUT = {
   desktopMinWidth: 901,
   wideMinWidth: 1200,

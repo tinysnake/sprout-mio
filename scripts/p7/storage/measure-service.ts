@@ -1,5 +1,3 @@
-// F8a/F8b 本地服务基线：生产构建、真实 HTTP、固定样本与并发。只测本地 handler 与 SQLite，
-// 模型宿主显式关闭；任何把模型等待混进样本的采集都会越过本地包络而被门禁拒绝。
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
@@ -60,9 +58,7 @@ async function waitFor(condition: () => Promise<boolean> | boolean, timeoutMs: n
   while (Date.now() < deadline) {
     try {
       if (await condition()) return;
-    } catch {
-      // 继续等。
-    }
+    } catch {}
     await new Promise((resolveDelay) => setTimeout(resolveDelay, 100));
   }
   throw new Error(`等待超时 ${timeoutMs}ms`);

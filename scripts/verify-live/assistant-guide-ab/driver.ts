@@ -159,7 +159,6 @@ try {
     );
     const replyFile = join(directory, `${test.id}-reply.md`);
     writeFileSync(replyFile, reply);
-    // 每条 assistant 文本另存纯文本，让中间输出的 HTML 也能定位到真实行号。
     const theme = readFileSync("src/theme.css", "utf8");
     const issues = checkCase(test, reply, [reply], theme);
     let caseFailed = issues.length > 0;

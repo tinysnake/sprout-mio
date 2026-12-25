@@ -186,8 +186,6 @@ try {
     [steerId],
   );
 
-  // The first process is suspended while owning the lock. The second must wait until
-  // the independent watchdog kills it and the kernel releases the same lock inode.
   const second = openRunner("attempt-two", file, true);
   const lockDeadline = Date.now() + 10000;
   while (

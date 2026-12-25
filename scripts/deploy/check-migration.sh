@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# 在库副本上先跑一次迁移，比对迁移前后的表名单，通过才允许动正式库。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 source_db="${1:-}"
 app_dir="${2:-$REPO_ROOT}"
-# 允许消失的表要事先申报；申报跟着应用目录走，跟声明它的那次迁移一起被评审。
 declared="$app_dir/scripts/deploy/declared-drops.txt"
 [[ -f "$source_db" ]] || fail "没有可演练的库：$source_db"
 [[ -d "$app_dir" ]] || fail "没有可用的应用目录：$app_dir"
@@ -28,7 +26,6 @@ table_names "$copy" >"$work/after.txt"
 integrity="$(sqlite_scalar "$copy" "PRAGMA integrity_check;")"
 [[ "$integrity" == "ok" ]] || fail "迁移后副本完整性检查失败：$integrity"
 
-# 判据是表名单而不是表数量：删一张又加一张的表数量变化看不出来，丢表却能看出来。
 undeclared="$(migration_undeclared_drops "$work/before.txt" "$work/after.txt" "$declared")"
 [[ -z "$undeclared" ]] \
   || fail "迁移后这些表消失了但没有申报（确实要删就写进 ${declared}）：$(printf '%s ' $undeclared)"

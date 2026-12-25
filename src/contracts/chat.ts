@@ -23,17 +23,6 @@ export const chatOwnerSchema = z.object({
 });
 export type ChatOwner = z.infer<typeof chatOwnerSchema>;
 
-/**
- * 会话的治理事实（裁定 d6 / d45）：Owner 与「当前行动者能不能做什么」由领域层一次算好，
- * 页面只读这份结果。页面自己拼 facts 连续两轮出错（Agent owner 的兜底入口丢失、标题门槛漂移），
- * 所以身份比较只允许出现在 `domain/chat-capabilities.ts` 一处。
- *
- * `projectCreatedBy` 只在 `ownerKind === "agent"` 时是兜底治理者；`readOnlyReason` 是领域层给出的
- * 只读说明，页面直接展示，不再自己判断「为什么不能」。
- *
- * 这里只放「谁能做什么」：`owner`、`governanceRevision` 已经在同一会话的 `chat` 上，
- * 不复写一份，避免两处同步。
- */
 export const chatOwnerFactsSchema = z.object({
   ownerKind: memberKind,
   ownerId: z.string().min(1),
@@ -264,7 +253,7 @@ export type ChatSessionInstance = z.infer<typeof chatSessionInstanceSchema>;
 
 /**
  * 会话读模型（多 Agent）：同一份读法按 kind 分形。
- * - `dm` 的形状与改造前的 `ChatDetail` 逐字段一致（P2 冻结），只多出判别字段 `kind`；
+ * - `dm` 的形状与 `ChatDetail` 逐字段一致，只多出判别字段 `kind`；
  * - `crew` 带自己的成员与分身集合，不共用 DM 的 `{ chat, instance }`。
  */
 export const dmChatSessionSchema = z.object({
@@ -296,11 +285,6 @@ export type ChatSession = z.infer<typeof chatSessionSchema>;
 
 /** DM 会话详情：DM 恰有一个分身；Crew 与委派子对话的会话详情见 `ChatSession`（不共用本形状）。 */
 export type ChatDetail = { chat: Chat; instance: AgentInstance };
-/**
- * @deprecated 名称把「一对一」写进了通用类型，I-P5a 起统一用 ChatDetail。
- * 别名只保留一个阶段，新代码不要再引用它。
- */
-export type DirectChat = ChatDetail;
 
 export const sendMessageInput = z.object({
   senderKind: memberKind,

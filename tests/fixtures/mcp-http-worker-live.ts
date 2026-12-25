@@ -422,7 +422,6 @@ try {
     "PASS real Worker CLI rapid close and close before attached fact commit; process slot released",
   );
   const first = open();
-  // Bypass the gateway guard to prove SQLite itself rejects a second active row.
   assert.throws(
     () =>
       db
@@ -614,7 +613,6 @@ try {
       newWhen: journal.entries.at(-1).when,
     },
   };
-  // The gate reads this pid back and checks liveness itself; this file never claims termination.
   const gateObservationPath = process.env.Y2_GATE_RAW;
   if (gateObservationPath)
     await writeFile(gateObservationPath, JSON.stringify({ managedPid }), { mode: 0o600 });

@@ -377,7 +377,6 @@ try {
     await page.locator('[data-testid="repo-prepare"]').click()
     await page.waitForSelector('[data-testid="repo-panel-error"]', { timeout: 20000 })
     const errorMeta = await page.locator('[data-testid="repo-panel-error-meta"]').textContent()
-    // 裁定 d43：普通失败页只给错误码，requestId 只在 not_found 诊断块里出现。
     assert.match(errorMeta, /conflict/, 'failure shows the error code')
     assert.doesNotMatch(errorMeta, /req_/, 'failure page hides the internal request id')
     assert.match(await page.locator('[data-testid="repo-panel-error"]').textContent(), /no-such\.git|不存在/)

@@ -12,7 +12,7 @@ observations that run captured must not appear in the gate's stdout, run log, cl
 or published evidence.
 
 Usage:
-  python3 scripts/verify/z3-mcp-acceptance-mutations.py            # all cases
+  python3 scripts/verify/z3-mcp-acceptance-mutations.py
   python3 scripts/verify/z3-mcp-acceptance-mutations.py --list
   python3 scripts/verify/z3-mcp-acceptance-mutations.py --only clean --only x3-evidence-removed-after-success
 """
@@ -40,11 +40,9 @@ X2_FIXTURE = Path("tests/fixtures/mcp-extension-live.ts")
 Y2_FIXTURE = Path("tests/fixtures/mcp-http-worker-live.ts")
 INSTALL_TIMEOUT_SECONDS = 300
 CLONE_TIMEOUT_SECONDS = 120
-# The gate's own probe cap is 300 s; give the whole gate room and fail loudly if it hangs.
 CASE_TIMEOUT_SECONDS = 420
 
 STATUS_RE = re.compile(r"^(PASS|FAIL|INCONCLUSIVE) R1-(\d) ", re.M)
-# The artifact the probe writes for the gate only. It is the one file allowed to hold raw values.
 PRIVATE_ARTIFACT = "x3-observations.json"
 LONG_BASE64_RE = re.compile(r"[A-Za-z0-9+/]{400,}={0,2}")
 
@@ -84,7 +82,6 @@ def mutate(path: Path, old: str, new: str) -> None:
     path.write_text(content.replace(old, new))
 
 
-# ---------------------------------------------------------------- the mutations
 
 def weaken_image_comparison(fixture: Path) -> None:
     """The probe stops comparing bytes. The witness it captures is still published verbatim."""
@@ -344,21 +341,18 @@ def assert_configured_service_terminated(y2: Path) -> None:
 
 def build_mutations() -> list[Mutation]:
     return [
-        # Required class 1: real byte comparison gone, probe still exits 0, witness disagrees.
         Mutation(
             "image-comparison-removed",
             FIXTURE,
             "探针只比长度，Pi 与 server 的图片字节实际不同",
             lambda copy: (weaken_image_comparison(copy / FIXTURE), corrupt_server_image(copy / FIXTURE)),
         ),
-        # Required class 2: real structuredContent comparison gone, probe still exits 0.
         Mutation(
             "structured-comparison-removed",
             FIXTURE,
             "探针只比类型，structuredContent 的 humidity 不同",
             lambda copy: (weaken_structured_comparison(copy / FIXTURE), corrupt_server_structured(copy / FIXTURE)),
         ),
-        # Required class 3: the bounded raw observation path is deleted or replaced.
         Mutation(
             "raw-observation-path-removed",
             FIXTURE,
@@ -377,7 +371,6 @@ def build_mutations() -> list[Mutation]:
             "探针不写原始观察值且不自查，仍以 0 退出并声明已捕获",
             lambda copy: drop_observation_write_and_self_check(copy / FIXTURE, copy / X3_SCRIPT),
         ),
-        # Required class 4: x3 exits 0 and deletes what it produced.
         Mutation(
             "x3-evidence-removed-after-success",
             X3_SCRIPT,
@@ -390,15 +383,12 @@ def build_mutations() -> list[Mutation]:
             "x3 成功退出后删掉原始观察值文件",
             lambda copy: delete_observations_after_success(copy / X3_SCRIPT),
         ),
-        # Extra: the bounded-shape contract, which a truncated or non-PNG witness must not slip past.
         Mutation(
             "observation-not-a-png",
             FIXTURE,
             "Pi 侧原始观察值不是 PNG",
             lambda copy: replace_image_with_non_png(copy / FIXTURE),
         ),
-        # Round 4: M1/M3/M4/M5/M6. Each probe still exits 0 and still reports success; the gate
-        # rejects it because the value it needs comes from an observation the mutation destroyed.
         Mutation(
             "tools-list-comparison-removed",
             X2_FIXTURE,
@@ -434,8 +424,6 @@ def build_mutations() -> list[Mutation]:
             lambda copy: hardcode_stale_generation(copy / GATE),
             expected_clause=5,
         ),
-        # Round 7: the three remaining evidence-production paths. Each probe still exits 0 (or
-        # in the y2 case exiting 1 must itself be enough), and the target clause must be FAIL.
         Mutation(
             "official-sdk-connections-removed",
             GATE,
@@ -460,7 +448,6 @@ def build_mutations() -> list[Mutation]:
     ]
 
 
-# ---------------------------------------------------------------- the harness
 
 def clause_statuses(stdout: str) -> dict[int, str]:
     found = {int(number): state for state, number in STATUS_RE.findall(stdout)}
@@ -507,12 +494,10 @@ def assert_no_raw_values(name: str, copy: Path, output: str) -> None:
     for needle in captured_observations(copy):
         if needle in haystack:
             raise DriverError(f"{name}: a captured raw observation is visible in gate output or evidence")
-    # Catch a witness the gate itself never captured, e.g. a substituted image.
     if LONG_BASE64_RE.search(haystack):
         raise DriverError(f"{name}: gate output or evidence contains a long base64 run")
-    # The publishable probe evidence carries a commitment to the private artifact, never content.
     published_path = run_dir(copy) / "x3-evidence.json"
-    if published_path.exists():  # a mutation may delete it; then there is nothing to publish
+    if published_path.exists():
         published = json.loads(published_path.read_text())
         for forbidden in ("piImageBase64", "serverImageBase64", "piStructuredContent", "serverStructuredContent"):
             if forbidden in json.dumps(published):
@@ -546,8 +531,6 @@ def prepare(copy: Path, source: Path, baseline: str) -> None:
         )
         if applied.returncode:
             raise DriverError(f"could not apply source changes: {applied.stderr.strip()}")
-    # Each copy owns its dependencies: no shared directory, so nothing one case writes can be
-    # mistaken for another case's evidence.
     install = run(["pnpm", "install", "--frozen-lockfile", "--offline"], copy, timeout=INSTALL_TIMEOUT_SECONDS)
     if install.returncode:
         raise DriverError(f"dependency install failed: {install.stderr.strip()[-400:]}")
@@ -654,7 +637,6 @@ def main() -> int:
             results.append(run_case(name, by_name.get(name), source=source, baseline=baseline, temp_root=temp_root))
             print(json.dumps(results[-1], ensure_ascii=False), flush=True)
             if not args.keep:
-                # Each case is several hundred MB of installed dependencies; keep the disk bounded.
                 shutil.rmtree(temp_root / name, ignore_errors=True)
     finally:
         if args.keep:

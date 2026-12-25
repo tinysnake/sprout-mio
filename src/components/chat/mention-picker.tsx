@@ -109,7 +109,6 @@ export function MentionPicker({
             aria-selected={index === activeIndex}
             data-testid={`mention-option-${index}`}
             data-member-name={member.name}
-            // mousedown 就选中：等 click 时 textarea 已经 blur，浮层先收起来了。
             onMouseDown={(event) => {
               event.preventDefault();
               onPick(member);

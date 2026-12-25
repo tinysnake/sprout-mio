@@ -2194,7 +2194,7 @@ export const agentRun = sqliteTable(
     configSnapshot: text("config_snapshot", { mode: "json" }).$type<RunConfigSnapshot>(),
     // 收尾时的工作记录：写入后不再变化，供消息底部回看这一轮做过什么。
     activity: text("activity", { mode: "json" }).$type<RunActivity>(),
-    // 回复消息必须与 run 同属一个 chat（裁定 d9）。单列 message(id) 外键被这条复合外键覆盖，
+    // 回复消息必须与 run 同属一个 chat。单列 message(id) 外键被这条复合外键覆盖，
     // 不再重复声明；目标由 message 上的 uniqueIndex("message_id_chat_unique") 提供。
     assistantMessageId: text("assistant_message_id"),
   },
@@ -3525,7 +3525,7 @@ export const leaseEscrow = sqliteTable(
     claimPayloadHash: text("claim_payload_hash"),
     closedAt: integer("closed_at", { mode: "timestamp_ms" }),
     /**
-     * I-P8b 挂靠超时：只记事实，不参与占用与权限判定。超时绝不释放租约（T6），
+     * 挂靠超时只记事实，不参与占用或权限判定。超时绝不释放租约，
      * 这里四列的意义仅是「提醒过一次没有」「唤醒投递要不要重试」「升级过没有」。
      */
     timeoutNotifiedAt: integer("timeout_notified_at", { mode: "timestamp_ms" }),

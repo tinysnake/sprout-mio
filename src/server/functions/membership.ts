@@ -93,12 +93,6 @@ export const membershipViewFn = createServerFn({ method: "POST" })
 
 export type MembershipBoundaryView = MembershipView | null;
 
-// ---------------------------------------------------------------------------
-// 关系列表与只读历史：只组装 `MembershipView` / `PendingFactView` 与既有收据行，
-// 不新增业务事实，也不把 epoch / generation 的授权判断搬到客户端。
-// 实际读取放在 server-only 模块里动态加载，避免客户端入口引入数据库模块。
-// ---------------------------------------------------------------------------
-
 export type {
   MachineRelationView,
   MembershipHistoryView,

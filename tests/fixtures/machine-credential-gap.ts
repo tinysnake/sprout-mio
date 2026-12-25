@@ -28,7 +28,6 @@ const ctx = { now, bootId, requestId, userId: "owner" };
 const created = createMachine({ name: "缺少凭据的机器" }, ctx);
 const machineId = created.detail.machine.id;
 
-// 直接删凭据行模拟数据不一致：产品入口在同一事务里建机器与凭据，只有外部写入才会留下这个缺口。
 sqlite.pragma("foreign_keys = OFF");
 sqlite.prepare("DELETE FROM machine_credential WHERE machine_id = ?").run(machineId);
 sqlite.pragma("foreign_keys = ON");

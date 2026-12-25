@@ -84,7 +84,6 @@ export function createInfoHubPolling({
       if (pause) onState?.(pause);
       return;
     }
-    // 推送可用时只保底读一次：漏掉的事件由 revision 比较自己纠回来。
     const interval = changes?.connected()
       ? scope.query.view === "project"
         ? CHANGE_SAFETY_POLL_MS.project
@@ -202,7 +201,6 @@ export function createInfoHubPolling({
   window.addEventListener("online", resume);
   window.addEventListener("offline", resume);
   const unsubscribe = changes?.subscribe(wake);
-  // 断开后立刻退回轮询节奏，不让已经排上的安全间隔继续生效。
   const unsubscribeState = changes
     ? onChangeStreamState(() => {
         if (stopped || inFlight) return;

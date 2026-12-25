@@ -63,6 +63,15 @@ function preference(name: string) {
   }
 }
 
+function rememberPreference(name: string, value: string) {
+  try {
+    localStorage.setItem(name, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 const navClass =
   "flex min-h-[38px] w-full items-center gap-2.5 rounded-control px-2.5 py-2 text-left text-xs font-medium text-muted-foreground hover:bg-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring";
 const popupClass =
@@ -348,18 +357,10 @@ export function AppShell({
   useEffect(() => {
     if (!contextualProjectId || project?.id !== contextualProjectId) return;
     setPreferredProject(contextualProjectId);
-    try {
-      localStorage.setItem("sprout:last-project", contextualProjectId);
-    } catch {
-      /* Storage is optional. */
-    }
+    rememberPreference("sprout:last-project", contextualProjectId);
   }, [contextualProjectId, project?.id]);
   useEffect(() => {
-    try {
-      localStorage.setItem("sprout:sidebar-collapsed", String(collapsed));
-    } catch {
-      /* Storage is optional. */
-    }
+    rememberPreference("sprout:sidebar-collapsed", String(collapsed));
   }, [collapsed]);
 
   function openProjectCreation() {
@@ -492,7 +493,6 @@ export function AppShell({
               >
                 <Icon as={FolderKanban} />
                 <span className="max-w-full truncate">Projects</span>
-                {/* 说明行始终占位，避免有说明的项把图标顶高。 */}
                 <span aria-hidden="true" className="text-[9px] leading-3" />
               </Popover.Trigger>
               <Popover.Portal>

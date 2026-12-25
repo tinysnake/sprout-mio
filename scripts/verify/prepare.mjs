@@ -134,8 +134,6 @@ async function produce(args, environment, logPath) {
     try {
       process.kill(-child.pid, signal);
     } catch (error) {
-      // 生产者自己就是组长：组还在就是我们的组，信号到得了。EPERM 只可能是组号已被回收
-      // 给别人，那就没有我们的东西可停了，再打第二次就是打别人的进程组。
       if (error.code === "ESRCH" || error.code === "EPERM") return;
       throw error;
     }

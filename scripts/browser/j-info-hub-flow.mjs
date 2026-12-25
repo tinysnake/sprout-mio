@@ -86,7 +86,6 @@ async function createProfile(name, persona) {
   await page.fill('[data-testid="agent-name-input"]', name);
   await page.fill('[data-testid="agent-persona-input"]', persona);
   await page.click('[data-testid="agent-submit"]');
-  // 注册已播种一个默认 profile，等本次新建的出现在列表里。
   await page.waitForFunction(
     (target) =>
       [...document.querySelectorAll('[data-testid="agent-item-name"]')].some(
@@ -136,7 +135,6 @@ await check("create_two_profiles_join_one", async () => {
   await page.waitForSelector('[data-testid="add-member-select"]', { timeout: 20000 });
   await page.selectOption('[data-testid="add-member-select"]', { label: joinedName });
   await page.click('[data-testid="add-member-submit"]');
-  // 注册播种的默认 Agent 已是成员，等本次加入的那个出现即可。
   await page.waitForFunction(
     (name) =>
       [...document.querySelectorAll('[data-testid="member-item-name"]')].some(
@@ -164,14 +162,12 @@ await check("create_two_profiles_join_one", async () => {
 await check("start_dm_and_send_two_messages", async () => {
   await page.goto(`${BASE}${projectPath}/chats`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="dm-member-item"]', { timeout: 20000 });
-  // 成员里还有默认 Agent，按本次加入的 profile id 点它的「发起对话」。
   await page.click(`[data-testid="dm-start"][data-agent-profile-id="${joinedId}"]`);
   await page.waitForURL((url) => /\/chats\/cnv_[0-9a-f]{8,16}$/.test(url.pathname), {
     timeout: 20000,
   });
   chatPath = pathOf();
   chatId = chatPath.split("/").pop() ?? "";
-  // 身份事实只在会话详情（Chat 视角的 Info Hub）里展示：打开 `?info=1` 后从 inspector 读取 Instance。
   await navigate(page, chatInspectorPath(chatPath));
   await page.waitForSelector('[data-testid="inspector-instance-id"]', { timeout: 20000 });
   instanceId = (await page.textContent('[data-testid="inspector-instance-id"]'))?.trim() ?? "";
@@ -201,7 +197,6 @@ await check("hub_agents_panel_lists_only_member_with_dm_link", async () => {
   await openProjectInfoHub(page);
   const panel = await page.evaluate(() => {
     const root = document.querySelector('[data-testid="info-hub-project-agents"]');
-    // 面板里可能有多位成员，按名字定位本次加入的那一项再取它的人设。
     const items = [...document.querySelectorAll('[data-testid="info-agent-item"]')];
     return {
       text: root?.textContent ?? "",
@@ -225,7 +220,6 @@ await check("hub_agents_panel_lists_only_member_with_dm_link", async () => {
   const joined = panel.people.find((person) => person.name === joinedName);
   record(
     "hub_agents_panel_lists_only_member_with_dm_link",
-    // 面板列出 Project 成员（含播种的默认 Agent），但不含未加入的那个。
     panel.names.includes(joinedName) &&
       !panel.names.includes(outsiderName) &&
       !panel.text.includes(outsiderName) &&
@@ -236,11 +230,7 @@ await check("hub_agents_panel_lists_only_member_with_dm_link", async () => {
 });
 
 await check("lease_facts_render_real_state", async () => {
-  // P4b 之后租约区投影真实 machine_lease 事实：这里没有租约，渲染明确空态与可操作表单，
-  // 不再是「未实现」占位。原断言保护的 Info Hub 真实集合、无成功空值文案与可达性全部保留。
   await openProjectInfoHub(page);
-  // 关系事实是异步读的：面板先出加载态，加载态消失前 machine-empty 与 machine-item 都不在，
-  // 直接读会把「正在读取关系事实」当成空态。
   await page
     .locator('[data-testid="info-hub-project-machines-current-loading"]')
     .waitFor({ state: "detached", timeout: 30000 });
@@ -275,7 +265,6 @@ await check("lease_facts_render_real_state", async () => {
       Boolean(leaseFacts.leasesSection) &&
       (leaseFacts.leasesEmpty ?? "").includes("还没有租约记录") &&
       !leaseFacts.leasesList &&
-      // 租约管理表单移出 Project settings；这里只保留指向 Machine 详情租约区块的入口。
       !leaseFacts.mutationForm &&
       leaseFacts.manageFormInProjectSettings === 0 &&
       leaseFacts.staleNoticeBadges.length === 0 &&
@@ -295,7 +284,6 @@ await check("lease_facts_render_real_state", async () => {
 await check("hub_dm_link_opens_chat", async () => {
   await page.click('[data-testid="info-agent-dm-link"]');
   await page.waitForURL((url) => url.pathname === chatPath, { timeout: 20000 });
-  // Chat 视角的 Info Hub 就是会话详情面板，打开它才能断言；URL 只多了恢复用的浏览参数。
   await navigate(page, chatInspectorPath(chatPath));
   await page.waitForSelector('[data-testid="inspector-instance-id"]', { timeout: 20000 });
   record("hub_dm_link_opens_chat", pathOf() === chatPath, `面板 DM 链接跳转到 ${pathOf()}`);
@@ -303,16 +291,13 @@ await check("hub_dm_link_opens_chat", async () => {
 
 await check("chat_facts_render_on_chat_page", async () => {
   await page.waitForSelector('[data-testid="inspector-instance-id"]', { timeout: 20000 });
-  // 页面反馈后，Info Hub 的 Chat 事实不再嵌在会话详情里重复一份；这里断言的就是会话详情自己的事实。
   const state = await page.evaluate(() => {
-    // 右栏「活动」段默认收起：innerText 只在展开后才有内容。
     const activity = document.querySelector('[data-testid="chat-details-activity"]');
     if (activity instanceof HTMLDetailsElement && !activity.open) activity.open = true;
     return {
       instance: document
         .querySelector('[data-testid="inspector-instance-id"]')
         ?.textContent?.trim(),
-      // DM 右栏不渲染成员清单：对话对象由顶部的对方资料块承载，这里断言那一块就是流程里加入的 Agent。
       counterpartName: document
         .querySelector(
           '[data-testid="chat-details-counterpart"] [data-testid="inspector-agent-name"]',

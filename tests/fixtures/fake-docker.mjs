@@ -1,9 +1,4 @@
 #!/usr/bin/env node
-/**
- * A stateful Docker CLI double for provider tests. It persists containers, volumes and
- * their files under SPROUT_FAKE_DOCKER_STATE, and executes `docker exec` commands against
- * the volume directory. It never talks to a real Docker daemon.
- */
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import {

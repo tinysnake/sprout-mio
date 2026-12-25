@@ -127,11 +127,11 @@ export async function runProduction(check) {
     });
     failed = false;
   } finally {
-    await traceContext?.tracing.stop({
-      ...(failed
+    await traceContext?.tracing.stop(
+      failed
         ? { path: join(process.env.SPROUT_VERIFY_RUN_DIR ?? directory, "p7-client.trace.zip") }
-        : {}),
-    });
+        : {},
+    );
     await browser?.close();
     if (server.exitCode === null) server.kill("SIGTERM");
     const stopped = await Promise.race([server.done, delay(10000).then(() => null)]);

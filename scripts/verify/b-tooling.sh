@@ -14,8 +14,6 @@ if [ "${SPROUT_VERIFY_TARGET-all}" = ci ]; then
   node scripts/verify/test-target.mjs ci --list > "$log_dir/unit-plan.json"
 fi
 
-# 本机分支会跑真实 Pi CLI/SDK 与 installed-Pi 测试，缺托管 Pi SDK 时给 SKIP 而不是假红；
-# CI 的 tooling job 只跑 ci 文件集（不需要本机 SDK），所以跳过这次检查。
 if [ "${SPROUT_VERIFY_TARGET-all}" != ci ]; then
   node scripts/verify/lib/host-pi-sdk.mjs b-tooling || exit $?
 fi

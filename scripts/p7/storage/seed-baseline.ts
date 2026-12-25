@@ -1,4 +1,3 @@
-// F8a 数据集：真实注册会话、一个额外 Project 和 212 条诊断行，供本地 HTTP 分页读取测量。
 import { ID_PREFIXES, newId } from "../../../src/contracts/ids";
 import { sqlite } from "../../../src/db";
 import { migrateDatabase } from "../../../src/db/migrate";

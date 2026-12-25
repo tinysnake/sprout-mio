@@ -1,5 +1,3 @@
-// 真实 Chromium 走完 P2 的 DM 建立、消息持久、人设编辑与分身身份，每步打印 PASS/FAIL。
-// CHAT_VERIFY=1 时进入第二次会话模式：读取状态文件，用于服务重启后的持久性断言。
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
 import { createProject, waitForChats } from "./ui-navigation.mjs";
@@ -44,7 +42,6 @@ async function shot(page, name) {
   await page.screenshot({ path: `${EVIDENCE}${name}.png`, fullPage: true });
 }
 
-/** 身份事实只在 Info Hub 里展示：打开 `?info=1` 后从 inspector 读取。 */
 async function openChatInspector(page, chatPath) {
   await page.goto(`${BASE}${chatPath}?info=1`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="inspector-copy-chat-id"]', { timeout: 20000 });
@@ -111,7 +108,6 @@ async function verifyRestartedSession() {
     const items = await page.$$eval('[data-testid="chat-item"]', (nodes) =>
       nodes.map((node) => node.getAttribute("data-chat-id")),
     );
-    // Project 出生即带唯一 Crew，列表是「DM + Crew」两条；最新更新的 DM 在前。
     record(
       "restart_list_shows_dm_and_crew",
       items.length === 2 && items[0] === state.chatId,
@@ -197,7 +193,6 @@ if (process.env.CHAT_VERIFY === "1") {
     await page.waitForSelector('[data-testid="agent-detail-id"]', { timeout: 20000 });
     agentId = (await page.textContent('[data-testid="agent-detail-id"]')) ?? "";
     await page.goto(`${BASE}${projectPath}/members`, { waitUntil: "domcontentloaded" });
-    // 默认 Agent 已是成员，等新 profile 出现在可选列表。
     await page.waitForSelector('[data-testid="add-member-trigger"]', { timeout: 20000 });
     await page.click('[data-testid="add-member-trigger"]');
     await page.waitForFunction(
@@ -228,7 +223,6 @@ if (process.env.CHAT_VERIFY === "1") {
   await check("start_dm_navigates_to_chat", async () => {
     await page.goto(`${BASE}${projectPath}/chats`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector('[data-testid="dm-member-item"]', { timeout: 20000 });
-    // 成员里还有默认 Agent，按本次新建的 profile id 点它的「发起对话」。
     await page.click(`[data-testid="dm-start"][data-agent-profile-id="${agentId}"]`);
     await page.waitForURL((url) => /\/chats\/cnv_[0-9a-f]{8,16}$/.test(url.pathname), {
       timeout: 20000,

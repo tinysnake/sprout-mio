@@ -1,12 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-/**
- * Live gates grant a Crew lead its machine authority through the real coordinator: the
- * fixture submits the lead's own `lead_run` request, approves it as that lead instance and
- * advances the queue, so the lease and grant rows are produced by src/domain/crew-resource.ts
- * instead of hand-written rows.
- */
 export function provisionCrewResource(database, input) {
   const result = spawnSync(
     process.execPath,

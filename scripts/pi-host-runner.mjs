@@ -90,7 +90,6 @@ function steerMessage(command) {
   };
 }
 
-/** 小助手对话侧的表达约定。 */
 const ASSISTANT_GUIDE = `
 面向 Human 的表达简短自然：先说结论、进展或待决定。用名称，不罗列内部 ID、工具响应字段或活动日志，不重复转述或转发原始数据。确实需要排查时再提供细节。只有记录支持时才给出具体阻塞原因。区分已提交/处理中/已回复/结果未经验证，不把运行结束当业务成功。
 
@@ -104,12 +103,10 @@ const ASSISTANT_GUIDE = `
 
 大脑提出澄清问题（question）时，由你把它需要的信息用自然问题公开转达给用户并用 claim 预留；同样只有公开回复落库后才算把问题呈现给用户，未公开的 pending 问题不能回答。用户真实公开回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个大脑会话，不要重新开一个脑。只有用户可见的你的公开回复才算对用户发言。`;
 
-/** 大脑工作侧的固定指令。任务细节放在每轮输入尾部。 */
 const BRAIN_GUIDE = `
 
 你是这个助理的工作侧，在「大脑」会话中持续工作，把成品交给对话侧。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作通过 working-side 既有 approval 流程处理，不能直接向频道发消息或自行发起独立提案；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给对话侧的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
 
-/** 消息里的 HTML 代码块会进沙箱，这段说清沙箱里有什么、没什么。 */
 const HTML_ARTIFACT_GUIDE = `
 消息里的 HTML 代码块在沙箱渲染成页面，用于交付图表、原型和报告。页面无应用样式与网络：不引用外部图片/字体/CDN，图片用 data URI，脚本内联。颜色用主题变量（深色自动换值，写死颜色在深色失真）：--background、--foreground、--muted、--muted-foreground、--border、--border-soft、--card、--card-foreground、--primary、--primary-foreground、--secondary、--accent、--accent-foreground、--destructive、--status-success、--status-warning、--status-failed、--chart-1~--chart-5、--radius、--font-body、--font-display、--font-sans、--font-mono。高度随内容自适应回填；不要给 html/body 设 100vh 或固定高度。整份文档或片段均可，片段会自动补外壳。`;
 
@@ -365,9 +362,7 @@ async function open(config) {
           storedChatSidePrompt = entry.data.prompt;
           break;
         }
-      } catch {
-        // Ignore unreadable legacy lines when recovering the fixed prompt.
-      }
+      } catch {}
     }
   }
   const chatSidePrompt =
@@ -387,7 +382,7 @@ async function open(config) {
       ...workingSessionProjectExtensions,
     ],
     // 开关只搬 skills 与 prompt templates。extensions / themes / context files 仍然关闭：
-    // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
+    // 它们是失败与超时的来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
     additionalPromptTemplatePaths: inheritedPaths.prompts,
     extensionFactories:
@@ -686,9 +681,6 @@ async function open(config) {
                     ].includes(name)
                   ),
               ),
-              // sprout_chat_send 暂不声明给模型：宿主会把 run 的最终回答自动发到 Chat，
-              // 再暴露发送工具会让同一轮出现「工具消息 + 最终消息」两条。registry 仍保留，
-              // 后续跨 Chat 或 Agent 间通信再启用。
               ...Object.keys(taskToolInputSchemas).filter(
                 (name) =>
                   name !== "sprout_chat_send" &&
@@ -724,7 +716,6 @@ async function open(config) {
         event.type === "message_update" &&
         event.assistantMessageEvent?.type === "text_end"
       ) {
-        // 一个 text block 只发一条 text_end，宿主据此落一条独立的「中间说明」。
         const text = event.assistantMessageEvent.content;
         if (text) {
           line({

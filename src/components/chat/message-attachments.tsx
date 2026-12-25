@@ -336,7 +336,6 @@ export function AttachmentViewer({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  // 关掉就整棵卸载：Dialog 门户留着会让同时存在多份窗口，读页面时容易量到旧的。
   if (!open) return null;
 
   return <OpenViewer attachment={attachment} url={url} onOpenChange={onOpenChange} />;
@@ -372,7 +371,6 @@ function OpenViewer({
     reset();
   }, [attachment.id, reset]);
 
-  // 量窗口：Dialog 的门户在 open 之后才挂上，所以依赖 stage，节点到了才量。
   useEffect(() => {
     if (stage === null) return;
     const measure = () => {
@@ -407,7 +405,6 @@ function OpenViewer({
       event.preventDefault();
       zoomBy(event.deltaY < 0 ? VIEWER_WHEEL_STEP : 1 / VIEWER_WHEEL_STEP);
     };
-    // 滚轮监听必须自己装，因为要 preventDefault；React 的 onWheel 在根上是 passive 的。
     stage.addEventListener("wheel", onWheel, { passive: false });
     return () => stage.removeEventListener("wheel", onWheel);
   }, [stage, zoomBy]);

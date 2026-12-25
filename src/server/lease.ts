@@ -382,11 +382,6 @@ export function expireExecutions(key: LeaseKey, now: Date, bootId?: string) {
           .get()
       : undefined;
     if (row.state === "unknown") continue;
-    // 宿主侧只有两个收尾出口，都要等恢复宽限走完：
-    // (b) 更新代次已经接上，却从未对这条执行交过任何归约报告（Worker 报告过 running
-    //     就是在看着它，不能替它收尾）；
-    // (b') 派发会话已经正常关闭，且机器上始终没有更新的活连接——不会再有任何一代能报告，
-    //     一直挂在 running 比带原因的 unknown 更假。
     const successorLive =
       successor !== undefined &&
       successor.status === "open" &&
@@ -515,7 +510,7 @@ export function leaseEscrowView(
     claimedByInstanceId: row.claimedByInstanceId,
     claimedAt: row.claimedAt?.toISOString() ?? null,
     claimedGeneration: row.claimedGeneration,
-    // I-P8b：超时只作为只读事实随挂靠给出，不参与任何占用/权限判定（T6）。
+    // 超时只作为只读事实随挂靠给出，不参与任何占用或权限判定。
     timeout: leaseTimeoutFacts(row, projectLeaseTimeouts(row.projectId), now),
   };
 }
@@ -589,9 +584,6 @@ function revokeNotice(
   now: Date,
 ) {
   if (mutation.action === "acquire") return;
-  // 只有「自己释放、什么都没撤」才不落库：prod run_16d68a18 收到的
-  // 「租约已释放。…受影响的执行：无」是自我通知，对模型没有新信息。
-  // 交接（handoff）即使没有在途执行也要告诉旧 holder 它已失权，不能一并吞掉。
   if (mutation.action === "release" && mutation.actorKind === "agent" && executions.length === 0) {
     return;
   }
@@ -1523,9 +1515,6 @@ export function listProjectLeases(input: { projectId: string }, ctx: MachineCont
     .immediate();
 }
 
-// ---------------------------------------------------------------------------
-// I-P8a：挂靠（escrow）与领取（claim）
-// ---------------------------------------------------------------------------
 /**
  * 挂靠 = 把租约的操作权交给一个 Crew（或 Crew 内指定 Agent 的化身）里的分身领取。
  * 它不改变 Machine 上的任何进程状态：不动 remote_execution、不动 Worker，只换授权。

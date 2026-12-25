@@ -87,9 +87,9 @@ describe("Project Lead 迁移回填", () => {
           lead_profile_id: string | null;
         }
       ).lead_profile_id;
-    expect(lead("p1")).toBe("w1"); // addedAt 20 并列，按 agentProfileId
-    expect(lead("p2")).toBeNull(); // 只有 assistant，保持等待首位合格 Agent
-    expect(lead("p3")).toBe("w1"); // 按 membership addedAt 而非创建顺序
+    expect(lead("p1")).toBe("w1");
+    expect(lead("p2")).toBeNull();
+    expect(lead("p3")).toBe("w1");
     sqlite.close();
   });
 });

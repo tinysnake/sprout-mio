@@ -1,4 +1,3 @@
-// 报告目录会裁剪，时间开销要单独留账：一次验证花了多久、同一 HEAD 跑了几遍。
 export function spendEntry(report, head) {
   return {
     at: report.finishedAt,
@@ -30,8 +29,6 @@ export function parseLedger(text) {
   return entries;
 }
 
-// 同一 HEAD 已经有一轮 0 失败的全量，就不必再花半小时跑同样的东西。有跳过的轮次不算：
-// 跳过只说明先决条件不在，不产生通过结论（见 lib/host-pi-sdk.mjs）。
 export function greenFullRunOn(text, head) {
   if (!head) return null;
   for (const entry of parseLedger(text).reverse())

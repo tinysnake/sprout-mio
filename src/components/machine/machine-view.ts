@@ -82,7 +82,6 @@ export function observationLabel(
       tone: "muted",
     };
   const { result } = observation.fact;
-  // 只读列表只给「可达」一个事实：不重复派生路径，不展示观察时间、连接代次或观察 revision。
   return result.kind === "accessible"
     ? { label: "当前可达", tone: "success" }
     : { label: "当前不可用", detail: DIRECTORY_UNAVAILABLE_REASONS[result.reason], tone: "danger" };
@@ -216,7 +215,6 @@ export type ShellDegradation = { tone: "warning" | "danger"; title: string; deta
 
 export function shellDegradation(snapshot: CapabilitySnapshot): ShellDegradation | null {
   if (snapshot.platform !== "win32") return null;
-  // 空列表是「未报告」，不是「全部候选都失败」：不能把没探测过的说成探测失败。
   if (snapshot.shells.length === 0) return null;
   const usable = (kind: ShellFact["kind"]) =>
     snapshot.shells.some((fact) => fact.kind === kind && fact.probe.kind === "success");

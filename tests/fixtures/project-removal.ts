@@ -1,6 +1,3 @@
-// 真实 SQLite + 真实域入口：项目级移除一名 Agent 的完整处置（设计 §4.4，裁定 d10/d14/d19/d20）。
-// 不是为了复用 i3/i4 的结论，而是把「阻断 / 在途 / 清理」三件事在一次调用里走完，
-// 并从物理行、视图、读路径、发言门禁四个层面各取一条证据。
 import assert from "node:assert/strict";
 import { and, eq } from "drizzle-orm";
 
@@ -91,7 +88,6 @@ function membersOf(chatId: string) {
   return listChatMembers(chatId, ctx).map((member) => `${member.memberKind}:${member.memberId}`);
 }
 
-// ---------------------------------------------------------------- 夹具（真实 SQLite 行）
 const creatorId = "usr_removal_creator";
 const strangerId = "usr_removal_stranger";
 for (const [id, label] of [
@@ -150,7 +146,6 @@ const sharedGroup = createCrewChat(
   }),
   human,
 );
-// 从未建过 instance 的成员：没有 run、也没有输入，只剩一条普通群成员行要删。
 const agentSilent = createAgentProfile({ name: "Silent", persona: "", harness: "pi" }, ctx);
 addProjectMember(project.id, agentSilent.id, ctx);
 const silentGroup = createCrewChat(
@@ -168,7 +163,6 @@ const silentGroup = createCrewChat(
   human,
 );
 
-// ---------------------------------------------------------------- 1. 所有者阻断：整次移除被拒，成员仍在
 const eventsBeforeOwner = removalEvents(project.id);
 const ownerRejected = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
 assert.equal(
@@ -199,7 +193,6 @@ pass("owner.blocked", {
   chatMemberRows: 1,
 });
 
-// ---------------------------------------------------------------- 2. 在途阻断：有活跃 run 时同样被拒，且不产生取消副作用
 const busyMessage = sendMessage(
   sharedGroup.id,
   { senderKind: "human", senderId: creatorId, body: "开始干活" },
@@ -237,14 +230,9 @@ pass("active-run.blocked", {
   chatMemberRows: 1,
 });
 
-// ---------------------------------------------------------------- 3. 清理：普通群成员行消失、DM 行保留、pending 输入取消
-// agentLeaving 有一份跨对话的历史：群、DM、频道各一条自己的消息，一条已结束的 run 带 pending 输入，
-// 另一条已结束的 run 带 delivered 输入（d11：只有未下发的能转 cancelled）。
 const leavingGroupInstance = ensureInstance(sharedGroup.id, agentLeaving.id, ctx);
 const leavingDm = createDirectChat(project.id, agentLeaving.id, ctx);
 const leavingChannelInstance = ensureInstance(channelId, agentLeaving.id, ctx);
-// N04 之后 agent sender 必须带本次 run 的身份：三条历史消息各自开一条真实 run，
-// 写完就结束它（移除要求没有活跃 run，d10）。run 身份与消息归属因此可以逐条核对。
 function seedHistoryRun(instanceId: string, chatId: string) {
   const runId = newId(ID_PREFIXES.run);
   db.insert(agentRun)
@@ -318,7 +306,6 @@ for (const runId of [settledRunId, deliveredRunId]) {
     .values({ runId, messageId: humanInGroup.id, disposition: "pending" })
     .run();
 }
-// delivered 行要满足 CHECK：disposition=delivered 必须带 delivered_at、不能带取消事实。
 db.update(agentRunInput)
   .set({ disposition: "delivered", deliveredAt: new Date() })
   .where(eq(agentRunInput.runId, deliveredRunId))
@@ -391,7 +378,6 @@ pass("cleanup.applied", {
   },
 });
 
-// ---------------------------------------------------------------- 3b. 从未建过 instance 的成员也要清成员行
 assert.equal(groupMemberRows(agentSilent.id).length, 1, "沉默成员在群里只有一条成员行");
 assert.equal(
   db
@@ -424,7 +410,6 @@ assert.equal(
 );
 pass("cleanup.without-instance", { groupMemberRows: 0, instanceRows: 0 });
 
-// ---------------------------------------------------------------- 4. 重复移除幂等：成功且零副作用
 const snapshot = () =>
   JSON.stringify({
     projectMember: db.select().from(projectMember).all(),
@@ -437,14 +422,12 @@ const beforeRepeat = snapshot();
 const repeat = codeOf(() => removeProjectMember(project.id, agentLeaving.id, ctx));
 assert.equal(repeat, "ok", "已经不在项目的 Agent 再移除一次不报错");
 assert.equal(snapshot(), beforeRepeat, "重复移除不产生任何行级副作用（含诊断事件）");
-// 拼错的 profile id 仍是 not_found：幂等只覆盖「合法 profile 但已不是成员」。
 const unknownProfile = codeOf(() =>
   removeProjectMember(project.id, newId(ID_PREFIXES.agentProfile), ctx),
 );
 assert.equal(unknownProfile, "not_found", "不存在的 profile 仍是 not_found，不靠幂等吞掉拼错的 id");
 pass("idempotent.repeat", { code: repeat, rowsUnchanged: true, unknownProfile });
 
-// ---------------------------------------------------------------- 5. 历史可读、发言被拒
 assert.deepEqual(
   listMessages(sharedGroup.id, ctx)
     .filter((entry) => entry.senderKind === "agent" && entry.senderId === agentLeaving.id)
@@ -474,7 +457,6 @@ assert.deepEqual(
   listAgentRuns(sharedGroup.id, ctx)
     .filter((run) => run.instanceId === leavingGroupInstance.id)
     .map((run) => run.id),
-  // N04 之后三条历史消息也要有 run：群里的那条排在最前（queued_at, rowid 升序）。
   [groupHistory.runId, settledRunId, deliveredRunId],
   "移除后它的历史 run 仍可读",
 );
@@ -488,8 +470,6 @@ assert.equal(
   "not_found",
   "移除后拿不到新 instance",
 );
-// 三个对话的发言都用真实的 run 身份（N04）：群与频道的参与权已收回（not_found），
-// DM 的成员行保留，拒绝来自已结束 run 的发言资格（forbidden，冻结的错误码规则）。
 const deniedSpeech = [
   codeOf(() =>
     sendMessage(
@@ -530,7 +510,6 @@ pass("history.readable.speech.denied", {
   denied: deniedSpeech,
 });
 
-// ---------------------------------------------------------------- 6. 频道成员随移除同步消失（端到端）
 const channelMembersAfter = membersOf(channelId);
 const remainingAgentMembers = db
   .select()
@@ -570,10 +549,6 @@ pass("channel.membership.synced", {
   human: `human:${creatorId}`,
 });
 
-// ---------------------------------------------------------------- 7. A02：移除后旧 DM 归档，Human 发言被明确拒绝
-// 规格 `docs/communication-decisions.md`「一期」：正常移除后其 DM 归档、不可继续聊天。
-// 修复前：Human 向旧 DM 发消息返回 ok、消息与排队 run 都落库，直到执行时才以 remote_run_inactive
-// 失败——先成功再失败。这里断言拒绝发生在写入之前：码明确、不落消息、不排队必败 run。
 assert.ok(
   getChat(leavingDm.chat.id, ctx).archivedAt,
   "移除后该 Agent 的 DM 归档（communication-decisions「其 DM 归档」）",
@@ -603,7 +578,6 @@ assert.equal(
   "被拒的消息不留下必败的排队 run",
 );
 
-// 重新加入：既有 DM 恢复（communication-decisions「同一 Agent 重新加入 Project 时恢复既有 DM」）。
 addProjectMember(project.id, agentLeaving.id, ctx);
 assert.equal(
   getChat(leavingDm.chat.id, ctx).archivedAt,
@@ -629,7 +603,6 @@ pass("a02.removed-dm-archived", {
   revivedRun: queuedRunWork().filter((work) => work.run.chatId === leavingDm.chat.id).length,
 });
 
-// 项目级移除不能变成跨 Project 的越权入口。
 const strangerCtx = { userId: strangerId, requestId: newId(ID_PREFIXES.request) };
 assert.equal(
   codeOf(() => removeProjectMember(project.id, agentBusy.id, strangerCtx)),

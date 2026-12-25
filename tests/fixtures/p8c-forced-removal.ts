@@ -1,9 +1,3 @@
-/**
- * P8c 强制移除验收：Human 一次确认后自动中止 runs、转接 owner、退回 DM Task、处置租约。
- *
- * 一个 scenario 一个进程：`setup()` 会插入固定 user 行，同进程重复调用会撞主键；每个
- * scenario 也因此拿到干净的库（见 tests/p8c-forced-removal.test.ts）。
- */
 import { and, eq } from "drizzle-orm";
 
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
@@ -139,10 +133,6 @@ function insertHeldLease(key: LeaseKey, holderInstanceId: string) {
     .run();
 }
 
-/**
- * 「已下发未 drain」是撤权无法确认的唯一成因：`completeLeaseMutation` 只认这一个事实。
- * 手工造出执行行即可，不必跑整套 worker 帧协议（p4d 的 dispatchExecution 成本高得多）。
- */
 function insertDispatchedExecution(options: {
   bootId: string;
   key: LeaseKey;
@@ -187,7 +177,6 @@ function insertDispatchedExecution(options: {
     );
 }
 
-/** Group owner 换成 Agent（owner 转接的正规输入）。 */
 function ownGroupByAgent(f: Fixture) {
   const current = getChat(f.group.id, f.ctx);
   if (current.leadProfileId === f.agent.id) return;
@@ -198,21 +187,12 @@ function ownGroupByAgent(f: Fixture) {
   });
 }
 
-/**
- * Public Channel 的 owner 在应用层只允许 Human，所以「频道 owner 是 Agent」只能直接落库：
- * 这是四类责任聚合里的防御分支，强制移除必须照样转接。
- */
 function ownChannelByAgent(f: Fixture) {
   sqlite.prepare("UPDATE chat SET lead_profile_id=? WHERE id=?").run(f.agent.id, f.channel.id);
 }
 
-/**
- * 确认时间必须不早于租约签发时间（lease_authorization_check_9 要求 revoked_at >= issued_at），
- * 而 setup() 的 machineCtx.now 早于各 seed 帮助函数写入的 issued_at。
- */
 const removalCtx = (f: Fixture) => ({ ...f.machineCtx, now: new Date() });
 
-/** 新契约下首位普通 worker 自动成为 Project Lead，移除前必须先换任给另一成员。 */
 function switchProjectLeadAway(f: Fixture) {
   const replacement = createAgentProfile(
     { name: "Staying project lead", persona: "", harness: "pi" },
@@ -229,7 +209,6 @@ function scenarioNormal() {
   const f = setup();
   switchProjectLeadAway(f);
   const lease = seedLease(f, "held");
-  // agent_run_one_active_instance 只允许每个 instance 一个活动 run，第二个 run 另开分身。
   const queuedRun = seedRun(f, "queued");
   const channelInstance = ensureInstance(f.channel.id, f.agent.id, f.ctx);
   const runningRun = seedRun(f, "running", channelInstance.id, f.channel.id);
@@ -241,7 +220,6 @@ function scenarioNormal() {
   assert.equal(chatRow(f.group.id)!.leadProfileId, f.agent.id);
   assert.equal(chatRow(f.channel.id)!.leadProfileId, f.agent.id);
 
-  // 常规路径的阻塞语义保留：四类责任齐备时仍然零写入抛错。
   const before = snapshot();
   blocked(() => removeProjectMember(f.project.id, f.agent.id, f.ctx));
   assert.deepEqual(snapshot(), before);
@@ -267,7 +245,6 @@ function scenarioNormal() {
   assert.equal(runStatusOf(runningRun)!.status, "aborted");
   assert.notEqual(runStatusOf(runningRun)!.settledAt, null);
 
-  // owner 转回 projectCreatedBy（Human），并且不再有 agent 的成员行。
   assert.equal(chatRow(f.group.id)!.leadProfileId, null);
   assert.equal(chatRow(f.group.id)!.ownerKind, "human");
   assert.equal(chatRow(f.channel.id)!.leadProfileId, null);
@@ -275,7 +252,6 @@ function scenarioNormal() {
   assert.deepEqual(agentMemberRows(f.group.id), []);
   assert.equal(agentMemberRows(f.dm.chat.id).length, 1);
 
-  // 租约：确认撤权后释放，旧代次授权作废。
   assert.equal(leaseRow(lease.key)!.state, "free");
   assert.equal(leaseRow(lease.key)!.holderInstanceId, null);
   assert.equal(leaseRow(lease.key)!.generation, 2);
@@ -284,7 +260,6 @@ function scenarioNormal() {
   assert.equal(authorizationRow(lease.key, 2)!.state, "free");
   assert.deepEqual(diagnosticRows(f.project.id, "project_member.removal_lease_retained"), []);
 
-  // Task：只有 DM 且仍分配给该 Agent 的退回 proposed 并清空分配；其余原样留在原对话。
   assert.equal(taskRow(dmTask)!.status, "proposed");
   assert.equal(taskRow(dmTask)!.chatId, null);
   assert.equal(taskRow(finishedTask)!.status, "finished");
@@ -296,7 +271,6 @@ function scenarioNormal() {
   assert.equal(membershipRow(f.project.id, f.agent.id), undefined);
   assert.equal(diagnosticRows(f.project.id, "project_member.removed").length, 1);
 
-  // 幂等：成员行已不在时不再写一行、不再中止一次。
   const afterFirst = snapshot();
   const second = forceRemoveProjectMember(f.project.id, f.agent.id, removalCtx(f));
   assert.equal(second.removed, false);
@@ -326,7 +300,6 @@ function scenarioRetained() {
   assert.equal(outcome.leases[0].outcome, "retained");
   assert.equal(outcome.leases[0].reason, "pending_dispatched_executions");
 
-  // 保留待处理占用：fencing + pending 收据，绝不写成 free。
   assert.equal(leaseRow(lease.key)!.state, "fencing");
   assert.equal(leaseRow(lease.key)!.holderInstanceId, f.instance.id);
   assert.equal(leaseRow(lease.key)!.generation, 1);
@@ -340,7 +313,6 @@ function scenarioRetained() {
   assert.equal(retained[0]!.event, "project_member.removal_lease_retained");
   assert.equal(JSON.parse(retained[0]!.data!).reason, "pending_dispatched_executions");
 
-  // 保留占用不妨碍移除完成：参与权与成员行照常收回。
   assert.equal(membershipRow(f.project.id, f.agent.id), undefined);
   assert.equal(chatRow(f.dm.chat.id)!.archivedAt !== null, true);
   assert.equal(runStatusOf(run)!.status, "aborted");
@@ -358,7 +330,6 @@ function scenarioFencing() {
     .get();
 
   const outcome = forceRemoveProjectMember(f.project.id, f.agent.id, removalCtx(f));
-  // 计划只收 held：已经停在 fencing+pending 的租约不动它，也不重复记原因。
   assert.deepEqual(outcome.leases, []);
   assert.deepEqual(leaseRow(fencing.key), beforeLease);
   assert.deepEqual(
@@ -369,13 +340,6 @@ function scenarioFencing() {
   assert.equal(membershipRow(f.project.id, f.agent.id), undefined);
 }
 
-/**
- * 组合场景：pending handoff 指向被移除的分身，同时该 Agent 还有活动 run、自己挂荗中的租约、
- * DM 已分配 Task 与 owner 职责。四类善后必须与「不动在途交接」在同一笔事务里同时成立。
- *
- * 发起交交的一方是另一个仍留在 Project 里的 Agent：它的分身持有租约，把租约交给 Leaving 的
- * DM 分身。这才是 blockers 里的 relation=handoff_target（holder 不是被移除者）。
- */
 function scenarioHandoff() {
   const f = setup();
   switchProjectLeadAway(f);
@@ -409,7 +373,6 @@ function scenarioHandoff() {
       .get(),
   };
 
-  // 常规移除仍被四类责任同时挡住，且零写入。
   const beforeBlocked = snapshot();
   const blockedError = blocked(() => removeProjectMember(f.project.id, f.agent.id, f.ctx));
   assert.deepEqual(snapshot(), beforeBlocked);
@@ -428,7 +391,6 @@ function scenarioHandoff() {
   assert.deepEqual(projectMemberRemovalOutcomeSchema.parse(outcome), outcome);
   assert.equal(outcome.removed, true);
 
-  // 四处善后：run 中止、owner 转接、DM Task 退回、挂荗中的租约（held）被收回。
   assert.deepEqual(outcome.abortedRunIds, [run]);
   assert.equal(runStatusOf(run)!.status, "aborted");
   assert.deepEqual(
@@ -439,7 +401,6 @@ function scenarioHandoff() {
   assert.deepEqual(outcome.unassignedTaskIds, [dmTask]);
   assert.equal(taskRow(dmTask)!.status, "proposed");
   assert.equal(taskRow(dmTask)!.chatId, null);
-  // 反证 7 的另外两半：Group 里的 Task 留在原对话、参与权被剥夺而 DM 成员行按 d14 保留。
   assert.equal(taskRow(groupTask)!.status, "assigned");
   assert.equal(taskRow(groupTask)!.chatId, f.group.id);
   assert.deepEqual(agentMemberRows(f.group.id), []);
@@ -452,7 +413,6 @@ function scenarioHandoff() {
   assert.equal(outcome.leases[0].outcome, "released");
   assert.equal(leaseRow(held.key)!.state, "free");
 
-  // 在途交接不在善后范围内：租约、授权代次与待决收据一字未动，更不能变成 free。
   assert.deepEqual(leaseRow(handoff.key), handoffBefore.lease);
   assert.deepEqual(authorizationRow(handoff.key, 1), handoffBefore.authorization);
   assert.deepEqual(
@@ -463,7 +423,6 @@ function scenarioHandoff() {
   assert.notEqual(leaseRow(handoff.key)!.state, "free");
   assert.equal(diagnosticRows(f.project.id, "project_member.removal_lease_retained").length, 0);
 
-  // 留下的待办占用必须有证据：一条 warn + 指向被移除分身的 target。
   const stranded = diagnosticRows(
     f.project.id,
     "project_member.removal_handoff_target_left_pending",
@@ -482,7 +441,6 @@ function scenarioHandoff() {
   assert.equal(strandedData.pendingMutationId, handoff.pendingMutationId);
   assert.equal(strandedData.targetInstanceId, leavingTarget.id);
 
-  // 另一个 Agent 的成员、分身与租约发起方身份全部原样。
   assert.deepEqual(membershipRow(f.project.id, holderAgent.id), handoffBefore.holderMembership);
   assert.deepEqual(
     db.select().from(agentInstance).where(eq(agentInstance.id, holderInstance.id)).get(),
@@ -491,8 +449,6 @@ function scenarioHandoff() {
   assert.equal(membershipRow(f.project.id, f.agent.id), undefined);
   assert.equal(chatRow(f.dm.chat.id)!.archivedAt !== null, true);
 
-  // 交接的确认门必须重查目标：目标分身可能在这段时间里被强制移除。
-  // 目标不可操作时拒绝落地，租约停在 fencing + pending，整行对不上「空闲」。
   completeLeaseMutation(handoff.key, new Date(), false);
   const landed = leaseRow(handoff.key)!;
   assert.equal(membershipRow(f.project.id, f.agent.id), undefined);
@@ -503,7 +459,6 @@ function scenarioHandoff() {
   console.log("p8c handoff target gate: refused (safe)");
 }
 
-/** 同一台物理机上的另一个 Project：A 的移除不能碰 B 的任何一行。 */
 function scenarioIsolation() {
   const f = setup();
   switchProjectLeadAway(f);

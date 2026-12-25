@@ -170,10 +170,6 @@ export function executionSegmentKey(
   return view.state === "failed" && view.failureReason === "cancelled" ? "cancelled" : view.state;
 }
 
-/**
- * 状态到语义色的映射。只用 `docs/frontend-design.md` 已定义的 `status-*` 令牌，
- * 不为摘要区另造颜色，颜色始终与图例文字一起出现。
- */
 export const EXECUTION_STATE_FILL: Record<ExecutionView["state"], string> = {
   queued: "bg-status-queued",
   dispatched: "bg-status-warning",

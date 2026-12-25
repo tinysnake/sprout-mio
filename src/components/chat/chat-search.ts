@@ -123,7 +123,6 @@ export function useMachineBrowse(projectId: string, chatId?: string) {
           info: 1,
           pane: "files",
           machine: machineId,
-          // 换来源时页签一起收起：机器上的路径回到本机工作区就是另一份文件。
           ...(switching ? { file: undefined, files: undefined } : {}),
         }),
         replace: true,
@@ -144,9 +143,7 @@ export function decodeOpenFiles(raw?: string): string[] {
     try {
       const path = decodeURIComponent(part);
       if (path && !files.includes(path)) files.push(path);
-    } catch {
-      // 坏段落当不存在，不因为一个参数就让整个列表失效。
-    }
+    } catch {}
   }
   return files;
 }

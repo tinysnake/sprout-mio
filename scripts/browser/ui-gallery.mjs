@@ -1,5 +1,3 @@
-// 共享组件开发演示的浏览器核对：浅暗主题、390 / 1440 宽度、Dialog 键盘行为。
-// 通过 dev server 的 /__dev/ui/ 驱动真实 Chromium，每步打印 PASS/FAIL。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
 
@@ -40,7 +38,6 @@ async function open({ width, height, colorScheme = "light" }) {
   return { context, page, errors };
 }
 
-// 1. 桌面浅色：控件实测尺寸 + 截图
 const desktop = await open({ width: 1440, height: 900 });
 await check("1440 浅色：常规按钮实测 34px 高、6px 圆角", async () => {
   const metrics = await desktop.page
@@ -70,7 +67,6 @@ await check("浅色：正文与输入字号来自同一 base 规则", async () =
   record("浅色：正文 13px 且使用 Geist Variable", true, JSON.stringify(info));
 });
 
-// 2. 主题：图标按钮与账号菜单里的外观三选一共用同一状态，刷新后保持
 await check("主题：外观三选一与图标按钮共用同一状态，刷新后保持", async () => {
   for (const name of ["system", "light", "dark"]) {
     const count = await desktop.page.locator(`[data-testid="theme-option-${name}"]`).count();
@@ -136,7 +132,6 @@ await check("主题：点选外观三格立即生效，并能回到跟随系统"
 
 await desktop.page.screenshot({ path: `${EVIDENCE}1440-dark.png`, fullPage: true });
 
-// 3. Button 的 loading 防重复提交
 await check("Button loading：连点只提交一次，期间按钮不可点", async () => {
   const button = desktop.page.getByRole("button", { name: "提交" });
   const submit = await button.boundingBox();
@@ -152,7 +147,6 @@ await check("Button loading：连点只提交一次，期间按钮不可点", as
   await desktop.page.getByRole("button", { name: "提交" }).waitFor();
 });
 
-// 4. Field：省略 htmlFor 时 label 仍关联内部控件，错误与说明仍被引用
 await check("Field：省略 htmlFor 时 label 仍关联控件，错误与说明仍可被引用", async () => {
   const result = await desktop.page.evaluate(() => {
     const label = [...document.querySelectorAll('[data-slot="field"] label')].find((node) =>
@@ -242,7 +236,6 @@ async function settleDialog(page) {
   await page
     .waitForFunction(() => {
       const popup = document.querySelector('[data-testid="gallery-dialog"]');
-      // zoom-in 是 transform 动画，scale 属性不会变；transform 回到 none 才算落位。
       return popup ? getComputedStyle(popup).transform === "none" : false;
     })
     .catch(() => page.waitForTimeout(600));
@@ -255,7 +248,6 @@ async function closeDialog(page) {
   await dialog.waitFor({ state: "detached" }).catch(() => page.waitForTimeout(500));
 }
 
-/** 打开弹层、执行断言、无论结果如何都关闭。 */
 async function withDialog(page, fn) {
   const dialog = await openDialog(page);
   try {
@@ -265,7 +257,6 @@ async function withDialog(page, fn) {
   }
 }
 
-// 5. Dialog 键盘：Escape 关闭、焦点进入与返回、关闭文案为中文
 await check("Dialog：Escape 关闭并回到触发按钮，焦点先进入对话框", async () => {
   const trigger = desktop.page.getByRole("button", { name: "打开对话框" });
   await trigger.focus();
@@ -371,7 +362,6 @@ const desktopErrors = desktop.errors;
 record("1440 控制台无错误", desktopErrors.length === 0, desktopErrors.join(" | ") || "none");
 await desktop.context.close();
 
-// 6. 窄屏 390：触控高度
 const mobile = await open({ width: 390, height: 844 });
 await check("390 宽度：控件抬到 44px 触控高度，且无整页水平滚动", async () => {
   const metrics = await mobile.page.evaluate(() => {

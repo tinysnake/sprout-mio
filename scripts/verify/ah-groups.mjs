@@ -45,7 +45,6 @@ export async function runAhGroups({
   };
   process.on("SIGINT", onInt);
   process.on("SIGTERM", onTerm);
-  // Fixture wrappers inherit the outer runner's group; only native runners/commands detach.
   try {
     await Promise.all(
       groups.map(async (group) => {
@@ -116,7 +115,6 @@ export async function runAhGroups({
           stop("SIGTERM");
         }
         try {
-          // Also recover detached native groups if the fixture could not finish cleanup.
           const processes = join(groupDirectory, "processes.json");
           if (existsSync(processes)) {
             for (const pid of JSON.parse(readFileSync(processes, "utf8"))) {

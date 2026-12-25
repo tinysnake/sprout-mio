@@ -4,7 +4,6 @@ import { taskset2Fixtures } from "./taskset2-fixtures.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
-// This builder owns both the planted inputs and their expected outcomes.
 export function fixtureDefinition(name) {
   const roundingCases = [
     [1.236, 1.24],

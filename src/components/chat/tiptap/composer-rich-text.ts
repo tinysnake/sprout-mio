@@ -27,8 +27,6 @@ function sameMarks(left: readonly RichTextMark[], right: readonly RichTextMark[]
   return left.length === right.length && left.every((mark, index) => mark === right[index]);
 }
 
-// Pieces keep source offsets, so callers can map parsed text back onto the
-// characters it came from; parsing only drops delimiters.
 function parseInlineMarkdownPieces(text: string): SourcePiece[] {
   const root: SourcePiece[] = [];
   const stack: { delimiter: string; mark: RichTextMark; start: number; pieces: SourcePiece[] }[] =
@@ -97,7 +95,6 @@ function parseInlineMarkdownPieces(text: string): SourcePiece[] {
       } else if (canOpen && (char !== "~" || end - index >= 2)) {
         const length = char === "~" || end - index >= 2 ? 2 : 1;
         const mark = char === "~" ? "strike" : length === 2 ? "bold" : "italic";
-        // Prevent self-nesting, including alternate delimiters, to bound the stack by supported styles.
         if (stack.some((frame) => frame.mark === mark)) {
           push(index, end);
           index = end;

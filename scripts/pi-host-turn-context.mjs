@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 
-/** The SDK's agent_start event acknowledges admission; a rejected prompt has no receipt. */
 export async function promptWithTurnContext(session, command, schema, submitted, onReceipt) {
   const context = schema.parse(command.turnContext);
   const hash = createHash("sha256").update(context.serializedText).digest("hex");

@@ -66,10 +66,6 @@ export function readRunScope(runId: string): RunScope | undefined {
   };
 }
 
-/**
- * Human 的范围是 `project.created_by`；Agent 执行身份还要落在它自己 run 的 Project 里。
- * 只比创建者会让同一 Human 名下 A 的 run 读到 B 的一切（验收 A04 的根因就在这一行）。
- */
 export function assertProjectAccess(ctx: ProjectContext, projectId: string): Project {
   const row = db
     .select()

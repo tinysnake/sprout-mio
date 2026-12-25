@@ -272,7 +272,6 @@ export function factsFrom(e, chatId, artifactFiles = [], requiredDelegationArtif
       resources: dispatch?.arguments.resources,
     });
     for (const file of artifactFiles) {
-      // A directory scope hands every fixture artifact under it to that member.
       const directory = file.slice(0, file.lastIndexOf("/") + 1);
       if (
         assignment.includes(file) ||

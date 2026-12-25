@@ -30,7 +30,6 @@ export function ProjectMachinesPanel({
   const bound = machines.filter((detail) =>
     detail.bindings.some(({ intent }) => intent.projectId === projectId),
   );
-  // 每台机器只出现一个管理入口：有租约行的机器在租约摘要里跳转，其余在绑定行里跳转。
   const leaseMachines = new Set(leases.map((lease) => lease.machineId));
   return (
     <section data-testid="info-hub-project-machines" className="space-y-3">
@@ -55,12 +54,10 @@ export function ProjectMachinesPanel({
                 >
                   <dt className="font-medium">{detail.machine.name}</dt>
                   <dd>{intent.description || "（无说明）"}</dd>
-                  {/* 派生工作目录只出现这一次；可达性单独一行，不重复同一路径。 */}
                   <dd className="break-all text-muted-foreground">
                     {bindingDirectory(detail.machine.rootDirectory, intent.projectId)}
                   </dd>
                   <dd className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                    {/* 原因只出现一次：StatusLine 只拿标签与 tone，detail 单独一行。 */}
                     <StatusLine label={status.label} tone={status.tone} />
                     {status.detail && (
                       <span className="text-muted-foreground">{status.detail}</span>

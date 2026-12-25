@@ -31,10 +31,6 @@ import { PiSessionProcess } from "../../src/server/pi-host/process";
 import { machineRuntimeContext, startRuntime } from "../../src/server/runtime";
 import type { AgentRemoteContext } from "../../src/server/lease";
 
-/** Real HTTP agent gateway, authenticated Worker exchanges and production dispatcher.
- * Only actor/lease fixtures are seeded; all MCP rows and frames come from production code.
- */
-
 const evidencePath = process.env.X2_EVIDENCE ?? "/tmp/x2-mcp-extension-evidence.json";
 const directory = process.env.X2_DIR ?? "/tmp/x2-mcp-extension";
 const gateRawPath = process.env.X2_GATE_RAW;
@@ -46,7 +42,6 @@ await startRuntime();
 const runtime = await machineRuntimeContext();
 const bootId = runtime.bootId;
 
-// ---------------------------------------------------------------- 真实 Pi MCP 导出探测
 const piMcp = await loadPiMcp();
 const mcpPackage = JSON.parse(readFileSync(join(piMcp.root, "package.json"), "utf8"));
 assert.equal(mcpPackage.name, "@earendil-works/pi-mcp");
@@ -56,7 +51,6 @@ assert(piMcp.exportNames.includes("McpClient"));
 assert(piMcp.exportNames.includes("parseJsonRpcMessage"));
 pass(`真实 pi-mcp ${piMcpVersion} 已解析：${piMcp.exportNames.length} 个导出`);
 
-// ---------------------------------------------------------------- 隔离库里的真实主体
 const insert = (sql: string, ...params: unknown[]) => sqlite.prepare(sql).run(...params);
 insert(
   "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,'X2','x2@mcp.test',0,1,1)",
@@ -136,8 +130,6 @@ insert(
   Date.now(),
   randomUUID(),
 );
-// 真实 grant 的 secret 形状：43 个 base64url 字符。
-// grant 必须由生产入口签发：`authenticate` 还要求进程内 identity registry 里有活进程。
 const runnerPath = join(directory, "grant-runner.mjs");
 writeFileSync(
   runnerPath,
@@ -150,7 +142,6 @@ const grant = issueRemoteToolGrant(runId, grantProcess, {
   now: new Date(),
 });
 const secret = grant.secret;
-// grant id 不对外暴露；session 行里取回。
 grantId = (
   sqlite
     .prepare("SELECT id FROM remote_tool_grant WHERE project_id=? AND revoked_at IS NULL")
@@ -173,7 +164,6 @@ insert(
   Date.now(),
 );
 
-// Explicit configuration is consumed by the real Machine-side runtime.
 const registrationId = newId(ID_PREFIXES.mcpRegistration);
 const config: McpConfig = {
   transport: "stdio",
@@ -205,8 +195,6 @@ const workerRuntime = new McpRuntime([configured]);
 await workerRuntime.start();
 const dispatcher = new RemoteDispatcher(worker, capability, Date.now, workerRuntime);
 let dispatcherAcceptedSeq = 0;
-// Normal exchanges advance this row only when the authenticated gateway commits.
-// Read it for every batch so a rejected or rolled-back exchange cannot consume a seq.
 const committedExchangeSeq = () => {
   const row = sqlite
     .prepare("SELECT seq FROM machine_connection WHERE machine_id=? AND generation=?")
@@ -258,7 +246,6 @@ const tick = () => {
   dispatcherAcceptedSeq = response.seq;
 };
 tick();
-// A rejected MCP fact must leave the committed sequence available for the next tick.
 const rejectedExchangeBeforeSeq = committedExchangeSeq();
 assert.throws(
   () =>
@@ -289,7 +276,6 @@ const timer = setInterval(() => {
   }
 }, 10);
 
-// ---------------------------------------------------------------- 真实 HTTP 边界
 const server = createServer((request: IncomingMessage, response: ServerResponse) => {
   const chunks: Buffer[] = [];
   request.on("data", (chunk: Buffer) => chunks.push(chunk));
@@ -303,7 +289,6 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
       if (typeof value === "string") headers.set(key, value);
     headers.set("x-sprout-request-id", newId(ID_PREFIXES.request));
     headers.set("content-type", "application/json");
-    // 走生产网关的同一个函数；只跳过 nitro 的路由层。
     const answer = await remoteAgentResponse(
       new Request(`${origin.origin}/api/remote/agent`, {
         method: "POST",
@@ -329,8 +314,6 @@ const server = createServer((request: IncomingMessage, response: ServerResponse)
     response.end(resultBytes);
   });
 });
-// 网关（`remoteAgentResponse`）要求请求 origin 等于 `config.APP_ORIGIN`，而 config 在 import
-// 时就冻结了，所以端口必须由 shell 先选定并通过 APP_ORIGIN 传入，不能 listen(0)。
 const origin = new URL(process.env.APP_ORIGIN ?? "");
 const port = Number(origin.port);
 server.listen(port, origin.hostname);
@@ -343,7 +326,6 @@ const remote = createRemoteClient({
   expiresAt: new Date(Date.now() + HOUR).toISOString(),
 });
 
-// ---------------------------------------------------------------- catalog 走真实 HTTP
 const catalog = (await readResponseForProbe(remote, {
   version: 2,
   call: {
@@ -361,7 +343,6 @@ assert.equal(catalog.registrations[0]!.processes.length, 1);
 assert(!JSON.stringify(catalog).includes("server-everything@2.0.1"), "catalog 不返回命令或参数");
 pass("真实 HTTP 的 mcp_catalog_get 只返回显式登记，不含命令/参数");
 
-// Native Pi performs initialize and tools/list through the real dispatcher.
 const handlerOrder: string[] = [];
 const Base = piMcp.McpClient as unknown as new (options: never) => {
   setRequestHandler(method: string, handler: unknown): () => void;
@@ -451,11 +432,9 @@ if (gateRawPath) {
   );
 }
 const toolNames = connection.tools.map((tool) => mcpToolName("everything", tool.name)).sort();
-// 数量从 z2 的期望名单推导（上一段已用 AST 读出并断言同名），不另存一份常量。
 assert.equal(toolNames.length, expectedToolNames.length, "pinned server-everything tools/list");
 assert(toolNames.every((name) => name.startsWith("mcp__everything__")));
 pass(`真实 tools/list 返回 ${toolNames.length} 个工具`);
-// 传输层空闲时才带 hold 轮询，带批次时 holdMs 为 0，所以「帧唤醒挂起的 hold」只在一段安静期之后出现。
 const wakesHold = (exchange: (typeof httpExchanges)[number]) =>
   exchange.requestedHoldMs === 2000 &&
   exchange.holdEntered &&
@@ -470,7 +449,6 @@ while (!httpExchanges.some(wakesHold)) {
 }
 const realFrameWakes = httpExchanges.filter(wakesHold);
 
-// ---------------------------------------------------------------- drain 交互
 const drainScope = globalThis as typeof globalThis & {
   sproutHttpDrain?: { draining?: boolean };
 };
@@ -505,22 +483,16 @@ assert(drainMs < 100, `draining 期间 exchange 必须 < 100 ms，实测 ${drain
 drainScope.sproutHttpDrain = undefined;
 pass(`draining 期间 mcp_session_exchange 响应 ${drainMs} ms（< 100 ms）`);
 
-// ---------------------------------------------------------------- 真实 Pi 加载扩展
 const runtimeEvidence = await loadExtensionInRealRuntime();
 
-// ---------------------------------------------------------------- close
 clearInterval(timer);
 if (tickError) throw tickError;
 assert.equal(dispatcherAcceptedSeq, committedExchangeSeq());
 await connection.close();
 assert(process.kill(processRow.pid, 0), "closing Pi session preserves the actual server process");
-// A process identity is currently single-use (mcp_session_process_unique).
-// Timing controls use a second real process, leaving the measured MCP client alone.
 const controlRuntime = new McpRuntime([configured]);
 await controlRuntime.start();
 const controlDispatcher = new RemoteDispatcher(worker, capability, Date.now, controlRuntime);
-// The main dispatcher is stopped. Advertise the independent control runtime through
-// its own committed exchange; that response must not advance dispatcherAcceptedSeq.
 const controlResponse = exchangeBatch(controlDispatcher.outgoing());
 const controlProcess = sqlite
   .prepare(
@@ -550,14 +522,12 @@ const wakeControls = await measureWakeControls({
   },
 });
 assert.equal(controlResponse.seq, dispatcherAcceptedSeq + 1);
-// Only the successful wake trial commits; the outer-rollback trial consumes no seq.
 assert.equal(committedExchangeSeq(), controlResponse.seq + 1);
 await controlRuntime.stop();
 assert.equal(
   sqlite.prepare("SELECT state FROM mcp_server_process WHERE id=?").get(processId)?.state,
   "running",
 );
-// 收尾：真实 grant 进程与 runner 一起退出。
 await grantProcess.close().catch(() => undefined);
 pass("关闭 Pi 侧 session 后 Machine 上的 server 进程行状态仍 running（standing order 6）");
 
@@ -606,21 +576,9 @@ writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o
 await workerRuntime.stop();
 server.closeAllConnections();
 server.close();
-// Runtime and SDK loaders retain handles; after cleanup and evidence, exit explicitly.
-// 避免验收脚本挂在「进程不退出」而不是「断言失败」上。
 console.log("DONE x2 mcp extension");
 process.exit(0);
 
-/**
- * 真实 pi-host-runner 加载本 extension 的探针：复用既有 runner 与托管 SDK。
- *
- * 注意：`scripts/pi-host-runner.mjs` 用 `createJiti` 加载 extension 入口，而它的 resolve 钩子
- * 只把 `@earendil-works/pi-ai/compat` 重定向到托管 SDK；extension 入口里 `../contracts/version`
- * 这类**无扩展名**相对导入在纯 ESM 解析下不成立（`pi/sprout-extension.ts` 没有深层导入，
- * 所以既有夹具没暴露这一点）。因此这里用托管 SDK 的 `DefaultResourceLoader` + 同一个
- * `extensionFactories` 机制加载真实 extension 代码与真实 `pi` API，不再走 runner 的 stdin 协议。
- * 这一条不是「真实 Pi session 跑完一轮」，只是「真实 Pi 扩展运行时装到了本 extension」。
- */
 async function loadExtensionInRealRuntime(): Promise<{ tools: string[]; sdkVersion: string }> {
   const piMcp = await loadPiMcp();
   const sdkRoot = join(piMcp.root, "..", "pi-coding-agent");
@@ -648,7 +606,6 @@ async function loadExtensionInRealRuntime(): Promise<{ tools: string[]; sdkVersi
       {
         name: "sprout-extension",
         factory: (pi: { registerTool(tool: { name: string }): void }) => {
-          // 先接管再调用扩展，否则扩展注册的第一批工具不会经过探针。
           const register = pi.registerTool.bind(pi);
           pi.registerTool = (tool: { name: string }) => {
             registered.set(tool.name, tool);

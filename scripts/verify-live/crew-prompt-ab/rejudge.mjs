@@ -88,7 +88,6 @@ export function rejudgeRow(input) {
   row.artifactAssertionsCorrected ??= (row.artifactAssertions ?? []).map((entry) => {
     if (row.oracle !== "delegate_parallel" || entry.name !== "parallel" || entry.exitCode === 0)
       return entry;
-    // Recheck only our known retry assertion failure. Never execute a recorded command.
     if (
       entry.exitCode !== 1 ||
       !/AssertionError \[ERR_ASSERTION\]: lead names retry count /.test(entry.stderr ?? "")
@@ -256,7 +255,6 @@ export function rejudgeLedger(inputPath, outputPath) {
       b = statSync(output);
     assert(a.dev !== b.dev || a.ino !== b.ino, "output must not alias input ledger");
   }
-  // One read defines the snapshot, even while the source batch continues appending.
   const bytes = readFileSync(input);
   const lastNewline = bytes.lastIndexOf(10);
   let complete = bytes;

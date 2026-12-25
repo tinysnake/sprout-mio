@@ -34,7 +34,7 @@ export type FeishuDispatcherFactory = (
   handlers: FeishuDispatcherHandlers,
 ) => FeishuEventDispatcherLike;
 
-/** F1 的连接生命周期：每次 ready/reconnected 关闭旧 epoch 并打开新的。 */
+/** 连接生命周期：每次 ready/reconnected 关闭旧 epoch 并打开新的。 */
 export type FeishuEpochLifecycle = Readonly<{
   ready(at?: Date): FeishuEpoch;
   reconnected(at?: Date): FeishuEpoch;

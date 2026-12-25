@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Real production approval workspace, responsive navigation, answer lifecycle,
-# live unread/capsule updates, source anchors and isolated graphic questions.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export NO_PROXY='*' no_proxy='*'

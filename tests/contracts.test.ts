@@ -131,12 +131,9 @@ describe("共享契约", () => {
       requestId: "req_current",
       details,
     });
-    // 缺 details 的同类载荷不能被当成同一种错误透传，否则消费方会读到 undefined 的阻塞列表。
     expect(
       toAppError({ code: "project_member_removal_blocked", message: "有阻塞" }, "req_current"),
     ).toEqual({ code: "internal", message: "内部错误", requestId: "req_current" });
-    // 该分支是 strict 的：线上解码（远端响应）遇到多余字段必须整条拒绝，而不是静默透传。
-    // toAppError 只按字段白名单取值，看不出严格性，所以这里直接打 appErrorSchema。
     const wire = {
       code: "project_member_removal_blocked",
       message: "有阻塞",

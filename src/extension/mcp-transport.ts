@@ -6,15 +6,6 @@ import type { RemoteAgentRequest } from "../contracts/remote";
 import type { RemoteToolClient, RemoteToolResponse } from "./remote-client";
 import type { JsonRpcMessage, McpTransport } from "./mcp-pi-types";
 
-/**
- * 有界 hold 的默认值，与 `design-selection.md` §6.1 冻结的 `holdMs ≤ 2000` 一致。
- *
- * 为什么不是候选 A 原始的 250 ms 空闲轮询：每次 exchange 都是一次独立的
- * `immediate()` 认证事务（`remoteAgentResponse` 里做两遍 authenticate），250 ms 轮询
- * 会让一个空闲 session 每分钟白打 240 次认证事务。改成「有帧立即发、无帧单次有界等待
- * ≤2000 ms」后，空闲期每分钟只有 30 次请求，且每次都在服务端被挂起到有帧或超时。
- * 服务端 `drain.wait(8000)` 大于 2000，所以这个 hold 不会单独把排空拖过 8 s。
- */
 export const SPROUT_MCP_HOLD_MS = 2000;
 /** attach 的总预算（跨多次 exchange），单次调用仍受 `createRemoteClient` 的 15 s 限制。 */
 export const SPROUT_MCP_ATTACH_TIMEOUT_MS = 30_000;
@@ -307,7 +298,6 @@ export class SproutRelayTransport implements McpTransport {
         this.fail(new Error("MCP 协议版本在 30 s 内未被持久确认"));
         return;
       }
-      // 协议版本未确认前不放行后续帧（design §6.3）。
       const batch = protocolPending ? [] : this.outbox.slice(0, MAX_OUTBOUND_PER_EXCHANGE);
       const holdMs = batch.length > 0 ? 0 : this.holdMs;
       const controller = new AbortController();

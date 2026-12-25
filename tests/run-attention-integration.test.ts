@@ -79,7 +79,6 @@ function seed(tag: string, owner: "human" | "self" | "agent" = "agent") {
   );
   const instance = chats.ensureInstance(group.id, agent.id, ctx);
   const run = { id: newId(prefixes.run) };
-  // A running row from before migration is lazily snapshotted by the real scheduler.
   sqlite
     .prepare(
       "INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,started_at,session_id) VALUES (?,?,?,?,?,'running',?,?)",
@@ -263,7 +262,6 @@ describe("run attention through the runtime scheduler", () => {
     scheduler.start();
     expect([...timers.values()].map((t) => t.delay)).toContain(1_800_000);
     await advance(1_800_000);
-    // schedule-change rearming is a microtask.
     await Promise.resolve();
     expect([...timers.values()].some((t) => t.delay === 1_800_000)).toBe(true);
     scheduler.stop();

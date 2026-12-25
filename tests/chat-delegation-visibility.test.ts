@@ -192,7 +192,6 @@ describe("delegation completion visibility across chat reads", () => {
       },
       human,
     );
-    // An earlier visible message stays unread while the hidden completion arrives later.
     const visibleEarlierId = "msg_visibility0001";
     sqlite
       .prepare(
@@ -213,7 +212,6 @@ describe("delegation completion visibility across chat reads", () => {
       .prepare("UPDATE chat SET archived_at=unixepoch() WHERE id=?")
       .run(hiddenDelegation.childChatId);
 
-    // Corrupt references and a delegation owned by another Project are excluded safely.
     const missingDelegationId = "dlg_missing_reference";
     const corruptId = "msg_visibility_corrupt";
     sqlite
@@ -279,7 +277,6 @@ describe("delegation completion visibility across chat reads", () => {
     expect(allMessages.map((entry) => entry.body)).toContain("Visible before hidden");
     expect(allMessages.map((entry) => entry.body)).toContain("Visible completion summary");
 
-    // Paginate the ordinary chat window with small pages; hidden completion never occupies a page slot.
     const pagedIds: string[] = [];
     let before: string | undefined;
     for (let pages = 0; pages < 10; pages += 1) {
@@ -297,7 +294,6 @@ describe("delegation completion visibility across chat reads", () => {
     expect(pagedIds).toContain(visibleEarlierId);
     expect(allMessages.length).toBeLessThanOrEqual(4);
 
-    // Latest unread preview skips the hidden completion and points to the earlier visible message.
     const unreadWithFallback = listChatUnread(project.id, human).find(
       (item) => item.chatId === crew.id,
     );
@@ -307,7 +303,6 @@ describe("delegation completion visibility across chat reads", () => {
     });
     assertNoLeak(unreadWithFallback);
 
-    // Once the earlier visible message is read, the hidden completion contributes no unread count.
     expect(markChatRead(crew.id, visibleEarlierId, human)).toEqual({
       chatId: crew.id,
       unreadCount: 0,
@@ -345,7 +340,6 @@ describe("hidden delegation completion anchors", () => {
       human,
     );
 
-    // Visible while the delegation child Chat is active.
     const visibleRail = listChildSessions({ projectId: project.id, chatId: crew.id }, human);
     expect(visibleRail.topics.find((card) => card.chatId === topic.chat.id)).toMatchObject({
       anchorMessageId: completion.id,
@@ -398,7 +392,6 @@ describe("hidden delegation completion anchors", () => {
         human,
       ),
     ).toThrow(/锚点消息不存在/);
-    // The hidden message still is not in ordinary history after the failed anchor attempts.
     assertNoLeak(readChat({ chatId: crew.id, limit: 20 }, human));
   });
 });

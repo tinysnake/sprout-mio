@@ -5,8 +5,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vite-plus/test";
 
-// 真实 SQLite + 真实 OS 子进程 + 真实 Worker outbox：R1 取消重放的通道核对、R2 大输出的
-// 补送与截断、R4 有/无 runner result 的两种取消终态都在子进程里跑。
 test("acceptance fixes 2 hold on real SQLite and real subprocesses", () => {
   const directory = mkdtempSync(join(tmpdir(), "p4c-accept-fixes-2-"));
   try {

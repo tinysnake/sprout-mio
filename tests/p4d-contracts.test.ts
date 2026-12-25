@@ -72,7 +72,6 @@ function count(sqlite: Database.Database, table: string): number {
   return (sqlite.prepare(`SELECT count(*) AS n FROM ${table}`).get() as { n: number }).n;
 }
 
-/** 0020 之前就存在的每张表的逐行逐列快照：迁移后必须逐列不变（新表另算）。 */
 function snapshotTables(sqlite: Database.Database): Record<string, unknown[]> {
   const tables = (
     sqlite
@@ -133,7 +132,6 @@ function seedScope(sqlite: Database.Database, project: string, machine: string):
     kind: "dm",
     created_by: "owner",
   };
-  // 0021 起 chat 的所有者与唤醒事实是必填列；旧库快照路径不带它们。
   if (tableColumns(sqlite, "chat").includes("owner_kind"))
     Object.assign(chat, { owner_kind: "human", owner_id: "owner" });
   insert(sqlite, "chat", chat);
@@ -281,7 +279,6 @@ describe("P4d membership 与通知数据约束", () => {
       });
       insert(sqlite, "agent_profile", { id: "profile", name: "Agent", created_by: "owner" });
       const scope = seedScope(sqlite, "prj_legacy", "mch_legacy");
-      // 第二个既有 binding：回填必须对每个 binding 各建一条，且不串号。
       const second = seedScope(sqlite, "prj_legacy_b", "mch_legacy_b");
       insert(sqlite, "runtime_boot", {
         id: "boot",
@@ -300,7 +297,6 @@ describe("P4d membership 与通知数据约束", () => {
         last_seen_at: 1,
         seq: 0,
       });
-      // 让既有执行引用一段真实授权：回填后执行行必须逐列不变。
       sqlite
         .prepare(
           "UPDATE machine_lease SET state='held', holder_instance_id=?, changed_at=150 WHERE project_id=? AND machine_id=?",
@@ -326,7 +322,6 @@ describe("P4d membership 与通知数据约束", () => {
         created_at: 200,
         dispatch_deadline_at: 300,
       });
-      // 既有的执行日志、执行结果与 MCP 历史都要逐列活过 0020。
       insert(sqlite, "execution_log_frame", {
         execution_id: "exe_legacy",
         sequence: 1,
@@ -393,7 +388,6 @@ describe("P4d membership 与通知数据约束", () => {
       expect(tableSql(sqlite, "remote_execution")).toMatch(
         /REFERENCES `worker_exchange_frame`[\s\S]*DEFERRABLE INITIALLY DEFERRED/,
       );
-      // 0019 前存在的每张表逐行逐列不变；只新增两张表，没有重建或改名。
       const tablesAfter = snapshotTables(sqlite);
       expect(Object.keys(tablesAfter)).toEqual(
         [...Object.keys(tablesBefore), "project_machine_membership", "run_resource_notice"].sort(),
@@ -468,7 +462,6 @@ describe("P4d membership 与通知数据约束", () => {
         state: "paused",
         joined_at: 100,
       });
-      // detaching 缺 receipt。
       rejects(sqlite, "project_machine_membership", {
         project_id: c.project,
         machine_id: c.machine,
@@ -479,7 +472,6 @@ describe("P4d membership 与通知数据约束", () => {
         request_id: "req_missing_receipt",
         removal_mutation_id: null,
       });
-      // removed 缺时间。
       rejects(sqlite, "project_machine_membership", {
         project_id: a.project,
         machine_id: a.machine,
@@ -491,7 +483,6 @@ describe("P4d membership 与通知数据约束", () => {
         removed_at: null,
         revoked_generation: 1,
       });
-      // removed 缺代次。
       rejects(sqlite, "project_machine_membership", {
         project_id: a.project,
         machine_id: a.machine,
@@ -503,7 +494,6 @@ describe("P4d membership 与通知数据约束", () => {
         removed_at: 130,
         revoked_generation: null,
       });
-      // NULL 不能绕过 detaching 参与项检查。
       rejects(sqlite, "project_machine_membership", {
         project_id: a.project,
         machine_id: a.machine,
@@ -515,7 +505,6 @@ describe("P4d membership 与通知数据约束", () => {
         requested_at: null,
         removal_mutation_id: "lmu-prj_a",
       });
-      // 同 scope 双 live epoch。
       rejects(sqlite, "project_machine_membership", {
         project_id: a.project,
         machine_id: a.machine,
@@ -526,7 +515,6 @@ describe("P4d membership 与通知数据约束", () => {
         request_id: "req_double_live",
         removal_mutation_id: "lmu-prj_a",
       });
-      // 同 actor 与 requestId 重复。
       rejects(sqlite, "project_machine_membership", {
         project_id: c.project,
         machine_id: c.machine,
@@ -537,7 +525,6 @@ describe("P4d membership 与通知数据约束", () => {
         request_id: "req_detach_b",
         removal_mutation_id: "lmu-prj_c",
       });
-      // 正常样本仍然可写。
       insert(sqlite, "project_machine_membership", {
         project_id: c.project,
         machine_id: c.machine,
@@ -591,7 +578,6 @@ describe("P4d membership 与通知数据约束", () => {
         cause_id: "lmu-other",
         delivered_at: 199,
       });
-      // 已投递样本与同 run 的第二条不同 cause 都合法。
       insert(sqlite, "run_resource_notice", {
         ...notice,
         id: "ntc_five",
@@ -790,7 +776,6 @@ describe("P4d 共享契约", () => {
       availableFromSequence: null,
       cancellation: null,
     };
-    // 接入后两个字段都必填；缺省或只给一个字段必须拒绝。
     expect(executionViewSchema.safeParse(view).success).toBe(false);
     expect(
       executionViewSchema.safeParse({

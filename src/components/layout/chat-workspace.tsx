@@ -36,9 +36,7 @@ function useInspectorWidth() {
   useEffect(() => {
     try {
       window.localStorage.setItem(INSPECTOR_WIDTH_STORAGE_KEY, String(preferred));
-    } catch {
-      // 存储不可用时只影响下次进入的默认宽度。
-    }
+    } catch {}
   }, [preferred]);
   return [preferred, setPreferred] as const;
 }
@@ -75,9 +73,7 @@ function InspectorResizeHandle({
     handle.focus({ preventScroll: true });
     try {
       handle.setPointerCapture(pointer);
-    } catch {
-      // 捕获不可用时仍按指针位置拖动。
-    }
+    } catch {}
     document.body.classList.add("resizing-chat-inspector");
     function move(moveEvent: PointerEvent) {
       if (moveEvent.pointerId !== pointer) return;
@@ -99,9 +95,7 @@ function InspectorResizeHandle({
       document.body.classList.remove("resizing-chat-inspector");
       try {
         if (handle.hasPointerCapture(pointer)) handle.releasePointerCapture(pointer);
-      } catch {
-        // 指针已释放时无需再释放。
-      }
+      } catch {}
       cleanup.current = () => {};
     };
   }

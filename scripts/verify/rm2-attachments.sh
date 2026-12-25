@@ -1,14 +1,8 @@
 #!/usr/bin/env bash
-# Risk → assertion:
-# - 附件与消息不同步 → 每条消息里的附件都能在 message_attachment 里找到同一 span，失败时库里与磁盘上都不留痕。
-# - 引用只按文件名反查 → 同名与缺失附件只认 id，芯片显示的是被引用那一个。
-# - 输入侧装饰推移文字 → 镜像层与纯文本逐字符比较，最大偏移不超过 1px。
-# - 上传绕开 Project 边界 → 匿名 401、第二个账号 403/404，且响应体里没有字节。
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-# 前置不满足时打 [skip: …] 并退出 77（runner 记为 SKIPPED），不要假失败也不要假通过。
 if ! pnpm exec vp --version >/dev/null 2>&1; then
   echo "[skip: pnpm exec vp 不可用，起不了真实 dev server]" >&2
   exit 77
@@ -486,7 +480,6 @@ try {
       await shot('rm2-lane11-block-spacing.png')
       return `块 ${measured.tags.join('/')}，间距 ${JSON.stringify(measured.gaps)}，行高 ${measured.paragraphLineHeight}，任务项 ${JSON.stringify(measured.task)}`
     } finally {
-      // 这条消息只为量间距：无论断言成败都要删掉并重载，否则它会变成后面 lane 的最新消息。
       sqliteHandle.prepare('DELETE FROM message WHERE id = ?').run(messageId)
       await page.reload()
       await test('message-input').waitFor()
@@ -529,7 +522,6 @@ try {
     })
     assert.ok(size, 'attachment bar should describe the file')
     await sendWithReference('看图 ', 2)
-    // 图片是滚到附近才取字节的：验收要真的把这条消息滚进视口，而不是假定它会自己加载。
     await until(async () => (await test('message-item').count()) > 0, 'message appended')
     await page.evaluate(() => {
       const items = document.querySelectorAll('[data-testid="message-item"]')
@@ -591,7 +583,6 @@ try {
     for (const item of narrow.images) {
       assert.ok(item.width <= item.container + 1, `图片不得超出容器：${JSON.stringify(item)}`)
       assert.ok(item.width <= item.natural * 2 + 1, `小图最多放大到 200%：${JSON.stringify(item)}`)
-      // 量到的矩形含 1px 边框，比例要拿图片内容比。
       const contentWidth = item.width - 2
       const contentHeight = item.height - 2
       const expected = contentWidth * (item.naturalHeight / item.natural)
@@ -768,7 +759,6 @@ try {
       async () => Number(await stageNode.getAttribute('data-fit-scale')) > 0,
       'viewer measures the natural size',
     )
-    // Dialog 有一段 zoom-in 的入场动画，动画期间量到的矩形只有布局尺寸的 95%。
     await delay(700)
     const stage = await stageNode.boundingBox()
     assert.ok(stage, '大图窗口应有可交互的画布')
@@ -905,7 +895,6 @@ try {
     return `适应 ${fitted.fit}x（全图 ${Math.round(fitted.image.width)}x${Math.round(fitted.image.height)} 落在 ${Math.round(stage.width)}x${Math.round(stage.height)} 里），滚轮 ${fitted.scale} -> ${zoomed.scale}，拖动与加减按钮生效，点空白与 Escape 都能关`
   })
 
-  // 正文里最小的字号就是正文字号：行内代码、标签都不许再往下缩一级。
   await check('body_text_floor_14px', async () => {
     const messageId = `msg_floor_${Date.now()}`
     const body = ['# 标题', '写成 `code` 的一行', '> 引用一句', '1. 一项', '- 一点', '- [ ] 待办'].join('\n\n')

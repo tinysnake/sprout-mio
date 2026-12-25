@@ -105,7 +105,6 @@ export function holderLabel(
   lease: LeaseView,
   holderNames: Readonly<Record<string, string>> = {},
 ): { name: string; instanceId: string | null } {
-  // 只投影已有映射：取不到名称时说「未知分身」，不退回归属的 instance id。
   if (lease.holderInstanceId)
     return {
       name: holderNames[lease.holderInstanceId] ?? "未知分身",
@@ -207,7 +206,6 @@ export function leaseStatusLabel(lease: LeaseView): LeaseLabel {
   const base = escrowStateLabel(escrow.state);
   const phase = leaseTimeoutPhase(escrow.timeout);
   if (phase === "none") return base;
-  // 严重度跟着相位走：升级在状态位上就该读作 danger，而不是只靠已删掉的说明行。
   return {
     ...base,
     label: `${base.label}${leaseTimeoutSuffix(escrow.timeout)}`,
@@ -439,7 +437,6 @@ export function failureReasonLabel(reason: string | null): string | null {
 export function executionDetailLabel(
   execution: Pick<ExecutionView, "state" | "failureReason">,
 ): string {
-  // 取消后执行仍落 failed，但原因是按请求终止，不能对用户说「执行失败」。
   if (execution.failureReason === "cancelled") return "执行已按取消请求终止。";
   return EXECUTION_STATE_LABELS[execution.state].detail;
 }
@@ -469,7 +466,6 @@ export function resultSummary(execution: ExecutionView): string[] {
   const { result } = execution;
   if (!result) return [];
   if ("failureReason" in result) {
-    // 失败原因由 `-reason` 单独呈现；这里只补部分结果，避免同一句原因重复两过。
     if (!result.partial) return [];
     return [`已收到的部分结果：${partialSummary(result.partial)}`];
   }

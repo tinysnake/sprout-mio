@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# Worker 机器用源码装：安装一次、构建一次，运行期不需要 node_modules。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 

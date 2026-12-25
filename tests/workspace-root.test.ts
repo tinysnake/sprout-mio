@@ -5,10 +5,6 @@ import { randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/**
- * 租约的存在与否与「能不能看工作区」无关：这里不启动任何 run、不申请租约，
- * 只按会话身份解析根。跨 Project 的读取必须在解析根这一步就被拒。
- */
 const directory = mkdtempSync(join(tmpdir(), "workspace-root-"));
 process.env.DATABASE_URL = join(directory, "test.sqlite");
 process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");

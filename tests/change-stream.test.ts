@@ -43,7 +43,6 @@ class FakeEventSource {
   }
 }
 
-/** 只实现被测代码用到的那部分 DOM：可见性事件由测试自己触发。 */
 class FakeDocument {
   visibilityState: "visible" | "hidden" = "visible";
   private handlers = new Map<string, Set<Handler>>();
@@ -108,7 +107,6 @@ describe("客户端推送连接", () => {
     releaseFirst();
     FakeEventSource.latest.emit("change", { data: JSON.stringify({ topic }) });
 
-    // 剩下那次订阅还在：重复回调退一次不能把另一次也删掉。
     expect(calls).toHaveLength(1);
   });
 
@@ -141,7 +139,6 @@ describe("客户端推送连接", () => {
     expect(url).toContain(chatTopic(CHAT));
     expect(FakeEventSource.instances[0]!.closed).toBe(true);
 
-    // 退掉一个主题也要换连接，别让服务端继续发已经不看的主题。
     releaseChat();
     expect(decodeURIComponent(FakeEventSource.latest.url)).toContain(projectTopic(PROJECT));
     expect(decodeURIComponent(FakeEventSource.latest.url)).not.toContain(chatTopic(CHAT));

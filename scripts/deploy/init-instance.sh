@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 建实例运行目录与 env，并把空库迁到最新。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

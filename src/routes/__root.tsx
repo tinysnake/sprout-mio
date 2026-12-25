@@ -11,13 +11,10 @@ export const Route = createRootRoute({
   head: () => ({
     meta: [
       { charSet: "utf-8" },
-      // 窄屏按真实设备宽度布局，并给输入区留出 safe-area 空间。
       { name: "viewport", content: "width=device-width, initial-scale=1, viewport-fit=cover" },
       { title: "Sprout Mio" },
       { name: "application-name", content: "sprout-mio" },
       { name: "theme-color", content: THEME_COLOR.light },
-      // 本站自带浅暗两套主题：先声明支持，再由首屏脚本落成实际生效的那一套。
-      // Dark Reader 一类扩展读这条 meta，看到 dark 就不会再反色一遍。
       { name: "color-scheme", content: "light" },
       { name: "darkreader-lock", content: "" },
       { name: "application-version", content: APP_VERSION },
@@ -27,7 +24,6 @@ export const Route = createRootRoute({
       { rel: "manifest", href: "/manifest.webmanifest" },
       { rel: "apple-touch-icon", href: "/icons/icon-192.png" },
     ],
-    // 首屏样式前应用已保存的主题，避免浅色闪一下再变暗。
     scripts: [{ children: THEME_INIT_SCRIPT }],
   }),
   errorComponent: RouteReadError,

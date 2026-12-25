@@ -225,7 +225,6 @@ test("fence closes pending admission; in-flight shell stops waiting and leaves i
   );
   const pid = Number(await readFile(pidFile, "utf8"));
   expect(() => process.kill(pid, 0)).not.toThrow();
-  // No signal is used by cleanup either: the fixture exits naturally.
 });
 test("process signal needs a current explicit Machine lease; stale authorization leaves the process alive", async () => {
   const child = spawn("/bin/sleep", ["2"], { stdio: "ignore" });
@@ -257,7 +256,6 @@ test("shell crossing the dispatch window still ends on its real exit code", asyn
   command.dispatchDeadlineAt = new Date(Date.now() + 250).toISOString();
   f.apply(1, f.output([command]));
   const report = await terminal(f.dispatcher, command.executionId);
-  // 下发窗口只约束准入：spawn 之后跨过截止时间仍是真实成功，不报 deadline。
   expect(report.outcome).toBe("succeeded");
   expect(
     report.payload.kind === "shell" && "exited" in report.payload && report.payload.exited,

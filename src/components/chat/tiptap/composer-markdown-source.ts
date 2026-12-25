@@ -99,7 +99,6 @@ function revealsFaithfully(doc: ProseMirrorNode, range: StyledRange): boolean {
   if (range.escapedOpener) return false;
   const adjacent = withAdjacentDelimiters(doc, range);
   if (adjacent.from !== range.from || adjacent.to !== range.to) return false;
-  // Parsing keeps escapes as text, so styled `path\` or `2*3` stays styled, unshown.
   const markers = [...range.markers].sort(
     (left, right) => left.at - right.at || Number(right.closing) - Number(left.closing),
   );
@@ -165,7 +164,6 @@ function withAdjacentDelimiters(doc: ProseMirrorNode, region: TextRange): TextRa
     const text = before.text!;
     let count = 0;
     while (count < text.length && DELIMITER.test(text[text.length - 1 - count]!)) count += 1;
-    // Only an odd backslash run escapes the first adjacent delimiter.
     let backslashes = 0;
     while (text[text.length - 1 - count - backslashes] === "\\") backslashes += 1;
     if (count > 0 && backslashes % 2 === 1) count -= 1;
@@ -275,8 +273,6 @@ function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takes
       if (markType) tr.removeMark(range.from, range.to, markType);
     }
     let length = 0;
-    // Inserting from the end keeps earlier positions valid; at a shared
-    // position the opening marker goes in first so the closing one ends up before it.
     const markers = [...range.markers].sort(
       (left, right) => right.at - left.at || Number(left.closing) - Number(right.closing),
     );
@@ -289,8 +285,6 @@ function revealStyledText(tr: Transaction, type: MarkType, typed: boolean, takes
     revealed.push({ range: { from: range.from, to: range.to + length }, step: tr.steps.length });
   }
   if (ranges.length === 0) return [];
-  // A caret that arrives at a styled edge stays outside its markers. One that
-  // just typed styled text stays inside them, so the next character continues it.
   const map = (pos: number) => {
     let next = pos;
     for (const { at, length, closing } of insertions) {
@@ -540,7 +534,6 @@ const MarkdownSourceHistoryExtension = Extension.create({
 
 export const ComposerMarkdownSourceExtension = TiptapMark.create({
   name: MARKDOWN_SOURCE_MARK,
-  // Its shortcuts run ahead of the style marks' own.
   priority: 1001,
   inclusive: false,
   parseHTML() {
@@ -550,8 +543,6 @@ export const ComposerMarkdownSourceExtension = TiptapMark.create({
     return ["span", { class: "composer-markdown-source" }, 0];
   },
   addKeyboardShortcuts() {
-    // Shown markers are plain text, so toggling a style there would wrap them
-    // in another style. Parse the source first and toggle the result.
     const toggle = (name: RichTextMark) => () => {
       const { state } = this.editor;
       const { selection } = state;

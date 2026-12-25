@@ -3,18 +3,6 @@ import { ok } from "../contracts/result";
 import type { DevLoginSettings } from "../lib/config";
 import { getRequestContext } from "./request-context";
 
-/**
- * 开发登录：`/dev-login` 用固定账号建会话，把会话 cookie 写进重定向响应，让远程
- * 评审直接打开页面就处在登录态，不必手输长账号密码。
- *
- * 两个开关同时成立才开放：构建期 `import.meta.env.DEV`（只有 dev server 为真）与
- * `DEV_LOGIN_ENABLED`。生产构建与验收库都不满足，路由在那里返回 404。会话来自
- * better-auth 的正常登录，因此登出、`getSession`、cookie 属性与身份判定仍走原有
- * 路径，没有第二条鉴权分支。
- *
- * 本模块的类型会进入登录页的客户端产物，所以配置在调用时动态读取，不在顶层
- * 引入只属于服务端的模块。
- */
 async function settings(): Promise<DevLoginSettings> {
   const { config } = await import("../lib/config");
   return config;

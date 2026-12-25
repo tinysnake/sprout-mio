@@ -115,7 +115,6 @@ function ProjectSettingsPage() {
         testId="project-settings-page"
       >
         <SettingsTabs projectId={projectId} tab={tab} />
-        {/* tabs 已有下边框，第一个小节的上边框会与它叠成两条线。 */}
         <div className="[&>section:first-child]:border-t-0">
           {tab === "extensions" ? (
             <ProjectExtensionsPanel
@@ -170,7 +169,6 @@ function ProjectSettingsView() {
   const [selectedMachine, setSelectedMachine] = useState("");
   const { projectId } = Route.useParams();
   const relationState = useMachineRelations({ projectId, revision: live?.view?.revision ?? null });
-  // 执行列表的活性来源就是下面这一条读取；loader 那一份只负责首屏，其余事实不再跟着它重跑。
   const [freshExecutions, setFreshExecutions] = useState<{
     projectId: string;
     rows: ExecutionView[];
@@ -185,7 +183,6 @@ function ProjectSettingsView() {
         const result = await listProjectExecutionsFn({ data: { projectId, limit: 50 } });
         if (!stopped && result.ok) setFreshExecutions({ projectId, rows: result.data });
       } catch {
-        // 读取失败保留最近一次成功列表：连接状态由 executionWiring 呈现，不另造一条错误文案。
       } finally {
         reading = false;
       }
@@ -196,12 +193,9 @@ function ProjectSettingsView() {
       window.clearInterval(timer);
     };
   }, [projectId]);
-  // 换 Project 时上一页的列表立刻作废：只认同一个 Project 读到的事实。
   const freshRows = freshExecutions?.projectId === projectId ? freshExecutions.rows : null;
   const executionRows = freshRows ?? (executions.ok ? executions.data : []);
-  // loader 失败且还没成功刷新过时才是「未知」：拿到新鲜列表后它就是已知事实。
   const knownExecutions = executions.ok || freshRows !== null ? executionRows : null;
-  // 读取日志、取消与连接状态都接真实服务端入口。
   const executionWiring = useExecutionWiring({
     projectId,
     executions: executionRows,
@@ -329,8 +323,6 @@ function ProjectSettingsView() {
                         const relation = relationState.relations.find(
                           (item) => item.machineId === m.machine.id && item.projectId === projectId,
                         );
-                        // 从未加入过的 Machine 仍可用于新增；detaching/removed 不再出现在
-                        // 新增使用选择器里，重新加入走已移出记录中的显式入口。
                         return !relation || relation.membership?.state === "active";
                       })
                       .map((m) => (
@@ -370,7 +362,6 @@ function ProjectSettingsView() {
                 projectId={projectId}
                 projectNames={{ [projectId]: project.data.name }}
                 relations={relationState.relations}
-                // 关系、绑定与工作目录是 MachineDetail 的事实，摘要投影不能顶替。
                 machines={machines.ok ? machines.data : []}
                 leases={liveHub.data.leases.items}
                 holderNames={holderNames(liveHub.data)}

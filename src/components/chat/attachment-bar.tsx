@@ -45,7 +45,6 @@ export function AttachmentBar({
         >
           <button
             type="button"
-            // 按下不抢输入框焦点：移除与插引用都按"光标还留在原处"处理。
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => onOpen(localId)}
             aria-label={`查看附件 ${file.name}`}

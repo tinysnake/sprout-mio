@@ -15,10 +15,6 @@
   background: transparent !important;
 }
 
-/*
- * markdown-content.css 只覆盖聊天里出现的块（标题、列表、代码），表格没定义。
- * 文件预览里 GFM 表格很常见，补一组与 csv 预览一致的边框与表头底色。
- */
 .workspace-markdown table {
   width: 100%;
   margin: 0.75rem 0;

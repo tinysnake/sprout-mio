@@ -224,7 +224,6 @@ export function CrewRail({
       replace: true,
     });
   }
-  // 用户显式选择优先于宽度默认；storage 读写失败时也保留在内存里，直到切 Project。
   const chosen = useRef<boolean | null>(null);
   const loadedFor = useRef<string | null>(null);
   useEffect(() => {
@@ -237,9 +236,7 @@ export function CrewRail({
         try {
           const stored = localStorage.getItem(crewRailStorageKey(projectId));
           if (stored !== null) chosen.current = stored === "expanded";
-        } catch {
-          /* Storage may be disabled; keep no explicit choice. */
-        }
+        } catch {}
       }
       setExpanded(chosen.current ?? crewRailExpanded(null, window.innerWidth));
     };
@@ -272,9 +269,7 @@ export function CrewRail({
           setExpanded(next);
           try {
             localStorage.setItem(crewRailStorageKey(projectId), next ? "expanded" : "collapsed");
-          } catch {
-            /* Keep the in-memory choice. */
-          }
+          } catch {}
         }}
       >
         {expanded ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}

@@ -66,7 +66,6 @@ if (mode === "native" || mode === "native-failure") {
   }, 10);
 } else {
   writeFileSync(ready, JSON.stringify({ wrapper: process.pid }));
-  // The success case cannot finish until all three independent children have started.
   const wait = setInterval(() => {
     const parent = resolve(directory, "..");
     if (

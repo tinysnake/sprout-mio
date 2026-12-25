@@ -21,7 +21,7 @@ export const absolutePathSchema = z
   .max(4096)
   .refine(isAbsolutePath, "必须是绝对路径")
   .refine((path) => !path.includes("\0"), "路径不能包含 NUL");
-/** 历史名称：P8d 起契约接受 Windows 路径，等价于 `absolutePathSchema`。 */
+/** 契约接受 Windows 路径，等价于 `absolutePathSchema`。 */
 export const macosAbsolutePathSchema = absolutePathSchema;
 const timestampSchema = z.iso.datetime();
 const nameSchema = z.string().trim().min(1).max(80);

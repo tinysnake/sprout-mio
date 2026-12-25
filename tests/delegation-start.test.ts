@@ -617,7 +617,6 @@ describe("persisted start failures and early settlement", () => {
       const run = childRun(sent.childChatId);
       const started = markRunning(run);
       completeRun(run);
-      // queuedAt has second precision; keep the later run deterministic across random IDs.
       sqlite.prepare("UPDATE agent_run SET queued_at=1 WHERE id=?").run(run.id);
       delegations.sendDelegationInput(sent.delegationId, "Follow up", ctx);
       const queued = runs.listAgentRuns(sent.childChatId, ctx).find((item) => item.id !== run.id)!;

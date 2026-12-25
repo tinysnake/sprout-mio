@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
-/** Live gates seed Crew through the same domain fixture as SQLite gates. */
 export async function createCrewFixture(call, database, input) {
   const result = spawnSync(
     process.execPath,

@@ -6,7 +6,6 @@ import { join } from "node:path";
 import { recordTaskError, serviceFailureOf, serviceFailureFor } from "./core.mjs";
 import { rejudgeRow, backfillFailureDetail } from "./rejudge.mjs";
 
-// The service prints the failing run pretty-printed; a single-line JSON variant exists too.
 const PRETTY = [
   "[pi-host] Run 执行失败 {",
   "  level: 'error',",

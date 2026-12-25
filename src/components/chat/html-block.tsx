@@ -89,7 +89,6 @@ export function HtmlBlock({ source }: { source: string }) {
   const themeRef = useRef(theme);
   themeRef.current = theme;
 
-  // 文档只在源码变化时重建。换主题走下面的消息，沙箱里的状态不会被重载冲掉。
   useEffect(() => {
     if (builtFor.current === source) return;
     builtFor.current = source;
@@ -121,7 +120,6 @@ export function HtmlBlock({ source }: { source: string }) {
     return () => window.removeEventListener("message", onMessage);
   }, []);
 
-  // 顶渲染读不到真实外观，先按浅色给一份，别让首帧只是个空框；挂载后立刻换成真主题。
   const srcDoc = markup ?? sandboxDocument(source, "light");
 
   return (
@@ -135,12 +133,9 @@ export function HtmlBlock({ source }: { source: string }) {
       style={{
         width: "100%",
         height: height ?? MEASURING_HEIGHT,
-        // 高度按内容量出来，边框不能从里面再扣 2px，否则沙箱内永远差一点点滚动。
         boxSizing: "content-box",
         display: "block",
-        // 测量期先给 60px 且保持可见，高度到了再长：隐藏态切回可见可能整块不重绘。
         overflow: "hidden",
-        // 不描外框：artifact 自己画边框，外层再套一圈就成了框套框。
         borderRadius: "var(--radius)",
         background: "var(--background)",
       }}

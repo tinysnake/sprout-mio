@@ -510,14 +510,12 @@ describe("assistant brain M2 host execution", () => {
     expect(await resolveSideRuntime("chat", project.id, ctx)).toEqual({
       resources: { kind: "disabled" },
     });
-    // public conversation history; assistant sender id must match profile id
     chats.sendMessage(dm.id, { senderKind: "human", senderId: ctx.userId, body: "old human" }, ctx);
     sqlite
       .prepare(
         "INSERT INTO message(id, chat_id, sender_kind, sender_id, body, created_at) VALUES (?,?,?,?,?,1)",
       )
       .run("msg_old_assistant", dm.id, "agent", profile.id, "old assistant");
-    // internal delegation/workflow message must be excluded from history
     sqlite
       .prepare(
         "INSERT INTO message(id, chat_id, sender_kind, sender_id, body, delegation_id, created_at) VALUES (?,?,?,?,?,?,1)",
@@ -547,7 +545,6 @@ describe("assistant brain M2 host execution", () => {
       text: expect.stringContaining("任务 ID"),
     });
 
-    // no public message/channel side effects from brain work
     const afterMessages = (
       sqlite
         .prepare("SELECT count(*) n FROM message WHERE sender_kind <> 'assistant_brain_wake'")
@@ -582,7 +579,6 @@ describe("assistant brain M2 host execution", () => {
     expect(session.session_file).toBeTruthy();
     expect(session.seeded_at).toBeTruthy();
 
-    // second task appends only new public message, reuses same session file and no reseed
     chats.sendMessage(dm.id, { senderKind: "human", senderId: ctx.userId, body: "new human" }, ctx);
     const second = brain.enqueueAssistantBrainTask(dm.id, { brief: "second brief", context: [] });
     const done2 = await until(() => {
@@ -638,7 +634,6 @@ describe("assistant brain M2 host execution", () => {
     }, "retrying");
     expect(failedOnce.errorCode).toBe("provider_unavailable");
     expect(failedOnce.attemptCount).toBe(1);
-    // move retry due immediately; retry uses snapshot
     sqlite
       .prepare("UPDATE assistant_brain_task SET next_attempt_at = ? WHERE id = ?")
       .run(Date.now() - 1000, queued.id);
@@ -736,7 +731,6 @@ describe("assistant brain M2 host execution", () => {
       const t = taskById(queued.id);
       return t.status === "running" ? t : undefined;
     }, "steer task running");
-    // wait for initial submit to be recorded
     await until(() => {
       const row = sqlite
         .prepare("SELECT submitted_text FROM assistant_brain_attempt WHERE task_id=?")
@@ -778,7 +772,6 @@ describe("assistant brain M2 host execution", () => {
       const t = taskById(first.id);
       return t.status === "running" ? t : undefined;
     }, "first running");
-    // cancel queued second while first active
     const cancelledSecond = brain.cancelAssistantBrainTask(second.id, "user");
     expect(cancelledSecond.status).toBe("cancelled");
     const cancelledFirst = brain.cancelAssistantBrainTask(first.id, "user");
@@ -810,7 +803,6 @@ describe("assistant brain M2 host execution", () => {
       return t.status === "completed" || t.status === "failed" ? t : undefined;
     }, "parallel B done");
     expect(doneB.status).toBe("completed");
-    // A is still running while B completed: not globally serialized
     expect(taskById(ta.id).status).toBe("running");
     expect(Date.now() - started).toBeLessThan(10_000);
     const sessionRows = sqlite
@@ -823,7 +815,6 @@ describe("assistant brain M2 host execution", () => {
     }[];
     expect(sessionRows).toHaveLength(2);
     expect(new Set(sessionRows.map((r) => r.session_file)).size).toBe(2);
-    // archive A -> cancels silently
     sqlite.prepare("UPDATE chat SET archived_at = ? WHERE id = ?").run(Date.now(), a.dm.id);
     await until(() => {
       const t = taskById(ta.id);
@@ -846,7 +837,6 @@ describe("assistant brain M2 host execution", () => {
     );
     const secret = open.config.remote.secret as string;
     expect(secret).toMatch(/^[A-Za-z0-9_-]{43}$/);
-    // tool registry whitelist: observe + watch + submit; no worker tools, proposal tool, or chat-side brain control tool.
     const registered = new Map<string, string>();
     registerAssistantTools(
       { registerTool: (tool: { name: string }) => registered.set(tool.name, tool.name) } as any,
@@ -875,7 +865,6 @@ describe("assistant brain M2 host execution", () => {
       contextSteerMessageIds: ["abs_ffffffff"],
     });
     expect(forgedSubmit.body.ok).toBe(false);
-    // brain working-side grant has no chat-side observe/watch/propose surface
     const observed = await invokeBrain(secret, "observe", { view: "project" });
     expect(observed.body.ok).toBe(false);
     const beforeMessages = (
@@ -903,19 +892,16 @@ describe("assistant brain M2 host execution", () => {
           .get() as { n: number }
       ).n,
     ).toBe(beforeMessages);
-    // unauthorized secret is rejected
     const cross = await invokeBrain(secret, "observe", { view: "project" });
     expect(cross.body.ok).toBe(false);
     const forged = await invokeBrain("A".repeat(43), "observe", { view: "project" });
     expect(forged.body.ok).toBe(false);
-    // brain grant cannot call chat-side control/worker calls
     const workerCall = await invokeBrain(secret, "chat_send", {
       projectId: project.id,
       chatId: workerDm.id,
       body: "not allowed",
     });
     expect(workerCall.body.ok).toBe(false);
-    // cancellation ends the attempt and revokes the grant
     brain.cancelAssistantBrainTask(task.id, "user");
     await until(
       () =>
@@ -958,7 +944,6 @@ describe("assistant brain M2 host execution", () => {
         "sprout-brain:999999:orphan",
       ),
     ).toBe(true);
-    // scheduler sees dead executor pid and recovers to retrying; next tick retries after due.
     sqlite
       .prepare("UPDATE assistant_brain_attempt SET executor_heartbeat_at = 1 WHERE id = ?")
       .run(claimed.attempt.id);
@@ -1006,7 +991,6 @@ describe("assistant brain M2 host execution", () => {
     expect(claimed.task.effort).toBe("high");
     expect(claimed.attempt.model).toBe("resolved/model");
     expect(claimed.attempt.effort).toBe("high");
-    // task snapshot is now fixed; a retry start reuses it
     const failed = brain.failAssistantBrainAttempt(
       claimed.task.id,
       {
@@ -1032,7 +1016,6 @@ describe("assistant brain M2 host execution", () => {
     expect(started.task.effort).toBe("high");
     expect(started.attempt.model).toBe("resolved/model");
     expect(started.attempt.effort).toBe("high");
-    // clean up so scheduler doesn't try to run the invalid fixture model
     brain.cancelAssistantBrainTask(queued.id, "user");
   });
 
@@ -1043,7 +1026,6 @@ describe("assistant brain M2 host execution", () => {
     removeProjectMember(project.id, profile.id, ctx);
     await until(() => taskById(first.id).status === "cancelled", "removed task cancelled");
     expect(brain.listAssistantBrainResults(dm.id)).toHaveLength(0);
-    // re-add and run a new task; brain session file identity should be reusable
     addProjectMember(project.id, profile.id, ctx);
     const second = brain.enqueueAssistantBrainTask(dm.id, {
       brief: "reused after re-add",
@@ -1149,7 +1131,6 @@ describe("assistant brain M2 review regressions", () => {
     );
     const { markAssistantBrainSteerConsumed } =
       await import("../src/domain/assistant-brain-runtime");
-    // Simulate the prior implementation acknowledging delivery before the SDK persisted it.
     markAssistantBrainSteerConsumed(steer.id, task.id, attempt.id, steer.sequence, new Date());
     expect(
       (
@@ -1679,8 +1660,6 @@ describe("assistant brain M2 review regressions", () => {
     );
     try {
       const raw = readFileSync(session.session_file, "utf8");
-      // This is the SDK entry shape verified by the real runner regression. Simulate
-      // the crash window after durable persistence but before any stdout receipt.
       writeFileSync(
         session.session_file,
         raw +

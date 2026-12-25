@@ -143,7 +143,6 @@ function ComposerChip({
 function AttachmentChipView({ node }: NodeViewProps, labelFor: (localId: string) => string) {
   const localId = typeof node.attrs.localId === "string" ? node.attrs.localId : "";
   const inserted = typeof node.attrs.label === "string" ? node.attrs.label : "";
-  // 插入时记下的名字优先，恢复旧草稿时再向父层要；都拿不到就显示「附件」。
   return (
     <ComposerChip
       kind="attachment"
@@ -211,7 +210,6 @@ function composerExtensions(labelFor: (localId: string) => string) {
     ComposerStrikeExtension,
     ComposerCodeExtension,
     ComposerCodeBlockExtension.extend({
-      // Tiptap 的围栏规则会造出序列化不出来的列表/引用嵌套；代码块改用快捷键插入。
       addInputRules() {
         return [];
       },
@@ -245,7 +243,6 @@ function composerExtensions(labelFor: (localId: string) => string) {
               return this.name === "bulletList"
                 ? [
                     listMarkerInputRule(/^(?<marker>[*+])(?<space>\s)$/, "bulletList"),
-                    // 单个 `- ` 要等下一个字符，好让 `- [ ] ` 先落到任务列表。
                     listMarkerInputRule(
                       /^(?<marker>-)(?<space>[ \t]+)(?<carried>[^\s[])$/,
                       "bulletList",
@@ -318,7 +315,6 @@ export function ComposerEditor({
   onBlur: () => void;
   onHandle: (handle: ComposerEditorHandle | null) => void;
 }) {
-  // 编辑器配置只建一次；会变的回调与标签都从这份 ref 上读，避免重建编辑器。
   const latest = useRef({
     labelFor,
     mentions,
@@ -344,14 +340,12 @@ export function ComposerEditor({
     [],
   );
 
-  // 键位回调建在 useEditor 的选项里，拿不到返回值，用 ref 把实例递进去。
   const editorRef = useRef<Editor | null>(null);
 
   const editor = useEditor({
     extensions,
     content: buildDocJson(value, { mentions }),
     editable: !readOnly,
-    // 页面是 SSR 渲的：首帧只能落后端一致，编辑器在客户端挂载后再建。
     immediatelyRender: false,
     shouldRerenderOnTransaction: false,
     editorProps: {
@@ -403,16 +397,11 @@ export function ComposerEditor({
               return true;
             }
           }
-          // 父层决定发送与选项移动。它说处理了就必须自己拦下默认行为，
-          // 否则浏览器还会往 contenteditable 里塞一个换行。
           if (latest.current.onKeyDown(keyboard)) {
             event.preventDefault();
             return true;
           }
           if (keyboard.key !== "Enter" || keyboard.isComposing) return false;
-          // 输入区里 Enter 直接发送，换行只能走 Shift+Enter。换行要是只插软换行，下一行的 markdown
-          // 语法会留在同一个段落里解析不了，所以照 T3 的做法换成新块（列表里续行、空条目退出列表、
-          // 空引用行退出引用）。
           const instance = editorRef.current;
           if (!instance) return false;
           event.preventDefault();
@@ -426,9 +415,6 @@ export function ComposerEditor({
             const parent = view.state.selection.$from.parent;
             if (parent.content.size === 0 && instance.commands.lift("blockquote")) return true;
           }
-          // 换块会带着光标处的存留标记进入新块：加粗/斜体接着写是想要的，行内代码不是。
-          // 光看 isActive("code") 判不出来——光标在源码揭示区的结束反引号里时它并不活跃，
-          // 而换块后 PM 又会从上一段文字把 code 标记继承下来，所以这里直接把它滤掉。
           return instance
             .chain()
             .command(collapseShownMarkdownSource)
@@ -457,7 +443,6 @@ export function ComposerEditor({
           const list = (event as DragEvent).dataTransfer?.files;
           if (!list || list.length === 0) return false;
           event.preventDefault();
-          // 父层的表单也有 onDrop：在这里断掉冒泡，避免文件被收两次。
           event.stopPropagation();
           latest.current.onFiles([...list]);
           return true;
@@ -476,7 +461,6 @@ export function ComposerEditor({
       latest.current.onValueChange(markdownOf(instance), caretMarkdown(instance));
     },
     onSelectionUpdate({ editor: instance }) {
-      // 光移动不改变正文，但「标签」要知道插在哪：把当前偏移报上去。
       latest.current.onValueChange(markdownOf(instance), caretMarkdown(instance));
     },
     onCreate({ editor: instance }) {
@@ -487,7 +471,6 @@ export function ComposerEditor({
 
   editorRef.current = editor ?? null;
 
-  // 外部改写草稿（发送后清空、恢复未投递输入、选择器插入）时重建文档，光标按给定偏移落回。
   useEffect(() => {
     const instance = editorRef.current;
     if (!instance) return;
@@ -548,7 +531,6 @@ export function ComposerEditor({
       insertSkill: (from, to, name) => {
         const fromPos = pmPosition(editor, from);
         const toPos = pmPosition(editor, to);
-        // 技能 token 要被正文解析器当成独立标记，紧贴着前一个字时要先补一个空格。
         const before = fromPos > 0 ? editor.state.doc.textBetween(fromPos - 1, fromPos) : "";
         const lead = before && !/\s/u.test(before) ? [{ type: "text", text: " " }] : [];
         editor

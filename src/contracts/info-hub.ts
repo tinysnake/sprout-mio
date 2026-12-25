@@ -21,7 +21,7 @@ const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
 const chatId = z.string().regex(appIdPattern(ID_PREFIXES.chat));
 const instanceId = z.string().regex(appIdPattern(ID_PREFIXES.instance));
 
-/** 未实现的视角用显式标记表达；P3/P4 接入后该字段扩展为「不可用 | 可用视图」的联合。 */
+/** 未实现的视角用显式标记表达。 */
 export const unavailableFeatureSchema = z.object({
   available: z.literal(false),
   reason: z.string().min(1),
@@ -171,7 +171,7 @@ export const infoHubRunSummarySchema = z.strictObject({
 });
 export type InfoHubRunSummary = z.infer<typeof infoHubRunSummarySchema>;
 
-/** run 视角（P3 已实现）：宿主启用状态、活动 run 与最近 run，全部来自领域查询。 */
+/** run 视角：宿主启用状态、活动 run 与最近 run，全部来自领域查询。 */
 export const agentRunsViewSchema = z.strictObject({
   available: z.literal(true),
   hostEnabled: z.boolean(),
@@ -262,7 +262,7 @@ export type ProjectTasksInfoHubView = z.infer<typeof projectTasksInfoHubViewSche
  * - `agentCount` 按 `agent_profile_id` 去重，同一 Agent 的多条 run 只计 1 个；
  * - `statusCounts` 覆盖该会话的全部 run（不只活跃与最近那几条）；
  * - `displayTitle` 用 `chatDisplayTitle` 同一条规则：频道固定文案，其余标题优先、再回落分身名；
- * - 不做分页与缓存，也不在一次读里按会话二次查库（N+1 收敛与分页归 P6，followups 已记）。
+ * - 不做分页与缓存，也不在一次读里按会话二次查库。
  */
 export const chatRunAggregateSchema = z.object({
   taskCounts: taskCountsSchema,
@@ -401,9 +401,6 @@ export const turnStartContextSchema = z
         "Turn context exceeds its UTF-8 budget",
       ),
     contentHash: z.string().regex(/^[0-9a-f]{64}$/),
-    // `failed` 是契约与迁移**预留**的投递失败态，当前没有 producer：领域层只写 prepared/submitted。
-    // 读路径已为它存在——confirmTurnContext 拒绝 failed 记录，superRefine 要求 failureCode 与 failed 同时出现，
-    // 页面也有「提交失败」标签——所以先保留，等真正的提交失败路径落地再决定是否收紧。
     deliveryState: z.enum(["prepared", "submitted", "failed"]),
     submittedAt: z.iso.datetime().nullable(),
     failureCode: z
@@ -544,7 +541,7 @@ export const projectInfoHubSchema = z
     projectName: z.string().min(1),
     tasks: projectTasksInfoHubViewSchema,
     agents: projectAgentsViewSchema,
-    /** run 列表按会话聚合（P5a 多 Agent 会话视角）；一个 Project 的每个会话一条。 */
+    /** run 列表按会话聚合：一个 Project 的每个会话一条。 */
     chats: infoHubUniqueArray(infoHubChatSummarySchema, (chat) => chat.chatId),
     machines: infoHubUniqueArray(infoHubMachineSummarySchema, (machine) => machine.machineId),
     leases: z.strictObject({ available: z.literal(true), items: leaseSummaries.max(1000) }),

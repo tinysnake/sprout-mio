@@ -116,7 +116,7 @@ export function workerProgram(
   now: () => number = () => Effect.runSync(Clock.currentTimeMillis),
 ) {
   // 执行与日志的 durable outbox 在 state-dir 下：进程重启后靠它报恢复事实。
-  // 时钟走 Effect 的 Clock，不就地读墙钟，见 docs/architecture-direction.md。
+  // 时钟走 Effect 的 Clock，不就地读墙钟。
   const registry = new ExecutionRegistry(new ExecutionStore(stateDirectory), now);
   return Effect.scoped(
     Effect.gen(function* () {

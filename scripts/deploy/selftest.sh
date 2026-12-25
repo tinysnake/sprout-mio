@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# 在临时运行根目录里把 init -> backup -> refresh -> verify 跑一遍，并验证负向用例。
-# 这套脚本自己也要有门禁，否则「文档写了但脚本没做」没人发现。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -70,9 +68,7 @@ after_rows="$(sqlite_scalar "$prod_db" "select count(*) from user")"
 step "负向用例：没申报的丢表必须让迁移演练变红"
 mig="$scratch/migrate-drop"
 mkdir -p "$mig/bin" "$mig/app/scripts/deploy"
-# 假的 pnpm：所谓迁移就是删掉一张表。用它验证判据真的接在演练结果上，而不是只测了函数。
 cat >"$mig/bin/pnpm" <<'SH'
-#!/usr/bin/env bash
 last=""
 for arg in "$@"; do last="$arg"; done
 if [[ "$last" == "db:migrate" ]]; then
@@ -137,7 +133,6 @@ if bash "$REPO_ROOT/scripts/deploy/verify.sh" drill >/dev/null 2>&1; then
   fail "verify.sh 没发现演练库的机器凭据不对"
 fi
 
-# 注释掉的行不算步骤：只看真正会执行的那一行。
 step_line() {
   local file="$1" pattern="$2"
   grep -n "$pattern" "$file" | grep -vE '^[0-9]+:[[:space:]]*#' | head -1 | cut -d: -f1

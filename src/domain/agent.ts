@@ -311,14 +311,6 @@ function toProjectMember(row: typeof projectMember.$inferSelect): ProjectMember 
   return { ...row, addedAt: row.addedAt.toISOString() };
 }
 
-/**
- * 项目级移除后的 DM 归档，与重新加入后的取消归档（`docs/communication-decisions.md`「一期」：
- * 正常移除后「其 DM 归档、不可继续聊天」，「同一 Agent 重新加入 Project 时…恢复既有 DM」）。
- *
- * 两步都落在成员的写入事务里：成员行已经变了而对话还显示可用（或反之）是不能提交的中间态。
- * DM 与 Agent 的对应关系读 `chat_member`：项目级移除按 d14 保留 DM 的成员行，
- * 所以移除后仍能按它找回要归档的对话，重新加入后也能按它恢复。
- */
 function setProjectAgentDirectChatsArchived(
   projectId: string,
   agentProfileId: string,
@@ -511,8 +503,6 @@ export function removeProjectMember(
   ctx: ProjectContext,
   hooks: IdentityWriteHooks = {},
 ): void {
-  // 一个事务把「参与权、在途运行、待发输入」三件事一起处理（设计 §4.4，裁定 d20）：
-  // 断言的读（所有者、活跃 run）与后面的写必须原子，否则检查完到写入之间能挤进一条新的 run。
   sqlite
     .transaction(() => {
       assertProjectAccess(ctx, projectId);
@@ -565,12 +555,6 @@ function emptyRemovalOutcome(
   };
 }
 
-/**
- * 强制移除的计划：直接取自常规路径的四类责任聚合函数，避免「什么算责任」有两套定义。
- * 只取能自动善后的子集：租约仅收回本项目内该 Agent 分身正在持有的。handoff_target（pending
- * handoff 的目标是被移除分身）不在自动善后范围内：没有取消原语，也不允许把占用写成 free，
- * 所以单列出来只记诊断，留给 Human 与 `completeLeaseMutation` 的确认门处理。
- */
 function projectAgentRemovalPlan(projectId: string, agentProfileId: string) {
   const plan = {
     activeRunIds: [] as string[],
@@ -652,11 +636,6 @@ function reclaimOneLease(
   return { ...identity, outcome: "released", reason: null };
 }
 
-/**
- * pending handoff 的目标就是被移除的分身时，强制移除既不落地也不释放它：租约连同待决收据原样
- * 停在 fencing，等 Human 在租约页处置。这里只负责把「留下了一笔待办占用」记成 warn，让诊断与
- * 租约页看到同一件事。真正的落地拒绝在 `completeLeaseMutation` 的确认门（见 p8c-int 报告）。
- */
 function recordStrandedHandoffs(
   handoffs: readonly ProjectMemberRemovalLeaseRef[],
   projectId: string,
@@ -765,15 +744,6 @@ function unassignProjectAgentDirectTasks(
   return unassigned;
 }
 
-/**
- * 强制移除：Human 一次确认后自动完成中止与责任转接，不再要求先逐项清理。
- *
- * 顺序是硬约束：先中止本 Project 所有活动 run（`abortAgentRun` 没有批量入口），再处理租约、
- * owner 与 DM Task，最后才剥夺参与权并删成员行——否则被中止的 run 仍可能在租约释放之后写入。
- * 全部步骤在同一个 immediate 事务内，`writeIdentity` 提供与常规移除同形的诊断事件。
- *
- * 常规移除（`removeProjectMember`）保留四类阻塞语义：两条路径必须一眼可分。
- */
 export function forceRemoveProjectMember(
   projectId: string,
   agentProfileId: string,

@@ -33,7 +33,6 @@ export function createChatUnreadTracker(): ChatUnreadTracker {
         if (!isNew || item.chatId === activeChatId) continue;
         fresh.push(item);
       }
-      // 条目消失即从基线移除：对话读完后不该在下次出现时又被当成新消息。
       baseline = updated;
       return fresh;
     },

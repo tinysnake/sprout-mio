@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 用 launchd 托管实例：开机自启、崩溃重起。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

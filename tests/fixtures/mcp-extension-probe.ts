@@ -1,7 +1,6 @@
 import type { RemoteAgentRequest } from "../../src/contracts/remote";
 import type { RemoteToolClient } from "../../src/extension/remote-client";
 
-/** x2 驱动的最小读取器：只要成功载荷，失败时把错误码带进异常（不打印任何秘密）。 */
 export async function readResponseForProbe(
   remote: RemoteToolClient,
   request: RemoteAgentRequest,

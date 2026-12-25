@@ -141,7 +141,6 @@ try {
   });
   let anchor;
   await check("open_child_and_return_to_parent_anchor", async () => {
-    // 200 条父消息；先多读一页，把锚点放在旧页，确保它不在返回时的首屏 50 条里。
     const older = page.getByTestId("load-older-messages");
     await page.getByTestId("message-history").evaluate((element) => {
       element.scrollTop = 0;
@@ -188,7 +187,6 @@ try {
         ) < 4
       );
     }, anchor);
-    // 恢复后再来一条 live 消息：窗口按恢复后的 anchor 收敛，不能把目标页裁掉。
     const appended = spawnSync(
       process.execPath,
       ["--import", "tsx", "scripts/browser/crew-rail-append.ts"],

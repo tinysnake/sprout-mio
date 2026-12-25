@@ -79,8 +79,6 @@ const p4bHuman = (line) => {
   const file = path.join(tree, p4bSummary);
   fs.writeFileSync(file, read(p4bSummary).replace('## Human 体验确认\n', `## Human 体验确认\n\n${line}\n`));
 };
-// 探针必须自己制造「已勾选但没有确认记录」的状态。真实文档可能已经带了合法的
-// 确认记录，只勾选 checkbox 无法再触发该校验，探针就会假通过。
 const p4bHumanNoRecord = () => {
   const file = path.join(tree, p4bSummary);
   fs.writeFileSync(
@@ -146,7 +144,6 @@ probeCase('unresolved commit fails', () => {
   setBox(functional, '实现 macOS Worker 安装与启动', link);
 }, { code: 1, includes: 'P4a checkbox 1: commit deadbeef does not resolve' });
 probeCase('commit that only exists as a dangling object fails', () => {
-  // 证据提交被 rebase 重写、分支又删掉之后，对象还在本地却不在任何 ref 后面。新克隆看不到它。
   const orphan = execFileSync('git', [
     '-C', tree,
     '-c', 'user.name=probe', '-c', 'user.email=probe@example.test',
@@ -258,8 +255,6 @@ probeCase('P4c evidence with an unresolved commit fails', () => {
   setBox(functional, '实现稳定请求 ID', p4cLink, '### P4c');
 }, { code: 1, includes: 'P4c checkbox 1: commit deadbeef does not resolve' });
 probeCase('I-P4c technical acceptance without a summary fails', () => {
-  // 章节已勾选时删掉 summary 会先被 f-docs 的悬空链接捕获；探针要单独考察
-  // 「技术验收已勾选但没有 summary」，所以先把功能与 UI 的勾选退回未选。
   uncheck(functional, '### P4c');
   uncheck(uiPlan, '## UI-P4c');
   uncheck(packagePlan, '### I-P4c');

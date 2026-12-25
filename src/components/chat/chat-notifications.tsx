@@ -95,7 +95,6 @@ function ChatNotifications({
 }) {
   const toast = useToast();
   const [items, setItems] = React.useState<ReadonlyMap<string, ChatUnreadItem>>(new Map());
-  // tracker 与「已提醒到哪条」都是跨渲染的状态，不能放进 state（否则提醒自己会触发重渲染循环）。
   const tracker = React.useRef(createChatUnreadTracker());
   const seeded = React.useRef(false);
   const lastMarked = React.useRef(new Map<string, string>());
@@ -117,7 +116,6 @@ function ChatNotifications({
     if (!result.ok) return;
     const next = result.data;
     setItems(new Map(next.map((item) => [item.chatId, item])));
-    // 首屏只建基线：已经在等待的未读不该在进页面时补一轮提醒。
     if (!seeded.current) {
       tracker.current.seed(next);
       seeded.current = true;
@@ -127,7 +125,6 @@ function ChatNotifications({
       const title = titleFor(item.chatId);
       const body = item.lastMessage?.preview ?? "有新消息";
       toast.show({ title, description: body });
-      // 通知权限没开时这是 no-op，页面内 toast 已经兜住了提醒。
       showChatNotification({ title, body, tag: item.chatId });
     }
   }, [projectId, activeChatId, titleFor, toast]);
@@ -141,7 +138,6 @@ function ChatNotifications({
     return source.subscribe(() => void refresh());
   }, [projectId, refresh]);
 
-  // 页面隐藏时 change-stream 会断开，回到可见时必须主动补一次，否则这段时间的新消息没有提醒。
   React.useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") void refresh();
@@ -155,8 +151,6 @@ function ChatNotifications({
       if (lastMarked.current.get(chatId) === messageId) return;
       lastMarked.current.set(chatId, messageId);
       setItems((previous) => {
-        // 游标推到该对话最新一条他人消息才算看完：只推到视野底边时，下面还有没看到的未读，
-        // 角标与「有新消息」不该因为滚动条动了一下就一起消失。
         const item = previous.get(chatId);
         return item?.lastMessage?.id === messageId ? dropChat(previous, chatId) : previous;
       });
@@ -165,8 +159,6 @@ function ChatNotifications({
           void refresh();
           return;
         }
-        // 服务端才是权威：推进后没剩未读就本地清掉（例如游标跳过了自己刚发的消息），
-        // 还剩未读说明只看到了一部分，重读一次拿回真实条数与最新一条。
         if (result.data.unreadCount === 0) setItems((previous) => dropChat(previous, chatId));
         else void refresh();
       });

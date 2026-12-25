@@ -227,7 +227,6 @@ export function evaluateOracle(name, f, { corrected = false } = {}) {
   };
 }
 
-// A dropped TLS connection or a slow fetch must not waste a whole A/B batch.
 export async function retryTransient(run, { attempts = 3 } = {}) {
   let last;
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
@@ -271,7 +270,6 @@ export function finalizeVerdict(row) {
       runs: (row.runs ?? []).filter((run) => run.status !== "completed"),
     },
   };
-  // Unobserved or interrupted execution cannot establish an oracle outcome.
   if (!evaluated) row.verdict.passed = null;
   row.verdictCorrected = {
     ...row.verdict,
@@ -310,11 +308,6 @@ export function preserveOutcome(row, oracle, delegatedCount, cleanupError) {
   if (cleanupError) row.cleanupError = cleanupError.message;
 }
 
-/**
- * Pulls the host failure out of a cell's service log. The service prints the failing run as a
- * pretty-printed object (`event: 'pi_host.run_failed'` … `errorCode: 'model_error'`) or as one JSON
- * line, so the reader accepts both shapes and reports the most recent failure.
- */
 export function serviceFailureOf(text) {
   const raw = String(text ?? "");
   const at = raw.lastIndexOf("pi_host.run_failed");

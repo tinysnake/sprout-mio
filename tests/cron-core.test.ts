@@ -427,7 +427,6 @@ it("gates cron initial prompt and cross-rule active steer at the real transport 
       if (first.decision !== "accepted") throw new Error("expected accepted");
       const runId = inputFor(first.messageId).run_id;
       let second: ReturnType<typeof trial> | undefined;
-      // Crew 的自动化目标跟着 lead 走；撤掉 lead 会让进行中的自动化输入失效。
       const revoke = () =>
         sqlite
           .prepare(

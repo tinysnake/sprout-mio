@@ -16,7 +16,6 @@ const migrations = journal.entries.map((entry) => ({
     .map((statement) => statement.trim())
     .filter(Boolean),
 }));
-// 不假设重建是最后一条迁移；后续迁移追加在它之后也要能定位最近一次重建。
 let rebuildIndex = -1;
 for (const [index, migration] of migrations.entries())
   if (migration.statements.some((statement) => statement.includes("`__new_remote_execution`")))
@@ -194,7 +193,6 @@ describe("表重建迁移", () => {
   });
 });
 
-// 迁移按 tag 定位，不假设 I-P5a 的重建永远是最后一条。
 function indexOfTag(tag: string): number {
   const index = migrations.findIndex((migration) => migration.tag === tag);
   if (index < 0) throw new Error(`找不到迁移 ${tag}`);
@@ -209,7 +207,6 @@ const dropTrigger = migrations[dropTriggerIndex];
 const agentRunFkIndex = indexOfTag("0024_p5a_agent_run_message_chat_fk");
 const agentRunFk = migrations[agentRunFkIndex];
 
-/** 表上实际存在的触发器名；排序后可直接比对集合，多余的孤儿触发器会立刻显形。 */
 function triggersOn(sqlite: Database.Database, table: string): string[] {
   return (
     sqlite
@@ -243,7 +240,6 @@ function applyRangeInTransaction(sqlite: Database.Database, from: number, to: nu
   }
 }
 
-/** 0020 结束时的既有事实：一条 DM、两名成员、一条消息、一个分身与一次排队中的 run。 */
 function seedLegacyRows(sqlite: Database.Database) {
   sqlite.pragma("foreign_keys = OFF");
   sqlite
@@ -403,7 +399,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
           )
           .get(),
       ).toEqual({ disposition: "cancelled", cancelled_at: 5, cancel_reason: "membership_revoked" });
-      // 取消态必须同时带上时间与原因，缺一个就被 CHECK 拒绝。
       expect(() =>
         sqlite
           .prepare(
@@ -475,7 +470,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
       expect(() =>
         sqlite.prepare(`UPDATE chat_member SET added_at = 9 WHERE chat_id = 'cnv_legacy'`).run(),
       ).toThrow(/chat_member_identity_immutable/);
-      // 0021/0022 基线：delete 与 insert 两道频道触发器同时存在。
       expect(triggersOn(sqlite, "chat_member")).toEqual([
         "chat_member_identity_immutable",
         "chat_member_no_channel_delete",
@@ -497,7 +491,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
         { member_kind: "agent", member_id: "agp_second", source: "project_member" },
         { member_kind: "human", member_id: "usr_legacy", source: "project_owner" },
       ]);
-      // 移出项目后，同一连接的下次读取立刻失去该分身；不留双写窗口。
       sqlite.prepare(`DELETE FROM project_member WHERE agent_profile_id = 'agp_legacy'`).run();
       expect(
         sqlite
@@ -507,7 +500,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
           )
           .get(channelId),
       ).toEqual({ n: 0 });
-      // 每个 Project 只能有一条公共频道。
       expect(() =>
         sqlite
           .prepare(
@@ -572,7 +564,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
     try {
       applyRange(sqlite, 0, multichatIndex);
       seedLegacyRows(sqlite);
-      // 长期库（data/sprout.sqlite 这类）此刻的样子：0021 按基线建了三道触发器，0022 只回填数据。
       applyRangeInTransaction(sqlite, multichatIndex, backfillIndex + 1);
       applyRange(sqlite, backfillIndex, dropTriggerIndex + 1);
       expect(triggersOn(sqlite, "chat_member")).toEqual([
@@ -587,16 +578,12 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
         ).id,
       );
 
-      // 迁移器按 __drizzle_migrations.created_at 推进，不会重跑已应用的 0021/0022 ——
-      // 就地改 0021 对既有库无效，只能靠新的 0023 推进。同一连接补跑它就是既有库升级时发生的事。
       applyRange(sqlite, dropTriggerIndex, dropTriggerIndex + 1);
       expect(triggersOn(sqlite, "chat_member")).toEqual([
         "chat_member_identity_immutable",
         "chat_member_no_channel_insert",
       ]);
-      // 再跑一次仍不报错：既有库可能已经按 0021 的原样建过，也可能被别的路径删过。
       expect(() => applyRange(sqlite, dropTriggerIndex, dropTriggerIndex + 1)).not.toThrow();
-      // 删掉的只有不可达的那条：insert 这道物理底线在升级后的库上依旧生效。
       expect(() =>
         sqlite
           .prepare(
@@ -604,7 +591,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
           )
           .run(channelId),
       ).toThrow(/public_channel_members_derived/);
-      // 升级后成员行可删，d14 的显式移除才有落点；DM 上删除不触发任何拒绝。
       expect(() =>
         sqlite.prepare(`DELETE FROM chat_member WHERE chat_id = 'cnv_legacy'`).run(),
       ).not.toThrow();
@@ -621,10 +607,8 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
       applyRange(sqlite, multichatIndex, agentRunFkIndex + 1);
       sqlite.pragma("foreign_keys = ON");
 
-      // 重建不能丢行：排队中的 run 与它的输入都还在。
       expect(sqlite.prepare(`SELECT count(*) AS n FROM agent_run`).get()).toEqual({ n: 2 });
       expect(sqlite.prepare(`SELECT count(*) AS n FROM agent_run_input`).get()).toEqual({ n: 1 });
-      // 既有 4 条 CHECK、4 个索引与复合外键都在重建后的表上。
       const ddl = String(
         (
           sqlite
@@ -650,7 +634,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
         { name: "agent_run_one_active_instance" },
       ]);
 
-      // 同 chat 的回复是合法组合（合法对照）。
       sqlite
         .prepare(`UPDATE agent_run SET assistant_message_id = 'msg_legacy' WHERE id = 'run_legacy'`)
         .run();
@@ -666,7 +649,6 @@ describe("I-P5a 多人 Chat 结构迁移", () => {
            VALUES ('msg_other', 'cnv_other', 'human', 'usr_legacy', 'other')`,
         )
         .run();
-      // 反证 4 的物理底线：把别的 chat 的消息绑到这条 run 上，数据库必须拒绝。
       expect(() =>
         sqlite
           .prepare(

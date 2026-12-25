@@ -44,10 +44,8 @@ function pgid(pid) {
     spawnSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim(),
   );
 }
-/** 红的时候要能看出是哪些进程没退干净、处于什么状态，而不是只看到一句超时。 */
 function describeProcesses(pids) {
   if (pids.length === 0) return "none";
-  // 逐个问 ps：BSD ps 只要有一个 pid 不存在就整调用失败，混在列表里会连活着的也看不到。
   return pids
     .map((pid) => {
       const listing = spawnSync("ps", ["-o", "pid=,pgid=,stat=,command=", "-p", String(pid)], {

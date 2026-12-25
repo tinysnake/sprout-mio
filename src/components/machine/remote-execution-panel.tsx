@@ -86,7 +86,6 @@ export function RemoteExecutionList({
   readOnlyNote?: string;
   testId?: string;
 }) {
-  // 没有注入读取与取消入口时自动收成只读：不在每条执行上重复一行「尚未接入」。
   const wired = Boolean(logReader ?? canceller);
   const compact = dense || !wired;
   const now = new Date();
@@ -105,7 +104,6 @@ export function RemoteExecutionList({
       generation: lease.generation,
     };
   };
-  // 页面刚发出的取消事实比执行视图里的旧值新，判定与卡片都用同一份。
   const withCancellation = (execution: ExecutionView): ExecutionView => {
     const cancellation = cancellations[execution.executionId];
     if (!cancellation || cancellation === execution.cancellation) return execution;
@@ -273,7 +271,6 @@ export function RemoteExecutionCard({
   testId?: string;
 }) {
   const state = EXECUTION_STATE_LABELS[execution.state];
-  // 取消仍是终态 failed，但卡片展示的是分段语义：已取消不等于失败。
   const segment = executionSegmentPresentation(executionSegmentKey(execution));
   const reason = failureReasonLabel(execution.failureReason);
   const recoveryReason = recoveryReasonLabel(execution.recoveryReason);
@@ -301,7 +298,6 @@ export function RemoteExecutionCard({
         </p>
         <span className="flex flex-none flex-wrap items-baseline gap-1.5">
           <StatusLine label={segment.label} tone={segment.tone} testId={`${testId}-state`} />
-          {/* 状态与原因同一行：取消不能一边说失败、一边把原因另起一段。 */}
           {reason && (
             <span data-testid={`${testId}-reason`} className={toneText[segment.tone]}>
               · {reason}
@@ -310,10 +306,6 @@ export function RemoteExecutionCard({
         </span>
       </div>
       <p className="text-muted-foreground">{executionDetailLabel(execution)}</p>
-      {/*
-        稳定定位：执行 id 在页面恢复、刷新与重连后不变，是继续查看同一条执行的唯一入口。
-        它可与下发会话/序号区分：后者是投递事实，不是执行身份。
-      */}
       <p data-testid={`${testId}-identity`} className="text-muted-foreground">
         执行{" "}
         <span title={execution.executionId} data-testid={`${testId}-execution`}>
@@ -326,10 +318,6 @@ export function RemoteExecutionCard({
           : `代次 ${execution.dispatchConnectionGeneration}`}
         {execution.dispatchSeq === null ? "" : ` 序号 ${execution.dispatchSeq}`}
       </p>
-      {/*
-        命令正文、文件路径与远端输出都不上界面：一期没有审计产品，这些内容可能含密钥。
-        人类可决策的事实仍然全部保留：操作类型、目标、状态、失败原因、结果元信息与时间。
-      */}
       <p data-testid={`${testId}-authorization`} className="text-muted-foreground">
         授权代次 {execution.authorizationGeneration} · 持有者 {holderName} · 由该分身的一次运行发起{" "}
         <span title={execution.runId} data-testid={`${testId}-run`}>
@@ -341,10 +329,6 @@ export function RemoteExecutionCard({
         {execution.dispatchedAt ? ` · 下发 ${formatMoment(execution.dispatchedAt)}` : ""}
         {execution.terminalAt ? ` · 终态 ${formatMoment(execution.terminalAt)}` : ""}
       </p>
-      {/*
-        下发窗口与运行上限是两个不同的截止时间：分开列，不给它们一个共同的
-        「截止」标签，也不拿其中一个冒充另一个。
-      */}
       <dl data-testid={`${testId}-deadlines`} className="space-y-0.5 text-[0.6875rem] leading-5">
         {deadlines.map((fact) => (
           <div
@@ -366,7 +350,6 @@ export function RemoteExecutionCard({
           {timeoutSource}
         </p>
       )}
-      {/* 退出结果与失败原因分开：一条说命令自己怎么退出，一条说为什么没成功。 */}
       {summary.length > 0 && (
         <ul data-testid={`${testId}-result`} className="space-y-0.5 text-[0.6875rem] leading-5">
           <li className="text-muted-foreground">退出结果</li>
@@ -420,7 +403,6 @@ export function RemoteExecutionCard({
           </p>
         )}
       </div>
-      {/* 只有不确定的执行点名「本页没有重跑」：确定的终态不需要一句重复的免责。 */}
       {uncertain && (
         <p
           data-testid={`${testId}-no-rerun`}

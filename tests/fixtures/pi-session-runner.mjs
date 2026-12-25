@@ -1,4 +1,3 @@
-// Deterministic model substitute; production PiSessionProcess and grant wiring remain real.
 import { createInterface } from "node:readline";
 const emit = (value) => process.stdout.write(JSON.stringify(value) + "\n");
 for await (const line of createInterface({ input: process.stdin })) {

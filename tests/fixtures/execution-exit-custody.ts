@@ -1,15 +1,3 @@
-// I-P4c 退出托管门禁：真实 SQLite + 真实领域边界 + 真实 Worker outbox + 真实子进程与真实 runner。
-//
-// 冻结设计的可执行版本：runner 是独立观察者，命令在自己的进程组里；Worker 的取消/超时信号
-// 只打命令组，runner 活到把 result.json 落盘。于是：
-//   - 取消（尊重 TERM 与忽略 TERM 各一）→ 取消 `exited_observed`，执行终态与结果由 durable
-//     result 落定，命令组没有残留（含 `&` 起的后台子进程）。
-//   - 运行上限到点且命令不响应 TERM → 执行 `timed_out` / `failureReason='deadline'`。
-//   - runner 也死了（这里确定性地由命令杀掉自己的观察者）→ 执行 `unknown:child-exited-without-result`，
-//     取消 `failed/exit_not_observed`。未确认态没有被整体删掉。
-// 终态 ACK 之后 Worker 会清掉 outbox（claim / runner / result 一起走），所以 durable 事实在
-// `accept` 之前快照，断言读快照；这不是为了绕过删文件，而是因为「已交代完」本来就该删。
-// 私有库、runner token、state-dir 与命令正文都留在 mktemp，不进日志。
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
@@ -114,7 +102,6 @@ const readJson = <T>(executionId: string, name: string): T | null => {
   const path = join(executionDirectory(executionId), name);
   return existsSync(path) ? (JSON.parse(readFileSync(path, "utf8")) as T) : null;
 };
-/** durable 事实在终态 ACK 之前快照：runner 落盘的 result 才是取消与限时的唯一退出证据。 */
 const watched = new Set<string>();
 const durableResults = new Map<string, RunnerResult>();
 const durableRunners = new Map<string, { pid: number; childPid: number | null }>();
@@ -126,11 +113,6 @@ function snapshotDurable() {
     if (claim) durableRunners.set(executionId, claim);
   }
 }
-/**
- * 宿主侧目前没有 max_runtime_ms 入参（属于 p4c-tools / p4c-execution）。与真实下发的命令一样，
- * 这里只给指定执行补上运行上限两个字段；其余形状完全一致，Worker 与执行走真实路径。
- * 直接改库会被 `remote_execution_check_22` 拒绝（运行上限必须挂在已下发的行上），所以补在下行命令上。
- */
 let pendingRuntime: { executionId: string; ms: number } | null = null;
 function injectRuntime(response: ReturnType<typeof exchange>["response"]) {
   const pending = pendingRuntime;
@@ -142,7 +124,6 @@ function injectRuntime(response: ReturnType<typeof exchange>["response"]) {
       pendingRuntime = null;
     }
 }
-/** 一次真实往返：Worker 出站批 → 宿主领域函数 → Worker 接收宿主回复。 */
 function round(worker: RemoteDispatcher) {
   const outgoing = worker.outgoing(1048576);
   const { used, response } = exchange(outgoing as never);
@@ -181,7 +162,6 @@ const submit = (command: string, waitMs = 500) => {
 const view = (executionId: string) => getExecution({ ...key, executionId }, holder);
 const runnerClaim = (executionId: string) =>
   readJson<{ pid: number; childPid: number | null }>(executionId, "runner.json");
-/** 取消事实直接在真实表上读：holder 之外的读取路径与本门禁无关。 */
 function cancellationOf(executionId: string): ExecutionCancellationView | null {
   const row = sqlite
     .prepare("SELECT * FROM execution_cancellation WHERE execution_id = ?")
@@ -201,7 +181,6 @@ function cancellationOf(executionId: string): ExecutionCancellationView | null {
     failureReason: row.failure_reason as ExecutionCancellationView["failureReason"],
   };
 }
-/** 边推进真实往返边等事实变化：不推 exchange，终态报告与 ACK 都不会自己到达。 */
 async function pump(worker: RemoteDispatcher, condition: () => boolean, label: string, ms = 40000) {
   const end = Date.now() + ms;
   while (Date.now() < end) {
@@ -219,7 +198,6 @@ const pidAlive = (pid: number) => {
     return false;
   }
 };
-/** 这是内核事实而不是猜测：只要组里还有成员，组号就会出现在 ps 里。 */
 function groupAlive(pgid: number) {
   const ps = spawnSync("ps", ["-axo", "pgid="], { encoding: "utf8" });
   return ps.stdout.split("\n").some((line) => line.trim() !== "" && Number(line.trim()) === pgid);
@@ -257,11 +235,6 @@ async function cancelAndSettle(worker: RemoteDispatcher, executionId: string, te
   );
   return cancellationOf(executionId)!;
 }
-/**
- * 「命令真的跑起来了」的确定性判据：runner claim 里已经有 childPid。
- * 只看 runner.json 存在会把「runner 已起、命令还没起」的那一次 spawn 宽度当成已启动，
- * 信号就会落在旧的回退目标上。
- */
 async function started(worker: RemoteDispatcher, executionId: string, label: string) {
   await pump(
     worker,
@@ -275,7 +248,6 @@ async function started(worker: RemoteDispatcher, executionId: string, label: str
   );
 }
 
-// ── 1：取消尊重 TERM 的命令 → exited_observed，结果与终态由 durable result 落定 ──────────
 const termWorker = makeDispatcher();
 const termTarget = submit("sleep 120");
 round(termWorker);
@@ -297,7 +269,6 @@ await gone(termClaim.childPid!, "term cancel group");
 assert.equal(pidAlive(termClaim.childPid!), false, "命令组不留孤儿");
 pass("取消尊重 TERM 的命令：信号只打命令组，runner 落盘 → 取消 exited_observed 且进程组清空");
 
-// ── 2：取消忽略 TERM 的命令 → KILL 命令组，后台子进程一起带走 ──────────────────────────
 const pidDirectory = mkdtempSync(join(tmpdir(), "p4c-exit-custody-pids-"));
 const shellPidFile = join(pidDirectory, "shell.pid");
 const backgroundPidFile = join(pidDirectory, "background.pid");
@@ -332,13 +303,11 @@ const stubbornView = view(stubbornTarget.executionId);
 assert.equal(stubbornView.state, "failed");
 assert.equal(stubbornView.failureReason, "cancelled");
 assert.equal(stubbornView.recoveryReason, null);
-// 收尸完整：组长与 `&` 起的后台子进程都不在了，进程组本身也没有成员。
 await gone(stubbornShellPid, "stubborn cancel group");
 assert.equal(pidAlive(stubbornShellPid), false, "命令组长必须消失");
 assert.equal(pidAlive(stubbornBackgroundPid), false, "后台子进程必须一起被带走");
 pass("取消忽略 TERM 的命令：KILL 命令组带走后台子进程，runner 落盘 → 取消 exited_observed");
 
-// ── 3：运行上限到点且命令不响应 TERM → timed_out / failureReason='deadline' ──────────────
 const deadlineWorker = makeDispatcher();
 const deadlineTarget = submit("trap '' TERM; sleep 120", 1000);
 pendingRuntime = { executionId: deadlineTarget.executionId, ms: 500 };
@@ -361,9 +330,6 @@ pass(
   "运行上限到点且命令忽略 TERM：KILL 命令组、runner 落盘 → timed_out + failureReason='deadline'",
 );
 
-// ── 4：反证 —— runner 也死了 → 未确认是唯一诚实的终态 ────────────────────────────────
-// 确定性地制造没有 result 的局面：意图送达后才让命令杀掉自己的 runner（`kill -9 $PPID`），
-// 磁盘上永远不会出现 result.json。不靠宽限窗口的时序碰运气。
 const absentSentinel = join(pidDirectory, "absent-runner-sentinel");
 const absentReady = join(pidDirectory, "absent-runner-ready");
 const absentWorker = makeDispatcher();

@@ -1,4 +1,3 @@
-// 真实 SQLite + 真实领域入口：Crew 与 DM 的会话读模型、Info Hub 会话聚合。
 import assert from "node:assert/strict";
 import { eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
@@ -54,7 +53,6 @@ const crew = createCrewChat(
 assert.equal(crew.kind, "crew");
 assert.equal(crew.leadProfileId, agentA.id, "首个 Agent 成员按约定成为 lead");
 
-// 一条人类消息点名三名 Agent：只有 lead 被唤醒，其他成员不级联。
 sendMessage(
   crew.id,
   { senderKind: "human", senderId: creatorId, body: "@Alpha @Beta @Gamma 各写一段" },
@@ -86,10 +84,8 @@ pass("crew.session-lead-only", {
   lead: crewSession.chat.leadProfileId,
 });
 
-// 成员变更不改 lead；读模型里的成员来自 chat_member 的显式集合。
 assert.equal(getChat(crew.id, ctx).leadProfileId, agentA.id);
 
-// DM 读模型保持原样：多出 kind 与 governance，chat/instance 逐字段等于 getChat。
 const dm = createDirectChat(project.id, agentA.id, ctx);
 const dmSession = getChatSession(dm.chat.id, ctx);
 assert.equal(dmSession.kind, "dm");
