@@ -9,10 +9,12 @@ import type {
 import type { ChatResult, Message } from "../../contracts/chat";
 import { getChatRunFn } from "../../server/functions/agent-run";
 import { ReplyStreamDialog, type ReplySession } from "./reply-stream";
-import { replyStreamView, resolveReplyStreamTarget } from "./reply-stream-state";
-
-const LOOKUP_ATTEMPTS = 4;
-const LOOKUP_RETRY_MS = 900;
+import {
+  createReplyStreamRunLookup,
+  replyStreamView,
+  resolveReplyStreamTarget,
+  type ReplyStreamRunLookup,
+} from "./reply-stream-state";
 
 type OpenReplySession = ReplySession & { chatId: string };
 
@@ -45,7 +47,7 @@ export function useReplyStreamOverlay({
   // runId → 最终消息 ID；空字符串表示已确认该 run 没有最终消息，不再重复查询。
   const [lookedUp, setLookedUp] = useState<ReadonlyMap<string, string>>(() => new Map());
   const remembered = useRef(new Map<string, string>());
-  const inFlight = useRef(new Set<string>());
+  const lookupRef = useRef<ReplyStreamRunLookup | null>(null);
   const sessionForChat = session && session.chatId === chatId ? session : null;
   const sessionRunId = sessionForChat?.runId ?? null;
 
@@ -97,55 +99,41 @@ export function useReplyStreamOverlay({
   useEffect(() => {
     if (!needsRunLookup || sessionRunId === null) return;
     const runId = sessionRunId;
-    if (inFlight.current.has(runId)) return;
-    inFlight.current.add(runId);
-    let alive = true;
-    let attempts = 0;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const finish = (messageId: string) => {
-      if (!alive) return;
-      setLookedUp((previous) => {
-        if (previous.get(runId) === messageId) return previous;
-        const next = new Map(previous);
-        next.set(runId, messageId);
-        return next;
-      });
-    };
-    const lookup = async () => {
-      attempts += 1;
-      try {
-        const result = await (loadRun ?? getChatRunFn)({ data: { chatId, runId } });
-        if (!alive) return;
-        if (result.ok) {
-          if (result.data.assistantMessageId) {
-            finish(result.data.assistantMessageId);
-            return;
-          }
-          if (result.data.status === "queued" || result.data.status === "running") {
-            if (attempts < LOOKUP_ATTEMPTS) {
-              timer = setTimeout(() => void lookup(), LOOKUP_RETRY_MS);
-              return;
-            }
-            finish("");
-            return;
-          }
-          finish("");
-          return;
+    const lookup = createReplyStreamRunLookup({
+      load: async () => {
+        try {
+          const result = await (loadRun ?? getChatRunFn)({ data: { chatId, runId } });
+          if (!result.ok) return { ok: false };
+          return {
+            ok: true,
+            status: result.data.status,
+            assistantMessageId: result.data.assistantMessageId ?? null,
+          };
+        } catch {
+          return { ok: false };
         }
-      } catch {
-        // 查询失败与轮询错误一样只保留现有正文；后面按退避重试。
-      }
-      if (!alive) return;
-      if (attempts < LOOKUP_ATTEMPTS) timer = setTimeout(() => void lookup(), LOOKUP_RETRY_MS);
-      else finish("");
-    };
-    void lookup();
+      },
+      onResolved: (messageId) => {
+        setLookedUp((previous) => {
+          if (previous.get(runId) === messageId) return previous;
+          const next = new Map(previous);
+          next.set(runId, messageId);
+          return next;
+        });
+      },
+    });
+    lookupRef.current = lookup;
+    lookup.start();
     return () => {
-      alive = false;
-      if (timer !== undefined) clearTimeout(timer);
-      inFlight.current.delete(runId);
+      lookup.dispose();
+      if (lookupRef.current === lookup) lookupRef.current = null;
     };
   }, [needsRunLookup, sessionRunId, chatId, loadRun]);
+
+  useEffect(() => {
+    if (!needsRunLookup) return;
+    lookupRef.current?.poll();
+  }, [needsRunLookup, runState]);
 
   const openReplyStream = useCallback(
     (runId: string, text: string, trigger: HTMLButtonElement) => {

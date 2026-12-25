@@ -8,7 +8,13 @@ import {
 } from "../src/components/chat/html-block";
 import { ARTIFACT_APPEARANCE_MESSAGE } from "../src/components/chat/html-artifact-theme";
 import { MessageMarkdown } from "../src/components/chat/message-markdown";
-import { replyStreamView, resolveReplyStreamTarget } from "../src/components/chat/reply-stream-state";
+import {
+  REPLY_STREAM_LOOKUP_RETRY_MS,
+  createReplyStreamRunLookup,
+  replyStreamView,
+  resolveReplyStreamTarget,
+  type ReplyStreamLookupResponse,
+} from "../src/components/chat/reply-stream-state";
 
 function render(body: string) {
   return renderToStaticMarkup(createElement(MessageMarkdown, { body, mentions: [], skills: [] }));
@@ -162,6 +168,147 @@ describe("回复流弹窗正文", () => {
       text: "打开时正文",
       streaming: false,
     });
+  });
+});
+
+describe("回复流最终消息查询调度", () => {
+  async function flush() {
+    await Promise.resolve();
+    await Promise.resolve();
+  }
+
+  function fakeClock() {
+    let time = 0;
+    let nextHandle = 1;
+    const tasks = new Map<number, { at: number; run: () => void }>();
+    return {
+      now: () => time,
+      schedule: (task: () => void, delayMs: number) => {
+        const handle = nextHandle++;
+        tasks.set(handle, { at: time + delayMs, run: task });
+        return handle;
+      },
+      cancel: (handle: unknown) => {
+        tasks.delete(handle as number);
+      },
+      advance(ms: number) {
+        time += ms;
+        for (const [handle, entry] of Array.from(tasks)) {
+          if (entry.at > time) continue;
+          tasks.delete(handle);
+          entry.run();
+        }
+      },
+      pending: () => tasks.size,
+    };
+  }
+
+  it("连续 4 次查询失败后不缓存空值，冷却后的轮询仍能拿到最终消息", async () => {
+    let response: ReplyStreamLookupResponse = { ok: false };
+    let calls = 0;
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    const lookup = createReplyStreamRunLookup({
+      load: async () => {
+        calls += 1;
+        return response;
+      },
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+      await flush();
+    }
+    expect(calls).toBe(4);
+    expect(clock.pending()).toBe(0);
+    expect(resolved).toEqual([]);
+
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+    response = { ok: true, status: "completed", assistantMessageId: "msg_a" };
+    lookup.poll();
+    await flush();
+    expect(calls).toBe(5);
+    expect(resolved).toEqual(["msg_a"]);
+  });
+
+  it("连续 queued/running 后不缓存空值，确认终态且没有消息才缓存空串", async () => {
+    let response: ReplyStreamLookupResponse = { ok: true, status: "queued" };
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    const lookup = createReplyStreamRunLookup({
+      load: async () => response,
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    await flush();
+    for (let i = 0; i < 3; i++) {
+      clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+      await flush();
+    }
+    expect(clock.pending()).toBe(0);
+    expect(resolved).toEqual([]);
+
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+    response = { ok: true, status: "running" };
+    lookup.poll();
+    await flush();
+    expect(resolved).toEqual([]);
+
+    clock.advance(REPLY_STREAM_LOOKUP_RETRY_MS);
+    response = { ok: true, status: "completed" };
+    lookup.poll();
+    await flush();
+    expect(resolved).toEqual([""]);
+  });
+
+  it("冷却期内不重复查询，dispose 后忽略在途结果", async () => {
+    const resolved: string[] = [];
+    const clock = fakeClock();
+    let calls = 0;
+    let resolveLoad: (result: ReplyStreamLookupResponse) => void = () => {};
+    const lookup = createReplyStreamRunLookup({
+      load: () => {
+        calls += 1;
+        return new Promise<ReplyStreamLookupResponse>((resolve) => {
+          resolveLoad = resolve;
+        });
+      },
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    lookup.start();
+    lookup.poll();
+    expect(calls).toBe(1);
+    resolveLoad({ ok: true, status: "completed", assistantMessageId: "msg_a" });
+    await flush();
+    expect(resolved).toEqual(["msg_a"]);
+
+    let resolveDisposed: (result: ReplyStreamLookupResponse) => void = () => {};
+    const disposed = createReplyStreamRunLookup({
+      load: () =>
+        new Promise<ReplyStreamLookupResponse>((resolve) => {
+          resolveDisposed = resolve;
+        }),
+      onResolved: (messageId) => resolved.push(messageId),
+      now: clock.now,
+      schedule: clock.schedule,
+      cancel: clock.cancel,
+    });
+    disposed.start();
+    disposed.dispose();
+    resolveDisposed({ ok: true, status: "completed", assistantMessageId: "msg_b" });
+    await flush();
+    expect(resolved).toEqual(["msg_a"]);
   });
 });
 

@@ -53,7 +53,7 @@ export function createReplyStreamRunLookup({
   onResolved,
   now = () => Date.now(),
   schedule = (task, delayMs) => setTimeout(task, delayMs),
-  cancel = (handle) => clearTimeout(handle),
+  cancel = (handle) => clearTimeout(handle as Parameters<typeof clearTimeout>[0]),
 }: {
   load: () => Promise<ReplyStreamLookupResponse>;
   onResolved: (messageId: string) => void;
