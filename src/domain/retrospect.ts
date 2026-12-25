@@ -85,11 +85,11 @@ export function parseJsonlEntries(content: string): Entry[] {
 function hasSearchCriteria(input: RetrospectInput): boolean {
   return Boolean(
     input.query ||
-      input.allTerms?.length ||
-      input.anyTerms?.length ||
-      input.recordTypes?.length ||
-      input.from ||
-      input.to,
+    input.allTerms?.length ||
+    input.anyTerms?.length ||
+    input.recordTypes?.length ||
+    input.from ||
+    input.to,
   );
 }
 
@@ -175,11 +175,9 @@ function minimalTextLength(draft: Draft, input: RetrospectInput): number {
   const relative = Math.max(0, draft.anchor - draft.start);
   const termLength = Math.max(
     1,
-    ...[
-      ...(input.query ? [input.query.length] : []),
-      ...(input.allTerms?.map((term) => term.length) ?? []),
-      ...(input.anyTerms?.map((term) => term.length) ?? []),
-    ],
+    ...(input.query ? [input.query.length] : []),
+    ...(input.allTerms?.map((term) => term.length) ?? []),
+    ...(input.anyTerms?.map((term) => term.length) ?? []),
   );
   return Math.min(draft.text.length, Math.max(MIN_TEXT_CHARS, relative + termLength));
 }
@@ -265,7 +263,10 @@ function fitBudget(
     if (shrink >= 0) {
       const draft = drafts[shrink]!;
       const floor = minimalTextLength(draft, input);
-      const target = Math.max(floor, Math.min(draft.text.length - 1, Math.floor(draft.text.length * 0.75)));
+      const target = Math.max(
+        floor,
+        Math.min(draft.text.length - 1, Math.floor(draft.text.length * 0.75)),
+      );
       draft.text = draft.text.slice(0, Math.max(1, target));
       truncated = true;
       continue;

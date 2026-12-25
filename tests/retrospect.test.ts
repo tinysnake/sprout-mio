@@ -12,9 +12,8 @@ process.env.SPROUT_PI_ENABLED = "false";
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
 process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
 
-const { RETROSPECT_TOKEN_BUDGET, RETROSPECT_PROMPT_GUIDE, retrospectInputSchema } = await import(
-  "../src/contracts/retrospect"
-);
+const { RETROSPECT_TOKEN_BUDGET, RETROSPECT_PROMPT_GUIDE, retrospectInputSchema } =
+  await import("../src/contracts/retrospect");
 const { retrospect, estimateTokens } = await import("../src/domain/retrospect");
 const { startRuntime, shutdownRuntime, machineRuntimeContext } =
   await import("../src/server/runtime");
@@ -216,9 +215,9 @@ describe("纯 JSONL 回查", () => {
     expect(() =>
       retrospect(sessionHeader("session-target"), { sessionId: "session-target", query: "x" }),
     ).toThrow(/只有会话头/);
-    expect(() =>
-      retrospect(fixture, { sessionId: "session-target", line: 999 }),
-    ).toThrow(/超出文件范围/);
+    expect(() => retrospect(fixture, { sessionId: "session-target", line: 999 })).toThrow(
+      /超出文件范围/,
+    );
   });
 
   it("单 session ID 限制与路径穿越拒绝在契约层成立", () => {
@@ -230,10 +229,17 @@ describe("纯 JSONL 回查", () => {
       retrospectInputSchema.safeParse({ sessionId: "session-target", sessionIds: ["other"] })
         .success,
     ).toBe(false);
-    expect(retrospectInputSchema.safeParse({ sessionId: "session-target", projectId: "prj_x" }).success).toBe(false);
+    expect(
+      retrospectInputSchema.safeParse({ sessionId: "session-target", projectId: "prj_x" }).success,
+    ).toBe(false);
     expect(remoteToolInputSchemas.sprout_retrospect.safeParse({}).success).toBe(false);
-    expect(remoteToolInputSchemas.sprout_retrospect.safeParse({ sessionId: "session-target" }).success).toBe(true);
-    expect(retrospectCall.safeParse({ type: "retrospect", input: { sessionId: "session-target" } }).success).toBe(false);
+    expect(
+      remoteToolInputSchemas.sprout_retrospect.safeParse({ sessionId: "session-target" }).success,
+    ).toBe(true);
+    expect(
+      retrospectCall.safeParse({ type: "retrospect", input: { sessionId: "session-target" } })
+        .success,
+    ).toBe(false);
   });
 });
 
@@ -308,9 +314,16 @@ function writeSession(instanceId: string, file: string, content: string) {
 
 writeSession("ins_target", "2026-12-25_session-target.jsonl", fixture);
 writeSession("ins_long", "2026-12-25_session-long.jsonl", longFixture);
-writeSession("ins_foreign", "2026-12-25_session-foreign.jsonl", fixture.replaceAll("session-target", "session-foreign"));
+writeSession(
+  "ins_foreign",
+  "2026-12-25_session-foreign.jsonl",
+  fixture.replaceAll("session-target", "session-foreign"),
+);
 const outside = join(directory, "secret-outside.jsonl");
-writeFileSync(outside, `${sessionHeader("session-escape")}\n${message("z0000001", "2026-12-25T10:00:00.000Z", "outside secret")}`);
+writeFileSync(
+  outside,
+  `${sessionHeader("session-escape")}\n${message("z0000001", "2026-12-25T10:00:00.000Z", "outside secret")}`,
+);
 const escapeDir = join(directory, "pi", "ins_escape", "sessions");
 mkdirSync(escapeDir, { recursive: true });
 symlinkSync(outside, join(escapeDir, "escape.jsonl"));
@@ -337,10 +350,10 @@ afterAll(async () => {
 describe("sprout_retrospect 远端注册、授权与文件边界", () => {
   it("Chat 与 Working 两侧都注册，tool 面包含续查说明，输入不暴露 projectId", () => {
     const registered = new Map<string, any>();
-    registerRemoteTools(
-      { registerTool: (tool: any) => registered.set(tool.name, tool) } as any,
-      { projectId: project.id, request: async () => ({ outcome: "unknown", reason: "transport_error" }) },
-    );
+    registerRemoteTools({ registerTool: (tool: any) => registered.set(tool.name, tool) } as any, {
+      projectId: project.id,
+      request: async () => ({ outcome: "unknown", reason: "transport_error" }),
+    });
     expect([...registered.keys()]).toEqual(Object.keys(remoteToolInputSchemas));
     expect(registered.get("sprout_retrospect").description).toContain("sessionId");
     expect(registered.get("sprout_retrospect").description).toContain("next");
@@ -349,10 +362,15 @@ describe("sprout_retrospect 远端注册、授权与文件边界", () => {
     const assistantTools = new Map<string, any>();
     registerAssistantTools(
       { registerTool: (tool: any) => assistantTools.set(tool.name, tool) } as any,
-      { projectId: project.id, request: async () => ({ outcome: "unknown", reason: "transport_error" }) },
+      {
+        projectId: project.id,
+        request: async () => ({ outcome: "unknown", reason: "transport_error" }),
+      },
     );
     expect(assistantTools.has("sprout_retrospect")).toBe(true);
-    const props = (assistantTools.get("sprout_retrospect").parameters as { properties?: Record<string, unknown> }).properties;
+    const props = (
+      assistantTools.get("sprout_retrospect").parameters as { properties?: Record<string, unknown> }
+    ).properties;
     expect(props).toHaveProperty("sessionId");
     expect(props).not.toHaveProperty("projectId");
   });
@@ -392,7 +410,10 @@ describe("sprout_retrospect 远端注册、授权与文件边界", () => {
       expect(next.body.data.records[0].clipStart).toBe(record.continuation.offset);
     }
     // 先只给 sessionId 得到提示，不返回记录。
-    const hint = await invoke(0, "retrospect", { projectId: project.id, sessionId: "session-target" });
+    const hint = await invoke(0, "retrospect", {
+      projectId: project.id,
+      sessionId: "session-target",
+    });
     expect(hint.body.ok).toBe(true);
     expect(hint.body.data.records).toEqual([]);
     expect(hint.body.data.usageHint).toContain("query");
@@ -407,7 +428,16 @@ describe("sprout_retrospect 远端注册、授权与文件边界", () => {
       expect(denied.body.ok, JSON.stringify(bad)).toBe(false);
     }
     // 缺少授权或错误 secret 不能访问。
-    expect((await invoke(0, "retrospect", { projectId: project.id, sessionId: "session-target", query: "needle" }, "wrong")).status).toBe(401);
+    expect(
+      (
+        await invoke(
+          0,
+          "retrospect",
+          { projectId: project.id, sessionId: "session-target", query: "needle" },
+          "wrong",
+        )
+      ).status,
+    ).toBe(401);
     // 跨 Project 的 projectId 声明也不能越过 grant 本身。
     expect(
       (
@@ -464,8 +494,20 @@ describe("sprout_retrospect 远端注册、授权与文件边界", () => {
 
   it("两侧 system prompt 都带三条例、续查参数与关联度含义", () => {
     const chatPrompt = composeChatSidePrompt({
-      project: { id: project.id, name: project.name, kind: project.kind, description: null, agentPrompt: null },
-      agent: { id: chatProfile.id, name: chatProfile.name, jobTitle: null, description: null, persona: "" },
+      project: {
+        id: project.id,
+        name: project.name,
+        kind: project.kind,
+        description: null,
+        agentPrompt: null,
+      },
+      agent: {
+        id: chatProfile.id,
+        name: chatProfile.name,
+        jobTitle: null,
+        description: null,
+        persona: "",
+      },
       assistantDm: false,
     } as any);
     const workingPrompt = composeSystemPrompt({
@@ -482,6 +524,11 @@ describe("sprout_retrospect 远端注册、授权与文件边界", () => {
       expect(prompt).toContain("不是文字主题相似度");
       expect(prompt).toContain(RETROSPECT_PROMPT_GUIDE);
     }
-    expect(remoteAgentRequestSchema.safeParse({ version: 2, call: { type: "retrospect", input: { projectId: project.id, sessionId: "session-target" } } }).success).toBe(true);
+    expect(
+      remoteAgentRequestSchema.safeParse({
+        version: 2,
+        call: { type: "retrospect", input: { projectId: project.id, sessionId: "session-target" } },
+      }).success,
+    ).toBe(true);
   });
 });

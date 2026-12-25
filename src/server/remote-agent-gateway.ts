@@ -328,8 +328,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           try {
             return retrospectSession(parsed.call.input);
           } catch (error) {
-            if (error instanceof RetrospectError)
-              throw new RemoteError(error.code, error.message);
+            if (error instanceof RetrospectError) throw new RemoteError(error.code, error.message);
             throw error;
           }
         }

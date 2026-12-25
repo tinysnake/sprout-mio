@@ -82,8 +82,7 @@ export function retrospectSession(
 ): RetrospectResponse {
   const { projectId: _projectId, ...query } = input;
   const parsed = retrospectInputSchema.safeParse(query);
-  if (!parsed.success)
-    throw new RetrospectError("validation_failed", "sprout_retrospect 参数无效");
+  if (!parsed.success) throw new RetrospectError("validation_failed", "sprout_retrospect 参数无效");
   const content = findSessionFile(parsed.data.sessionId);
   if (!content.trim())
     throw new RetrospectError("not_found", `session 无内容：${parsed.data.sessionId}`);
