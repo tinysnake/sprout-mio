@@ -17,6 +17,7 @@ import {
 import type { RemoteToolGrant } from "../../contracts/remote";
 import { agentSideSchema, type AgentSide } from "../../contracts/agent-execution";
 import type { ChatSideContext } from "../../contracts/chat-side";
+import { piRequestUsageReportListSchema } from "../../contracts/pi-request-usage";
 
 export type OpenSession = {
   type: "open";
@@ -152,10 +153,17 @@ export const piHostEvent = z.discriminatedUnion("type", [
     reason: z.string().min(1).max(500),
   }),
   z.object({
+    type: z.literal("request_usage"),
+    id: z.string(),
+    reports: piRequestUsageReportListSchema,
+  }),
+  z.object({
     type: z.literal("settled"),
     id: z.string(),
     text: z.string(),
     stopReason: z.string(),
+    /** 本轮全部实际模型请求用量；runner 关停前补发，宿主按请求序号去重落库。 */
+    usage: piRequestUsageReportListSchema.optional(),
   }),
   z.object({ type: z.literal("input_queued"), id: z.string(), messageId: z.string() }),
   z.object({ type: z.literal("input_consumed"), id: z.string(), messageId: z.string() }),
@@ -166,6 +174,7 @@ export const piHostEvent = z.discriminatedUnion("type", [
     message: z.string().max(500),
     stopReason: z.string().optional(),
     text: z.string().optional(),
+    usage: piRequestUsageReportListSchema.optional(),
   }),
 ]);
 export type PiHostEvent = z.infer<typeof piHostEvent>;

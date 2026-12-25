@@ -55,6 +55,7 @@ import { machineRuntimeContext } from "../runtime";
 import { PiHostFailure, ensurePiSessionDirectory } from "./process";
 import type { PiSessionProcess } from "./process";
 import { clearRunActivity, readRunReplyText, recordRunActivity } from "./run-activity";
+import { recordPiRequestUsage } from "../../domain/pi-request-usage";
 import { resolveSideRuntime } from "./side-runtime";
 import { AGENT_SIDE, resolveSideModel } from "../../contracts/agent-execution";
 import { chatDisplayTitle } from "../../contracts/chat";
@@ -324,6 +325,10 @@ export function executeRun(
             else recordRunInputDeliveryFailure(run.id, messageId, reason, ctx);
           };
           process.onProgress = (event) => recordRunActivity(run.id, event, now());
+          // 用量随请求产生，停止/关停途中到达的也要落库；去重由 (run, turn, request) 主键保证。
+          process.onRequestUsage = (reports) => {
+            recordPiRequestUsage(run.id, reports, new Date(now()));
+          };
         });
         // Session/repository preparation can outlive Task responsibility. Select again at
         // the synchronous send boundary; admit persists the attempt before stdin.write.
@@ -665,5 +670,11 @@ export function executeRun(
     );
     yield* close.pipe(Effect.catch(() => Effect.void));
     yield* outcome;
-  });
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        process.onRequestUsage = undefined;
+      }),
+    ),
+  );
 }

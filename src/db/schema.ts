@@ -11,6 +11,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   sqliteView,
   text,
@@ -1605,6 +1606,119 @@ export const turnContext = sqliteTable(
     check(
       "turn_context_delivery_check",
       sql`(${t.deliveryState} = 'prepared' and ${t.submittedAt} is null and ${t.failureCode} is null) or (${t.deliveryState} = 'submitted' and ${t.submittedAt} >= ${t.capturedAt} and ${t.failureCode} is null) or (${t.deliveryState} = 'failed' and ${t.submittedAt} is null and ${t.failureCode} is not null)`,
+    ),
+  ],
+);
+
+export const piRequestUsage = sqliteTable(
+  "pi_request_usage",
+  {
+    runId: text("run_id")
+      .notNull()
+      .references(() => agentRun.id),
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => agentInstance.id),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull(),
+    sessionId: text("session_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    chatId: text("chat_id").notNull(),
+    turnIndex: integer("turn_index").notNull(),
+    requestIndex: integer("request_index").notNull(),
+    assistantMessageId: text("assistant_message_id"),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    requestedAt: integer("requested_at", { mode: "timestamp_ms" }),
+    stopReason: text("stop_reason"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    totalTokens: integer("total_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    costInput: real("cost_input"),
+    costOutput: real("cost_output"),
+    costCacheRead: real("cost_cache_read"),
+    costCacheWrite: real("cost_cache_write"),
+    costTotal: real("cost_total"),
+    costTotalFromProvider: integer("cost_total_from_provider", { mode: "boolean" }),
+    costSource: text("cost_source", {
+      enum: ["provider", "catalog", "unknown"],
+    }).notNull(),
+    recordedAt: integer("recorded_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.runId, table.turnIndex, table.requestIndex] }),
+    index("pi_request_usage_instance_recorded_idx").on(table.instanceId, table.recordedAt),
+    index("pi_request_usage_chat_recorded_idx").on(table.chatId, table.recordedAt),
+    index("pi_request_usage_session_idx").on(table.sessionId),
+    check("pi_request_usage_side_check", sql`"side" in ('working', 'chat')`),
+    check(
+      "pi_request_usage_indices_check",
+      sql`typeof(${table.turnIndex}) = 'integer' and ${table.turnIndex} >= 1 and typeof(${table.requestIndex}) = 'integer' and ${table.requestIndex} >= 1`,
+    ),
+    check(
+      "pi_request_usage_text_check",
+      sql`length(trim(${table.sessionId})) > 0 and length(trim(${table.provider})) > 0 and length(trim(${table.model})) > 0`,
+    ),
+    check(
+      "pi_request_usage_tokens_check",
+      sql`((
+        ${table.inputTokens} is null and ${table.outputTokens} is null and ${table.cacheReadTokens} is null
+        and ${table.cacheWriteTokens} is null and ${table.totalTokens} is null and ${table.reasoningTokens} is null
+      ) or (
+        typeof(${table.inputTokens}) = 'integer' and ${table.inputTokens} >= 0
+        and typeof(${table.outputTokens}) = 'integer' and ${table.outputTokens} >= 0
+        and typeof(${table.cacheReadTokens}) = 'integer' and ${table.cacheReadTokens} >= 0
+        and typeof(${table.cacheWriteTokens}) = 'integer' and ${table.cacheWriteTokens} >= 0
+        and typeof(${table.totalTokens}) = 'integer' and ${table.totalTokens} >= 0
+        and (${table.reasoningTokens} is null or (typeof(${table.reasoningTokens}) = 'integer' and ${table.reasoningTokens} >= 0))
+      ))`,
+    ),
+    check(
+      "pi_request_usage_cost_components_check",
+      sql`((
+        ${table.costInput} is null and ${table.costOutput} is null and ${table.costCacheRead} is null and ${table.costCacheWrite} is null
+      ) or (
+        typeof(${table.costInput}) in ('real', 'integer') and ${table.costInput} >= 0
+        and typeof(${table.costOutput}) in ('real', 'integer') and ${table.costOutput} >= 0
+        and typeof(${table.costCacheRead}) in ('real', 'integer') and ${table.costCacheRead} >= 0
+        and typeof(${table.costCacheWrite}) in ('real', 'integer') and ${table.costCacheWrite} >= 0
+      ))`,
+    ),
+    check(
+      "pi_request_usage_cost_source_check",
+      sql`(
+        (${table.costSource} = 'unknown'
+          and ${table.costInput} is null and ${table.costOutput} is null and ${table.costCacheRead} is null
+          and ${table.costCacheWrite} is null and ${table.costTotal} is null and ${table.costTotalFromProvider} is null)
+        or (${table.costSource} = 'provider'
+          and ${table.costTotalFromProvider} is not null and ${table.costTotalFromProvider} = 1
+          and ${table.costTotal} is not null
+          and typeof(${table.costTotal}) in ('real', 'integer') and ${table.costTotal} >= 0)
+        or (${table.costSource} = 'catalog'
+          and ${table.costTotalFromProvider} is not null and ${table.costTotalFromProvider} = 0
+          and ${table.costTotal} is not null
+          and typeof(${table.costTotal}) in ('real', 'integer') and ${table.costTotal} >= 0
+          and ${table.costInput} is not null and ${table.costOutput} is not null
+          and ${table.costCacheRead} is not null and ${table.costCacheWrite} is not null)
+      )`,
+    ),
+    check(
+      "pi_request_usage_cost_flag_check",
+      sql`${table.costTotalFromProvider} is null or ${table.costTotalFromProvider} in (0, 1)`,
+    ),
+    check(
+      "pi_request_usage_assistant_message_check",
+      sql`${table.assistantMessageId} is null or length(trim(${table.assistantMessageId})) > 0`,
+    ),
+    check(
+      "pi_request_usage_requested_at_check",
+      sql`${table.requestedAt} is null or (typeof(${table.requestedAt}) = 'integer' and ${table.requestedAt} >= 0)`,
     ),
   ],
 );

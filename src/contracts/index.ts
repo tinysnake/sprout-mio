@@ -16,6 +16,7 @@ export * from "./info-hub-query";
 export * from "./info-hub-hint";
 export * from "./info-hub-capabilities";
 export * from "./turn-context";
+export * from "./pi-request-usage";
 export * from "./machine";
 export * from "./lease";
 export type {
