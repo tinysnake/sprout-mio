@@ -60,7 +60,6 @@ if (log) {
         request: decode(requests.get(this.req) ?? []),
         response: decode(chunks),
       };
-      // Empty long-poll exchanges carry no diagnostic evidence. Keep errors and work.
       if (
         !this.req.url.includes("worker/exchange") ||
         this.statusCode !== 200 ||

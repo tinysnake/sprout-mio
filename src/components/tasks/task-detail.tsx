@@ -51,7 +51,6 @@ export function TaskActionControl({
   pending: boolean;
   onClick: () => void;
 }) {
-  // 不可用的动作不出现：置灰按钮加一行原因解释，人类看页面时只会被噪音干扰。
   if (!detail.capabilities.allowedActions.includes(action)) return null;
   return (
     <div className="space-y-2" data-testid={`task-action-${action}`}>

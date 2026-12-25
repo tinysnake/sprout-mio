@@ -1,6 +1,3 @@
-/*
- * 输入区的外壳与源码揭示态；正文的排版规则在 markdown-content.css（与消息侧共用一份）。
- */
 .composer-editor {
   position: relative;
 }
@@ -17,7 +14,6 @@
   overflow-wrap: break-word;
 }
 
-/* 光标停进去的那一段才把源码标记露出来，其余时间只留排版结果。 */
 .composer-editor__input .composer-markdown-source {
   opacity: 0.35;
 }

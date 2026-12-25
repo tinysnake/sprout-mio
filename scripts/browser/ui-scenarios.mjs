@@ -12,7 +12,6 @@ const context = await browser.newContext({
   viewport: { width: 1440, height: 900 },
   permissions: ["notifications"],
 });
-// 系统通知没有可读回执，换成可记录的构造器，才能断言「当前对话不弹浏览器通知」。
 await context.addInitScript(() => {
   window.__chatNotifications = [];
   class RecordingNotification {
@@ -49,7 +48,6 @@ const UNREAD_CHAT_ID = "cnv_55555555";
 const activeItem = () =>
   page.locator(`[data-testid="chat-item"][data-chat-id="${ACTIVE_CHAT_ID}"]`);
 const activeBadge = () => activeItem().locator('[data-testid="chat-unread-badge"]');
-// HTML 沙箱 iframe 的高度是异步上报的，等它落定再滚，否则滚动位置会被后续增长推离底部。
 const waitForSettledHtmlBlock = () =>
   page.waitForFunction(() => {
     const frame = document.querySelector('[data-testid="html-block"]');
@@ -60,8 +58,6 @@ const waitForThreadAtBottom = () =>
     const element = document.querySelector('[data-testid="message-history"]');
     return element.scrollHeight - element.scrollTop - element.clientHeight < 4;
   });
-// 只靠程序化设 scrollTop，容器的 onScroll 还没跑完就按下模拟按钮，会读到过期的置底状态；
-// 用真实滚轮触发滚动，再多等两帧让 React 把 atBottom 提交完。
 const settleFrames = () =>
   page.evaluate(
     () =>
@@ -236,7 +232,6 @@ try {
     }
   });
   await check("chat_unread_badge_and_new_message_toast_can_be_dismissed", async () => {
-    // 上一条 check 会把视口留在 390px；窄屏下选中对话时列表是隐藏的，先回到桌面宽度。
     await page.setViewportSize({ width: 1440, height: 900 });
     await open("chat");
     await test("chat-list").waitFor({ state: "visible" });
@@ -257,7 +252,6 @@ try {
 
     await test("chat-toast-close").first().click();
     await toast.first().waitFor({ state: "detached" });
-    // 其他对话来新消息仍然发浏览器通知。
     assert.equal(await page.evaluate(() => window.__chatNotifications.length), 1);
   });
 
@@ -270,7 +264,6 @@ try {
     await test("message-item").last().waitFor();
     await scrollThreadTo("bottom");
     await test("dev-simulate-active-message").click();
-    // 贴底时新消息可见：自动滚到底，不出现提示，角标清掉，也不弹提醒。
     await waitForThreadAtBottom();
     await page.waitForFunction(() => {
       const element = document.querySelector('[data-testid="message-history"]');
@@ -299,7 +292,6 @@ try {
     await test("message-item").last().waitFor();
     await scrollThreadTo("top");
     await test("dev-simulate-active-message").click();
-    // 离开底部后当前对话来新消息：只出现页面内提示与角标，不弹 toast / 浏览器通知。
     const jump = test("new-messages-jump");
     await jump.waitFor({ state: "visible" });
     assert.equal((await jump.textContent()).trim(), "有新消息 · 回到最新");
@@ -307,15 +299,12 @@ try {
     assert.equal(await test("chat-toast").count(), 0);
     assert.equal(await page.evaluate(() => window.__chatNotifications.length), 0);
     await page.screenshot({ path: join(evidence, "chat-unread-scrolled-up.png") });
-    // 只往下滚一点、最新消息仍在视野外：提示与角标必须留着。
-    // 回归：曾经只要滚动条动一下就把整条对话当成已读，提示和角标一起消失。
     await test("message-history").hover();
     await page.mouse.wheel(0, 240);
     await settleFrames();
     await page.waitForTimeout(400);
     assert.equal(await jump.isVisible(), true);
     assert.equal(await activeBadge().isVisible(), true);
-    // 点提示回到底部：角标清零、提示消失。
     await jump.click();
     await waitForThreadAtBottom();
     await jump.waitFor({ state: "detached" });
@@ -336,7 +325,6 @@ try {
     await open("chat");
     await test("chat-list").waitFor({ state: "visible" });
     const hint = test("chat-list-unread-hint");
-    // 列表短时未读项就在可见区内：没有总体提示。
     assert.equal(await hint.count(), 0);
     assert.equal(await test("chat-unread-badge").count(), 1);
 
@@ -352,16 +340,13 @@ try {
       });
     };
     await scrollToBottom();
-    // 未读项滚出可见框：出现总体提示，文案只有「有新消息」，不带数量。
     await hint.waitFor({ state: "visible" });
     assert.equal((await hint.textContent()).trim(), "有新消息");
     await page.screenshot({ path: join(evidence, "chat-list-unread-hint.png") });
 
-    // 可见框外的未读集合变化后提示仍然成立。
     await test("dev-simulate-message").click();
     await hint.waitFor({ state: "visible" });
 
-    // 点提示滚到最近活动的不可见未读项；它进入可见框后提示自然消失。
     await hint.click();
     await page.waitForFunction((id) => {
       const view = document
@@ -379,8 +364,6 @@ try {
     await hint.waitFor({ state: "visible" });
   });
   await check("chat_list_hint_stays_inside_a_narrow_list_column", async () => {
-    // 列表列宽 < 200（类型筛选行隐藏）时提示占类型行那一档并居中，不挤掉搜索行里的铃铛与新建。
-    // 1000 宽带 inspector 时列表列宽 180：只覆盖这条窄布局分支。
     await page.setViewportSize({ width: 1000, height: 900 });
     await open("chat");
     await test("chat-list").waitFor({ state: "visible" });

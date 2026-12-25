@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/** Trigger one real operation for the private review environment's running-color check. */
 import { randomUUID } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { networkInterfaces } from "node:os";

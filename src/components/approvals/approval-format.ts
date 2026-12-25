@@ -15,7 +15,6 @@ export const approvalKindLabel: Record<ApprovalKind, string> = {
   report: "只读报告",
 };
 
-/** 按原型 A 的优先级给出卡片状态短文案。 */
 export function approvalStatusLabel(card: {
   kind: ApprovalKind;
   status: ApprovalStatus;

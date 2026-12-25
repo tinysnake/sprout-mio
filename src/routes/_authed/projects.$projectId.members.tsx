@@ -44,10 +44,6 @@ function ProjectMembersPage() {
     >
       {!members.ok && <ResultError error={members.error} testId="members-load-error" />}
       {!profiles.ok && <ResultError error={profiles.error} testId="profiles-error" />}
-      {/*
-        成员集合是页面主事实：profile 列表查询失败时仍然展示成员与移除入口，
-        只是没有可添加的候选；成员行退回显示 profile ID。
-      */}
       {members.ok && (
         <ProjectMembers
           key={projectId}

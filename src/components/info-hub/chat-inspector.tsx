@@ -227,7 +227,6 @@ export function ChatInspector({
             {machineFactsError && <ResultError error={machineFactsError} />}
             {machineFacts && (
               <div data-testid="chat-machine-facts" className="space-y-4">
-                {/* 只呈现既有租约状态；远端操作的表格、柱状汇总与说明留在 Machine 详情页。 */}
                 <LeaseOverview
                   projectId={machineFacts.projectId}
                   machines={machineFacts.machines}

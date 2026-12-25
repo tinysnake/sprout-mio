@@ -8,8 +8,6 @@ import { chromium } from "playwright";
 import { infoHubRefreshInputSchema } from "../../src/contracts/info-hub-query";
 import { projectFixture } from "./p6b-info-hub";
 
-// Shared product components, frozen read fixtures, real stylesheet and browser/CDP.
-// This does not claim a production server refresh or Agent route integration.
 const started = performance.now();
 const evidence = resolve(process.env.SPROUT_P6B_EVIDENCE ?? "/tmp/sprout-p6b-pages-evidence");
 await mkdir(evidence, { recursive: true });
@@ -66,7 +64,7 @@ const server = await createServer({
               );
               return;
             }
-            // P6b 只验证轮询兜底，推送由 tests/change-*.test.ts 覆盖：给 EventSource
+            // 这里只验证轮询兜底，推送由 tests/change-*.test.ts 覆盖：给 EventSource
             // 一个 200 的长连接，避免夹具缺路由被浏览器记成产品控制台错误。不发 ready，
             // 页面保持 connected=false，轮询时序与真实端点未连上时一致。
             if (request.url?.startsWith("/api/events?")) {
@@ -164,7 +162,7 @@ try {
       'Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" }); document.dispatchEvent(new Event("visibilitychange"))',
   });
   const beforeHidden = requests.length;
-  await page.waitForTimeout(5100); // Actual time-behavior assertion, not process polling.
+  await page.waitForTimeout(5100);
   assert.equal(requests.length, beforeHidden);
   pass("hidden_5100ms_zero_new_requests");
   const restoredAt = performance.now();

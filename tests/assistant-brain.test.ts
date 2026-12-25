@@ -380,7 +380,6 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     expect(brain.getAssistantBrainTask(task2.id).status).toBe("queued");
     expect(brain.getAssistantBrainTask(task3.id).status).toBe("queued");
 
-    // Cancelling a queued item only removes that item; the FIFO head is unchanged.
     const cancelledQueued = brain.cancelAssistantBrainTask(task3.id, "user", t0);
     expect(cancelledQueued).toMatchObject({ status: "cancelled", attemptCount: 0 });
     expect(brain.nextQueuedAssistantBrainTask(dm.id)?.id).toBe(task2.id);
@@ -488,7 +487,6 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     ]);
     expect(messageCount()).toBe(messagesBefore);
 
-    // A question can only be answered by a newly enqueued task in the same brain.
     const answerSourceId = presentQuestionForAnswer(dm.id, question.result.id, t0);
     const presentedCount = messageCount();
     const continuation = brain.enqueueAssistantBrainTask(
@@ -529,7 +527,6 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     expect(answer.result.sequence).toBe(2);
     expect(messageCount()).toBe(presentedCount);
 
-    // Message results are not clarification questions and cannot be answered by task linking.
     expect(() =>
       brain.enqueueAssistantBrainTask(
         dm.id,
@@ -543,7 +540,6 @@ describe("assistant brain task queue, steer, cancellation and results", () => {
     ).toThrow("只能回答本大脑中尚未回答的澄清问题");
     expect(brain.listAssistantBrainTasks(dm.id)).toHaveLength(2);
 
-    // A pending result can be superseded atomically and then cannot be delivered/acknowledged.
     const pending = brain.enqueueAssistantBrainTask(dm.id, { brief: "Stale answer" }, t0);
     brain.claimNextAssistantBrainTask(dm.id, t0);
     const stale = brain.completeAssistantBrainAttempt(
@@ -725,7 +721,6 @@ describe("assistant brain bounded retries and terminal failures", () => {
       "task_failed",
     ]);
 
-    // Terminal failure frees the slot so the host can advance the queue.
     expect(brain.claimNextAssistantBrainTask(dm.id, thirdAttemptAt)?.task.id).toBe(task2.id);
   });
 
@@ -885,7 +880,6 @@ describe("assistant brain lifecycle and schema constraints", () => {
         ),
     ).toThrow(/UNIQUE constraint failed: assistant_brain\.assistant_chat_id/);
 
-    // Two queued tasks cannot both be moved to an active state in the same brain.
     const queuedA = brain.enqueueAssistantBrainTask(dm.id, { brief: "Concurrent A" }, t0);
     const queuedB = brain.enqueueAssistantBrainTask(dm.id, { brief: "Concurrent B" }, t0);
     expect(() =>
@@ -939,7 +933,6 @@ describe("assistant brain lifecycle and schema constraints", () => {
         .run(newId(ID_PREFIXES.assistantBrainResult), result.id),
     ).toThrow(/UNIQUE constraint failed: assistant_brain_result\.task_id/);
 
-    // Deleting the brain tears down every child aggregate row via foreign-key cascades.
     const attemptIds = (
       sqlite
         .prepare(
@@ -1861,7 +1854,6 @@ describe("assistant brain review regressions", () => {
     ).map((row) => row.id);
     expect(taskIds.length).toBeGreaterThanOrEqual(3);
 
-    // 大脑只读协作挂在助理 DM 上；物理删除测试先移除协作记录与参与者，再验证大脑级联。
     const brainCollabIds = (
       sqlite
         .prepare("SELECT collab_chat_id AS id FROM collab_participant WHERE entry_chat_id = ?")
@@ -2760,7 +2752,6 @@ describe("assistant brain third review regressions", () => {
     );
 
     brain.cancelAssistantBrainTask(runningTask.id, "user", t0);
-    // 合法 queued→running 首次 claim 仍然可通过，但第一条 attempt 必须匹配快照。
     sqlite
       .prepare(
         `UPDATE assistant_brain_task

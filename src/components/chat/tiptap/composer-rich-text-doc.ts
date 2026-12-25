@@ -215,8 +215,6 @@ function composedCodePair(tr: Transaction): CodePair | undefined {
  */
 export const ComposerCodeExtension = Code.extend({
   excludes: "code",
-  // The forward arrow leaves code through the caret stops at styled edges, so
-  // the stock exit (inserting a space at the end of a line) is not needed.
   exitable: false,
   // Code reads left to right inside an Arabic or Hebrew line, and the isolate
   // keeps its punctuation from trading places with the text around it.
@@ -347,8 +345,6 @@ export function surroundSelectionWithMark(
   });
   if (crossesLine) return null;
   const tr = state.tr.addMark(from, to, markType.create());
-  // Nearby delimiters can change how the saved span parses. Atoms are opaque
-  // to inline markdown, so use a placeholder instead of parsing their sources.
   const children: ProseMirrorNode[] = [];
   tr.doc.resolve(from).parent.forEach((node) => {
     children.push(
@@ -490,7 +486,6 @@ function codeBlockSource(
     fence = fence[0]!.repeat(longest + 1);
     if (close) close = `\n${fence}`;
   }
-  // Close before a following block so rebuilding does not absorb it as code.
   if (!close && followed) close = `\n${fence}`;
   return { open: `${fence}${language}${content ? "\n" : ""}`, content, close };
 }
@@ -706,7 +701,6 @@ function listNormalizationPlugin(isComposing: () => boolean) {
         state.doc.nodesBetween(newRange.from, newRange.to, (node, pos) => {
           if (node.type.name !== "paragraph") return false;
           const parsed = parseListPrefix(paragraphText(node));
-          // Typing after a marker left literal keeps it literal; only an edit reaching the marker converts.
           if (parsed && newRange.from <= pos + 1 + parsed.markerLength) pending.add(pos);
           return false;
         });
@@ -732,7 +726,6 @@ function listNormalizationPlugin(isComposing: () => boolean) {
           continue;
         const active = state.selection.$from.depth === 1 && state.selection.$from.before(1) === pos;
         const content = text.slice(markerLength);
-        // Keep `- ` and unfinished task markers literal while the user is entering the gesture.
         if (
           active &&
           (prefix.kind === "task"
@@ -923,7 +916,6 @@ export function buildTiptapContent(
   const atomSources: string[] = [];
   const literal = value.slice(0, options?.literalLength ?? 0);
   const remainder = value.slice(literal.length);
-  // 原子 token 先换成哨兵字符穿过行内 markdown 解析，解析后再换回节点，避免被转义或拆开。
   const text = splitComposerPromptSegments(remainder, options?.mentions)
     .map((segment) => {
       if (segment.type === "text") return segment.text;
@@ -1187,14 +1179,12 @@ function pushBreakRun(acc: RichAccumulator, position?: number): void {
   acc.md += 1;
 }
 
-// Separate prose from quotes to avoid lazy continuation; an empty paragraph already separates them.
 function needsBlankLineAfterQuote(previous: ProseMirrorNode, block: ProseMirrorNode): boolean {
   return (
     previous.type.name === "blockquote" && block.type.name === "paragraph" && block.content.size > 0
   );
 }
 
-// Blank-line runs own no document characters; offsets clamp to the paragraph start.
 function pushBlankLineRun(acc: RichAccumulator, pmPos: number): void {
   acc.runs.push({
     kind: "prefix",
@@ -1720,7 +1710,6 @@ export function markdownToFlat(map: RichDocMap, markdownOffset: number): number 
       if (run.kind === "text" || run.kind === "token") {
         const within = markdownOffset - run.mdStart;
         if (within <= run.openLen) return run.flatStart;
-        // A chip is one document position however long its source is.
         if (run.kind === "token" || within >= run.openLen + run.docLen) {
           return run.flatStart + run.docLen;
         }
@@ -1760,9 +1749,6 @@ export function pmToFlat(map: RichDocMap, pmPos: number): number {
   return Math.max(0, Math.min(best, map.docLength));
 }
 
-// Styled boundaries need two caret stops at one position, one for each side's marks.
-
-// Shown Markdown source has real characters at its edges, so it needs no extra stop.
 function styleMarks(marks: readonly Mark[]): readonly Mark[] {
   return marks.filter((mark) => mark.type.name !== MARKDOWN_SOURCE_MARK);
 }

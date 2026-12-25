@@ -1,4 +1,3 @@
-// 真实 Chromium 走查：右栏文件树 → 中栏预览 → 新标签页。每步打印 PASS/FAIL。
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { deflateSync } from "node:zlib";
@@ -296,7 +295,6 @@ await page.click('[data-testid="side-pane-tab-files"]');
 await page.waitForSelector('[data-testid="workspace-panel"]', { timeout: 20000 });
 record("files_tab_returns_to_the_tree", true, "从信息页点回文件页签");
 
-// 预览占着中栏时聊天标题栏不在，入口在预览页签栏上。
 await page.click('[data-testid="toggle-workspace-files"]');
 await page.waitForSelector('[data-testid="chat-details"]', { timeout: 20000 });
 record(
@@ -308,7 +306,6 @@ await page.click('[data-testid="toggle-workspace-files"]');
 await page.waitForSelector('[data-testid="workspace-panel"]', { timeout: 20000 });
 record("header_button_reopens_files", true, "再点一次回到文件树");
 
-// 页签多了要能横着滚，而且右侧按钮不跟着滚走。
 const allFiles = [
   "README.md",
   "docs/data.csv",

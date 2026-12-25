@@ -1,5 +1,3 @@
-// 备份期间的真实并发写入进程：每个事务同时写一条 message 和一条 diagnostic_event。
-// 快照必须看到成对的两行，或两行都不看到；主库文件复制会漏掉整个事务。
 import Database from "better-sqlite3";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";

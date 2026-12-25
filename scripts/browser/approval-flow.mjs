@@ -319,7 +319,6 @@ try {
   );
   await shot(page, "01-approvals-empty-then-seeded");
 
-  // Chat 黄点与数字未读并排。
   await page.locator('[data-testid="tab-chats"]').first().click();
   await page.waitForURL((u) => u.pathname.endsWith("/chats"));
   const dmRow = page.locator(`[data-testid="chat-item"][data-chat-id="${dm.id}"]`).first();
@@ -377,7 +376,6 @@ try {
   );
   await shot(page, "03-approvals-desktop-list-preview");
 
-  // 胶囊与底部表单：默认最新，前后切换，最小化，展开标已读。
   const capsule = page.getByTestId("approval-capsule");
   await capsule.waitFor();
   record(
@@ -430,7 +428,6 @@ try {
   await sheet.waitFor({ state: "hidden" });
   record("capsule_minimize_keeps_pending", await capsule.isVisible());
 
-  // 跨入口：Chat 黄点同步已读变化（不刷新页面）。
   await page.locator('[data-testid="tab-chats"]').first().click();
   await page.waitForURL((u) => u.pathname.endsWith("/chats"));
   const dmRow2 = page.locator(`[data-testid="chat-item"][data-chat-id="${dm.id}"]`).first();
@@ -497,7 +494,6 @@ try {
   record("capsule_immediate_exit_after_submit", true);
   await waitNavUnread(3);
 
-  // 已提交版本与修正。
   await page.goto(`${BASE}/projects/${projectId}/inbox/${cards.C.cardId}`, {
     waitUntil: "domcontentloaded",
   });
@@ -561,7 +557,6 @@ try {
   );
   await shot(page, "06-desktop-detail-revision-history");
 
-  // 持久编辑会话 + 5 分钟默认在领域测试覆盖；这里把服务端会话期限缩短后重载，验证无操作自动退出并保留第 2 版。
   await page.getByTestId("approval-edit-button").click();
   await page.getByTestId("approval-exit-edit").waitFor();
   const dbWrite = new Database(DATABASE_URL);
@@ -599,7 +594,6 @@ try {
       !(await page.getByTestId("approval-text-input").first().isEditable()),
   );
 
-  // 人类取消等待：继续等待保留输入；确认取消即时停止输入。
   await page.goto(`${BASE}/projects/${projectId}/inbox/${cards.B.cardId}`, {
     waitUntil: "domcontentloaded",
   });
@@ -629,7 +623,6 @@ try {
       (await page.getByTestId("approval-cancel-button").count()) === 0,
   );
 
-  // 只读报告：打开标已读并立即归档，报告内容可见。
   await page.goto(`${BASE}/projects/${projectId}/inbox/${cards.report.cardId}`, {
     waitUntil: "domcontentloaded",
   });
@@ -646,7 +639,6 @@ try {
     await page.getByTestId("approval-status-pill").textContent(),
   );
 
-  // 历史分页与直接归档详情。
   await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="approval-list-item"]').first().waitFor();
   await page.getByTestId("approval-mode-toggle").click();
@@ -705,7 +697,6 @@ try {
     "browser back to history",
   );
 
-  // Agent 取消打开的条目：输入立刻停止，已提交版本保留。
   const cancelCard = create({
     kind: "blocking",
     title: "Agent 取消中的条目",
@@ -748,7 +739,6 @@ try {
       ),
   );
 
-  // 超时：Agent 收结果，打开详情立即显示已超时。
   const timeoutCard = create({
     kind: "blocking",
     title: "即将超时的确认",
@@ -772,7 +762,6 @@ try {
     ) && (await page.getByTestId("approval-submit-button").count()) === 0,
   );
 
-  // 非阻塞两种 toast：复用 Chat 小提醒；查看跳转详情。
   await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   await page.locator('[data-testid="approval-list-item"]').first().waitFor();
   await new Promise((r) => setTimeout(r, 500));
@@ -830,7 +819,6 @@ try {
     "report toast action detail",
   );
 
-  // 胶囊事件后立即退出：打开胶囊 sheet 后让 Agent 取消当前卡。
   create({
     kind: "blocking",
     title: "胶囊事件退出验证",
@@ -857,7 +845,6 @@ try {
   await page.getByTestId("approval-sheet").waitFor({ state: "hidden", timeout: 10000 });
   record("capsule_closes_immediately_on_event", true);
 
-  // 来源 Chat 锚点：旧历史消息 + 直接 URL + 刷新/前进后退 + 可见才已读 + Chat 条目回详情 + 跨窗口。
   const deepCard = create({
     kind: "blocking",
     title: "历史锚点确认",
@@ -957,7 +944,6 @@ try {
   record("chat_entry_returns_to_approval_detail", true);
   await page2.close();
 
-  // 手机独立详情：列表/详情切换、历史上下文（分页 + 滚动 + URL）返回保留。
   const mobileContext = await browser.newContext({
     viewport: { width: 390, height: 844 },
     storageState: await context.storageState(),

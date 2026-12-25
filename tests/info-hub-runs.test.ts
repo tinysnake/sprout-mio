@@ -177,7 +177,6 @@ describe("轮初必要上下文查询", () => {
 
   it("失败 run 后：上一次 run 的错误与 requestId 来自数据库实值，workspace 取最近就绪副本", () => {
     expect(evidence.turnMatchesDb).toBe(true);
-    // P6b: the old run snapshot is immutable; the next run captures the new checkout.
     expect(evidence.turn1).toEqual(evidence.turn0);
     expect(evidence.nextTurn?.workspace?.basis).toBe("project_checkout");
     expect(evidence.nextTurn?.workspace?.commit).toBe(FIXTURE_COMMIT);

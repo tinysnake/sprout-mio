@@ -22,7 +22,6 @@ afterEach(() => {
       try {
         process.kill(-Number(readFileSync(producerPath, "utf8")), "SIGKILL");
       } catch (error) {
-        // ESRCH 组已消失，EPERM 是组已被回收时 macOS 的回报，两者都只说明没有可杀的东西。
         const code = (error as NodeJS.ErrnoException).code;
         if (code !== "ESRCH" && code !== "EPERM") throw error;
       }
@@ -79,7 +78,6 @@ if (process.env.FAKE_BLOCK) {
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
     PATH: `${join(root, "bin")}:${process.env.PATH}`,
-    // 这些用例验证准备动作的调度，不该随本机负载变成 BLOCKED。
     SPROUT_VERIFY_ALLOW_LOADED: "1",
   };
   delete environment.SPROUT_VERIFY_RUN_DIR;
@@ -126,9 +124,6 @@ test("reuses each artifact only within the living current run, and retains origi
 test("runner context connects preparation across domains without a second install deleting artifacts", () => {
   const f = fixture();
   copyFileSync(resolve("scripts/verify/runner.mjs"), join(f.root, "scripts/verify/runner.mjs"));
-  // 复制 runner 真正 import 的 lib 模块，别再手维护清单：之前漏了 spend.mjs，这条用例在干净
-  // checkout 上一直是红的。这里只扫 `from "./lib/<name>.mjs"` 这一种写法，lib 自己再引入的
-  // 同级模块（`from "./child.mjs"`）与动态导入不在范围内，新增这类依赖时要回来补。
   const pending = [readFileSync(resolve("scripts/verify/runner.mjs"), "utf8")];
   const copied = new Set<string>();
   while (pending.length > 0) {

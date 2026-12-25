@@ -12,22 +12,18 @@ const exec = promisify(execFile);
 const supportedVersion = "0.1.90";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const repoRoot = path.resolve(here, "../..");
-/** review 默认从登录页进入；入口只在显式给出路径或 URL 时改变。 */
 export const defaultEntry = "/login";
 export const devLoginEntry = "/dev-login";
 
-/** 回环、私有网段与 mDNS 名都视为本机可达地址；公网域名不进入预览。 */
 export function localHostname(hostname) {
   const name = hostname.replace(/^\[|\]$/g, "").toLowerCase();
   if (name === "localhost" || name.endsWith(".localhost") || name.endsWith(".local")) return true;
   if (name === "::1" || name.startsWith("fe80:") || /^f[cd][0-9a-f]{2}:/.test(name)) return true;
   if (name.startsWith("127.") || name.startsWith("10.") || name.startsWith("192.168.")) return true;
   if (/^172\.(?:1[6-9]|2\d|3[01])\./.test(name)) return true;
-  // Tailscale 等 CGNAT 网段同属内网可达。
   return /^100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(name);
 }
 
-/** 应用 origin 依次取进程环境、仓库 env 文件与本地开发默认端口。 */
 export async function appOrigin() {
   if (process.env.SPROUT_HUMAN_REVIEW_APP) return process.env.SPROUT_HUMAN_REVIEW_APP;
   if (process.env.APP_ORIGIN) return process.env.APP_ORIGIN;
@@ -45,7 +41,6 @@ export async function appOrigin() {
   return "http://localhost:3000";
 }
 
-/** 把入口解析成应用 URL：空值走登录页，`/path` 相对应用 origin，完整 URL 原样校验。 */
 export async function resolveAppUrl(entry = "") {
   const value = entry.trim();
   if (!value) return localAppUrl(new URL(defaultEntry, await appOrigin()).href).href;
@@ -61,10 +56,6 @@ export function localAppUrl(value) {
   return url;
 }
 
-/**
- * 应用是否提供开发登录：/dev-login 的 HEAD 返回 200。用 node:http 而不是 fetch，
- * 理由同 probeHealth —— 宿主给全局 fetch 装的代理会把回环请求带偏。
- */
 function devLoginAvailable(origin) {
   return new Promise((resolve) => {
     const url = new URL(devLoginEntry, origin);
@@ -91,11 +82,6 @@ function devLoginAvailable(origin) {
   });
 }
 
-/**
- * 应用开了开发登录（dev server + DEV_LOGIN_ENABLED）时，默认入口换成 `/dev-login`：
- * 打开预览就是登录态，省掉手输长账号密码。应用不可达或没开就继续用登录页。
- * 显式给出的入口路径或 URL 不会被改写。
- */
 export async function resolveEntry(entry = "") {
   if (entry.trim()) return resolveAppUrl(entry);
   const origin = await appOrigin();
@@ -203,7 +189,6 @@ export function allowedRequest(req, port) {
   return !req.headers.origin || req.headers.origin === "http://" + header;
 }
 
-/** 能否连上该端口；连得上（含连上但不响应）都算被占用，避免只绑定检测的误判。 */
 function canConnect(port) {
   return new Promise((resolve) => {
     const socket = connect(port, "127.0.0.1");
@@ -220,7 +205,6 @@ function canConnect(port) {
   });
 }
 
-/** 端口能否被绑定；false 表示已被其他进程占用。 */
 async function portOpen(port) {
   return new Promise((resolve) => {
     const probe = createServer();
@@ -229,17 +213,11 @@ async function portOpen(port) {
   });
 }
 
-/** 端口可用 = 没有进程在应答，也不存在只绑定在回环地址上的监听。 */
 async function portFree(port) {
   if (await canConnect(port)) return false;
   return portOpen(port);
 }
 
-/**
- * 探测本机 HTTP 服务：ok 有响应、stale 能连但不回、down 连不上。
- * 用 node:http 而不是 fetch：agent 宿主可能给全局 fetch 装代理 dispatcher，
- * 回环请求被迫经过代理后会超时，端口因此被误判成僵死实例。
- */
 export function probeHealth(port, timeout = 1500) {
   return new Promise((resolve) => {
     const probe = request(
@@ -259,13 +237,11 @@ export function probeHealth(port, timeout = 1500) {
   });
 }
 
-/** Lavish 端口状态：free（连接被拒）、occupied（有响应的实例）、stale（能连但不回 HTTP）。 */
 async function lavishState(port) {
   const state = await probeHealth(port);
   return state === "ok" ? "occupied" : state === "stale" ? "stale" : "free";
 }
 
-/** 从请求端口起挑一对空闲端口，避开应用、已有服务与僵死监听。 */
 export async function choosePorts({ port, lavishPort, exclude = [], limit = 40 }) {
   for (let offset = 0; offset < limit; offset++) {
     const candidate = { port: port + offset, lavishPort: lavishPort + offset, shifted: offset > 0 };
@@ -297,7 +273,6 @@ export async function startReview({
   ({ port, lavishPort } = chosen);
   if (new Set([port, lavishPort, Number(app.port || 80)]).size !== 3)
     throw new Error("应用、review 和 Lavish 必须使用不同端口");
-  /** 预览代理监听全部接口，便于通过 LAN / VPN 地址访问；Lavish 后端仍只在本机回环。 */
   const host = "0.0.0.0";
   const origin = `http://${app.hostname}:${port}`;
   const upstream = `http://127.0.0.1:${lavishPort}`;
@@ -323,7 +298,6 @@ export async function startReview({
   let key = "",
     reviewUrl = "";
   const sockets = new Set();
-  /** 异常退出（未走到 stop）时尽量收拾自有子进程，避免留下占端口的 Lavish。 */
   const emergency = () => {
     if (backend && backend.child.exitCode === null && !backend.child.signalCode)
       backend.child.kill("SIGKILL");

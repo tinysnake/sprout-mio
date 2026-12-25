@@ -12,19 +12,8 @@ import {
   listInstancesForChat,
 } from "./chat";
 
-/**
- * 会话读模型（P5a 第四步）：一个会话可以返回多个分身与它们各自的活跃 run。
- *
- * 扇出之后一个群或频道会同时有多个 Agent 的 run，所以读法必须按会话聚合，而不是假设
- * 「一个会话一个 instance」。成员一律读 `chat_effective_member`（裁定 d7）：频道成员来自
- * Project 成员，Project 级移除后立即消失；分身行按裁定保留，`activeRun` 才代表它此刻在跑。
- *
- * 形状按 kind 分形（`ChatSession`）：DM 与改造前的 `ChatDetail` 逐字段一致，只多出判别字段
- * `kind`；Crew 带自己的成员与分身集合，不共用 DM 的 `{ chat, instance }`。
- */
 export function getChatSession(chatId: string, ctx: ProjectContext): ChatSession {
   const chat = getChat(chatId, ctx);
-  // 治理事实由领域层一次算好（裁定 d45）：页面只读 `governance`，不再自己拼 facts 或比身份。
   const governance = chatGovernanceFacts(chatGovernanceScope(chat), actorFromContext(ctx));
   const members = listChatMembers(chatId, ctx);
   const instances = listInstancesForChat(chatId, ctx);

@@ -1,8 +1,3 @@
-/*
- * 消息里的附件样式，配合「方案 A 紧凑内联」：
- * 引用芯片与正文同流，图片与文件在正文之后成组，宽度收在正文列里，颜色只读语义 token。
- */
-/* 引用芯片复用输入区的 `.markdown-chip` 造型，这里只补可点击的反馈与名字截断。 */
 .message-attachment-ref {
   gap: 3px;
   padding: 0 5px;
@@ -167,7 +162,6 @@
   width: 100%;
   height: 100%;
   overflow: hidden;
-  /* 图片总在窗口中央，靠 transform 平移；空白处点击关闭由组件的 onClick 处理。 */
   cursor: grab;
   touch-action: none;
 }
@@ -176,7 +170,6 @@
   cursor: grabbing;
 }
 
-/* 尺寸由组件按「适应窗口」的比例给成 px，所以这里不能再限制 max-width/max-height。 */
 .message-viewer__image {
   display: block;
   transform-origin: center center;
@@ -187,8 +180,6 @@
 .message-viewer__bar {
   position: absolute;
   bottom: max(12px, env(safe-area-inset-bottom, 0px));
-  /* 靠 left/right 加 auto 外边距居中，不用 transform：这样可用宽度是整条视口，
-     工具条能保持一行，也不会被 left: 50% 截成半个屏幕宽。 */
   right: 12px;
   left: 12px;
   display: flex;
@@ -200,7 +191,6 @@
   margin-inline: auto;
   padding: 6px 8px;
   border-radius: var(--radius);
-  /* 半透明加模糊：图片放到最大时会压到工具条下面，两边都还看得清。 */
   background: color-mix(in oklab, var(--popover) 82%, transparent);
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--border) 70%, transparent);
   backdrop-filter: blur(8px);
@@ -223,7 +213,6 @@
   color: var(--muted-foreground);
 }
 
-/* 窄屏上按钮本身就有 44px 触控高度，再塞百分比就会挤出屏幕。 */
 @media (max-width: 360px) {
   .message-viewer__bar {
     gap: 4px;

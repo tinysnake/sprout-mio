@@ -8,7 +8,6 @@ function signal(pid, name, group = false) {
     process.kill(group ? -pid : pid, name);
   } catch (error) {
     if (error.code === "ESRCH") return;
-    // macOS can return EPERM for a group that vanished between the two cleanup passes.
     if (error.code === "EPERM" && group) {
       const snapshot = spawnSync("ps", ["-axo", "pgid="], { encoding: "utf8" });
       if (
@@ -34,7 +33,6 @@ export function killAhNativeCommands(state) {
     claims.push(claim);
   }
   if (claims.length === 0) return;
-  // Freeze producers before taking ancestry: a spawned command may not yet be in runner.json.
   for (const claim of claims) signal(claim.pid, "SIGSTOP", true);
   try {
     let processes;
@@ -94,7 +92,6 @@ export async function cleanupAhFixture({
   childrenPids = [],
 }) {
   for (const path of completionFiles) writeFileSync(path, "release", { mode: 0o600 });
-  // Resume frozen components before terminating them; command runners have separate groups.
   for (const child of children) {
     if (child.exitCode !== null || child.signalCode !== null) continue;
     child.kill("SIGCONT");
@@ -114,6 +111,5 @@ export async function cleanupAhFixture({
       });
     }),
   );
-  // A Worker may have been dispatching when TERM arrived. Read its final claims after exit.
   killAhNativeCommands(state);
 }

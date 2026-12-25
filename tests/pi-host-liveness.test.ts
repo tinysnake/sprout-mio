@@ -73,7 +73,6 @@ it.each(["quiet", "progress"])(
         throw error;
       },
     );
-    // Attach immediately so a reintroduced watchdog reports an assertion failure, not an unhandled rejection.
     void settled.catch(() => {});
     try {
       await delivered.promise;

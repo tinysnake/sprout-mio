@@ -52,10 +52,6 @@ function runContext(
   };
 }
 
-/**
- * 处境只在 open 边界从 run 自身的记录认定：chat 的 kind、crew 的当前 lead、
- * delegation 行三者对上才算数，对不上宁可失败也不降级。
- */
 describe("resolveRunSituation", () => {
   it("按 run.side 解析开启对话侧的 worker DM", async () => {
     const dual = createAgentProfile({ name: "Chat worker" }, human);

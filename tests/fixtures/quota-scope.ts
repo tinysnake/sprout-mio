@@ -96,7 +96,7 @@ assert.throws(() => submit(a), quotaError, "Project A must retain its 64-operati
 
 if (process.argv[2] === "independence") {
   assert.equal(getLease(keyB, b!).lease.state, "held");
-  const firstB = submit(b); // F-3: this fails on the machine-wide counter.
+  const firstB = submit(b);
   for (let i = 1; i < 64; i++) submit(b);
   assert.throws(() => submit(b), quotaError, "Project B must retain its own 64-operation limit");
   for (const [actor, key] of [
@@ -114,13 +114,12 @@ if (process.argv[2] === "independence") {
   assert.equal(getExecution({ ...keyB, executionId: firstB.executionId }, b!).state, "queued");
 } else {
   const firstB = submit(b);
-  // Real SQLite deadlines and an explicit clock avoid waiting 30 seconds.
   const deadline = Math.max(a!.now.getTime(), b!.now.getTime()) + 1000;
   const afterDeadline = new Date(deadline + 1);
   sqlite
     .prepare("UPDATE remote_execution SET dispatch_deadline_at=? WHERE id IN (?,?)")
     .run(deadline, firstA.executionId, firstB.executionId);
-  submit(a, afterDeadline); // Reclaims only A's expired slot; B must remain untouched.
+  submit(a, afterDeadline);
   const row = (id: string) =>
     sqlite
       .prepare(

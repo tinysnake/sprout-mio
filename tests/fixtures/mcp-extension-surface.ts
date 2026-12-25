@@ -1,21 +1,3 @@
-/**
- * x3 夹具：MCP 工具结果在**真实 Pi 工具面**上的形状，以及工具目录变化的可见结论。
- *
- * 与 `mcp-extension-live.ts`（x2）的分工：x2 走真实 Sprout 中继（HTTP 网关 + 已认证
- * Worker exchange + 生产 dispatcher）；x3 只关心 Pi 那一侧的两件事，所以用真实 Pi 的
- * `McpClient` + `StdioTransport` 直连真实 `server-everything`，跑完就断言内容块与工具面。
- *
- * 两个受测行为：
- *   B1 图片不降级：真实 `get-tiny-image` 经 `registerMcpTools` + 真实 Pi 工具面执行后，
- *      `content` 里出现 `type:'image'`，base64 与 mimeType 原样，`structuredContent` 仍在
- *      `details`。
- *   B2 工具面可见性：新注册的 MCP 工具是否真的出现在 `getActiveToolNames()`（=声明给模型
- *      的工具）里，三种 allowlist 形状各测一次；结论写进 evidence，脚本按结论断言。
- *
- * 证据分两层：`evidence.json` 只写块类型、字节长度、工具名与数量，可发布；原始观察值
- * （Pi 与 server 各自返回的图片 base64 与 structuredContent）写进 `$X3_RAW`，供 z3 自己重算
- * 比较结果。探针自己的布尔不是证据：它只断言，不签发结论。
- */
 import assert from "node:assert/strict";
 import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { createHash, randomUUID } from "node:crypto";
@@ -35,14 +17,10 @@ import type { PiMcpModule } from "../../src/extension/mcp-pi-types";
 const evidencePath = process.env.X3_EVIDENCE ?? "/tmp/x3-mcp-extension-surface.json";
 const directory = process.env.X3_DIR ?? mkdtempSync(join(tmpdir(), "x3-surface-"));
 mkdirSync(directory, { recursive: true });
-// 原始观察值单独落盘，`0600`，只给门禁看；缺失或与证据里的承诺不符时门禁判失败。
-// 直接跑本夹具时没有调用方指定路径，落到同一个私有目录；门禁自己传路径时以它为准。
 const observationPath = process.env.X3_RAW ?? join(directory, "observations.json");
 const pass = (name: string) => console.log(`PASS ${name}`);
 
 const piMcp = await loadPiMcp();
-// `loadPiMcp()` 只暴露本 extension 用到的三样；夹具另外需要真实 stdio 传输才能直连
-// 真实 server（`src/extension/mcp-transport.ts` 是 Sprout 中继，由 x2 覆盖）。
 const piMcpModule = (await import(pathToFileURL(join(piMcp.root, "dist/index.js")).href)) as {
   StdioTransport: new (options: { command: string; args: string[] }) => never;
 };
@@ -81,7 +59,6 @@ const sdkPackage = JSON.parse(readFileSync(join(sdkRoot, "package.json"), "utf8"
 const work = join(directory, "cwd");
 mkdirSync(join(work, "agent"), { recursive: true });
 
-/** 真实 server-everything，真实 stdio 进程。 */
 const client = new piMcp.McpClient({ name: "x3", version: "r1" });
 await client.connect(
   new piMcpModule.StdioTransport({
@@ -100,7 +77,6 @@ assert(
 );
 pass(`真实 server-everything tools/list 返回 ${tools.length} 个工具`);
 
-// ---------------------------------------------------------------- B1 图片不降级
 const x3ProjectId = newId(ID_PREFIXES.project);
 const x3MachineId = newId(ID_PREFIXES.machine);
 const registration = {
@@ -124,17 +100,12 @@ registerMcpTools({ registerTool: (tool) => registered.set(tool.name, tool) }, pi
   registration,
   transport: {} as never,
   client,
-  // 两个真实工具：一个带图片，一个带 structuredContent。分开断言，不混在一个结果里。
   tools: tools.filter(
     (tool) => tool.name === "get-tiny-image" || tool.name === "get-structured-content",
   ),
   close: async () => undefined,
 });
 
-/**
- * 真实 Pi 工具面：把 extension 注册的工具交给真实 `AgentSession`，再由 session 侧取回
- * 工具定义执行——这样执行路径经过 Pi 的 schema 校验与结果包装，而不是直调 execute。
- */
 const loader = new sdk.DefaultResourceLoader({
   cwd: work,
   agentDir: join(work, "agent"),
@@ -163,14 +134,11 @@ const session = await sdk.createAgentSession({
   resourceLoader: loader,
   settingsManager: sdk.SettingsManager.inMemory({}),
   sessionManager: sdk.SessionManager.inMemory(),
-  // 与 `scripts/pi-host-runner.mjs` 一致：MCP 工具必须以 `mcp__*` 出现在 allowlist 里。
   tools: ["read", "bash", "mcp__*"],
 });
-// 断言它真的进了模型工具面，而不是只进了 registry。
 assert(session.session.getActiveToolNames().includes(toolName), "真实 Pi 把该工具声明给了模型");
 const definition = session.session.getToolDefinition(toolName);
 assert(definition, "真实 Pi 的工具注册表里能取到该工具");
-// 经过 Pi 持有的那份工具定义执行（与模型调用走同一个 execute）。
 const result = await definition.execute("x3-image", {}, undefined, undefined, {} as never);
 
 const imageBlock = result.content.find(
@@ -179,13 +147,11 @@ const imageBlock = result.content.find(
 assert(imageBlock, "get-tiny-image 的结果必须含 image 块");
 assert.equal(imageBlock.mimeType, "image/png", "mimeType 原样");
 assert(imageBlock.data.length > 100, "base64 内容非空");
-// 逐字节对照真实 server 的返回值：证明没有被重新编码或截断。
 const direct = await client.callTool("get-tiny-image", {});
 const directImage = (direct.content ?? []).find((block) => block.type === "image") as
   | { data: string; mimeType: string }
   | undefined;
 assert(directImage, "直接调用也有 image 块");
-// 逐字节对照是真实比较的结果，evidence 读这个布尔，不写死。
 const imageBase64MatchesServer = imageBlock.data === directImage.data;
 assert(imageBase64MatchesServer, "base64 与真实 server 返回值逐字节相同");
 pass(
@@ -193,15 +159,12 @@ pass(
     `${imageBlock.mimeType} base64 ${imageBlock.data.length} 字节与 server 返回值一致`,
 );
 assert.equal(result.details.outcome, "succeeded");
-// get-tiny-image 本身不带 structuredContent（真实 server 如此），照实断言它缺席，
-// 不当成"图片把 structuredContent 吃了"。
 assert.equal(
   result.details.structuredContent,
   undefined,
   "该工具本就没有 structuredContent，details 不应凭空造一个",
 );
 
-// structuredContent 用真实带它的工具断言：`get-structured-content` 回一份天气预报。
 const structuredName = "mcp__everything__get-structured-content";
 const structuredDefinition = session.session.getToolDefinition(structuredName);
 assert(structuredDefinition, "真实 Pi registry 里有 get-structured-content");
@@ -228,7 +191,6 @@ pass(
 );
 session.session.dispose();
 
-// ---------------------------------------------------------------- B2 工具面可见性
 const RUNNER_TOOLS = ["read", "bash", "edit", "write", "sprout_remote_file_read"];
 const surfaceScenarios = [
   { label: "runner allowlist (no mcp__ entry)", extraTools: RUNNER_TOOLS },
@@ -251,7 +213,6 @@ for (const scenario of surfaceScenarios) {
       {
         name: "x3-scoped",
         factory: (pi: SproutExtensionAPI) => {
-          // 只注册一个 mcp__ 工具，模拟 refresh() 装进来的第一批。
           pi.registerTool({
             name: "mcp__everything__echo",
             label: "everything/echo",
@@ -282,7 +243,6 @@ for (const scenario of surfaceScenarios) {
       .filter((name) => name.startsWith("mcp__"))
       .sort();
   const before = mcpActive();
-  // 运行期新增（= refresh() 重连后 registerTool 的时刻）。
   late[0]!.registerTool({
     name: "mcp__everything__added-1",
     label: "everything/added-1",
@@ -302,7 +262,6 @@ for (const scenario of surfaceScenarios) {
   created.session.dispose();
 }
 
-// B2 结论必须与实测一致，不能写死成"能"或"不能"。
 const blocked = surface.filter((entry) => !entry.lateToolDeclared);
 const allowed = surface.filter((entry) => entry.lateToolDeclared);
 assert(allowed.length > 0, "至少一种 allowlist 形状下新工具能进入模型工具面");
@@ -323,11 +282,6 @@ pass(
     .join("；")}`,
 );
 
-// 生产 runner 必须把 `mcp__*` 放进 allowlist：没有这一条，上面测到的根因就会在真实
-// `scripts/pi-host-runner.mjs` 里重现（新工具注册成功但到不了模型）。
-//
-// 只接受真实 sdk.createAgentSession 调用的对象实参中的直接数组字面量。
-// 注释、字符串里的伪调用、其他属性和嵌套字符串都不能提供 allowlist 项。
 const runnerSource = readFileSync(resolve("scripts/pi-host-runner.mjs"), "utf8");
 const runnerAst = ts.createSourceFile(
   "pi-host-runner.mjs",
@@ -397,9 +351,6 @@ const runnerAllowlistHasMcpStar = runnerAllowlist.elements.some(
 assert(runnerAllowlistHasMcpStar, "runner 的真实 tools allowlist 必须含字符串字面量 mcp__*");
 pass("生产 runner 的真实 sdk.createAgentSession tools 数组含 mcp__*（AST）");
 
-// ---------------------------------------------------------------- refresh 的可见失败
-// 真实验证「目录已变但工具面没跟进」被报成 failed 而不是 ok：这里用真实 MCP client，
-// 但让 Pi 侧 allowlist 拦住 MCP 工具（runner 形状）。
 const blockingLoader = new sdk.DefaultResourceLoader({
   cwd: work,
   agentDir: join(work, "agent"),
@@ -421,12 +372,6 @@ const blockedSession = await sdk.createAgentSession({
   tools: RUNNER_TOOLS,
 });
 
-// 用一个只回一条登记的假目录，工具面核对走真实 Pi `getActiveTools`。
-//
-// 传输替换点：`registerSproutMcp` 总是构造 Sprout 中继 transport，而这里没有 Sprout 服务端
-// （那是 x2 的范围）。所以注入一个 `McpClient`，它把 `connect()` 落到真实 stdio 上——
-// MCP 协议、真实 server、真实 Pi 工具面都是真的，只有帧从哪条管道过是替换的。
-/** 一个只把 connect() 换成真实 stdio 的 McpClient 子类。 */
 class StdioMcpClient extends piMcp.McpClient {
   override async connect(): Promise<unknown> {
     return super.connect(
@@ -495,12 +440,6 @@ pass(
 );
 blockedSession.session.dispose();
 
-// ---------------------------------------------------------------- list_changed 真的到达模型工具面
-// 正面证据：真实 server 改目录（add-tool 真的往 tools/list 里加一条并发
-// notifications/tools/list_changed），refresh() 复用连接、重列、注册，最终
-// 新工具出现在 Pi 的 `getActiveToolNames()` 里并可被调用。
-// 固定 process identity：refresh() 靠它判断能不能复用连接。每次换 id 会让
-// refresh() 正确地丢弃旧连接——那是另一个测试的事，不是这一场要测的。
 const positiveProcessId = newId(ID_PREFIXES.mcpProcess);
 const positiveIncarnationId = randomUUID();
 let positiveExtension: Awaited<ReturnType<typeof registerSproutMcp>> | null = null;
@@ -560,7 +499,6 @@ const positiveSession = await sdk.createAgentSession({
   resourceLoader: positiveLoader,
   settingsManager: sdk.SettingsManager.inMemory({}),
   sessionManager: sdk.SessionManager.inMemory(),
-  // 修复后的 runner 形状：allowlist 里带 `mcp__*`。
   tools: [...RUNNER_TOOLS, "mcp__*"],
 });
 const first = await positiveExtension!.refresh();
@@ -571,11 +509,9 @@ const declaredBefore = positiveSession.session
   .sort();
 assert(!declaredBefore.includes("mcp__everything__added-1"), "改动前没有 added-1");
 
-// 真实目录变化：server 侧真的加工具并发 list_changed。
 const addToolDefinition = positiveSession.session.getToolDefinition("mcp__everything__add-tool");
 assert(addToolDefinition, "add-tool 在 registry 里");
 await addToolDefinition.execute("x3-add", {}, undefined, undefined, {} as never);
-// 等真实 stdio 往返 + 订阅回调重列。
 let waited = 0;
 while (
   !positiveSession.session.getActiveToolNames().includes("mcp__everything__added-1") &&
@@ -592,7 +528,6 @@ assert(
   declaredAfter.includes("mcp__everything__added-1"),
   `list_changed 后新工具必须进入模型工具面，实测：${declaredAfter.join(", ")}`,
 );
-// 再显式 refresh 一次：连接复用，新工具不会丢。
 const second = await positiveExtension!.refresh();
 assert.equal(second.outcome, "ok");
 const declaredAfterRefresh = positiveSession.session
@@ -600,11 +535,9 @@ const declaredAfterRefresh = positiveSession.session
   .filter((name) => name.startsWith("mcp__"))
   .sort();
 assert(declaredAfterRefresh.includes("mcp__everything__added-1"));
-// 模型工具面里取得到 definition 才叫能调用；真调一次拿内容。
 const addedDefinition = positiveSession.session.getToolDefinition("mcp__everything__added-1");
 assert(addedDefinition, "新工具在 registry 里可调用");
 const called = await addedDefinition.execute("x3-call", {}, undefined, undefined, {} as never);
-// 「能调用」= 这一次真实调用真的回到了 server 并拿到它回的文本。布尔从返回值算出。
 const calledTexts = called.content.map((block) => (block as { text?: string }).text ?? null);
 const callReturned = called.content.length > 0;
 const callTextMatchesServer = calledTexts.length === 1 && calledTexts[0] === "called:added-1";
@@ -627,7 +560,6 @@ const evidence = {
     blockTypes: result.content.map((block) => block.type),
     mimeType: imageBlock.mimeType,
     base64Length: imageBlock.data.length,
-    // 可发布的形状事实。比较结论不在这里：z3 从 rawObservations 自己算。
     structuredContentPresent: structuredResult.details.structuredContent !== undefined,
     structuredContentKeys: Object.keys(structuredResult.details.structuredContent as object),
   },
@@ -653,8 +585,6 @@ const evidence = {
 };
 writeFileSync(evidencePath, `${JSON.stringify(evidence, null, 2)}\n`, { mode: 0o600 });
 
-// 原始观察值：门禁据此重算 base64 严格相等与 structuredContent 深度相等。有界，超限即视为
-// 不可用（门禁因此 INCONCLUSIVE），不截断——截断后的“相等”不是证据。
 const observationLimit = 256 * 1024;
 const withinLimit = (value: string) => Buffer.byteLength(value, "utf8") <= observationLimit;
 const serializedStructured = JSON.stringify(structuredResult.details.structuredContent);
@@ -685,8 +615,6 @@ writeFileSync(
       ...evidence,
       image: {
         ...evidence.image,
-        // Commitment, not content: names the artifact the gate must read and hash. It carries no
-        // base64 and no structuredContent, so publishing it does not leak either.
         rawObservations: {
           blobBytes: Buffer.byteLength(serialized, "utf8"),
           sha256: createHash("sha256").update(serialized, "utf8").digest("hex"),

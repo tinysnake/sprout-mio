@@ -1,8 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# 真实 SQLite + 真实 Web 边界：人类取消的 actor 归属、幂等重放、旧代次与跨用户拒绝、0015 迁移数据拷贝。
-# 私有库、会话 cookie 与命令正文都留在 mktemp，不进日志。
 verification_dir="$(mktemp -d "${TMPDIR:-/tmp}/sprout-execution-cancel-authority.XXXXXX")"
 trap 'rm -rf "$verification_dir"' EXIT
 export DATABASE_URL="$verification_dir/cancel.sqlite"

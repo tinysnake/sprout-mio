@@ -22,7 +22,6 @@ import { listProjectLeasesFn } from "../../server/functions/lease";
 import { listProjectExecutionsFn } from "../../server/functions/remote";
 
 export const Route = createFileRoute("/_authed/machines/$machineId/")({
-  // Project 上下文只用于绑定编辑；租约由独立路由承载。
   validateSearch: z.object({ projectId: z.string().optional() }),
   loaderDeps: ({ search }) => ({ projectId: search.projectId }),
   loader: async ({ params, deps }) => {
@@ -60,7 +59,6 @@ function MachinePage() {
   const { detail, projects, leases, executions } = Route.useLoaderData();
   const { projectId } = Route.useSearch();
   const { machineId } = Route.useParams();
-  // 页面事实的活性来源是一条很小的 revision 读取；只有它变了才整页重取。
   const activity = useMachineActivity({ machineId, ...(projectId ? { projectId } : {}) });
   const router = useMachineRefresh({ revision: activity.revision });
   const relationState = useMachineRelations({ machineId });
@@ -99,7 +97,6 @@ function MachinePage() {
       onRenewEnrollment={(machineId) => renewMachineEnrollmentFn({ data: { machineId } })}
       onEnrollmentCreated={setEnrollment}
       onEnrollmentRevoked={(machineId) => {
-        // 父级只有一个槽位，只有它属于被放弃请求的 target 时才撤销。
         if (enrollment?.detail.machine.id === machineId) setEnrollment(null);
       }}
       onSaveRoot={(input) => saveMachineRootDirectoryFn({ data: input })}

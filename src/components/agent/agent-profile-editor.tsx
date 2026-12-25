@@ -64,8 +64,6 @@ export function AgentProfileEditor({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  // 同步标记以 profile 身份为主键：两个 profile 可能恰好同 timestamp，
-  // 只有「同一个 profile 的新事实」才回灌草稿，换了对象就整体重新开始。
   const synced = useRef({ id: profile.id, updatedAt: profile.updatedAt });
   const currentId = useRef(profile.id);
   currentId.current = profile.id;
@@ -100,7 +98,6 @@ export function AgentProfileEditor({
     const targetId = profile.id;
     try {
       const result = await submit(draft);
-      // 已切到另一个 profile 时，旧请求的结果不能再写到新对象上。
       if (currentId.current !== targetId) return;
       if (!result.ok) {
         setError(result.error);

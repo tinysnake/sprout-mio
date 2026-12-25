@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# P8d：真实 Windows Worker 端到端（能力探测、三种 shell 执行、进程树终止、未观测退出）。
-#
-# 需要一台可 ssh 的 Windows 主机：默认别名 e8，可用 P8D_WINDOWS_HOST 覆盖。
-# 连不上就明确失败（退出码 1），不静默跳过——这是 manual gate，不进全量套件。
-# 通过 ssh 触发时 sshd 落在 Session 0，脚本据此传入期望 SessionId；
-# 在桌面会话里直接跑时设 P8D_EXPECT_WINDOWS_SESSION= 为空即可不校验具体 SessionId。
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
@@ -20,7 +14,6 @@ ssh_windows() {
   ssh -o BatchMode=yes -o ConnectTimeout=10 "$host" "$@"
 }
 
-# 缺 Windows 时明确跳过并报错，绝不静默通过。
 if ! probe="$(ssh_windows 'cmd /c echo sprout-p8d-probe' 2>&1 | LC_ALL=C tr -d '\r')"; then
   fail "需要真实 Windows 主机：ssh $host 不可用（$probe）；设置 P8D_WINDOWS_HOST 后重试"
 fi
@@ -54,7 +47,6 @@ pnpm exec vp pack tests/fixtures/p8d-windows-worker.ts \
   -d "$work/payload" --no-config --platform node --format esm --logLevel warn >/dev/null
 cp dist/worker/runner.js "$work/payload/runner.js"
 mkdir -p "$work/payload/node_modules"
-# 只把 harness 运行时需要的外部依赖带过去；runner.js 与 harness 本身都是单文件产物。
 zod_dir="$(cd node_modules/zod && pwd -P)"
 cp -R "$zod_dir" "$work/payload/node_modules/zod"
 

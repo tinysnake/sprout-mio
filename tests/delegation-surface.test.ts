@@ -10,10 +10,6 @@ const delegationWorker = situationSchema.parse({
   leadName: "Lead",
 });
 
-/**
- * delegation 工具注册了但没进 allowlist 时，模型看不到它们。这里按处境锁住声明给
- * 模型的名单：处境是唯一判别式，角色之外的运行（含没有 situation 的）一个也不声明。
- */
 describe("delegation 工具面按处境声明", () => {
   it("crew lead 声明四个 crew 工具", () => {
     expect(delegationToolNames(crewLead)).toEqual([

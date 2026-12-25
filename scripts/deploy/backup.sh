@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 用 VACUUM INTO 备份实例数据库。WAL 下 cp 会丢掉已提交事务，所以不用 cp。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

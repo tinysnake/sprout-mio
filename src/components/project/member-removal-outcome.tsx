@@ -323,7 +323,6 @@ export function MemberRemovalOutcome({
     </>
   );
 
-  // 幂等空操作（removed=false）没有善后结果可看：保持内联提示，不为它弹对话框。
   if (!outcome.removed)
     return (
       <section
@@ -356,7 +355,6 @@ export function MemberRemovalOutcome({
         if (!open) onDismiss();
       }}
     >
-      {/* 长内容在正文区自己滚，页脚固定不跟着走。 */}
       <DialogContent
         data-testid="member-removal-outcome"
         className="flex max-h-[90dvh] flex-col overflow-hidden text-xs leading-6"

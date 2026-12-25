@@ -1,4 +1,3 @@
-// 真实 Chromium 走完 P2 的 Project 配置、Agent profile 与成员管理，每步打印 PASS/FAIL。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
 import {

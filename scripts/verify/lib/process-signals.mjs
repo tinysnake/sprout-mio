@@ -1,6 +1,5 @@
 import { spawnSync } from "node:child_process";
 
-/** 探针（ps）自己不可用时返回 null：满载机器上 ps 可能超时，「不知道」必须区别于「确实没进程」。 */
 export function groupHasLiveProcess(pid) {
   const snapshot = spawnSync("ps", ["-axo", "pgid=,stat="], {
     encoding: "utf8",

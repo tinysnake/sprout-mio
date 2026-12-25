@@ -136,7 +136,6 @@ describe("approval card data, authorization and lifecycle", () => {
       codeOf(() => domain.createApprovalCard(foreign.id, { kind: "report", title: "越权" }, agent)),
     ).toBe("forbidden");
 
-    // delegation child chat is forbidden
     const crewId = ensureProjectCrew(project.id);
     const del = db
       .insert(chat)
@@ -244,7 +243,6 @@ describe("approval card data, authorization and lifecycle", () => {
       agent,
     );
     expect(repeated.outcome?.deduplicated).toBe(true);
-    // answer message appears in source chat
     expect(listMessages(dm.id, ctx).some((m) => m.body.includes("第 1 版"))).toBe(true);
     expect(() =>
       domain.submitApprovalAnswer({ cardId: created.cardId, expectedRevision: 1, answers }, ctx),
@@ -275,7 +273,6 @@ describe("approval card data, authorization and lifecycle", () => {
         d.state,
       ]),
     ).toEqual([["answer_result", 1, "bound"]]);
-    // starting edit clears archive, expired edit reclaims to read-only and schedules archive
     detail = domain.startApprovalEdit(
       { cardId: created.cardId, expectedRevision: 1 },
       ctx,
@@ -291,11 +288,9 @@ describe("approval card data, authorization and lifecycle", () => {
     );
     expect(Date.parse(detail.editSession!.expiresAt)).toBe(now.getTime() + 360_000);
     domain.sweepApprovalCards(new Date(now.getTime() + 360_001));
-    // after expiry: read-only and archiveAt = expiry + 5 min
     detail = domain.getApprovalCardDetail({ cardId: created.cardId }, ctx);
     expect(detail.editSession).toBeNull();
     expect(detail.archiveAt).toBe(new Date(now.getTime() + 660_000).toISOString());
-    // correction requires active session
     detail = domain.startApprovalEdit(
       { cardId: created.cardId, expectedRevision: 1 },
       ctx,
@@ -322,7 +317,6 @@ describe("approval card data, authorization and lifecycle", () => {
       [1, "bound"],
       [2, "bound"],
     ]);
-    // sweep far future archives, history keeps all revisions accessible
     domain.sweepApprovalCards(new Date(now.getTime() + 1_000_000));
     const archived = domain.getApprovalCardDetail({ cardId: created.cardId }, ctx);
     expect(archived.status).toBe("archived");
@@ -416,7 +410,6 @@ describe("approval card data, authorization and lifecycle", () => {
       ctx,
       new Date(now.getTime() + 31_000),
     );
-    // agent cancel while editing hides unread card from dashboard, preserves submitted answer, chat keeps records
     const editing = domain.startApprovalEdit(
       { cardId: answersNeeded.cardId, expectedRevision: 1 },
       ctx,
@@ -445,19 +438,16 @@ describe("approval card data, authorization and lifecycle", () => {
       { kind: "blocking", title: "等待会被打断", questions: [questions[0]!] },
       agent,
     );
-    // delivery claimed by waiting run
     const waiting = domain.awaitApprovalCard(
       project.id,
       { cardId: created.cardId, waitMs: 1000 },
       agent,
     );
-    // unrelated project-level message in foreign DM must not interrupt
     sendMessage(
       dm.id,
       { senderKind: "human", senderId: ids.creator, body: "同一 run 新消息" },
       ctx,
     );
-    // Note: sendMessage routes to active run in DM, which should interrupt the waiting card.
     const outcome = await waiting;
     expect(outcome.waiting).toBe(false);
     expect(outcome.outcome?.resolution).toBe("interrupted");
@@ -537,7 +527,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       { kind: "blocking", title: "重启续答", questions: [questions[0]!] },
       first,
     );
-    // simulate host restart: original run dies, card remains
     transitionAgentRun(first.agent!.runId, "interrupted", { stopReason: "interrupted" }, ctx);
     const now = new Date();
     const detail = domain.submitApprovalAnswer(
@@ -566,10 +555,8 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     const inputs = () =>
       db.select().from(agentRunInput).where(eq(agentRunInput.messageId, answerMessageId)).all();
     expect(inputs()).toHaveLength(1);
-    // rerunning delivery sweep must not duplicate the input
     domain.processApprovalDeliveries(new Date(now.getTime() + 1000));
     expect(inputs()).toHaveLength(1);
-    // queued continuation run can retrieve the result idempotently even after restart
     const resumed = agentCtx(restartChat.id, beta.id);
     expect(resumed.agent!.runId).toBe(delivery.runId);
     const awaited = await domain.awaitApprovalCard(
@@ -581,7 +568,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       waiting: false,
       outcome: { resolution: "answered", deliveredVia: "chat_input", deduplicated: true },
     });
-    // input delivery is reflected once and acknowledged
     sqlite
       .prepare(
         "UPDATE agent_run_input SET disposition = 'delivered', delivered_at = ? WHERE run_id = ? AND message_id = ?",
@@ -622,7 +608,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       },
       ctx,
     );
-    // explicit human stop aborts the run
     const aborted = abortAgentRun(agent.agent!.runId, ctx);
     expect(aborted.status).toBe("aborted");
     const runsBefore = db
@@ -701,7 +686,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       .where(and(eq(approvalDelivery.cardId, created.cardId), eq(approvalDelivery.revision, 1)))
       .get()!;
     expect(del1.state).toBe("bound");
-    // simulate transient failure before first revision bound
     sqlite
       .prepare("UPDATE approval_delivery SET state = 'attention', run_id = NULL WHERE id = ?")
       .run(del1.id);
@@ -740,7 +724,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     const revMessages = finalDetail.revisions.map((r) => r.messageId);
     expect(new Set(revMessages).size).toBe(2);
 
-    // transient failure on a fresh answer card, then retry on the scheduled attempt
     const retryThread = createThread({ parentChatId: orderChat.id, body: "重试场景" }, ctx);
     const retryAgent = agentCtx(retryThread.chat.id, beta.id);
     const retryCard = domain.createApprovalCard(
@@ -769,7 +752,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
       )
       .get()!;
     expect(retryDelivery.state).toBe("bound");
-    // force a transient append failure with another valid instance (chat mismatch)
     const otherInstance = db
       .select()
       .from(agentInstance)
@@ -794,7 +776,6 @@ describe("approval delivery recovery, ordering, retry and stop respect", () => {
     expect(failed.nextAttemptAt!.getTime()).toBeGreaterThan(now.getTime() + 5000);
     const due = domain.nextApprovalSweepDueAt(new Date(now.getTime() + 5000));
     expect(due?.getTime()).toBeLessThanOrEqual(failed.nextAttemptAt!.getTime());
-    // restore target and wait until next attempt
     sqlite
       .prepare("UPDATE approval_delivery SET target_instance_id = ? WHERE id = ?")
       .run(retryAgent.agent!.instanceId, retryDelivery.id);

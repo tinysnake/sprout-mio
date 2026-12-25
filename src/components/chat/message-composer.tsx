@@ -93,20 +93,17 @@ export function MessageComposer({
   const listId = useId();
   const [query, setQuery] = useState<(MentionQuery & { kind: "mention" | "skill" }) | null>(null);
   const [activeIndex, setActiveIndex] = useState(0);
-  // 光标位置按 markdown 偏移给候选浮层用；正文自己排版，标记的显隐由编辑器内部决定。
   const [caret, setCaret] = useState<number | null>(null);
   const [attachments, setAttachments] = useState<readonly ComposerAttachment[]>([]);
   const [fileError, setFileError] = useState<string | null>(null);
   const [dragging, setDragging] = useState(false);
   const files = useRef<HTMLInputElement | null>(null);
   const urls = useRef<string[]>([]);
-  // 引用芯片显示该附件的文件名；附件已被移除时只显示「附件」。
   const names = useMemo(
     () => new Map(attachments.map((attachment) => [attachment.localId, attachment.file.name])),
     [attachments],
   );
 
-  // object URL 不能由每次渲染决定存活期：卸载时统一回收，晚于所有预览节点消失。
   useEffect(
     () => () => {
       for (const url of urls.current) URL.revokeObjectURL(url);
@@ -115,7 +112,6 @@ export function MessageComposer({
     [],
   );
 
-  // 草稿被外部改写（发送后清空、恢复未投递输入）时区间不再成立，浮层跟着关掉。
   const trigger = query?.kind === "skill" ? SKILL_TRIGGER : "@";
   const activeQuery =
     query && draft.slice(query.start, query.end) === `${trigger}${query.query}` ? query : null;
@@ -175,7 +171,6 @@ export function MessageComposer({
     if (!activeQuery) return;
     setQuery(null);
     setActiveIndex(0);
-    // 点名和技能、附件一样是不可拆的标签：插原子节点，而不是一段可以被逐个字符改掉的文本。
     editor.current?.insertMention(activeQuery.start, activeQuery.end, member);
     editor.current?.focus();
   }
@@ -184,8 +179,6 @@ export function MessageComposer({
     if (!activeQuery) return;
     setQuery(null);
     setActiveIndex(0);
-    // 走编辑器插入而不是整份草稿回填：回填会把正文重新解析一遍，
-    // 名字里带空格的点名就认不回来，芯片会当场变成普通文本。
     editor.current?.insertSkill(activeQuery.start, activeQuery.end, skill.name);
     editor.current?.focus();
   }
@@ -255,7 +248,6 @@ export function MessageComposer({
   function pickFiles(event: ChangeEvent<HTMLInputElement>) {
     const element = event.currentTarget;
     attach([...(element.files ?? [])]);
-    // 清空 value：同一个文件可以被再次选中，选择器也不记住上次的结果。
     element.value = "";
   }
 
@@ -294,7 +286,6 @@ export function MessageComposer({
       urls.current = urls.current.filter((url) => url !== removed.url);
     }
     setAttachments((current) => current.filter((attachment) => attachment.localId !== localId));
-    // 引用是文档里的原子节点，整段删除由编辑器在 markdown 坐标上完成。
     editor.current?.removeAttachment(localId);
   }
 
@@ -311,7 +302,6 @@ export function MessageComposer({
   }
 
   function keydown(event: KeyboardEvent): boolean {
-    // 中文输入法组合中的按键属于上屏，既不选成员也不发送。
     if (event.isComposing) return false;
     if (open) {
       if (event.key === "Escape") {
@@ -344,7 +334,6 @@ export function MessageComposer({
       }
     }
     if (event.key !== "Enter") return false;
-    // Enter 与 Cmd/Ctrl+Enter 发送；Shift+Enter 换行（交给编辑器插硬换行）。
     if (event.shiftKey) return false;
     event.preventDefault();
     if (!canSend || pending) return false;
@@ -399,7 +388,6 @@ export function MessageComposer({
         <label className="sr-only" htmlFor="message-draft">
           发给{agentName}的消息
         </label>
-        {/* 输入区自己排版：草稿就是 markdown，附件与技能是文档里的原子芯片。 */}
         <div className="relative px-[7px] text-sm leading-6">
           {draft.length === 0 && (
             <span
@@ -429,7 +417,6 @@ export function MessageComposer({
           />
         </div>
         <div className="mt-2.25 flex items-center justify-between gap-1.5 max-desktop:flex-wrap">
-          {/* 这一行只说输入区自己的语义：Agent 名在页头与 placeholder 里，run 状态在页头徽标里。 */}
           {(runActive || runStatusLabel === "已停止") && (
             <span className="flex items-center gap-1.5 text-[10px] text-muted-foreground">
               <Icon as={runActive ? CornerDownLeft : MessageSquare} size={12} />

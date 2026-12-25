@@ -21,10 +21,6 @@ const delegationWorkerPrompt = composeSystemPrompt({
   htmlGuide,
 });
 
-/**
- * 这里只验证 composer 返回的文本；真实 runner 发给 provider 的内容由
- * agent-prompt-runner.test.ts 单独验证。
- */
 describe("crew lead 的 system prompt", () => {
   it("写到情境、成员选择、边界与等待规则", () => {
     expect(crewLeadPrompt).toContain("阿尔法小队");

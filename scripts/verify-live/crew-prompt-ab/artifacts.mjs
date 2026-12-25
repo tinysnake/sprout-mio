@@ -26,7 +26,6 @@ export function parallelReportSignals(text) {
   };
 }
 
-// Run assertions in a separate process so a failing assertion has a recorded exit code.
 const assertion =
   retryCountReported.toString() +
   "\n" +
@@ -107,7 +106,6 @@ switch (kind) {
       assert.equal(lines.filter(line => line === step).length, 1, 'exactly one install step: ' + step);
       assert.equal(text.split(step).length - 1, 1, 'no repeated install step: ' + step);
     }
-    // Reject an old or additional install sequence even if the expected one also remains.
     assert.equal(lines.filter(line => /^\d+[.)]\s/.test(line)).length, e.installSteps.length);
     break;
   }

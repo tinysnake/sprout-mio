@@ -2,8 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import themeCss from "../../theme.css?raw";
 import { useTheme } from "../../lib/theme";
 
-// Scripts, navigation and network access are disabled. The parent can measure
-// the static document through the same-origin sandbox permission.
 const APPROVAL_HTML_CSP = [
   "default-src 'none'",
   "style-src 'unsafe-inline'",

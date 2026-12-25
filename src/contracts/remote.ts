@@ -953,7 +953,7 @@ export const remoteToolInputSchemas = {
   sprout_remote_execution_cancel: executionCancelInputSchema.omit({ projectId: true }),
   sprout_remote_execution_log: executionLogReadInputSchema.omit({ projectId: true }),
   /**
-   * I-P8b 阻塞式等待（N1–N8）：只声明「目标 Environment」与「自己愿意忍多久」（N2）。
+   * 阻塞式等待：只声明「目标 Environment」与「自己愿意忍多久」。
    * 等待是**阻塞当前 run 的只读轮询**（N5），不新增 remote call type；身份（instanceId）
    * 与 Project 由宿主注入，不能作为参数声明。
    */

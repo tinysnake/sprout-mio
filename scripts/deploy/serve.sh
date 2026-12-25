@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 前台跑实例，交给 launchd 托管时用；自己起停用 start.sh。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

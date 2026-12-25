@@ -1,6 +1,3 @@
-// I-P4c 真实端到端：真实 macOS Worker、真实服务、真实 SQLite、真实 agent 工具面。
-// 工具调用走 production 的 registerRemoteTools + createRemoteClient（与 Pi host 同一接线），
-// 断线/重启/取消都作用在真实子进程上。命令正文、日志正文、cookie、token 都不进证据文件。
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -86,10 +83,8 @@ const env = {
   BETTER_AUTH_SECRET: secret,
   SPROUT_PI_ENABLED: "false",
   SPROUT_PI_DATA_DIR: join(directory, "private-pi"),
-  // 私有验收库缩小保留阈值，让真实写入在可接受时间内触发裁剪。
   SPROUT_EXECUTION_LOG_RETAIN_BYTES: "65536",
 };
-/** 服务进程与 fixture 进程各持一份 SQLite 连接；两边都只读写同一私有库。 */
 Object.assign(process.env, {
   DATABASE_URL: env.DATABASE_URL,
   APP_ORIGIN: base,
@@ -113,7 +108,6 @@ function launch(args: string[], name: string, ipc = false) {
     { mode: 0o600 },
   );
   child.once("exit", (code, signal) => {
-    // 诊断：真实链路上一旦进程意外退出，日志里必须能看见是谁、因为什么。
     if (name !== "service.log" && name !== "service-restart.log")
       console.log(`[fixture] ${name} exited code=${code} signal=${signal}`);
   });
@@ -136,13 +130,11 @@ const alive = (pid: number) => {
     return false;
   }
 };
-/** 只数真实子进程，不猜。pgrep 无匹配时退出码为 1。 */
 function processCount(marker: string) {
   const result = spawnSync("pgrep", ["-f", marker], { encoding: "utf8" });
   if (result.status !== 0) return 0;
   return result.stdout.split("\n").filter((line) => line.trim()).length;
 }
-/** 进程真实启动时间，用来证明它是本次执行拉起的。 */
 function processStartedAt(pid: number) {
   // 系统 locale 会影响 lstart 的月份/星期写法；固定 C locale 才能解析。
   const result = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], {
@@ -267,10 +259,6 @@ let cookie = "";
 let otherCookie = "";
 
 let marker = "";
-/**
- * execution_get 的可见状态本身就是事实：`unknown` 会让工具报 isError，但 data 仍是执行视图。
- * 读取路径必须容忍这一点，不能把 unknown 当成「工具被拒」。
- */
 async function getView(id: string): Promise<ExecutionView> {
   const result = await call("sprout_remote_execution_get", { environmentId, executionId: id });
   const details = result.details as { data?: ExecutionView; outcome?: string };
@@ -290,7 +278,6 @@ const readLog = async (
     limitBytes,
   });
 
-/** Worker 重连后机器能力可能在下一轮 exchange 才可见：machine_unavailable 只用同一个 requestId 重试。 */
 async function submitShell(parameters: {
   requestId: string;
   command: string;
@@ -315,7 +302,6 @@ async function submitShell(parameters: {
   }
 }
 
-/** 服务重启会把代理 run 标成 interrupted；工具面每次请求前把它重新激活（同一真实 run）。 */
 async function withActiveRun<T>(runId: string, action: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + 60000;
   for (;;) {
@@ -353,8 +339,6 @@ async function signup(label: string) {
 }
 
 const markerOf = () => `marker-${randomUUID()}`;
-// 宿主下发的 shell 命令没有 max_runtime_ms 入参：真实产品路径默认无运行上限，
-// 这里直接连真实服务，不再由 fixture 代理补字段。
 const workerBase = base;
 
 let cleanupPromise: Promise<void> | undefined;
@@ -486,7 +470,6 @@ try {
   pass("worker", "real macOS Worker enrolled and streaming into the production service");
 
   if (includes("execution")) {
-    // —— 场景 1/2/3（同一长命令）：执行 ID ↔ 真实进程、同 requestId 去重、日志游标。 ——
     marker = markerOf();
     const requestId = newId(ID_PREFIXES.request);
     const command = `echo start; echo pid=$$; : ${marker}; i=0; while [ $i -lt 20 ]; do echo line=$i; i=$((i+1)); sleep 1; done; echo done`;
@@ -545,7 +528,6 @@ try {
     };
     pass("S2", "S2 repeated requestId returns the same execution without a second dispatch");
 
-    // 游标：小预算分页读到 line=5，序号单调、不重复、nextCursor 推进。
     const pages: { cursor: number; sequences: number[]; nextCursor: number }[] = [];
     let cursor: { executionId: string; nextSequence: number } | null = null;
     let reachedFive = false;
@@ -567,7 +549,6 @@ try {
       });
       reachedFive = view.frames.some((frame) => (frame.text ?? "").includes("line=5"));
       cursor = view.nextCursor;
-      // 空范围只说明当前没有新帧，不等于没有输出：等下一批上行再续读。
       await sleep(view.frames.length ? 50 : 300);
     }
     assert(reachedFive, "cursor paging must reach line=5 of the real log");
@@ -582,7 +563,6 @@ try {
       idempotent.frames.map((frame) => frame.sequence),
       "same cursor must return the same frames",
     );
-    // 跨执行游标：按实现记录真实行为，不改写。
     const shortExecution = (
       await submitShell({
         requestId: newId(ID_PREFIXES.request),
@@ -622,7 +602,6 @@ try {
       "S3 cursor paging is monotonic, idempotent, and a cross-execution cursor is rejected",
     );
 
-    // —— 场景 4/10：真实写入触发保留裁剪，旧游标被拒，新起点可续读，结果字段保留不变。 ——
     const bigRequest = newId(ID_PREFIXES.request);
     const big = (
       await submitShell({
@@ -637,7 +616,6 @@ try {
       "big output terminal",
       60000,
     );
-    // 终态 ACK 不等于日志已交代：Worker 的产出位点可能高于已送达帧，等补送与封口事实都到位。
     await until(
       async () => {
         const view = await getView(big.executionId);
@@ -652,7 +630,6 @@ try {
     const bigFinal = await getView(big.executionId);
     assert.equal(bigFinal.logState, "truncated", "a 64 KiB threshold must trim the real log");
     assert(bigFinal.availableFromSequence !== null && bigFinal.availableFromSequence > 1);
-    // 不带游标时从可读起点开始读：裁剪过的执行也能读到，不必先撞一次 gap。
     const firstPage = await call("sprout_remote_execution_log", {
       environmentId,
       executionId: big.executionId,
@@ -677,7 +654,6 @@ try {
       ),
       "the trimmed prefix must not be served as if it were readable",
     );
-    // 显式早于可读起点的游标仍必须报 gap，不静默从新起点称完整。
     const staleRead = await call("sprout_remote_execution_log", {
       environmentId,
       executionId: big.executionId,
@@ -689,7 +665,6 @@ try {
       (staleRead.details as { error?: { code?: string } }).error?.code,
       "execution_log_gap",
     );
-    // 从可读起点逐页读到产出位点：序号单调、不重复、能读到最后。
     let bigCursor: { executionId: string; nextSequence: number } | null = {
       executionId: big.executionId,
       nextSequence: bigFinal.availableFromSequence! - 1,
@@ -752,7 +727,6 @@ try {
     );
   }
   if (includes("execution")) {
-    // —— 场景 11：跨过 30 秒下发窗口的真实长命令仍在运行、日志继续、可取消。 ——
     const longMarker = markerOf();
     const longSubmittedAt = Date.now();
     const longRun = (
@@ -792,7 +766,6 @@ try {
       "the observation must be after the 30s dispatch window",
     );
     assert.equal(processCount(longMarker), 1, "exactly one long child process");
-    // 日志按 5 秒一轮上行：等它追上 30 秒后的 tick，而不是拿某一瞬间的读取碰运气。
     let longLaterLog = await readLog(longRun.executionId, longCursor, 65536);
     await until(
       async () => {
@@ -825,7 +798,6 @@ try {
       60000,
     );
     const longFinal = await getView(longRun.executionId);
-    // 用户主动取消不是掤权：执行仍然是终态 failed，但原因必须说「已取消」。
     assert.equal(longFinal.state, "failed", "a cancelled long command stays a failed terminal");
     assert.equal(longFinal.failureReason, "cancelled");
     assert.equal(
@@ -852,7 +824,6 @@ try {
   }
   let disconnect!: ExecutionView;
   if (includes("recovery")) {
-    // —— 场景 5/8：命令运行中 Worker 掉线并重启。 ——
     const disconnectMarker = markerOf();
     disconnect = (
       await submitShell({
@@ -877,8 +848,6 @@ try {
     await until(() => worker.exitCode !== null, "worker stopped for restart");
     assert(alive(disconnectPid), "disconnect must not kill the running child process");
     const cursorBeforeDrop = await readLog(disconnect.executionId, null, 65536);
-    // 断联只影响新鲜度，不产生终态：每次读取都会跑 expireExecutions，状态必须一直是 running。
-    // 命令可能还在跑，也可能已经落盘退出，这两种事实都只能由 Worker 归约后交回。
     const whileWorkerDown: string[] = [];
     for (let i = 0; i < 12; i++) {
       const view = await getView(disconnect.executionId);
@@ -951,7 +920,6 @@ try {
     );
   }
   if (includes("cancellation")) {
-    // —— 场景 6：分身经工具面取消另一条长命令。 ——
     const cancelledMarker = markerOf();
     const doomed = (
       await submitShell({
@@ -1007,8 +975,6 @@ try {
       60000,
     );
     const cancelled = await getView(doomed.executionId);
-    // 托管分离后 KILL 只打命令组，runner 活着把 result.json 落盘：退出是被观测到的。
-    // 「取消成功但显示退出未被记录」是反向的不诚实，这里必须回到 exited_observed。
     assert.equal(
       cancelled.cancellation?.state,
       "exited_observed",
@@ -1039,8 +1005,6 @@ try {
     };
     assert.equal(cancelPayload.kind, "shell");
     assert.equal(cancelPayload.failureReason, "cancelled");
-    // 取消后终态最后一关（不能绕过已撤销的授权）会收起正文本体，这是既有行为；
-    // durable result 的存在由上面的 exitedAt 与 recoveryReason=null 证明。
     assert.notEqual(
       cancelled.cancellation.signalOutcome,
       "none",
@@ -1064,9 +1028,6 @@ try {
       "S6 agent cancel of a TERM-ignoring command is exited_observed: command group killed, runner survives",
     );
 
-    // —— 场景 6b：合法的 10 秒 TERM 宽限。——
-    // 忽略 TERM 的命令 + termWaitMs=10000：KILL 在 10 秒后才到，退出观测必须覆盖这段宽限，
-    // 否则 Worker 提前交回 running、确认窗口又把它判成 delivery_unconfirmed。
     const graceMarker = markerOf();
     const graceTarget = (
       await submitShell({
@@ -1109,9 +1070,6 @@ try {
     );
     const graceSettledMs = Date.now() - graceStartedAt;
     const graceFinal = await getView(graceTarget.executionId);
-    // 这条命令忽略 TERM 且永远跑不完：KILL 在 10 秒宽限后才到。合法宽限的性质是「宽限走完就
-    // 给出取消终态，不被确认窗口抢先判成 delivery_unconfirmed」；信号只打命令组，runner 落盘，
-    // 所以宽限结束时退出同样是被观测到的。
     assert.equal(
       graceFinal.cancellation?.state,
       "exited_observed",
@@ -1147,10 +1105,6 @@ try {
       "S6b a legal 10s TERM grace ends in exited_observed inside the derived window (never delivery_unconfirmed)",
     );
 
-    // —— 场景 6c：runner 缺席是唯一还该停在「未确认」的情况。 ——
-    // 命令收到取消后杀掉自己的观察者（`kill -9 $PPID`）：磁盘上永远不会出现 result.json，
-    // 于是「进程已不在、退出没有被记录」只能诚实说成未确认，不写已停止也不猜退出码。
-    // 这是新规则的反证：exited_observed 不是把未确认态整体删掉。
     const absentMarker = markerOf();
     const absentSentinel = join(directory, "absent-runner-sentinel");
     rmSync(absentSentinel, { force: true });
@@ -1185,7 +1139,6 @@ try {
       "absent-runner cancel delivered",
       40000,
     );
-    // 确定性：只有意图已经送达，才让命令动手杀掉 runner。不靠时序窗口碰运气。
     writeFileSync(absentSentinel, "go", { mode: 0o600 });
     await until(
       async () => {
@@ -1227,7 +1180,6 @@ try {
       "S6c a missing runner is the only honest unknown: failed/exit_not_observed with no invented exit",
     );
 
-    // —— 场景 7：人类在 Web 侧取消；未登录与另一用户被拒。 ——
     const humanMarker = markerOf();
     const humanTarget = (
       await submitShell({
@@ -1306,8 +1258,6 @@ try {
     );
   }
   if (includes("recovery")) {
-    // —— 场景 12：断线期间产生真实终态，同一 Worker 会话重连后由 durable 上行补送。 ——
-    // 提交命令必须由租约持有者的实例发出：沿用同一条真实 run 和既有的真实 grant。
     useGrant(issued.grant);
     const offlineMarker = markerOf();
     const offlineGate = join(directory, "offline-gate");
@@ -1333,7 +1283,6 @@ try {
       /pid=(\d+)/.exec(offlineLog.frames.map((frame) => frame.text ?? "").join(""))![1],
     );
     childrenPids.add(offlinePid);
-    // 冻结服务进程而不是重启：bootId 不变，Worker 的会话仍然有效，重连是同一会话。
     assert(service?.pid, "service process required");
     process.kill(service.pid, "SIGSTOP");
     writeFileSync(offlineGate, "go");
@@ -1376,7 +1325,6 @@ try {
       "S12 a real exit produced during the outage is resent natively on the same Worker session",
     );
 
-    // —— 场景 9：命令运行中服务进程重启。 ——
     const restartMarker = markerOf();
     const restartRelease = join(directory, `${restartMarker}.release`);
     completionFiles.add(restartRelease);
@@ -1407,8 +1355,6 @@ try {
       true,
     );
     await healthy(90000);
-    // 服务重启后真实产品沿用同一 chat 与同一 agent instance，只新建一条 run 与 grant。
-    // 换 instance 等于换执行归属者，不能代表重启后的会话（F1 的 holder 规则会拒读）。
     const restartRunId = newId(ID_PREFIXES.run);
     sqlite
       .prepare(
@@ -1431,7 +1377,6 @@ try {
     );
     assert.equal(afterRestart.requestId, restartTarget.requestId, "facts survive the restart");
     assert.equal(afterRestart.createdAt, restartTarget.createdAt);
-    // 宿主重启不产生终态：命令可能还在跑，结果也可能已经落盘，只有 Worker 的归约事实能收尾。
     assert.equal(afterRestart.terminalAt, null, "a boot change must not terminalise the execution");
     assert.equal(
       afterRestart.state,
@@ -1498,7 +1443,6 @@ try {
       `settled state must be an observed fact, saw ${settled.state}`,
     );
     const settledRecovered = (settled.result as { recovered?: boolean } | null)?.recovered;
-    // 重启后的行要么由恢复事实归约（必须带 recovered 标记），要么停在 worker_lost 的 unknown。
     if (settled.state === "succeeded" || settled.state === "failed")
       assert.equal(settledRecovered, true, "a settled state must be labelled as recovered");
     else {

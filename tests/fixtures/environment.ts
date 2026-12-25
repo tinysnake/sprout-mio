@@ -8,7 +8,6 @@ type Sqlite = {
   };
 };
 
-/** Seeds the Phase 1 environment rows for a directly-inserted remote Machine binding. */
 export function ensureTestEnvironment(
   sqlite: Sqlite,
   input: { projectId: string; machineId: string; createdBy: string; now?: number },

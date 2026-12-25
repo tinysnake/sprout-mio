@@ -1,10 +1,4 @@
-/*
- * 正文 markdown 的唯一样式来源：输入区编辑器与消息气泡共用这一份块级规则，
- * 同一段正文在两边长得一样。字号、间距、缩进只改这里，两边各自只留表面差异。
- * 颜色与圆角全部读语义 token。
- */
 .markdown-content {
-  /* 正文字号就这一个值：标题、代码、芯片的尺寸都按 em 跟着它走。 */
   font-size: 14px;
   line-height: 1.5;
 }
@@ -13,14 +7,6 @@
   margin: 0;
 }
 
-/*
- * 换行只在文字块里保留。消息正文是 markdown 源码渲出来的，元素之间夹着源码里的换行符；
- * 容器一旦 `white-space: pre-wrap`，这些空白文本节点会各撑出一行，块与块之间凭空多出几十像素。
- * 编辑器没有这类节点，所以这条只收紧消息侧，输入区保持 ProseMirror 需要的 pre-wrap。
- */
-/* 消息侧的 markdown 是源码渲出来的，元素之间带着源码里的换行符；容器保持 normal 折叠它们，
-   只在真的装文字的块里保留换行。注意 li 不能在名单里：松散列表项的 li 直接子节点是块元素，
-   把 li 设成 pre-wrap 会让夹在中间的那些换行各自撑出一行（任务列表就是这么被撑到三行高的）。 */
 .message-markdown {
   white-space: normal;
 }
@@ -72,8 +58,6 @@
   list-style: decimal;
 }
 
-/* 任务列表：输入区（TipTap 的 label + div 结构）与消息侧（gfm 的 li.task-list-item）
-   都要复选框和文字同一行，见下面两组规则。 */
 .markdown-content ul[data-type="taskList"] {
   padding-left: 2px;
   list-style: none;
@@ -156,8 +140,6 @@
   color: inherit;
 }
 
-/* 正文里的原子标记（@点名 / 技能 / 附件引用）共用一枚药丸，两种场景看起来一致。
- * 字号跟着正文走，正文 14px 是正文里最小的字号，标签不再往下缩。 */
 .markdown-chip {
   display: inline-flex;
   align-items: center;

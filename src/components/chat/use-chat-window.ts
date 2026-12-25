@@ -62,7 +62,6 @@ export function useChatWindow({
   /** 视口所在页变了就报上来，窗口据此丢掉离锚点太远的页。 */
   reportAnchor: (pageIndex: number) => void;
 } {
-  // 首屏直接用 loader 那一页起手，免得挂载瞬间先闪一帧空列表。
   const [state, setState] = useState<ChatWindowState | null>(() =>
     page.ok ? fromWindow(page.data) : null,
   );
@@ -77,7 +76,6 @@ export function useChatWindow({
   const loadingNewerRef = useRef(false);
   const loadingLatestRef = useRef(false);
 
-  // 锚点就存在 window state 里：插页与卸载都会带着它一起平移，这里只是按它收敛。
   const settle = (next: ChatWindowState): ChatWindowState => evictFar(next, next.anchor);
 
   useEffect(() => {
@@ -92,7 +90,6 @@ export function useChatWindow({
     );
   }, [page]);
 
-  // 增量读已经排在 loader 前面把新消息拿到过：先接到尾巴，重读到达时再按 id 合并。
   useEffect(() => {
     if (live === null || !live.messages.ok) return;
     const fresh = live.messages.data;
@@ -105,7 +102,6 @@ export function useChatWindow({
     );
   }, [live]);
 
-  // 正文按 id 攒着：正文很短，攒住它比"运行状态面板恰好需要一条已卸载的消息"更便宜。
   useEffect(() => {
     const seen = windowMessages(state ?? { pages: [], anchor: 0, aboveShift: 0 });
     if (seen.length === 0) return;
@@ -141,7 +137,6 @@ export function useChatWindow({
           return settle(prependOlder(prev, result.data));
         });
       })
-      // 读失败保留窗口与 hasOlder：失败不等于"没有更早的消息"。
       .finally(() => {
         loadingOlderRef.current = false;
         setLoadingOlder(false);
@@ -167,8 +162,6 @@ export function useChatWindow({
         setState((prev) => {
           if (prev === null || !stillAtEdge(prev, { before })) return prev;
           const next = prependOlder(prev, result.data);
-          // 恢复期间不触发 aboveShift 的“钉住视口”：那会把视口锁在当前底部，
-          // 等目标消息进来后反而把刚读到的旧页挤掉。
           return { ...next, aboveShift: prev.aboveShift };
         });
       })
@@ -198,7 +191,6 @@ export function useChatWindow({
           return settle(appendNewer(prev, result.data));
         });
       })
-      // 读失败保留窗口与 hasNewer：失败不等于"已经到最新了"。
       .finally(() => {
         loadingNewerRef.current = false;
         setLoadingNewer(false);

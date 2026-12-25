@@ -7,8 +7,6 @@ import {
 } from "../../server/functions/membership";
 
 const REFRESH_MS = 5000;
-// 一次读取的上限。revision 模式没有定时器，读取失败或一直不落地时页面就停在
-// 「未确认」了；所以每次读取都挂上限，超时就放弃这次读取并重读。
 const READ_DEADLINE_MS = 5000;
 
 const UNCONFIRMED: AppError = {
@@ -46,7 +44,6 @@ export function createRelationReads({
     window.clearInterval(timer);
     timer = undefined;
   };
-  // 隐藏期间的读都是白跑：定时分支按时钟醒来也不发请求。
   const onVisibilityChange = () => {
     if (document.visibilityState === "visible") read();
   };
@@ -62,7 +59,6 @@ export function createRelationReads({
 
   function startRevision() {
     stopTimer();
-    // 隐藏期间 revision 可能没变，但事实已经变了；重新可见时补读一次。
     document.addEventListener("visibilitychange", onVisibilityChange);
     read();
   }
@@ -137,7 +133,6 @@ export function useMachineRelations({
 
   const load = useCallback(async () => {
     if (reading.current) {
-      // 在途读取期间来的触发不能丢：读完之后补一次，否则页面会停在「未确认」。
       pending.current = true;
       return;
     }
@@ -190,7 +185,6 @@ export function useMachineRelations({
       setError(UNCONFIRMED);
       if (document.visibilityState === "visible") armDeadline();
     } finally {
-      // 这次读取已经被放弃：定时器和读取状态都归新的那次。
       if (generation.current !== gen) return;
       reading.current = false;
       if (!disposed.current) setLoading(false);
@@ -225,7 +219,6 @@ export function useMachineRelations({
     };
   }, [load]);
 
-  // revision 变化只补读事实，不重置 loading：每轮刷新都翻一次加载态会让页面闪。
   useEffect(() => {
     schedule.current?.sync(revision);
   }, [revision]);

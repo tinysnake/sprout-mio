@@ -62,7 +62,6 @@ saveProjectMachineBinding(
   { projectId, machineId, description: "fixture", expectedRevision: null },
   human,
 );
-// This fixture builds a relational authority snapshot; live binding creation is covered by w/z.
 sqlite
   .prepare(
     "INSERT OR IGNORE INTO project_machine_membership(project_id,machine_id,epoch,state,joined_at) VALUES (?,?,1,'active',?)",
@@ -109,7 +108,6 @@ const input = {
     mode: "overwrite" as const,
   },
 };
-// Authority holder comes exclusively from machine_lease, even if authorization history disagrees.
 sqlite
   .prepare(
     "UPDATE lease_authorization SET holder_instance_id=? WHERE project_id=? AND environment_id=? AND generation=1",
@@ -257,7 +255,6 @@ assert.equal(
   false,
 );
 
-// Stable pagination uses the id tie-breaker and rejects cursors from another binding.
 const second = requestExecution({ ...input, requestId: req(), authorizationGeneration: 2 }, b);
 const third = requestExecution({ ...input, requestId: req(), authorizationGeneration: 2 }, b);
 const page1 = listHolderExecutions({ environmentId, limit: 1 }, b);
@@ -273,13 +270,10 @@ assert.throws(
   () => listHolderExecutions({ environmentId, limit: 1, before: "invalid" }, b),
   fail("validation_failed"),
 );
-// Undispatched work cannot claim to have received a cancellation.
 assert.throws(() => cancel(second.executionId, 2, b), fail("cancellation_delivery_unconfirmed"));
 const dispatched: RemoteCommand[] = exchange().remote.commands;
 assert.equal(dispatched.length, 2);
 
-// Model a cutover snapshot with live physical work to verify inherited cancellation custody.
-// This does not claim that a Worker fence acknowledgement proves process termination.
 sqlite
   .prepare(
     "UPDATE lease_authorization SET state='revoked',revoked_at=? WHERE project_id=? AND environment_id=? AND generation=2",
@@ -307,7 +301,6 @@ const custody = sqlite
 assert.equal(custody.authorization_generation, 3);
 assert.equal(custody.holder_instance_id, a.instanceId);
 assert.equal(get(second.executionId).authorizationGeneration, 2);
-// Cross-generation scans must fence both origin g=2 executions under current g=3.
 const pending = reclaimLease(
   { ...key, action: "reclaim", expectedGeneration: 3, requestId: req(), confirm: true },
   human,
@@ -335,13 +328,11 @@ for (const actor of [a, b]) {
   );
 }
 acquireLease({ ...key, action: "acquire", expectedGeneration: 4, requestId: req() }, b);
-// A dead process's result retains its physical outcome despite intervening holder changes.
 exchange([terminal(dispatched.find((x) => x.executionId === second.executionId)!)]);
 assert.equal(get(second.executionId, b).state, "succeeded");
 assert.equal(get(second.executionId, b).holderInstanceId, b.instanceId);
 assert.equal(get(second.executionId, b).authority, "inherited");
 
-// Removed membership blocks all Agent paths, while proven late facts remain Human history.
 const fourthInput = { ...input, requestId: req(), authorizationGeneration: 5 };
 const fourth = requestExecution(fourthInput, b);
 const fourthCommand = exchange().remote.commands[0]!;
@@ -365,8 +356,6 @@ sqlite
   )
   .run(req(), "a".repeat(64), human.now.getTime(), human.now.getTime(), projectId, machineId);
 for (const actor of [a, b]) {
-  // 冻结决定 10：执行读在任何非 active 关系下都是 lease_not_holder；
-  // membership_removed 只留给 request/cancel 等非读操作路径。
   for (const read of [
     () => get(first.executionId, actor),
     () => log(first.executionId, actor),
@@ -394,7 +383,6 @@ assert.equal(
   fourth.executionId,
 );
 assert.equal(listProjectExecutions({ projectId }, human).length, 4);
-// Remove only third's historical command proof, retaining matching row/session/origin identity.
 for (const frame of db.select().from(workerExchangeFrame).all()) {
   if (
     frame.responseJson.remote.commands.some(
@@ -422,8 +410,6 @@ for (const frame of db.select().from(workerExchangeFrame).all()) {
       )
       .run();
 }
-// Missing dispatch-frame proof must fail closed: reject the report without writing
-// a terminal execution or result fact, and do not let it seal later real reports.
 assert.throws(
   () => exchange([terminal(dispatched.find((x) => x.executionId === third.executionId)!)]),
   fail("not_found"),

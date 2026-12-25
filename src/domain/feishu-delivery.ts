@@ -135,7 +135,7 @@ export function emitNextFeishuDelivery<Prepared>(
   return emitNextChannelDelivery(feishuDeliveryBoundary, port, options);
 }
 
-// Only a verified adapter identity and its current F1 admission scope authorize this entry.
+// Only a verified adapter identity and its current admission scope authorize this entry.
 export function consumeFeishuAction(
   identity: VerifiedFeishuIdentity,
   scope: FeishuAdmissionScope,

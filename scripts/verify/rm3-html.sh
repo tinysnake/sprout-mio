@@ -1,12 +1,4 @@
 #!/usr/bin/env bash
-# Risk → assertion:
-# - 消息里的 HTML 执行脚本 → 行内标签按白名单渲染，脚本与事件属性都不出现在 DOM 里，页面不弹窗。
-# - 完整文档碰应用 → 沙箱 `allow-scripts` 无 `allow-same-origin`，文档脚本能跑，但读 `top.document` 被拒、父页面标题不变。
-# - 沙箱里的请求出网 → srcdoc 的 CSP 用 `default-src 'none'`，文档自己的样式与脚本放行。
-# - 片段样式被剥掉 → 围栏标 html 的片段补外壳进沙箱，圆角、底色、网格按文档样式生效。
-# - 沙箱高度写死 → 短文档按内容收缩、长文档随内容增高，两种都不出现内部滚动条。
-# - 超长 HTML 拖死标签页 → 超过上限只显示提示与原文。
-# - 只对 Agent 生效 → 人类消息走同一套清洗。
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
@@ -334,7 +326,6 @@ try {
     assert.equal(look.columns, 2, `两列网格应生效：${JSON.stringify(look)}`)
     assert(look.background !== 'rgba(0, 0, 0, 0)', `卡片底色应解析出主题变量：${JSON.stringify(look)}`)
     assert(look.chip !== 'rgba(0, 0, 0, 0)', `芯片底色应解析出主题变量：${JSON.stringify(look)}`)
-    // 同一个变量在沙箱与应用里必须解析成同一个颜色，否则注入的主题样式表没生效。
     const read = () => {
       const probe = document.createElement('div')
       probe.style.background = 'var(--muted)'
@@ -422,7 +413,6 @@ try {
     assert(look.background < 0.35, `深色下沙箱应是深底：${JSON.stringify(look)}`)
     assert(look.foreground > 0.6, `深色下沙箱应是浅字：${JSON.stringify(look)}`)
 
-    // 换主题不该重载文档：父页面发消息，沙箱自己换色。
     await page.emulateMedia({ colorScheme: 'light' })
     await child.waitForFunction(() => !document.documentElement.classList.contains('dark'), null, { timeout: 5000 })
     const after = await child.evaluate(() => ({

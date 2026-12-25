@@ -72,7 +72,6 @@ function session(overrides: Partial<McpSession> = {}): McpSession {
     workerAttemptId: attemptId,
   };
   const merged = { ...base, ...overrides } as McpSession;
-  // 契约是权威形状：测试夹具必须过它。
   expect(mcpSessionSchema.safeParse(merged).success).toBe(true);
   return merged;
 }
@@ -92,19 +91,13 @@ function frame(seq: number, message: unknown, overrides: Partial<ServerInboundFr
 
 type Call = RemoteAgentRequest["call"];
 
-/**
- * 受控的 Sprout 通道：实现 `RemoteToolClient`，把 exchange 当作可被唤醒的有界 hold。
- * 这不是 MCP 的 mock —— MCP 那一侧始终是真实的 Pi `McpClient`，被替换的只有网络与 Worker。
- */
 class Channel implements RemoteToolClient {
   readonly projectId = projectId;
   readonly exchanges: Extract<Call, { type: "mcp_session_exchange" }>[] = [];
-  /** 测试用的 MCP server 端：只回答 transport 交给通道的那些 JSON-RPC 请求。 */
   readonly tools = [
     { name: "echo", description: "回显", inputSchema: { type: "object", properties: {} } },
     { name: "add", description: "相加", inputSchema: { type: "object", properties: {} } },
   ];
-  /** 通道建立了多少次 server 会话：用来证明 refresh 不重连。 */
   opens = 0;
   private attached = true;
   private confirmed = false;
@@ -115,7 +108,6 @@ class Channel implements RemoteToolClient {
   private inbound: ServerInboundFrame[] = [];
   private wake = new EventEmitter();
   private closed = false;
-  /** 由被测 transport 发出的每一帧（解码后的 JSON-RPC）。 */
   readonly upstream: unknown[] = [];
 
   constructor(
@@ -140,14 +132,12 @@ class Channel implements RemoteToolClient {
     });
   }
 
-  /** 让「Worker」回一帧，并立刻叫醒可能正在 hold 的 exchange。 */
   publish(message: unknown) {
     this.serverHighWater += 1;
     this.inbound.push(frame(this.serverHighWater, message));
     this.wake.emit("frame");
   }
 
-  /** 通道把上行帧交给「Machine 上的 MCP server」，只回答它认识的请求。 */
   private serve(message: unknown) {
     const request = message as { id?: unknown; method?: string };
     if (request.id === undefined || request.method === undefined) return;
@@ -211,12 +201,10 @@ class Channel implements RemoteToolClient {
         });
         if (this.inbound.length === 0 && call.input.holdMs > 0 && !this.closed)
           await this.hold(call.input.holdMs, signal);
-        // `createRemoteClient` 用 outcome:'unknown'/cancelled 表示被 abort 的 hold。
         if (signal?.aborted) return { outcome: "unknown", reason: "cancelled" };
         return accept(deliver());
       }
       default:
-        // catalog 与既有的 lease/execution call 不在本文件的被测范围。
         return denial("not_found");
     }
   }
@@ -244,7 +232,6 @@ function accept(data: unknown): RemoteToolResponse {
 }
 
 function denial(code: "not_found" | "lease_stale_generation" | "machine_unavailable") {
-  // 只允许契约里已登记的封闭错误码。
   return {
     outcome: "response",
     result: {
@@ -289,7 +276,6 @@ const registration = {
 describe("Sprout MCP 中继 transport", () => {
   it("自定义 transport 的帧往返：Pi 客户端 send → 通道 → 回来 → onmessage", async () => {
     const channel = new Channel();
-    // 服务端一上来就回一帧 server→client 请求（sampling）。
     channel.publish({ jsonrpc: "2.0", id: "srv-1", method: "sampling/createMessage", params: {} });
     const transport = new SproutRelayTransport(binding(channel, { holdMs: 200 }));
     const received: unknown[] = [];
@@ -300,7 +286,6 @@ describe("Sprout MCP 中继 transport", () => {
     expect(channel.upstream).toEqual([{ jsonrpc: "2.0", id: 1, method: "ping" }]);
     expect(received[0]).toMatchObject({ method: "sampling/createMessage" });
     const seqs = channel.exchanges.flatMap((call) => call.input.frames.map((f) => f.seq));
-    // 帧序号严格从 1 起连续，重发复用原 seq。
     expect(new Set(seqs).size).toBe(seqs.length);
     expect(Math.min(...seqs)).toBe(1);
     await transport.close();
@@ -338,7 +323,6 @@ describe("Sprout MCP 中继 transport", () => {
         elicitation: async () => ELICITATION_CANCEL,
       },
     });
-    // 三条 handler 全部排在 connect 之前 —— 这是候选 A 胜出的唯一理由。
     expect(order).toEqual([
       "handler:roots/list",
       "handler:sampling/createMessage",
@@ -415,13 +399,10 @@ describe("Sprout MCP 中继 transport", () => {
     await sleep(1200);
     const exchanges = transport.counters.exchanges - before;
     const empty = transport.counters.emptyExchanges - beforeEmpty;
-    // 1.2 s / 300 ms ≈ 4 次；若退回 250 ms 空闲轮询会多出数倍请求。
     expect(exchanges).toBeLessThanOrEqual(6);
     expect(SPROUT_MCP_HOLD_MS).toBe(2000);
     expect(channel.exchanges.every((call) => call.input.holdMs <= 2000)).toBe(true);
     expect(empty).toBeGreaterThan(0);
-    // 实测空转请求数：holdMs=300 时 1.2 s 内约 4 次空 exchange；默认 holdMs=2000 时约 0–1 次。
-    // 若退回候选 A 的 250 ms 空闲轮询，同一窗口是 4–5 次且每次各带一整个 immediate 认证事务。
     expect(empty).toBe(exchanges);
     console.log(`IDLE_EXCHANGES_IN_1200MS=${empty}`);
     await transport.close();
@@ -491,7 +472,6 @@ describe("远端 MCP 工具面", () => {
   it("图片块原样透传成 Pi 的 ImageContent，structuredContent 留在 details", async () => {
     const piMcp = await loadPiMcp();
     const registered = new Map<string, Parameters<SproutExtensionAPI["registerTool"]>[0]>();
-    // 真实 server 的形状：get-tiny-image 回 [text, image, text]，structuredContent 独立。
     const png =
       "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
     registerMcpTools({ registerTool: (tool) => registered.set(tool.name, tool) }, piMcp, {
@@ -511,7 +491,6 @@ describe("远端 MCP 工具面", () => {
       close: async () => undefined,
     });
     const result = await registered.get("mcp__everything__alpha")!.execute("probe", {}, undefined);
-    // 断言行为，不是断言实现：图片就是图片块，字节与 mimeType 原样。
     expect(result.content.map((block) => block.type)).toEqual(["text", "image", "text"]);
     expect(result.content[1]).toEqual({ type: "image", data: png, mimeType: "image/png" });
     expect(result.details.structuredContent).toEqual({ ok: true, n: 42 });
@@ -575,7 +554,6 @@ describe("session_start 接线", () => {
     const started: (() => Promise<void>)[] = [];
     const registered = new Map<string, Parameters<SproutExtensionAPI["registerTool"]>[0]>();
     const { registerSproutMcp } = await import("../src/extension/mcp-extension");
-    // catalog 用真实契约形状：一条有 process，一条没有。
     const catalogView = {
       registrations: [
         {
@@ -635,7 +613,6 @@ describe("session_start 接线", () => {
     );
     expect(started).toHaveLength(1);
     await started[0]!();
-    // 「unstarted」没有 running process，不得被连上，也不得出现在工具面。
     expect(extension.tools).toEqual(["mcp__everything__echo", "mcp__everything__add"]);
     await extension.close();
   });
@@ -682,7 +659,6 @@ describe("session_start 接线", () => {
     expect(extension.tools).toEqual(["mcp__everything__echo", "mcp__everything__add"]);
     expect(channel.opens).toBe(1);
 
-    // server 侧真的加了工具并发 list_changed（与 B2 的症状同形）。
     channel.tools.push({
       name: "added-1",
       description: "后加的",
@@ -692,7 +668,6 @@ describe("session_start 接线", () => {
     await waitFor(() => registered.has("mcp__everything__added-1"));
     expect(extension.tools).toContain("mcp__everything__added-1");
 
-    // 再显式 refresh：必须复用同一条连接，不得重开 server 会话（重连会把新工具丢掉）。
     await extension.refresh();
     expect(channel.opens).toBe(1);
     expect(extension.tools).toContain("mcp__everything__added-1");
@@ -737,7 +712,6 @@ describe("session_start 接线", () => {
     );
     await extension.refresh();
     expect(channel.opens).toBe(1);
-    // 目标换了：必须新建连接（旧连接的目标已消失，不能沿用）。
     currentProcess = newId(ID_PREFIXES.mcpProcess);
     await extension.refresh();
     expect(channel.opens).toBe(2);
@@ -769,7 +743,6 @@ describe("session_start 接线", () => {
 
 describe("既有的远端工具面没有回归", () => {
   it("MCP 通道不改动 sprout_remote_* 的请求形状", async () => {
-    // 只断言 createRemoteClient 存在的公开形状，避免与 remote-tools.test.ts 重复。
     expect(typeof createRemoteClient).toBe("function");
   });
 });

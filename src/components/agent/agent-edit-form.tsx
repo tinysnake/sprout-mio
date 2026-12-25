@@ -12,7 +12,6 @@ export function AgentEditForm({
 }) {
   return (
     <AgentProfileEditor
-      // 路由复用同一层组件时，profile 身份变化必须重建编辑状态。
       key={profile.id}
       profile={profile}
       onSaved={onSaved}

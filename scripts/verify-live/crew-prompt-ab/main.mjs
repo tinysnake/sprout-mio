@@ -142,7 +142,6 @@ function log(name) {
 }
 try {
   process.chdir(root);
-  // Fetch each requested ref first; FETCH_HEAD resolves the fetched remote commit, not a stale local branch.
   for (const arm of arms) {
     if (cancellation.signal.aborted) break;
     const objectRef = /^(?:[a-f0-9]{7,40}|HEAD(?:[~^][0-9]*)?)$/.test(arm.ref);

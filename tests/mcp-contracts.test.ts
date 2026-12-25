@@ -36,8 +36,6 @@ function sqliteProbe() {
   };
   const rejects = (name: string, table: string, good: Row, bad: Row, pattern = /CHECK/) => {
     const probe = (value: Row) => {
-      // Remove only test fixture children inside the rollback savepoint so a
-      // previously persisted control row cannot mask the intended constraint.
       if (table === "mcp_server_process")
         sqlite.exec(
           "DELETE FROM mcp_frame; DELETE FROM mcp_session; DELETE FROM mcp_server_process",

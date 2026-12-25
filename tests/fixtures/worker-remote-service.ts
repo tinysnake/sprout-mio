@@ -1,5 +1,3 @@
-// Private IPC harness: starts the actual production service and calls only the
-// server-owned grant issuer. No public grant-issuance endpoint is introduced.
 import { PiSessionProcess } from "../../src/server/pi-host/process";
 import { issueRemoteToolGrant, revokeRemoteToolGrant } from "../../src/server/remote-agent-gateway";
 import { machineRuntimeContext } from "../../src/server/runtime";
@@ -12,8 +10,6 @@ process.on(
     try {
       const ctx = { ...(await machineRuntimeContext()), requestId: newId(ID_PREFIXES.request) };
       if (message.action === "issue" && message.runId) {
-        // Fixture grants are issued while queued just like production executeRun;
-        // the controller then explicitly transitions the fixture run to running.
         const runner = new PiSessionProcess(message.runId);
         const grant = issueRemoteToolGrant(message.runId, runner, ctx);
         runners.set(message.runId, runner);

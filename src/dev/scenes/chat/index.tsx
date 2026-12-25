@@ -217,7 +217,7 @@ const messages: Message[] = [
     mentions: [],
   },
   {
-    // I-P8b 挂靠超时提醒：直接写库（不触发唤醒），落在挂靠所在的 Group chat。
+    // 挂靠超时提醒：直接写库（不触发唤醒），落在挂靠所在的 Group chat。
     id: "msg_bbbbbbbb",
     attachments: [],
     attachmentSpans: [],

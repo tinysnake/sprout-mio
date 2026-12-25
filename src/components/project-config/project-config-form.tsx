@@ -54,7 +54,6 @@ export function ProjectConfigForm({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [dialog, setDialog] = useState<{ kind: "init"; path: string } | { kind: "remote" }>();
   const [remote, setRemote] = useState("");
-  // 以 projectId 为同步主键，同 timestamp 的不同 Project 不会互相串草稿。
   const synced = useRef({ id: profile.projectId, draft: initial });
   const currentId = useRef(profile.projectId);
   currentId.current = profile.projectId;

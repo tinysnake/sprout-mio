@@ -26,7 +26,6 @@ import { seedRemoteActor } from "./remote-actors";
 import { registration, sessionFor, waitFor } from "./mcp-runtime";
 import { mcpBound, mcpHash, mcpPayloadHash } from "../../src/domain/mcp/protocol";
 
-/** 已安装的 native Pi MCP 模块按实际 release 解析，不写死版本目录；PI_MCP_MODULE 可覆盖。 */
 function nativeMcpModulePath() {
   if (process.env.PI_MCP_MODULE) return process.env.PI_MCP_MODULE;
   const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");

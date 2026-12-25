@@ -468,7 +468,6 @@ try {
           newChatTarget && newChatTarget.width >= 43 && newChatTarget.height >= 43,
           "mobile new Chat target is at least 44px",
         );
-        // 底栏五项等宽：此前用 justify-around 时各项宽度不同，视觉间隔不齐。
         const nav = await page.evaluate(() => {
           const items = [...document.querySelector('[data-testid="mobile-primary-nav"]').children];
           const rects = items.map((item) => {
@@ -497,7 +496,6 @@ try {
       return boxes;
     });
   }
-  // 输入区换成真富文本编辑器后，草稿的读写走真实按键与 DOM：没有 textarea 的 fill/inputValue 了。
   const SELECT_ALL = process.platform === "darwin" ? "Meta+a" : "Control+a";
   async function typeDraft(lines) {
     const input = test("message-input");
@@ -556,11 +554,8 @@ try {
     await typeDraft([]);
     await page.keyboard.type("# 标题");
     await page.keyboard.press("Shift+Enter");
-    // 点名要走候选选择器插成芯片：手打 `@名字` 只是正文，不会自己变成标签。
     await page.keyboard.type("看 @");
     await page.waitForSelector('[data-testid="mention-picker"]', { timeout: 15000 });
-    // 按名字点，不按序号：候选表按名字排序，而慢机器上成员列表到达前可能只有部分选项，
-    // 序号会点到别人身上。
     const option = page.locator('[data-testid^="mention-option-"]', { hasText: "Amenda" }).first();
     await option.waitFor({ timeout: 15000 });
     await option.click();
@@ -591,9 +586,6 @@ try {
     const chip = page.locator('[data-testid="message-input"] [data-testid="composer-chip"]');
     const box = await chip.boundingBox();
     assert(box, "芯片有可见盒子");
-    // 光标紧贴芯片右侧时按一次 Backspace：整套 token 一起走，而不是只吃掉最后一个字符。
-    // 芯片后面跟着一个空格，光标落在空格之后：最多两次 Backspace 就要把整颗标签删干净，
-    // 绝不能留下半截 `@Amen` 之类的残字（那正是「按一次只吃掉一个字符」的老毛病）。
     await page.keyboard.press("Backspace");
     await page.keyboard.press("Backspace");
     const after = await page.evaluate(() => {
@@ -632,8 +624,6 @@ try {
       const database = new DatabaseSync(process.env.DATABASE_URL);
       try {
         database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
-        // Project 出生即带初始 Crew：删 Project 之前先删它的 Crew 行，
-        // 否则 chat.project_id 的外键会挡住 teardown。
         assert.deepEqual(
           database
             .prepare("SELECT kind FROM chat WHERE project_id = ?")
@@ -679,7 +669,6 @@ try {
       const fresh = await call(zeroContext, "listProjectsFn");
       assert.equal(fresh.length, 1);
       assert.equal(fresh[0].name, "零 Project 入口恢复");
-      // 新 Project 自带 Crew，空列表状态靠删掉 Crew 行构造；本检查守的是空列表布局本身。
       const freshDatabase = new DatabaseSync(process.env.DATABASE_URL);
       try {
         freshDatabase.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
@@ -732,11 +721,11 @@ try {
     return { errors };
   });
 } finally {
-  await traceContext?.tracing.stop({
-    ...(results.some((result) => !result.passed)
+  await traceContext?.tracing.stop(
+    results.some((result) => !result.passed)
       ? { path: join(process.env.SPROUT_VERIFY_RUN_DIR ?? directory, "r-ui-layout.trace.zip") }
-      : {}),
-  });
+      : {},
+  );
   await browser.close();
 }
 const failed = results.filter((result) => !result.passed);

@@ -142,7 +142,6 @@ export async function startHttpMcpServer(port = 0) {
         },
       });
       res.writeHead(200, { "Content-Type": "text/event-stream" });
-      // Split an event across chunks, with a comment, CRLF and multiline data.
       res.write(": response\r\nevent: message\r\ndata: ");
       const split = response.indexOf(',"result"');
       res.write(response.slice(0, split + 1));

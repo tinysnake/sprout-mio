@@ -4,11 +4,6 @@ import { cn } from "cn";
 import { LoaderCircleIcon } from "lucide-react";
 import { Icon } from "@/components/ui/icon";
 
-/*
- * 常规控件 34px 高、6px 圆角、12px 字号，数值来自设计基线的实测值；
- * 窄屏统一抬到 44px 触控高度，而不是给每个页面各写一份。
- * primary 使用加深后的 --primary：橙原色配白字达不到 AA。
- */
 const buttonVariants = cva(
   "inline-flex shrink-0 items-center justify-center gap-1.75 rounded-control border border-transparent bg-clip-padding text-xs font-medium whitespace-nowrap transition-[background-color,border-color,color] duration-150 outline-none select-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45 data-disabled:pointer-events-none data-disabled:opacity-45 active:not-disabled:not-data-disabled:translate-y-px [&_svg]:pointer-events-none [&_svg]:shrink-0",
   {

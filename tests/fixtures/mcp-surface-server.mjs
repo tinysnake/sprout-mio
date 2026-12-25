@@ -1,12 +1,3 @@
-/**
- * x3 用的真实 MCP server（stdio，官方 `@modelcontextprotocol/sdk`，不 mock 协议）。
- *
- * 为什么不用 `server-everything`：它的 `trigger-list-changed` 只发通知、不改目录，
- * 无法证明"目录真的变了"。这里用官方 SDK 起一个真实 server，`add-tool` 会真的往
- * `tools/list` 里加一条并发 `notifications/tools/list_changed`——这正是 B2 的场景。
- *
- * 只暴露断言需要的工具，输出里不含任何 secret。
- */
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 

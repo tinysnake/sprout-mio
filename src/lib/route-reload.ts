@@ -1,14 +1,3 @@
-/**
- * 反应式整链重取的合并。
- *
- * `router.invalidate()` 会重跑当前匹配链的 beforeLoad 与全部 loader，一次就是十几个请求。
- * 网络抖动、revision 变化、run 状态翻转这些反应式来源各自触发一次，落在不同宏任务里时
- * Router 自己不合并：本机 10 次 `online` 间隔 30ms 实测发出 170 个请求，同 tick 的 10 次只发 17 个。
- *
- * 策略是每秒最多两次整链重取。第一次立刻执行，不做延迟，单次刷新仍然是即时的；窗口内到过
- * 的请求合并成一次补跑，补的那次也占一个新窗口。实测 10 次间隔 100ms 的 online 从 170 个请求
- * 降到 34 个，间隔 30ms 的同样收敛。
- */
 export const ROUTE_RELOAD_WINDOW_MS = 1_000;
 
 export type RouteReloadTime = {

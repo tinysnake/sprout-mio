@@ -57,7 +57,6 @@ const server = createServer((req, res) => {
             holderCrewChatId: null,
             changedAt: "2026-10-24T00:00:00.000Z",
             pendingMutationId: null,
-            // 租约视图的必填字段（src/contracts/lease.ts 的 leaseViewSchema）：free 租约没有挂靠。
             escrow: null,
           },
           mutation: null,
@@ -72,7 +71,6 @@ const port = server.address().port;
 const probePath = join(directory, "probe.mjs");
 const resultPath = join(directory, "probe.json");
 const actualEntry = pathToFileURL(join(root, "pi/sprout-extension.ts")).href;
-// 期望工具名从契约推导（由 tsx 加载 TypeScript 契约），probe 只拿到名词表，不写死数量。
 const { approvalToolInputSchemas } = await import(
   pathToFileURL(join(root, "src/contracts/approval-card.ts")).href
 );
@@ -85,9 +83,6 @@ const { taskToolInputSchemas } = await import(
 const { infoHubToolInputSchemas } = await import(
   pathToFileURL(join(root, "src/contracts/info-hub-query.ts")).href
 );
-// 工具面从契约推导：remote、task、info-hub 各有一份输入 schema 表；sprout_status
-// 的参数在 src/extension/status.ts 里内联声明；宿主时钟、等待与 git 工具由 runner 注册，
-// 没有公共契约表，在这里点名列出。
 const { crewDelegationToolInputSchemas, delegationToolInputSchemas } = await import(
   pathToFileURL(join(root, "src/contracts/delegation.ts")).href
 );
@@ -107,7 +102,6 @@ const expectedToolNames = [
   "sleep",
   "git_read",
 ].sort();
-// 远程执行工具使用 environmentId 标识其执行环境。
 const requiresEnvironment = (schema) => {
   const shape =
     schema?.shape ?? Object.assign({}, ...(schema?.options ?? []).map((option) => option.shape));
@@ -223,7 +217,6 @@ try {
       HTTPS_PROXY: "http://127.0.0.1:1",
     },
   });
-  // Consume private runner streams without echoing any protocol or session content.
   let buffer = "";
   let ready;
   const opened = new Promise((done, reject) => {
@@ -274,7 +267,6 @@ try {
       cwd: join(directory, "workspace"),
       agentDir: fixture.agentDir,
       extensionPath: probePath,
-      // 协议必填字段（src/server/pi-host/protocol.ts 的 OpenSession）：缺省等同 disabled，但必须显式写出。
       resources: { kind: "disabled" },
       profile: {
         id: "cfg_00000000-0000-4000-8000-000000000000",

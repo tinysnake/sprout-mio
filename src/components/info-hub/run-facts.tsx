@@ -46,11 +46,6 @@ export function orderedCounts(runs: readonly { status: string }[]) {
     .map((status) => ({ status, count: counts.get(status) ?? 0 }));
 }
 
-/**
- * run 事实只消费视图对象；pending 输入一律显示为未投递，仓库依据显示来源、
- * ref、真实 commit 与 fresh。当前 run 与状态汇总常显，历史 run 的流水账收敛成计数：
- * 逐条错误串既没有上下文也没有可做的事，Human 评审要求不再平铺。
- */
 export function RunFactsBlock({
   runs,
   testId,
@@ -61,7 +56,6 @@ export function RunFactsBlock({
   /** chat 视角下 Chat 与分身就是当前这一条，不再逐行复述它们的 id。 */
   scope?: "chat" | "project";
 }) {
-  // recent 为最新优先：取最近一次带仓库依据的 run，代表当前工作副本来源。
   const latestRepo = runs.recent.find((run) => run.repo)?.repo;
   return (
     <section data-testid={testId} className="space-y-1.5 text-[11px]">
@@ -95,7 +89,6 @@ export function RunFactsBlock({
                 }`}
               >
                 <span className="size-1.25 shrink-0 rounded-full bg-current" />
-                {/* 宿主未启用时这条 run 不可能还在跑：写清它是最后已知的状态，别和「宿主未启用」打架。 */}
                 {runs.hostEnabled
                   ? statusLabel(run.status)
                   : `最后状态 · ${statusLabel(run.status)}`}

@@ -99,7 +99,6 @@ export function ChatPane({
   const navigate = useNavigate();
   const room = useChatWindow({ chatId: chat.id, page, live });
   const unread = useChatUnread();
-  // 分页窗口只改"渲染哪些消息"，错误仍按 loader 的结果原样呈现。
   const messages: ChatResult<Message[]> = page.ok ? { ...page, data: room.messages } : page;
   const history: ChatHistory = {
     breaks: room.breaks,
@@ -125,7 +124,6 @@ export function ChatPane({
   const [stoppingRunId, setStoppingRunId] = useState<string | null>(null);
   const [stopError, setStopError] = useState<AppError | null>(null);
   const input = useRef<ComposerEditorHandle>(null);
-  // 导航离开这条 Chat 后，旧请求的结果不能再写回任何状态或触发刷新。
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
@@ -145,8 +143,6 @@ export function ChatPane({
       info.data.members.map((member) => senderKey(member.memberKind, member.memberId)),
     );
   }, [info]);
-  // @ 候选就是成员视图里的展示名；正文只插名字，所以这里不再带 memberKind。
-  // 只列 Agent：点名只对 Agent 有唤醒语义，把人自己列进去只是一行点了没反应的空选项。
   const mentionMembers = useMemo<MentionMember[]>(() => {
     if (!info.ok) return [];
     return info.data.members
@@ -167,14 +163,12 @@ export function ChatPane({
     }
     return map;
   }, [info]);
-  // 只按 assistantMessageId 精确挂载：记录属于哪条回复由数据库的外键决定，不按时间推断。
   const runActivityByMessage = useMemo(() => {
     const map = new Map<string, ChatRunActivity>();
     if (!runActivities.ok) return map;
     for (const record of runActivities.data) map.set(record.assistantMessageId, record);
     return map;
   }, [runActivities]);
-  // 读取失败不能折叠成“没有记录”：消息照常展示，但明确告知历史记录未加载。
   const runActivitiesError = runActivities.ok ? undefined : runActivities.error.message;
 
   const agentName =
@@ -196,8 +190,6 @@ export function ChatPane({
   async function send() {
     if (sendPending) return;
     if (isOffline()) return;
-    // 发送不用独立提示条：进行中是按钮的「发送中」，成功是消息出现在列表里、草稿被清空，
-    // 服务端拒绝由 composer 的错误行承担。
     setSendPending(true);
     setSendError(null);
     setFieldErrors({});
@@ -212,7 +204,6 @@ export function ChatPane({
       setDraft("");
       onChanged();
     } catch {
-      // 结果未确认时保持沉默：草稿未清空、列表里没有这条消息，人类重发即可。
     } finally {
       if (alive.current) setSendPending(false);
     }
@@ -256,7 +247,6 @@ export function ChatPane({
       onChanged();
       return true;
     } catch {
-      // 结果未确认时保持沉默：草稿与附件都留着，人类重发即可。
       return false;
     } finally {
       if (alive.current) setSendPending(false);
@@ -278,7 +268,6 @@ export function ChatPane({
       }
       onChanged();
     } catch {
-      // 结果未确认时保持沉默，run 状态会由下一次读取显示实际结果。
     } finally {
       if (alive.current) setStoppingRunId(null);
     }
@@ -470,7 +459,6 @@ export function ChatPane({
               : undefined
           }
           titleEditor={
-            // DM 保留消息头部的铅笔（P4b 形状，窄屏也能直接改名）；能不能改由治理事实决定，不按 kind 判。
             session.kind === "dm" && session.governance.canRenameTitle ? (
               <ChatTitleEditor
                 chat={chat}

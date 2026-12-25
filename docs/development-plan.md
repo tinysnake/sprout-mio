@@ -1,6 +1,6 @@
 # 开发总计划
 
-> **当前工作入口。** 一期已交付，历史计划已归档。Project webhook、cron 与原生个人助理单元已有实现和专项技术验证。2026-11-09 的 Human 真实体验反馈已完成设置页、自动化目标与 secret、逐 watch 周期及助理观察工具修订，并通过专项技术复验和独立审查发现的修正；2026-11-09 Human 确认其余体验通过，并授权基础信息重复分隔线修复后由执行者截图复核再进入下一环节；桌面和手机截图条件已满足，本轮评审收尾。反馈范围与自主决定见[修订记录](review-feedback-decisions.md)。飞书 DM adapter 已按 F0/F1/F2a/F2b/F3 顺序实现并集成：绑定与连接 epoch、入站接纳、持久 outbox 投递、卡片授权、真实 SDK 装配与 Project 设置页的绑定界面都在全量 CI 内通过，真实凭证下的绑定、入站、出站与卡片动作已在评审实例跑通，绑定入口按管理页形态落地并经 Human 验收。仍未验证飞书移动端与多设备体验，以及真实租户的通讯录昵称权限；语音和其他后续功能仍不在范围内。
+> **当前工作入口。** 一期已交付，历史计划已归档。Project webhook、cron、原生个人助理与飞书 DM adapter 已有实现和专项技术验证；Human 反馈修订见[修订记录](review-feedback-decisions.md)。未验证项见下文。
 
 ## Project Lead 与协作
 
@@ -35,11 +35,11 @@ P3 之后又合入了宿主 skills 默认继承（`7416b1b`）及正文内联技
 
 ## 审批收件箱（Inbox）
 
-2026-12-22 实现 Project 审批卡片及 Human 选定的方案 A（桌面列表/详情和手机独立详情），覆盖三类卡片、期限、原 run 等待及重启接续、修正历史、未读、胶囊和 Chat 双向定位。2026-12-23 Human 完成实际页面评审，确认手机顶部返回箭头、Cards 命名及导航置于 Chats 之前，要求收尾合并；随后 Human 将对外名称 Cards 改为 Inbox（路由 `/projects/$projectId/inbox`），内部 approval 命名保留。生产 build、类型检查、专项 131 个测试、真实 Pi SDK（本地协议模型）和 51 项真实生产页面浏览器检查通过。真实外部模型长时间等待与真实手机设备尚未单独验证。入口和证据见 [Approval Cards](p3/approval-cards.md)、[Feature map](feature-map/approval-cards.md)。
+2026-12-22 实现 Project 审批卡片及 Human 选定的方案 A（桌面列表/详情和手机独立详情），覆盖三类卡片、期限、原 run 等待及重启接续、修正历史、未读、胶囊和 Chat 双向定位。2026-12-23 Human 完成实际页面评审，确认手机顶部返回箭头及导航置于 Chats 之前；对外名称后改为 Inbox（路由 `/projects/$projectId/inbox`），内部 approval 命名保留。真实外部模型长时间等待与真实手机设备尚未单独验证。入口和证据见 [Approval Cards](p3/approval-cards.md)、[Feature map](feature-map/approval-cards.md)。
 
 ## 后续阶段尚待设计
 
-webhook、cron 与原生个人助理已有契约、实现和专项技术验证；Feishu DM adapter（身份、入站、投递、SDK 装配、绑定界面）已实现并集成，真实凭证下的绑定、入站、出站与卡片动作已在评审实例跑通，移动端与多设备体验仍未验证，见[飞书推进记录](feishu-adapter-plan.md#f6-真实平台实况已跑通)。语音保留共用边界，具体实现留到后续。常规选择按[早期版本的决策方式](project-conventions.md#早期版本的决策方式)由执行者直接落实，不以逐项询问 Human 为开工前提。
+常规选择按[早期版本的决策方式](project-conventions.md#早期版本的决策方式)由执行者直接落实，不以逐项询问 Human 为开工前提。
 
 - [自动化决策草案](automation-decisions.md)记录 webhook、cron、工作提交与结果投递的边界。
 - [个人助理与 channel 决策草案](personal-assistant-decisions.md)记录助理、会话、入口、观察、委派和通知的关系。
@@ -78,8 +78,8 @@ webhook、cron 与原生个人助理已有契约、实现和专项技术验证�
 | Cron 接入相同消息动作 | 复用上一单元的规则与提交路径，增加时区、下一时点、重叠跳过和离线不补做 | 已实现并完成 schema / domain / runtime / UI 专项技术验证：实际墙钟定时触发经生产服务与真实 Pi runner 的回环模型 fixture；同规则重叠跳过、停用不撤回、重启不补跑由边界测试覆盖。Human UI 体验已确认，固定偏移与当前默认项已完成复验，见 [Cron 契约](cron-core.md) |
 | Sprout 原生个人助理 | 复用现有 Agent profile 与 Project DM，补受限工具、跨 Project 观察、watch、提案确认、受控委派及通知 | 已实现并完成专项技术验证：当前 Human 权限、目的隔离、单次确认、持久 watch、合并通知和实际下一轮 Pi context；生产 fixture 包含初始与运行中 steer 输入，零付费调用。Human UI 体验已确认，最后基础信息分隔线修复按授权由执行者截图复核；广泛技术验证的既有限制仍保留。见[契约](assistant-core.md)与[功能证据](feature-map/assistant.md)。 |
 | 飞书 DM adapter | 依赖原生助理闭环，接身份核验、DM 绑定、接收去重、两端确认及统一投递 | 外部输入与 Sprout 共用同一 DM 历史；解绑立即停收停发；多端不重复执行；投递失败不重跑工作 | 已实现并完成专项技术验证：真实自建应用在评审实例上完成私聊发码绑定、真实卡片推送与卡片「拒绝」回调，入站消息进入该 Human 的助理 DM 历史；共享历史、解绑停收停发、多端不重跑、投递失败不重跑由领域与边界测试覆盖。Human 已验收绑定页三项体验修正（确认码跨刷新保留、显示账号昵称、换绑需飞书确认）。未验证：飞书移动端与多设备体验、真实租户的 `contact:user.base:readonly` 授权。见[推进记录](feishu-adapter-plan.md)与[契约](feishu-adapter-contract.md) |
-| Agent run 注意力阶梯（Part L） | 先收敛契约、七列迁移及 running 策略快照，再实现事务投递、独立 scheduler、取消收口与 UI；Part W 在下列单元实现阻塞等待工具 | 已实现 30 分钟注意力、60 分钟统一人类提醒，不按年龄或静默杀 run；Crew lead 不是本 run 执行者时首次直投 input，lead 自己执行与 DM 首次无消息。专项 21 测试、typecheck 与全量 1612 测试已通过，真实子进程取消实测约 3.5 秒收口且后续 run 启动；完整验证执行 115 个 gate，111 通过，失败的 4 个里 2 个是既有环境依赖项（z-lease-integration 的 free/held 控件预期、z3-mcp-acceptance 的 R1 归档 script SHA 校验），另 2 个浏览器 gate 单独复跑即通过。Human 页面体验、真实模型长运行尚未确认。见 [Turn 语义](p3/turn-semantics.md)与 [Chat 与 Run](feature-map/chat-runs.md) |
-| 阻塞等待工具（Part W） | 依赖 Part L；共享时长契约、纯 execution 轮询循环、宿主 sleep、runner 接线与具名活动标签 | 已实现本地 sleep（最多 10 分钟）和 execution wait（默认 10 分钟，最多 15 分钟）；等待到点携带最后视图，表示仍在跑，不重试副作用。技术验证覆盖假时钟边界、取消、错误透传与真实 Pi runner 注册；类型检查 0 错误，全量 181 文件 1646 测试通过，147 个 gate 里 140 通过。失败的 7 个：2 个是既有环境依赖项（z-lease-integration、z3-mcp-acceptance），3 个在负载 8.24 下假红、单独复跑通过（p7-storage-recovery、as-p5b-task-pages、assistant-browser），2 个是新增 sleep 后过期的工具面夹具断言（ae-remote-tools-cancel-log、p7-pi-inheritance），修正夹具后在最终 commit 上复跑通过。真实长时间模型调用与 Human 页面体验未验证。见[远端执行](feature-map/remote-execution.md) |
+| Agent run 注意力阶梯（Part L） | 先收敛契约、七列迁移及 running 策略快照，再实现事务投递、独立 scheduler、取消收口与 UI；Part W 在下列单元实现阻塞等待工具 | 已实现 30 分钟注意力、60 分钟统一人类提醒，不按年龄或静默杀 run；Crew lead 不是本 run 执行者时首次直投 input，lead 自己执行与 DM 首次无消息。真实子进程取消约 3.5 秒收口且后续 run 启动；完整验证在 Part L 时点 115 个 gate 中 111 通过，4 个失败为既有环境依赖（z-lease-integration 的 free/held 控件预期、z3-mcp-acceptance 的 R1 归档 script SHA 校验）与单独复跑即通过的两个浏览器 gate。Human 页面体验、真实模型长运行尚未确认。见 [Turn 语义](p3/turn-semantics.md)与 [Chat 与 Run](feature-map/chat-runs.md) |
+| 阻塞等待工具（Part W） | 依赖 Part L；共享时长契约、纯 execution 轮询循环、宿主 sleep、runner 接线与具名活动标签 | 已实现本地 sleep（最多 10 分钟）和 execution wait（默认 10 分钟，最多 15 分钟）；等待到点携带最后视图，表示仍在跑，不重试副作用。技术验证覆盖假时钟边界、取消、错误透传与真实 Pi runner 注册；Part W 时点全量 181 文件 1646 测试通过，147 个 gate 里 140 通过，7 个失败中 2 个既有环境依赖、3 个在高负载下假红且单独复跑通过、2 个为新增 sleep 后过期的工具面夹具断言并在修正后复跑通过。真实长时间模型调用与 Human 页面体验未验证。见[远端执行](feature-map/remote-execution.md) |
 
 每个单元带上最小可用页面与实际验收，不先集中构建一套未来才使用的基础框架。新页面形状按[页面设计约定](project-conventions.md#页面设计与实现的分工)处理。功能细化见[功能计划](development-plan-functional.md#首版功能单元)，界面细化见[UI 计划](development-plan-ui.md#首版界面单元)。
 

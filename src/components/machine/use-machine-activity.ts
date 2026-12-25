@@ -51,7 +51,6 @@ export function createMachineActivityPolling({
 
   async function request() {
     clearTimer();
-    // 隐藏期间不读，也不为隐藏期间的失败补发。
     if (stopped || inFlight || !visible()) return;
     inFlight = true;
     try {
@@ -68,7 +67,6 @@ export function createMachineActivityPolling({
     } finally {
       inFlight = false;
     }
-    // finally 里 return 会吞掉 catch 抛出的异常，调度放到 finally 之后。
     if (stopped) return;
     if (resumePending) {
       resumePending = false;
@@ -79,7 +77,6 @@ export function createMachineActivityPolling({
   function resume() {
     clearTimer();
     if (!visible()) return;
-    // 隐藏在途请求不并发的第二条：等在途结束后立刻补读。
     if (inFlight) resumePending = true;
     else void request();
   }

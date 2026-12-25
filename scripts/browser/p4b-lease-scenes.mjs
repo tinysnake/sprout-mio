@@ -3,7 +3,6 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 
-// 演示场景的浏览器核对：只连本机 dev server，不连业务服务，不产生远端执行。
 const base = process.env.SPROUT_LEASE_SCENES_URL ?? "http://127.0.0.1:3088/__dev/ui/";
 const evidence = resolve(process.env.SPROUT_LEASE_SCENES_EVIDENCE ?? ".verify/p4b-ui/evidence");
 mkdirSync(evidence, { recursive: true });
@@ -62,7 +61,6 @@ async function open({ width, height, colorScheme, scene }) {
 const shoot = (page, name) =>
   page.screenshot({ path: join(evidence, `${name}.png`), fullPage: true, animations: "disabled" });
 
-/** 内层滚动容器里的区块要滚到可见处再截图，否则证据里看不到该区块。 */
 async function shootAt(page, testId, name) {
   await page.getByTestId(testId).scrollIntoViewIfNeeded();
   await page.waitForTimeout(120);
@@ -71,7 +69,6 @@ async function shootAt(page, testId, name) {
 
 const escapeRegExp = (value) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
-/** 演示 fixture 里的 shell 命令正文与文件路径：这些内容一律不得出现在界面上。 */
 const demoCommands = [
   "pnpm test tests/lease.test.ts",
   "/Users/linche/workspace/prj-demo/package.json",
@@ -89,7 +86,6 @@ async function bodyBackground(page) {
   });
 }
 
-// 浅暗主题 × 五个宽度：租约、多机持有与远端操作都在同一处可见。
 for (const colorScheme of ["light", "dark"]) {
   for (const width of [390, 901, 1199, 1200, 1440]) {
     await check(`租约场景 ${colorScheme} ${width}px 呈现`, async () => {
@@ -101,14 +97,12 @@ for (const colorScheme of ["light", "dark"]) {
       });
       try {
         await gotoLeases(page);
-        // 主体不与视口横向溢出。
         const overflow = await page.evaluate(
           () => document.documentElement.scrollWidth - window.innerWidth,
         );
         assert.ok(overflow <= 1, `horizontal overflow ${overflow}px`);
         const background = await bodyBackground(page);
         assert.ok(background && background !== "rgba(0, 0, 0, 0)", "background token applied");
-        // 冗余的「分身与它持有的 Machine」聚合框已删除，改为 holder 行上的台数标记。
         assert.equal(await page.getByTestId("lease-scene-overview-holders").count(), 0);
         assert.equal(
           await page.getByText("分身与它持有的 Machine").count(),
@@ -120,10 +114,8 @@ for (const colorScheme of ["light", "dark"]) {
           counts.some((text) => text.includes("持有 2 台")),
           `台数标记: ${counts.join(" | ")}`,
         );
-        // 状态、holder、Machine 名称齐全。
         assert.ok((await page.getByTestId("lease-state").count()) >= 3);
         assert.ok((await page.getByTestId("lease-holder-instance").count()) >= 2);
-        // 远端操作卡片只在「调试详情」抽屉里：按机器逐个打开取证，抽屉是模态所以一次一个。
         const openButtons = page.locator(
           '[data-testid="remote-executions"] [data-testid^="remote-executions-debug-"][data-testid$="-open"]',
         );
@@ -138,7 +130,6 @@ for (const colorScheme of ["light", "dark"]) {
         let firstResultLength = 0;
         for (let index = 0; index < machineCount; index += 1) {
           await openButtons.nth(index).click();
-          // 抽屉由 portal 挂到 body，不能按 section 祖先取。
           const dialog = page.locator(
             '[data-testid^="remote-executions-debug-"][data-testid$="-dialog"]',
           );
@@ -164,7 +155,6 @@ for (const colorScheme of ["light", "dark"]) {
         assert.ok(targets >= 4, `远端操作目标数 ${targets}`);
         for (const state of ["succeeded", "failed", "timed_out", "unknown"])
           assert.ok(states.includes(state), `missing state ${state}`);
-        // 命令正文不进界面：shell 命令与目标路径（含绝对路径）都不得出现在远端操作卡片里。
         for (const demo of demoCommands) {
           for (const text of cardTexts) {
             assert.doesNotMatch(text, new RegExp(escapeRegExp(demo)), `卡片回显了命令正文 ${demo}`);
@@ -174,7 +164,6 @@ for (const colorScheme of ["light", "dark"]) {
           assert.doesNotMatch(text, /\/Users\/linche\/workspace/, "卡片回显了绝对路径");
           assert.doesNotMatch(text, /holder ins_|run run_/, "卡片回了裸 id 标签");
         }
-        // 人类可决策的事实仍在，且 holder 显示分身名称而不是 instance id。
         assert.ok(firstAuthorization, "抽屉里没有任何执行卡片");
         assert.match(firstAuthorization, /授权代次 4/);
         assert.match(firstAuthorization, /持有者 重构搭档/);
@@ -188,12 +177,10 @@ for (const colorScheme of ["light", "dark"]) {
         await shoot(page, `leases-${colorScheme}-${width}`);
         const fencing = page.locator('[data-lease-state="fencing"]');
         assert.equal(await fencing.count(), 1);
-        // 卡片正文只留一句可决策的简介。
         const summary = await fencing.getByTestId("lease-fencing-summary").innerText();
         assert.match(summary, /等待 Worker 确认旧授权已关闸/);
         assert.match(summary, /期间不接受新的远端操作/);
         assert.doesNotMatch(summary, /无法保证|副作用|已等待|最多 100 条/);
-        // 完整事实只在问号按钮的 Dialog 里；正文不得平铺长说明。
         const collapsed = await fencing.innerText();
         assert.doesNotMatch(collapsed, /重连本身不代表已确认/);
         assert.doesNotMatch(collapsed, /已启动的进程仍可能继续产生副作用/);
@@ -216,14 +203,12 @@ for (const colorScheme of ["light", "dark"]) {
         assert.match(text, /结果未知或因 Worker 失联 \/ 截止时间结束的记录：0 条/);
         assert.match(text, /现有执行记录未提供 Worker/);
         assert.match(text, /最多 100 条/);
-        // 不伪造成功态：只是否定式的「不构成…断言」，没有任何一次完成声明。
         assert.doesNotMatch(text, /已全部排空。|收回已完成|释放已确认|执行成功。/);
         assert.equal(await fencing.getAttribute("data-lease-state"), "fencing");
         await shoot(page, `fencing-details-${colorScheme}-${width}`);
         assert.equal(await fencing.getAttribute("data-holder-instance"), "ins_bbbbbbbb");
         const state = await fencing.getByTestId("lease-state").innerText();
         assert.doesNotMatch(state, /空闲|已释放|已收回|成功/);
-        // 只读场景没有 submit 通道，因此也没有普通收回控件：收回只在真实租约页出现。
         assert.equal(
           await details.getByTestId("lease-fencing-reclaim").count(),
           0,
@@ -250,7 +235,6 @@ for (const colorScheme of ["light", "dark"]) {
   }
 }
 
-// 不同 Project 的租约互不可见：本 Project 视图不出现其他 Project 的持有者。
 await check("Project 隔离：当前 Project 看不到另一个 Project 的租约", async () => {
   const { context, page } = await open({
     width: 1200,
@@ -262,7 +246,6 @@ await check("Project 隔离：当前 Project 看不到另一个 Project 的租�
     await gotoLeases(page);
     const current = page.getByTestId("lease-scene-overview");
     assert.equal(await current.locator('[data-holder-instance="ins_cccccccc"]').count(), 0);
-    // 另一个 Project 的面板里能看到它自己的租约，说明在同一台物理 Machine 上独立成立。
     const other = page.getByTestId("lease-scene-other-project");
     assert.equal(await other.locator('[data-holder-instance="ins_cccccccc"]').count(), 1);
     assert.match(await other.innerText(), /其他 Project 的分身/);
@@ -273,7 +256,6 @@ await check("Project 隔离：当前 Project 看不到另一个 Project 的租�
   }
 });
 
-// 人类在演示页没有申请 / 释放 / 交接入口：只剩租约事实与远端操作记录。
 await check("租约场景不提供申请、释放与交接入口", async () => {
   const { context, page } = await open({
     width: 1200,
@@ -308,7 +290,6 @@ await check("租约场景不提供申请、释放与交接入口", async () => {
     }
     const text = await page.getByTestId("lease-scene").innerText();
     assert.doesNotMatch(text, /提交后的结果|演示控制|结算成功|旧授权代次|已被其他分身持有/);
-    // 事实仍在：租约行、状态位、远端操作结果都还在。
     assert.ok((await page.getByTestId("lease-row-").count()) === 0);
     assert.ok((await page.locator('[data-testid^="lease-row-"]').count()) >= 3, "租约行仍在");
     assert.ok((await page.getByTestId("lease-state").count()) >= 3, "状态位仍在");
@@ -319,7 +300,6 @@ await check("租约场景不提供申请、释放与交接入口", async () => {
   }
 });
 
-// 跨 run 持有：run 已结束，租约仍显示持有。
 await check("run 结束后租约仍显示持有", async () => {
   const { context, page } = await open({
     width: 1200,
@@ -337,12 +317,10 @@ await check("run 结束后租约仍显示持有", async () => {
     for (const note of held)
       assert.match(
         note ?? "",
-        // 结束的 run 只陈述已结束；fencing 行说的是旧授权在等 Worker，不再解释「直到释放」。
         /最近一次 run 已结束（completed）|租约记录仍由该分身持有|与所在 run 并行存在/,
       );
     const free = await relation.locator('[data-held="false"]').count();
     assert.equal(free, 1, "只有 free 的租约不算持有");
-    // 页面上没有把 run 结束写成已释放。
     const text = await page.getByTestId("lease-scene").innerText();
     assert.doesNotMatch(text, /run 结束.*已释放/);
     await shootAt(page, "lease-scene-run-relation", "run-ended-still-held");
@@ -351,7 +329,6 @@ await check("run 结束后租约仍显示持有", async () => {
   }
 });
 
-// Chat inspector 与 Project settings 使用同一套租约与操作呈现组件。
 await check("Chat inspector 与 Project settings 呈现同一租约事实", async () => {
   const { context, page } = await open({
     width: 1440,
@@ -369,7 +346,6 @@ await check("Chat inspector 与 Project settings 呈现同一租约事实", asyn
       .locator('[data-testid="chat-leases"] [data-lease-state="held"]')
       .count();
     assert.ok(chatHeld >= 2, `chat inspector held leases ${chatHeld}`);
-    // v2：Info Hub 的 Chat inspector 只呈现既有租约状态，不再重复 Machine 的远端操作表格与柱状汇总。
     assert.equal(await page.getByTestId("chat-executions").count(), 0);
     assert.equal(await page.getByTestId("chat-execution-targets").count(), 0);
     await shootAt(page, "chat-leases", "chat-inspector-leases");
@@ -395,7 +371,6 @@ await check("Chat inspector 与 Project settings 呈现同一租约事实", asyn
       .count();
     assert.ok(held >= 2, `settings held leases ${held}`);
     assert.equal(await page.getByTestId("info-hub-leases-notice").count(), 0);
-    // 第 5 条：Project settings 不再重复整套租约管理界面，只给摘要 + 可跳转入口。
     assert.equal(await page.locator('[data-testid$="-mutation"]').count(), 0);
     assert.equal(await page.getByTestId("lease-transfer-controls").count(), 0);
     const manage = page.getByTestId("lease-manage-link");
@@ -405,7 +380,6 @@ await check("Chat inspector 与 Project settings 呈现同一租约事实", asyn
     );
     for (const href of hrefs)
       assert.match(href ?? "", /^\/machines\/mch_[0-9a-f-]+\/lease\?projectId=prj_[0-9a-f-]+$/);
-    // 第 1 条：绑定行只留可达性，不重复派生路径、不展示观察时间 / 代次 / revision。
     const bindingText = await page.getByTestId("info-hub-machine-binding").allInnerTexts();
     for (const text of bindingText) {
       assert.doesNotMatch(text, /观察时间|代次 \d|revision \d/);
@@ -417,7 +391,6 @@ await check("Chat inspector 与 Project settings 呈现同一租约事实", asyn
   }
 });
 
-// 独立租约路由：租约、holder、远端操作目标对齐，Machine 设置保留在原路由。
 await check("独立租约路由隔离设置并显示租约与远端操作目标", async () => {
   const { context, page } = await open({
     width: 1200,
@@ -428,7 +401,6 @@ await check("独立租约路由隔离设置并显示租约与远端操作目标"
   try {
     await page.getByTestId("machines-page").waitFor();
     await page.locator('[data-machine-id="mch_11111111"]').first().click();
-    // Machine 路由保持完整设置及其顺序；租约已迁至独立路由。
     const order = await page.evaluate(() => {
       const order = [
         "machine-connection-section",
@@ -466,7 +438,6 @@ await check("独立租约路由隔离设置并显示租约与远端操作目标"
     );
     await page.getByTestId("machine-lease-link").first().click();
     await page.getByTestId("machine-lease-detail").waitFor();
-    // Project × Machine 租约路由只呈现租约事实，不渲染 Machine 配置或绑定编辑。
     for (const id of [
       "machine-settings-group",
       "machine-connection-section",
@@ -490,7 +461,6 @@ await check("独立租约路由隔离设置并显示租约与远端操作目标"
       (await section.getByTestId("lease-holder-instance").textContent()) ?? "",
       /ins_aaaaaaaa/,
     );
-    // 卡片只在「调试详情」抽屉里；抽屉 portal 到 body，取证后关闭再继续本页其他断言。
     await page.getByTestId(/^machine-executions-debug-[^ ]+-open$/).click();
     const executions = page.locator(
       '[data-testid^="machine-executions-debug-"][data-testid$="-dialog"]',
@@ -503,10 +473,8 @@ await check("独立租约路由隔离设置并显示租约与远端操作目标"
     for (const target of targets) assert.match(target ?? "", /远端 Worker/);
     await page.keyboard.press("Escape");
     await executions.waitFor({ state: "detached" });
-    // 人类在这页只剩强制收回：目标就是当前这台，不再有申请/释放表单或交接入口。
     const reclaim = page.getByTestId("lease-reclaim-controls");
     await reclaim.waitFor();
-    // 目标就是本页这台 Machine：页面标题已经指定了它，收回卡不再重复名字。
     assert.equal(await page.getByTestId("lease-reclaim-machine").count(), 0);
     assert.equal(await page.getByTestId("lease-reclaim-confirm").count(), 1, "强制收回仍有确认");
     assert.equal(await page.getByTestId("lease-reclaim").isDisabled(), true, "未确认时不可提交");
@@ -532,7 +500,6 @@ await check("独立租约路由隔离设置并显示租约与远端操作目标"
       /租约单位是 Project × Machine|变更不会终止进程或删除文件|目标就是你当前所在的这台 Machine/,
       "说明文字已删除",
     );
-    // 「远端操作」在同一页只出现一次标题；说明文字不再是重复的一段。
     assert.equal(
       await page.getByTestId("machine-lease-page").getByText("远端操作", { exact: true }).count(),
       1,

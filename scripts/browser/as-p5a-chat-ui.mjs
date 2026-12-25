@@ -1,4 +1,3 @@
-// DM + Crew 正式页面：真实注册、成员治理、标题、消息持久化与窄屏。
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";

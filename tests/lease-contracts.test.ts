@@ -103,9 +103,6 @@ describe("P4b shared contracts", () => {
     ).toBe(false);
     for (const [name, schema] of Object.entries(remoteToolInputSchemas))
       expect(schema.safeParse({}).success, name).toBe(false);
-    // 码表数量写死：新增码必须同步改这里，并写明属于哪个阶段（I-P5b 五个 Task 码、
-    // I-P6b info_hub_cursor_stale / turn_context_unavailable、
-    // I-P6c project_member_removal_blocked）。同时守「无重复」与「与 APP_ERROR_CODES 逐项一致」。
     expect(humanContracts.APP_ERROR_CODES).toHaveLength(37);
     expect(new Set(REMOTE_ERROR_CODES).size).toBe(REMOTE_ERROR_CODES.length);
     expect(REMOTE_ERROR_CODES).toContain("project_member_removal_blocked");
@@ -159,7 +156,6 @@ describe("P4b shared contracts", () => {
       { completedAt: at },
     ])
       expect(leaseMutationViewSchema.safeParse({ ...receipt, ...changes }).success).toBe(false);
-    // I-P8a：挂靠嵌在租约视图里，且必须属于当前持有者。
     const escrowId = newId(ID_PREFIXES.leaseEscrow);
     const chatId = newId(ID_PREFIXES.chat);
     const escrow = {
@@ -174,7 +170,6 @@ describe("P4b shared contracts", () => {
       claimedByInstanceId: null,
       claimedAt: null,
       claimedGeneration: null,
-      // I-P8b：超时事实是挂靠视图的必填部分，具体数值不是本用例的关注点。
       timeout: {
         deadlineAt: at,
         notifiedAt: null,
@@ -202,7 +197,6 @@ describe("P4b shared contracts", () => {
       },
     ])
       expect(leaseViewSchema.safeParse(broken).success).toBe(false);
-    // 领取收据必须落在挂靠代次之后，且 claimedAt / claimedByInstanceId / claimedGeneration 同生同灭。
     const claimedEscrow = {
       ...escrow,
       state: "claimed",
@@ -219,7 +213,6 @@ describe("P4b shared contracts", () => {
       { ...escrow, state: "invented" },
     ])
       expect(leaseEscrowViewSchema.safeParse(broken).success).toBe(false);
-    // 三个命令的输入形状：挂靠目标 / 领取目标 / 撤销目标。
     expect(
       leaseEscrowInputSchema.safeParse({
         ...key,
@@ -471,8 +464,6 @@ describe("P4b shared contracts", () => {
       }).success,
     ).toBe(false);
     expect(
-      // 用基座 schema 而非 workerExchangeOutputRemoteSchema：此处验的是 generation: 0
-      // 的 authorization 语义，不是 remote 形状；换成超集会让断言失去意义。
       remoteExchangeOutputSchema.safeParse({
         ...remote,
         authorizations: [{ ...key, generation: 0, state: "active", holderInstanceId: instanceId }],

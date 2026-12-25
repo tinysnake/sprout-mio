@@ -3,10 +3,6 @@ import type { McpRegistration, SproutMcpConnection } from "./mcp-client";
 import { toolParameters } from "./mcp-load";
 import type { SproutExtensionAPI, SproutToolResult } from "./types";
 
-/**
- * 工具名前缀沿用冻结设计 §8.5 的 `mcp__<server>__<tool>`：它与 Pi 内建 MCP 的命名一致，
- * 也是 §10 反证「宿主 `mcp.json` 不入工具面」要断言的形状（快照里不含 `mcp__sentinel__*`）。
- */
 export function mcpToolName(serverName: string, toolName: string): string {
   return `mcp__${serverName}__${toolName}`;
 }

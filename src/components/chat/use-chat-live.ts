@@ -54,7 +54,6 @@ function runSignature(runState: AgentRunResult<ChatRunState>): string | null {
   if (!runState.ok) return null;
   const { active, latest } = runState.data;
   const observed = active.map((run) => `${run.id}:${run.status}`);
-  // 收尾那一 tick 只剩 latest 在变，它不在活跃集合里时也要算进指纹。
   if (latest && !active.some((run) => run.id === latest.id)) {
     observed.push(`${latest.id}:${latest.status}`);
   }
@@ -117,12 +116,10 @@ export function createChatLiveRefresh({
   const { document } = environment;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
-  // 一次只允许一个 tick 在途：服务端挂起时排队重试只会把队列压得更长。
   let inFlight = false;
   let pushPending = false;
   let signature = seedSignature;
   let childSeen = childSessionsSignature(seedChildSessions);
-  // overlay = loader 那批 + 之后 tick 追加的增量；`known` 用来去掉两者重叠的部分。
   let overlay = [...seed.messages];
   let known = new Set(overlay.map((entry) => entry.id));
   let cursor = seed.cursor;
@@ -171,17 +168,14 @@ export function createChatLiveRefresh({
       if (stopped) return;
       let messages: ChatResult<Message[]>;
       if (window.ok) {
-        // loader 与 tick 之间有竞态，同一条消息可能两边都出现；重叠是正常现象。
         for (const entry of window.data.messages) {
           if (known.has(entry.id)) continue;
           known.add(entry.id);
           overlay.push(entry);
         }
-        // reseed 可能在本轮在途时把游标推后：取较后者，不回退也不重读。
         cursor = laterMessageCursor(cursor, window.data.tailCursor);
         messages = { ...window, data: overlay };
       } else {
-        // 增量读失败照旧把错误交给页面，不回退成 loader 那批旧事实。
         messages = window;
       }
       onFacts({
@@ -202,17 +196,13 @@ export function createChatLiveRefresh({
         runMoved = next !== signature;
         signature = next;
       }
-      // run 或 Crew 变了就整树重读；只有消息变化时也重读一次，让不在 tick 读取范围内的
-      // Info Hub 消息计数与最近消息时间跟上来。同一 tick 变化时只重读一次。
       if (runMoved || childMoved) onRunChanged();
       else if (messageMoved) onMessagesChanged?.();
-      // run 状态读不到时不改门禁：下一 tick 继续读，结束判定只认成功的响应。
       if (runState.ok && !active && stopWhenIdle) {
         stop();
         return;
       }
     } catch {
-      // 单次读失败保持门禁不变：下一 tick 重试，不把失败当成本轮结束。
     } finally {
       inFlight = false;
       if (!stopped) {
@@ -224,7 +214,6 @@ export function createChatLiveRefresh({
     }
   }
 
-  // 从后台切回前台立刻补一次读数，而不是等满一个间隔。
   const resume = () => {
     if (stopped || inFlight) return;
     if (document.visibilityState !== "visible") return;
@@ -233,7 +222,6 @@ export function createChatLiveRefresh({
     void tick();
   };
   const unsubscribe = changes?.subscribe(wake);
-  // 连接状态一变就按新节奏重排定时器：断开立刻从 15 秒退回原间隔，不用等这一读到点。
   const unsubscribeState = changes
     ? onChangeStreamState(() => {
         if (stopped || inFlight) return;

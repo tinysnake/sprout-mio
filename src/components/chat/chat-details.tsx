@@ -109,14 +109,10 @@ export function ChatDetails({
         )?.displayName ??
         profileNames.get(chat.owner.id) ??
         "Agent");
-  // 治理事实只读领域层算好的那一份（裁定 d45）：页面不抄能力表、不比 owner。
-  // Agent 当 owner 时，`canChangeOwner` 已经包含 d6 的 Project 创建者兜底。
   const governance = session.governance;
   const currentMembers: ChatMember[] = members.ok ? members.data : [];
   const leadCandidates = currentMembers.filter((member) => member.memberKind === "agent");
   const governanceCopy = governanceNote(chat.kind, governance);
-  // 资料块跟着成员行的选中态；默认不选中，Crew 里因此没有「第一个 Agent」的猜测。
-  // DM 只有一个 Agent 成员、没有歧义，沿用 P4b 的默认展示。
   const [selectedMember, setSelectedMember] = useState<string | null>(null);
 
   const [activityOpen, setActivityOpen] = useState(false);
@@ -185,7 +181,6 @@ export function ChatDetails({
       </header>
       {crewRail}
       <div className={`min-h-0 overflow-y-auto ${activityOpen ? "flex-1 pb-12" : ""}`}>
-        {/* DM 只有两位参与者，成员清单没有信息量：把对方的资料整块提到最上面，成员段不再渲染。 */}
         {chat.kind === "dm" && detailMember && (
           <section
             data-testid="chat-details-counterpart"
@@ -210,7 +205,6 @@ export function ChatDetails({
             <ChatErrorNotice error={info.error} testId="info-hub-tasks-error" />
           )}
         </section>
-        {/* DM 只有两位参与者，成员清单没有信息量：成员段整段不给 DM 渲染。 */}
         {chat.kind !== "dm" && (
           <details
             open
@@ -235,7 +229,6 @@ export function ChatDetails({
                 <ul data-testid="inspector-member-list" className="space-y-1.5">
                   {currentMembers.map((member) => {
                     const key = memberKey(member);
-                    // 这一行是不是 Owner 行：展示用的事实，不是权限判定（能不能治理来自 governance）。
                     const isOwnerRow =
                       chat.owner.kind === member.memberKind && chat.owner.id === member.memberId;
                     const name =
@@ -245,11 +238,9 @@ export function ChatDetails({
                           ? humanName || "你"
                           : "Human"
                         : (profileNames.get(member.memberId) ?? "Agent"));
-                    // 能力判定来自领域层；「所有者不能被移出」是数据事实（chat.owner），不是权限比较。
                     const isLeadRow =
                       member.memberKind === "agent" && chat.leadProfileId === member.memberId;
                     const canRemove = governance.canChangeMembers && !isOwnerRow && !isLeadRow;
-                    // Agent 成员行可选中，选中后资料块展示这一位的职位与 persona。
                     const row =
                       member.memberKind === "agent" ? (
                         <button
@@ -333,7 +324,6 @@ export function ChatDetails({
             </div>
           </details>
         )}
-        {/* DM 保持 P4b 形状：没有独立成员治理，因此不渲染治理段。 */}
         {chat.kind !== "dm" && (
           <details
             open
@@ -387,8 +377,6 @@ export function ChatDetails({
                   />
                 )}
               </div>
-              {/* 治理提示随「变更负责人」入口走：能改的人打开对话框才看到规则；
-                  不能改的人没有那个入口，说明留在原处解释为什么。成员段只说成员规则。 */}
               {!governance.canChangeLead && governanceCopy && (
                 <p
                   data-testid="chat-governance-note"
@@ -400,7 +388,6 @@ export function ChatDetails({
             </div>
           </details>
         )}
-        {/* 当前运行状态在中栏展示；活动段按需展开诊断。 */}
         <details
           data-testid="chat-details-activity"
           className="group px-5 py-4"
@@ -423,7 +410,6 @@ export function ChatDetails({
             ) : (
               <ChatActivityFacts info={info.data} turnContext={turnContext} />
             )}
-            {/* 未接入 Machine 时给一条诊断提示；它属于「读取诊断」，不占右栏可见区。 */}
             {!machineFacts && (
               <div className="flex items-center justify-between gap-3">
                 <span className="text-[10px] text-muted-foreground">Machine / Worker</span>
@@ -437,22 +423,15 @@ export function ChatDetails({
             )}
           </div>
         </details>
-        {/* 租约是「当前事实」，不是历史记录：它不能跟着活动折叠一起默认收起。收起时
-            `chat-machine-facts` 整块 hidden，`scripts/verify/z-lease-integration.sh` 会在真实会话页等待它可见。
-            没有租约、也没读失败时这里什么都不渲染（hideEmpty 的判据提前到这里），
-            右栏在无租约时与折叠版完全一致。 */}
         {((machineFacts && visibleLeases(machineFacts.leases, machineFacts.projectId).length > 0) ||
           machineFactsError) && (
           <div data-testid="chat-details-machines" className="border-t border-border px-5 py-4">
             <div className="space-y-4">
-              {/* 读到租约事实时不再解释「与 Project settings 同一份」：租约块自己就是答案；
-                  读失败才需要这里说明。 */}
               {machineFactsError && (
                 <ChatErrorNotice error={machineFactsError} testId="chat-machine-error" />
               )}
               {machineFacts && (
                 <div data-testid="chat-machine-facts" className="space-y-4">
-                  {/* 只呈现既有租约状态；远端操作的表格、柱状汇总与说明留在 Machine 详情页。 */}
                   <LeaseOverview
                     projectId={machineFacts.projectId}
                     machines={machineFacts.machines}
@@ -502,9 +481,7 @@ export function ChatDetails({
             />
           </summary>
           <div className="space-y-3 pt-3">
-            {/* 会话自身的事实单独成段：时间不再挂在成员列表下面，成员段只讲成员。 */}
             <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-y-1 text-[11px]">
-              {/* 群与频道可能有多个分身，单独一行只能指其中一个；DM 仍是一对一指代。 */}
               {chat.kind === "dm" && (
                 <>
                   <dt className="text-muted-foreground">分身 Instance ID</dt>
@@ -538,10 +515,8 @@ export function ChatDetails({
                 )}
               </dd>
               <dt className="text-muted-foreground">可见范围</dt>
-              {/* 可见范围是会话自身的事实，随会话段走，不再单独占一条页脚。 */}
               <dd data-testid="inspector-visibility">仅 Project 成员可见</dd>
             </dl>
-            {/* 复制 Chat ID 是核对用的次要操作，与段内主事实错开一档字号。 */}
             <div className="-mt-1 flex items-center">
               <CopyChatIdButton chatId={chat.id} />
             </div>
@@ -911,7 +886,6 @@ function CopyChatIdButton({ chatId }: { chatId: string }) {
     } catch {
       setState("failed");
     }
-    // 复制态是一次反馈，不是持久状态：过一会儿回到按钮本来的名字。
     setTimeout(() => setState("idle"), 1600);
   }
   return (

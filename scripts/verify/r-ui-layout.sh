@@ -42,7 +42,6 @@ async function command(command, args, name, timeout = 300000) {
     result = await child.completion
   } finally { clearTimeout(timer) }
   if (result.code !== 0) {
-    // 子进程日志才有「哪一条检查红了」，失败时打出来，读的人不必再去翻文件。
     const log = join(directory, name)
     if (existsSync(log)) {
       const lines = readFileSync(log, 'utf8').trimEnd().split('\n')

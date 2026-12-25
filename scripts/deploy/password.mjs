@@ -1,4 +1,3 @@
-// 用应用自己那份 better-auth 的哈希器改密码，避免自己实现算法。
 import { hashPassword } from "better-auth/crypto";
 
 const [databaseUrl, email, password] = process.argv.slice(2);

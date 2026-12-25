@@ -65,7 +65,6 @@ export function ProjectBasicInfoForm({
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  // 以 Project 身份为同步主键：换对象就整体重新开始，不靠字段值或时间戳判断。
   const synced = useRef({ id: project.id, draft: initial });
   const currentId = useRef(project.id);
   currentId.current = project.id;
@@ -186,7 +185,6 @@ export function ProjectBasicInfoForm({
                   className={cn(
                     "flex min-h-9.5 min-w-0 flex-1 cursor-pointer items-center justify-center text-[13px] text-foreground transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring max-desktop:min-h-11",
                     index > 0 && "border-l border-input",
-                    // 选中格不再跟随 hover 变色，否则指针悬停时看不出哪一格在生效。
                     selected ? "bg-selected" : "hover:bg-hover",
                     pending && "pointer-events-none opacity-65",
                   )}

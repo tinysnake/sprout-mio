@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# 演练实例：从 prod 最新数据起一份副本，装指定 tag，迁移后起在 3221 上。
-# 演练只证明「这份代码 + 这份数据能起来」，不证明 prod 已经就绪。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

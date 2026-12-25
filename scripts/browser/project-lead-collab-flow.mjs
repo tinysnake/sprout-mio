@@ -84,7 +84,6 @@ try {
   const now = new Date();
   const sqlite = db.sqlite;
 
-  // 1. 等待首位 Agent：设置页说明 + 事件先落库
   const settingsPath = `/projects/${projectId}/settings`;
   await page.goto(`${BASE}${settingsPath}`, { waitUntil: "domcontentloaded" });
   await page.getByTestId("project-lead-waiting").waitFor();
@@ -119,7 +118,6 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   record("waiting_lead_event_persisted", waitingEvent.event.id);
 
-  // 2. 首位普通 Agent 自动任命，准备第二负责人与普通成员
   const lead1 = agentDomain.createAgentProfile(
     { name: `Lead 甲 ${stamp}`, persona: "负责项目协调", harness: "pi" },
     ctx,
@@ -155,7 +153,6 @@ try {
   assert.match(await page.getByTestId("project-lead-value").innerText(), new RegExp(lead1.name));
   await shot("02-lead-auto-appointed");
 
-  // 等待期间记录的事件在 Lead 加入后真实投递给当前 Lead
   const deliveredAfterJoin = collab.listSystemEvents(projectId, ctx, { limit: 50 });
   assert.equal(
     deliveredAfterJoin.find((event) => event.id === waitingEvent.event.id)?.delivery?.state,
@@ -166,7 +163,6 @@ try {
     `${lead1.id} ${deliveredAfterJoin.find((event) => event.id === waitingEvent.event.id)?.delivery?.state}`,
   );
 
-  // 3. 普通 Agent 协作：仅记录、运行中、唤醒失败、未投递、运行未完成
   chats.sendMessage(
     dmLead1.id,
     { senderKind: "human", senderId: userId, body: "开始一次 Lead 协作" },
@@ -248,7 +244,6 @@ try {
   assert.match(await page.getByTestId("project-lead-value").innerText(), new RegExp(lead1.name));
   await shot("02b-lead-reassign-open");
 
-  // 4. 换任弹窗：换到第二个普通 Agent，弹窗说明将迁移入口与未接手投递
   const future = Math.floor(Date.now() / 1000) + 30 * 60;
   const pendingEvent = fault.recordSystemEvent(
     {
@@ -299,8 +294,6 @@ try {
   assert.equal(pendingAfter?.delivery?.state, "delivered");
   record("reassign_and_pending_event_migrated", `${lead1.id} -> ${lead2.id}`);
 
-  // 换任后准备普通协作各投递状态的展示夹具（服务端字段与真实状态机同形）：
-  // 运行中沿用 live run；失败消息使用独立失败 run；queued/invalid 不改写消息。
   sqlite
     .prepare(
       "update collab_delivery set status='queued', last_error='delivery_failed', next_attempt_at=? where message_id=?",
@@ -330,7 +323,6 @@ try {
     )
     .run(liveRun, liveCollab.messageId);
 
-  // 5. 新 Lead 系统事件入口与历史连续性
   await page.goto(`${BASE}/projects/${projectId}/chats/${dmLead2.id}`, {
     waitUntil: "domcontentloaded",
   });
@@ -364,7 +356,6 @@ try {
   );
   record("system_entry_follows_new_lead_and_history_kept", fixtures.systemChatId);
 
-  // 6. 上方上游事件：故障等待重试 -> 恢复证据
   const upstream = fault.recordSystemEvent(
     {
       projectId,
@@ -384,8 +375,6 @@ try {
     )
     .run(future, upstream.event.id);
 
-  // 7. 系统事件事实、故障等待与恢复投影
-  // 系统协作页面：等待重试事件、历史事件、审批出处在桌面可读
   await page.goto(`${BASE}/projects/${projectId}/chats/${fixtures.systemChatId}`, {
     waitUntil: "domcontentloaded",
   });
@@ -445,7 +434,6 @@ try {
   await shot("07-system-events-recovered");
   record("system_event_fault_and_recovery", fixtures.upstreamEventId);
 
-  // 7. 系统事件中等待 Human 决定：真实审批卡与 Inbox 回链
   const systemRun = sqlite
     .prepare(
       `select r.id as id, r.instance_id as instanceId, r.session_id as sessionId
@@ -510,7 +498,6 @@ try {
   fixtures.approvalCardId = approval.cardId;
   fixtures.approvalTitle = `是否继续等待租约 ${stamp}`;
 
-  // 8. Inbox 的请求可回链授权事件；窄屏独立详情与返回
   await page.goto(`${BASE}/projects/${projectId}/inbox`, { waitUntil: "domcontentloaded" });
   const item = page.getByTestId("approval-list-item").filter({ hasText: fixtures.approvalTitle });
   await item.waitFor();
@@ -539,7 +526,6 @@ try {
   await shot("09-inbox-approval-narrow");
   await page.setViewportSize({ width: 1440, height: 1000 });
 
-  // 9. 从审批链接回到具体事件：系统协作窄屏视图、事件定位展开、后台事实
   await page.goto(eventUrl.toString(), { waitUntil: "domcontentloaded" });
   await page.getByTestId("system-event-list").waitFor();
   const focusedCard = page.locator(
@@ -561,7 +547,6 @@ try {
   );
   await shot("10-system-event-focused-wide");
 
-  // 窄屏从系统协作回链 + 返回 Inbox
   await page.setViewportSize({ width: 390, height: 844 });
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.getByTestId("system-event-list").waitFor();
@@ -576,7 +561,6 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   record("inbox_approval_event_link_and_focus", `${approval.cardId} -> ${fixtures.pendingEventId}`);
 
-  // 10. 提交 Human 决定（复用现有 Inbox 审批动作）并保持来源
   await page.getByTestId("approval-option").first().click();
   await page.getByTestId("approval-submit-button").click();
   await waitUntil(
@@ -593,7 +577,6 @@ try {
   );
   record("approval_answer_retains_event_provenance", approval.cardId);
 
-  // 11. 双方打开同一普通协作 Chat，投递与运行状态按后台投影展示
   await page.goto(`${BASE}/projects/${projectId}/chats/${dmLead1.id}`, {
     waitUntil: "domcontentloaded",
   });
@@ -665,7 +648,6 @@ try {
   await page.waitForURL((url) => url.pathname === `/projects/${projectId}/chats/${dmLead1.id}`);
   record("ordinary_collab_lead_entry_and_statuses", fixtures.liveCollabId);
 
-  // Worker 端入口打开同一个 Chat ID 与共享记录
   await page.goto(`${BASE}/projects/${projectId}/chats/${dmWorker.id}`, {
     waitUntil: "domcontentloaded",
   });
@@ -692,7 +674,6 @@ try {
   await shot("15-collab-worker-same-chat");
   record("both_entries_same_collab_chat", fixtures.liveCollabId);
 
-  // 12. 窄屏列表只显示顶层会话，从入口 DM 的 ?info=1 子会话打开同一协作
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${BASE}/projects/${projectId}/chats`, { waitUntil: "domcontentloaded" });
   await page.getByTestId("chat-list").waitFor();
@@ -732,7 +713,6 @@ try {
   await page.setViewportSize({ width: 1440, height: 1000 });
   record("narrow_rail_and_collab_detail", fixtures.liveCollabId);
 
-  // 13. 现任 Lead 移除阻塞：Members 现有流程说明与设置入口
   await page.goto(`${BASE}/projects/${projectId}/members`, { waitUntil: "domcontentloaded" });
   const lead2Row = page.locator("li").filter({ hasText: lead2.name }).first();
   await lead2Row.waitFor();

@@ -237,7 +237,7 @@ export class ExecutionStore {
     renameSync(temporary, path);
   }
 }
-/** 归约顺序就是 P0 的承诺：result 存在才是 exited；pid 活着才是 running；否则 unknown 带原因。 */
+/** result 存在才是 exited；pid 活着才是 running；否则 unknown 带原因。 */
 const observed = (run: Run, runnerClaim: RunnerClaim | null): ObservedRun => {
   // 只有 runner 落盘的 result 是「已退出」。看过进程消失但没有结果，是「退出未被观测」：
   // 既不猜退出码，也不把执行写成已知终态。

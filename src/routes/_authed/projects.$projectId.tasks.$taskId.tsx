@@ -65,7 +65,6 @@ export const Route = createFileRoute("/_authed/projects/$projectId/tasks/$taskId
     const [chatInfo, infoHub, machines] = await Promise.all([
       detail.data.chat ? getChatInfoFn({ data: { chatId: detail.data.chat.id } }) : null,
       getProjectInfoHubFn({ data: { projectId: params.projectId } }),
-      // 租约摘要只回答「谁占着」，机器名与绑定要 MachineDetail，读同一份 Machine 列表。
       listMachinesFn({ data: {} }),
     ]);
     return { detail, chatInfo, infoHub, machines };

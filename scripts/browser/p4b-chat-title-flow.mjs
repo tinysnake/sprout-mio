@@ -1,5 +1,3 @@
-// I-P4b chat 标题：真实 Chromium 验证默认兜底、重命名、恢复默认与跨账号隔离。
-// 逐步打印 PASS/FAIL，截图保存到 .verify/i-chat-title/evidence/。
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
@@ -48,7 +46,6 @@ async function register(page, tag) {
   return email;
 }
 
-/** 读列表与详情里的人类可读文案，并同时收集裸 id 用于反证。 */
 async function readChats(page) {
   await page.waitForSelector('[data-testid="chat-item"]', { timeout: 20000 });
   return page.$$eval('[data-testid="chat-item"]', (nodes) =>
@@ -146,7 +143,6 @@ await check("untitled_chat_falls_back_to_agent_name", async () => {
   await page.waitForSelector('[data-testid="chat-title"]', { timeout: 20000 });
   const heading = (await page.textContent('[data-testid="chat-title"]'))?.trim();
   await shot(page, "p4b-chat-title-default");
-  // 未命名时标题栏与列表都显示参与分身名，不显示裸 cnv_ / agp_ id。
   const listed = await readChats(page);
   const row = listed.find((entry) => entry.chatId === chatId);
   record(
@@ -169,7 +165,6 @@ await check("rename_persists_and_shows_in_list_and_heading", async () => {
     timeout: 20000,
   });
   await page.fill('[data-testid="chat-title-input"]', `  ${customTitle}  `);
-  // 弹层走 portal + 进出场动画：等动画结束再截图，否则截到的是未绘制的帧。
   await page.waitForFunction(
     (title) => {
       const dialog = document.querySelector('[data-testid="chat-title-dialog"]');
@@ -179,7 +174,6 @@ await check("rename_persists_and_shows_in_list_and_heading", async () => {
     customTitle,
     { timeout: 20000 },
   );
-  // 进出场动画 100ms：先让出两帧，再截视口，避免截到透明帧。
   await page.waitForTimeout(250);
   await page.screenshot({ path: `${EVIDENCE}p4b-chat-title-dialog.png` });
   await page.click('[data-testid="chat-title-save"]');
@@ -312,8 +306,6 @@ await check("second_human_cannot_see_or_rename_the_chat", async () => {
   try {
     const email = await register(otherPage, "i-chat-title-other");
     await otherPage.goto(`${BASE}${chatPath}`, { waitUntil: "domcontentloaded" });
-    // 他人的 Project 在父级 loader 就被拒，子级 chat loader 不会被调用；
-    // 两个错误测试位任一出现都说明越权被挡住。
     await otherPage.waitForSelector('[data-testid="project-error"], [data-testid="chat-error"]', {
       timeout: 20000,
     });

@@ -1,4 +1,3 @@
-// 真实 Chromium 走完 Project 的分发、创建、刷新、历史导航、Settings 事实、错误态与登出重定向，每步打印 PASS/FAIL。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
 import {
@@ -100,7 +99,6 @@ await check("register_sets_session", async () => {
   await page.fill('input[name="email"]', email);
   await page.fill('input[name="password"]', password);
   await page.click('button[type="submit"]');
-  // 注册播种「我的项目」，所以 `/` → `/projects` → 该 Project 的 Chats 三级分发后必然直达对话列表。
   const seeded = await waitForChats(page);
   record(
     "register_sets_session",
@@ -142,7 +140,6 @@ await check("create_project_switches_to_new_chats", async () => {
 });
 
 await check("project_list_shows_both_projects", async () => {
-  // 两个 Project 时 `/projects` 才渲染列表，单 Project 会被直接分发。
   await navigate(page, "/projects");
   await page.waitForSelector('[data-testid="project-list"]', { timeout: 20000 });
   const names = await page.$$eval('[data-testid="project-item-name"]', (nodes) =>
@@ -228,7 +225,6 @@ await check("empty_name_shows_field_error_without_request_id", async () => {
     }),
     field,
   );
-  // 裁定 d43：页面只给错误码；requestId 留在响应头与诊断接口里，用户需要时仍可追。
   const headerRequestId = response.headers()["x-sprout-request-id"];
   const diagnostics = await page.evaluate(
     async (requestId) => (await fetch(`/api/diagnostics?requestId=${requestId}`)).json(),

@@ -25,7 +25,6 @@ const environment = {
   NITRO_PORT: String(port), HOST: '0.0.0.0', NITRO_HOST: '0.0.0.0', NODE_ENV: 'production',
   BETTER_AUTH_SECRET: randomBytes(32).toString('base64url'),
   BASE_URL: base, ACCEPTANCE_DIRECTORY: directory,
-  // 页面必须如实反映本进程实际的宿主开关，而不是假设某一个取值：CI 显式关宿主，本机默认开。
   EXPECTED_HOST_ENABLED: String(process.env.SPROUT_PI_ENABLED !== 'false'),
 }
 const children = new Set()
@@ -130,12 +129,10 @@ try {
       assert.equal(sqlite.prepare('SELECT count(*) AS count FROM agent_instance WHERE agent_profile_id = ? AND chat_id = ?').get(state.agentProfileId, snapshot.chatId).count, 1)
     })()
     record('profile_chat_duplicate_instance_rejected_by_SQLite', true, { agentProfileId: state.agentProfileId, chatId: snapshot.chatId, count: 1, code: 'SQLITE_CONSTRAINT_UNIQUE' })
-    // 重启前已提交的 Agent 回执落成快照：after 轮用它证明页面按原序逐字渲染同一批回执。
     const agentReceipts = sqlite.prepare("SELECT body FROM message WHERE chat_id = ? AND sender_kind = 'agent' ORDER BY created_at, rowid").all(snapshot.chatId).map(row => row.body)
     writeFileSync(join(directory, 'receipts.json'), JSON.stringify(agentReceipts, null, 2) + '\n')
     record('restart_agent_receipts_recorded', true, { chatId: snapshot.chatId, receipts: agentReceipts.length })
   } finally { sqlite.close() }
-  // 宿主关闭态的诚实表达需要独立的服务实例：只换 SPROUT_PI_ENABLED，同一份 SQLite 与同一批页面数据。
   const hostDisabledEnv = { ...environment, SPROUT_PI_ENABLED: 'false' }
   const disabled = launch(process.execPath, ['.output/server/index.mjs'], 'server-host-disabled.log', hostDisabledEnv)
   const disabledReady = await health(disabled, 'host-disabled')
@@ -152,7 +149,6 @@ try {
   await stop(second, 'after')
 } catch (error) {
   record('acceptance_runner', false, { error: error.stack ?? String(error) })
-  // 失败信息只说「看 server-*.log」，runner 日志里却拿不到那段，收口时只能翻本地文件；失败当场把尾部打出来。
   for (const name of readdirSync(directory).filter(file => file.endsWith('.log')).sort()) {
     const lines = readFileSync(join(directory, name), 'utf8').trimEnd().split('\n')
     console.log(`===== ${name} (last ${Math.min(lines.length, 40)} of ${lines.length} lines) =====`)

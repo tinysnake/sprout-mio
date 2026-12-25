@@ -131,7 +131,6 @@ describe("approval_mutate remote gateway with real grant identity", () => {
     expect(created.body.data.anchorMessageId).toMatch(/^msg_/);
     expect(created.body.data.status).toBe("waiting");
 
-    // An active approval wait can outlive the original grant's 15-minute lifetime.
     const shortExpiry = Date.now() + 5_000;
     sqlite
       .prepare("UPDATE remote_tool_grant SET expires_at = ? WHERE run_id = ?")
@@ -146,7 +145,6 @@ describe("approval_mutate remote gateway with real grant identity", () => {
       ).expires_at;
     expect(expiresAt()).toBeGreaterThan(shortExpiry + 60_000);
 
-    // real post-transaction await while Human submits; healthy original run receives tool result
     const pendingAwait = invoke({
       projectId: project.id,
       cardId,
@@ -189,7 +187,6 @@ describe("approval_mutate remote gateway with real grant identity", () => {
     expect(canceled.body.data.status).toBe("canceled");
     expect(canceled.body.data.hiddenFromDashboard).toBe(true);
 
-    // invalid grant is rejected before touching the card
     const invalid = await invoke({ projectId: project.id, cardId, action: "get" }, "A".repeat(43));
     expect(invalid.status).toBe(401);
     expect(invalid.body.error.code).toBe("remote_grant_invalid");

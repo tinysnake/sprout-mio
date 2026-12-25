@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# 把 prod 的数据刷进演练或开发实例：机器 id 与业务数据原样保留，
-# 登录态清掉，机器凭据换成本实例那把固定凭据的哈希。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 

@@ -10,17 +10,12 @@ if [[ "$SPROUT_VERIFY_CHAT_MODE" == model-fixture && -n "${SPROUT_PI_RUNNER-}" ]
   echo 'model-fixture requires the real Pi runner; remove SPROUT_PI_RUNNER' >&2
   exit 2
 fi
-# 这条门禁需要宿主已安装的托管 Pi SDK（bin/pi 或 install/releases 任一形态）。先决条件不在时
-# 打印 SKIP 并退出 77，runner 会记为 skipped：不计失败，也不产生通过结论。
 node scripts/verify/lib/host-pi-sdk.mjs z-lease-integration || exit $?
-# Production page -> authenticated Chat turn -> real Pi remote tool -> macOS Worker.
-# Private SQLite, credentials, session transcripts and operation output stay in mktemp.
 source "$(dirname "$0")/lib/ensure-worker-artifact.sh"
 ensure_worker_artifact
 node --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-/** 第三层 runner 是进程组组长：命令 pid 自己的 pgid 才是要收的组。 */
 const processGroupOf = (pid) => { const r = spawnSync('ps', ['-o', 'pgid=', '-p', String(pid)], {encoding:'utf8'}); const g = Number(r.stdout.trim()); return Number.isSafeInteger(g) && g > 1 ? g : null; };
 import { createServer } from 'node:net';
 import { randomBytes, randomUUID } from 'node:crypto';
@@ -70,10 +65,8 @@ async function armLease(action, parameters) {
   modelFixture.arm('operator', leaseTurn(action, parameters));
 }
 let chatIdForOperator;
-/** 人类的租约动作不走界面：按 Agent 工具的正文请 Chat 里的分身执行，界面只读事实。 */
 async function requestLease(chat, action, parameters) {
   await settled(chat, { allowEmpty: true });
-  // 收据的 requestId 由发起方带上；界面过去代人类生成，现在由脚本按同一格式给。
   const requestId=`req_${randomUUID().replaceAll("-", "").slice(0, 8)}`;
   await armLease(action, parameters);
   await call('sendMessageFn', { chatId: chat, body: leaseBody(action, { ...parameters, requestId }) });
@@ -121,8 +114,6 @@ try {
     modelFixture = await startModelFixture({privateDir});
     env.PI_CODING_AGENT_DIR = modelFixture.agentDir;
     console.log(`CHAT provider/model=${modelFixture.model('operator')},${modelFixture.model('nonHolder')} thinking=off paid-model-calls=0 (private catalog, loopback endpoint, both profiles pinned)`);
-    // 任何一次释放/交接都会给上一任 holder 投递资源撤销通知，那一轮会真的调模型。
-    // 它不由门禁驱动、时机也不固定，所以从一开始就布一条按前缀常驻的计划。
     modelFixture.arm('operator', { expectedUserPrefix: '资源撤销通知', repeat: true, steps: [], reply: '收到资源撤销通知，本轮不做操作。' });
   }
   const migration = launch(['--import', 'tsx', 'src/db/migrate.ts'], 'migrate'); assert.equal(await migration.done, 0);
@@ -152,7 +143,6 @@ try {
   browser = await chromium.launch(); context = await browser.newContext({viewport:{width:1440,height:1000}});
   await context.addCookies(cookie.split('; ').map(v=>{const i=v.indexOf('=');return {name:v.slice(0,i),value:v.slice(i+1),url:base};}));
   page = await context.newPage();
-  // 无 Project 的租约入口明确阻断，不能静默退化为 Machine 页。
   await page.goto(`${base}/machines/${machineId}/lease`);
   await page.getByTestId('machine-lease-context-required').waitFor();
   assert.equal(await page.getByTestId('machine-settings-group').count(),0);
@@ -192,7 +182,6 @@ try {
   await page.waitForURL(`**/machines/${machineId}/lease?projectId=${projectId}`);
   await page.getByTestId('machine-lease-detail').waitFor();
   assert.equal(new URL(page.url()).searchParams.get('projectId'),projectId,'lease entry preserves its Project context');
-  // 带 Project 的 Machine 设置仍可编辑绑定，租约列表从绑定上下文进入。
   await page.goto(`${base}/machines/${machineId}?projectId=${projectId}`);
   await page.getByTestId('machine-binding-form').waitFor();
   assert.equal(await page.getByTestId('machine-lease-link').first().getAttribute('href'),`/machines/${machineId}/lease?projectId=${projectId}`);
@@ -200,7 +189,6 @@ try {
   await page.waitForURL(`**/machines/${machineId}/lease?projectId=${projectId}`);
   await page.getByTestId('machine-lease-detail').waitFor();
   pass('lease context required and Machine settings entry navigates to standalone lease route');
-  // Project settings 只给摘要与入口：租约管理入口深链到独立租约路由。
   await page.goto(`${base}/projects/${projectId}/settings`);
   await page.getByTestId('info-hub-project-machines').waitFor();
   assert.equal(await page.locator('[data-testid$="-mutation"]').count(),0,'no lease mutation form in Project settings');
@@ -228,7 +216,6 @@ try {
   await page.getByTestId('machine-detail-back').click();
   await page.waitForURL(`**/projects/${projectId}/settings?tab=general`);
   pass('direct lease route refresh uses Project settings fallback');
-  // F-15：从已滚动的设置页进入租约路由时，租约页从顶部开始，不继承来源页滚动量。
   await page.goto(`${base}/projects/${projectId}/settings`);
   await page.getByTestId('info-hub-project-machines').waitFor();
   const sourceScroll = await page.getByTestId('project-settings-page').evaluate((node) => {
@@ -245,7 +232,6 @@ try {
   pass('lease entry does not carry over the settings scroll position');
   await page.getByTestId('lease-manage-link').first().click();
   await page.waitForURL(`**/machines/${machineId}/lease?projectId=${projectId}`);
-  // 人类在这页只有强制收回：目标就是本页这台，没有申请/释放表单，也没有交接入口。
   assert.equal(await page.getByTestId('lease-reclaim-controls').count(),0,'free lease shows no forced reclaim control');
   assert.equal(await page.getByTestId('lease-reclaim-machine').count(),0,'reclaim target is the page itself, no picker');
   assert.equal(await page.locator('[data-testid$="-mutation"]').count(),0,'no lease mutation form on the lease route');
@@ -288,13 +274,11 @@ try {
   const pid=execution.result.pid; cleanupPid=pid; process.kill(pid,0);
   await page.reload();
   await page.getByTestId('machine-executions-list').waitFor({timeout:15000});
-  // 卡片只在「调试详情」抽屉里：先打开抽屉再取证。
   await page.getByTestId(/^machine-executions-debug-[^ ]+-open$/).click();
   const debugDialog=page.getByTestId(/^machine-executions-debug-[^ ]+-dialog$/);
   await debugDialog.waitFor({timeout:15000});
   await page.getByTestId(/^machine-executions-debug-[^ ]+-item$/).first().waitFor({timeout:15000});
   const visible=await debugDialog.innerText(); assert(visible.includes('pid') || visible.includes('运行'));
-  // 命令正文（含绝对路径与可能含密钥的内容）不得进入界面。
   assert(!visible.includes('integration-proof'),'command body and output are not echoed');
   assert(!visible.includes(marker),'target path is not echoed');
   assert(!visible.includes('sleep 900'),'shell command text is not echoed');
@@ -303,7 +287,6 @@ try {
   assert(authorization.includes('由该分身的一次运行发起'),'run is described, not printed as a bare id');
   await page.getByTestId('machine-remote-executions').scrollIntoViewIfNeeded();
   await page.screenshot({path:join(evidence,'machine-result-light.png'),fullPage:true});
-  // 强制收回也不用重选 Machine，目标就是本页这台；交接已不归 Human。
   assert.equal(await page.getByLabel('收回的 Machine').count(),0,'no machine picker on a single-Machine page');
   assert.equal(await page.getByTestId('lease-transfer-controls').count(),0,'no handoff entry for Human');
   assert.equal(await page.getByTestId('lease-reclaim-machine').count(),0,'reclaim target is the page itself, no picker');
@@ -347,7 +330,6 @@ try {
   await requestLease(chatId,'acquire',{environmentId,expectedGeneration:(await call('getLeaseFn',{projectId,machineId})).lease.generation});
   const reacquired=await until(async()=> {const lease=(await call('getLeaseFn',{projectId,machineId})).lease;return lease.state==='held'?lease:null;},'reacquire through the holder tool',180000);
   await settled(chatId);
-  // 交接是分身之间的动作：持有者用 tool 把租约交给另一个分身，Human 只读结果。
   await requestLease(chatId,'handoff',{environmentId,expectedGeneration:reacquired.generation,targetInstanceId:nonHolder.instance.id});
   const transferred=await until(async()=> {const lease=(await call('getLeaseFn',{projectId,machineId})).lease;return lease.state==='held' && lease.holderInstanceId===nonHolder.instance.id ? lease:null;},'handoff through real holder tool',180000);
   assert(transferred.generation>reacquired.generation); process.kill(pid,0); assert(readFileSync(marker,'utf8')==='integration-proof','handoff preserves sentinel');
@@ -367,7 +349,6 @@ try {
   const forceBody=`Call sprout_remote_shell exactly once with environmentId ${environmentId}, authorizationGeneration ${forcedHolder.generation}, requestId ${forceRequestId}, command "sleep 20", blockMs 0. Do not release the lease or use host tools.`;
   armTool('operator',forceBody,'sprout_remote_shell',{environmentId,authorizationGeneration:forcedHolder.generation,requestId:forceRequestId,command:'sleep 20',blockMs:0});
   await call('sendMessageFn',{chatId,body:forceBody});
-  // 先消费提交结果，再撤销租约，避免把阻塞工具所在的模型计划一起打断；远端执行仍须 running。
   await settled(chatId);
   const inFlight=await until(async()=> (await call('listProjectExecutionsFn',{projectId,machineId})).find(item=>item.requestId===forceRequestId && item.state==='running'),'real operation running before Worker pause',180000);
   assert.equal(worker.kill('SIGSTOP'),true,'pause the real test Worker before drain acknowledgement');
@@ -407,7 +388,6 @@ try {
   }
   await page.setViewportSize({width:390,height:1000});
   await page.getByTestId('machine-detail-back').click(); await page.waitForURL(`**/projects/${projectId}/settings?tab=general`);
-  // 真实入口是关系行内的「管理租约与执行」链接；machine-item 现在是 li，不再可点。
   await page.getByTestId('machine-item').filter({hasText:'Integration Mac'}).getByTestId('lease-manage-link').click();
   await page.waitForURL(`**/machines/${machineId}/lease?projectId=${projectId}`);
   await page.goBack(); await page.waitForURL(`**/projects/${projectId}/settings?tab=general`);
@@ -433,7 +413,6 @@ try {
   } catch {}
   console.error(error instanceof Error ? error.message : 'verification failure'); process.exitCode=1;
 } finally {
-  // Safe latency evidence only: never export sessions, credentials or operation content.
   let actualModels = [];
   if (existsSync(env.DATABASE_URL)) {
     const timingDb = new Sqlite(env.DATABASE_URL, { readonly: true });

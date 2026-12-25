@@ -14,10 +14,6 @@ import { readdirSync, readFileSync } from 'node:fs';
 const sqlite = new Database(process.env.DATABASE_URL);
 try {
   const tables = sqlite.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '__drizzle%'").all();
-  // 表数从迁移文件推导，不写死常量：新增迁移时这里不该再改。
-  // 重建与改名的写法是 `CREATE TABLE __new_x` / `DROP TABLE old` / `ALTER TABLE ...
-  // RENAME TO x`，所以三条语句要按文件内的先后顺序一起吃，否则改名迁移会被算成
-  // 「凭空留下一张旧表」。
   const normalize = (name) => (name.startsWith('__new_') ? name.slice(6) : name);
   const created = new Set();
   const statements =

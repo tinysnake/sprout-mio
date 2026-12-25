@@ -59,7 +59,6 @@ function Management() {
         inFlight = false;
       }
     };
-    // 诊断摘要只在有人看的时候读：隐藏的标签页回来时会立刻补一次，不会看到陈旧数字。
     const tick = () => {
       if (document.visibilityState === "visible") void refresh();
     };

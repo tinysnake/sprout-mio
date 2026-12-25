@@ -96,7 +96,6 @@ if (existsSync('fail-preparation') && readFileSync('fail-preparation', 'utf8') =
   };
 }
 
-// 夹具里的 runner 行为不该随本机负载变成 BLOCKED：默认绕过负载判定，要验证该判定时显式覆盖。
 function machineGuardEnvironment(environment: Record<string, string>) {
   return { ...process.env, [LOADED_BYPASS_ENV]: "1", ...environment };
 }

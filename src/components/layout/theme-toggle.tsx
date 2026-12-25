@@ -43,7 +43,6 @@ export function ThemeMenuToggle() {
               className={cn(
                 "flex h-7.5 min-w-0 flex-1 cursor-pointer items-center justify-center text-foreground transition-colors duration-150 has-[:focus-visible]:outline-2 has-[:focus-visible]:-outline-offset-2 has-[:focus-visible]:outline-ring",
                 index > 0 && "border-l border-border",
-                // 选中格不再跟随 hover 变色，否则指针悬停时看不出哪一格在生效。
                 selected ? "bg-selected" : "hover:bg-hover",
               )}
             >

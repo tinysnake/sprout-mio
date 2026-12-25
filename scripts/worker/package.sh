@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 把 Worker 打成两个自包含文件，Worker 机器只要有 node，git 拉下来就能跑。
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/../.."
 

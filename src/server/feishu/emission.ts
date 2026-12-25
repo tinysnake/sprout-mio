@@ -49,7 +49,7 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 
 /**
  * 默认传输实现：调用即构造请求并写出正文，返回时 I/O 已经发起（不等任何 await）。
- * 这是 F2a「短事务内同步 begin」的前提；包装成 async 函数会破坏它。
+ * 这是短事务内同步 begin 的前提；包装成 async 函数会破坏它。
  */
 export const nodeHttpsTransport: FeishuHttpTransport = (input) => {
   const url = new URL(input.url);
@@ -113,7 +113,7 @@ export type FeishuTokenSource = Readonly<{
 
 const TOKEN_REFRESH_MARGIN_MS = 5 * 60_000;
 const TOKEN_MIN_LIFETIME_MS = 60_000;
-/** 单次换 token 的硬超时。F2a 不等待 prepare，所以必须由适配器自己封顶。 */
+/** 单次换 token 的硬超时。prepare 不等待它，所以必须由适配器自己封顶。 */
 export const TOKEN_REQUEST_TIMEOUT_MS = 5_000;
 /** 换 token 遇到传输失败时的尝试次数（含首次）。 */
 const TOKEN_ATTEMPTS = 2;
@@ -285,7 +285,7 @@ export type FeishuEmissionPortDependencies = Readonly<{
 }>;
 
 /**
- * F2a 的 egress 适配器。prepare 允许 await（换 token），begin 只做同步发起。
+ * egress 适配器。prepare 允许 await（换 token），begin 只做同步发起。
  */
 export function createFeishuEmissionPort(
   deps: FeishuEmissionPortDependencies,
@@ -323,7 +323,7 @@ export function createFeishuEmissionPort(
             content,
             uuid: request.uuid,
           }),
-          // 必须短于 F2a 的等待窗口，这样本层先给出分类。
+          // 必须短于上层等待窗口，这样本层先给出分类。
           timeoutMs: 10_000,
         },
       };

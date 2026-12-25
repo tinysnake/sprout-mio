@@ -260,12 +260,10 @@ export function ChatThread({
   const first = useRef(crewReturnAnchor(chat.id) === undefined);
   const oldestId = messages.ok ? (messages.data[0]?.id ?? null) : null;
   const newestId = messages.ok ? (messages.data.at(-1)?.id ?? null) : null;
-  // 已读游标只认「真正看到」的消息；报过的最后一条记在这，同一条不重复报。
   const reportedId = useRef<string | null>(null);
   const readThroughFrame = useRef<number | null>(null);
   const onReadThroughRef = useRef(onReadThrough);
   onReadThroughRef.current = onReadThrough;
-  // 滚动一帧会触发多次，合并成一次报告；标签页隐藏时屏幕上没有内容，不能标已读。
   const reportReadThrough = useCallback(() => {
     if (document.visibilityState !== "visible") return;
     if (readThroughFrame.current !== null) return;
@@ -283,8 +281,6 @@ export function ChatThread({
     () => () => {
       if (readThroughFrame.current !== null) {
         cancelAnimationFrame(readThroughFrame.current);
-        // 取消后必须清空：StrictMode 会在挂载后立刻模拟一次卸载再挂载，
-        // 若只 cancel 不清 ref，这一次的报告就永久卡在 pending 上。
         readThroughFrame.current = null;
       }
     },
@@ -334,18 +330,14 @@ export function ChatThread({
     if (first.current || atBottom) {
       element.scrollTop = element.scrollHeight;
       first.current = false;
-      // 贴底后视口底边就是真尾巴，顺手把游标推到位。依赖 tail id 是因为换窗口后
-      // 长度可能不变，只有 id 变了也要重新贴底并补报。
       reportReadThrough();
     }
   }, [count, atBottom, oldestId, newestId, reportReadThrough]);
 
-  // 新消息落定后检查是否已有审批锚点进入 Chat 可视区域。
   useEffect(() => {
     reportApprovalVisibility();
   }, [count, oldestId, newestId, reportApprovalVisibility]);
 
-  // 从隐藏回到可见时补报一次：隐藏期间游标没有跟着视口走。
   useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") {
@@ -359,7 +351,6 @@ export function ChatThread({
 
   const aboveShift = history?.aboveShift ?? 0;
   const pinning = useRef(false);
-  // 钉位置期间要能被用户的真实手势打断：手势由输入事件表达，不靠算 scrollTop 差值。
   const cancelPin = useRef<() => void>(() => {});
   const historyRef = useRef(history);
   historyRef.current = history;
@@ -370,9 +361,6 @@ export function ChatThread({
     if (element !== null) viewport.current = measureViewport(element);
   };
 
-  // 上方内容变了：按锚点消息的实际位置把视口钉回去，而不是靠"高度差"。
-  // 同一个提交里也可能丢掉视口下方的页，高度差就不再等于上方的变化量；
-  // 按元素位置纠正只依赖"这条消息在屏幕上待过哪儿"，两头怎么变都对。
   useLayoutEffect(() => {
     const element = scroll.current;
     const anchor = viewport.current;
@@ -383,37 +371,28 @@ export function ChatThread({
     let timer: ReturnType<typeof setTimeout> | null = null;
     let frames = 0;
     pinning.current = true;
-    // 上方内容变了，页号也跟着平移：这里记的旧页号对新数组不再成立，落定后必须重报。
     anchorPage.current = -1;
 
-    // 锚点还在就按它的位置纠偏；被卸载了就退回高度不变量（那时变化的都在视口上方）。
     const drift = () => {
       const item = id === null ? null : messageItem(element, id);
       if (item !== null && offset !== null)
         return item.getBoundingClientRect().top - element.getBoundingClientRect().top - offset;
       return element.scrollHeight - delta - element.scrollTop;
     };
-    // 收手只解自己的锁：cleanup 里不能重新量视口，那一刻测到的是"变完之后"的样子，
-    // 拿它当基准会让下一次还原原地不动。
     const cleanup = () => {
       pinning.current = false;
       cancelAnimationFrame(frame);
       if (timer !== null) clearTimeout(timer);
     };
-    // 钉稳之后要主动收手：`pinning` 一直为真会吞掉后续的滚动手势与翻页检查。
     const finish = () => {
       cleanup();
-      // 记下落定后的视口：下一次（用户没再滚动就再来一次）还原才有真值。
       viewport.current = measureViewport(element);
-      // 落定之后视口停在哪一页就报哪一页。不报的话，程序化还原的滚动不会更新锚点，
-      // 锚点就会一直停在插页前的位置，最后把刚插进来的那页当成"离得太远"丢掉。
       const page = visiblePage(element);
       if (page === null) return;
       anchorPage.current = page;
       historyRef.current?.reportAnchor(page);
     };
     const pin = () => {
-      // 用户自己滚动了就放手，不跟人抢（scrollTop 会被取整，差不超过半像素算没动）。
       if (Math.abs(element.scrollTop - expected) > 0.5) return finish();
       const gap = drift();
       if (Math.abs(gap) >= 1) {
@@ -424,7 +403,6 @@ export function ChatThread({
       else if (timer === null) timer = setTimeout(pin, PIN_RETRY_MS);
       else finish();
     };
-    // 此刻布局已刷新，量到的就是真值；之后几帧只是等既有行重排落定。
     pin();
     frame = requestAnimationFrame(pin);
     cancelPin.current = cleanup;
@@ -434,8 +412,6 @@ export function ChatThread({
     };
   }, [aboveShift]);
 
-  // 返回锚点可能落在窗口之外：往前读到它为止。每读一页都必须让首条消息前进，
-  // 否则（没有更早、读取失败、服务端返回重复页）立即退回保存的 scrollTop，绝不空转。
   const restoreLoad = useRef<{
     key: string;
     oldest: string | null;
@@ -462,7 +438,6 @@ export function ChatThread({
       const attempt = restoreLoad.current?.key === key ? restoreLoad.current : null;
       if (history?.loadingOlder) return;
       const stalled = attempt !== null && oldest === attempt.oldest ? attempt.stalled + 1 : 0;
-      // 首页加载与新消息可能和恢复请求交错；同一游标允许重试两轮，仍无进展就回退。
       if (history?.hasOlder && (attempt?.pages ?? 0) < 20 && stalled < 3) {
         restoreLoad.current = { key, oldest, pages: (attempt?.pages ?? 0) + 1, stalled };
         history.onLoadOlderForRestore();
@@ -472,7 +447,6 @@ export function ChatThread({
     restoreLoad.current = null;
     history?.onEndRestore();
     if (urlAnchor) {
-      // 直接链接只消费一次；不然新消息到来时会再次把视口拽回旧消息。
       consumedUrlAnchor.current = urlAnchorKey;
       if (target) {
         const containerRect = element.getBoundingClientRect();
@@ -493,15 +467,12 @@ export function ChatThread({
         : saved.scrollTop;
     }
     setAtBottom(false);
-    // 程序化设 scrollTop 不一定触发 scroll 事件；主动报告目标所在页，
-    // 否则窗口 anchor 仍停在最新页，下一次 live/loader 更新会把刚恢复的页裁掉。
     const page = visiblePage(element);
     if (page !== null) {
       viewport.current = measureViewport(element);
       anchorPage.current = page;
       history?.reportAnchor(page);
     }
-    // 程序化定位不会触发 scroll 事件，主动报一次避免恢复到的位置不算已读。
     reportReadThrough();
     reportApprovalVisibility();
     clearCrewReturn(chat.id);
@@ -573,13 +544,10 @@ export function ChatThread({
           reportReadThrough();
           reportApprovalVisibility();
           if (history === undefined) return;
-          // 还原滚动位置的那几帧里别重量视口：量到的可能是还没落定的中间态。
           if (!pinning.current) viewport.current = measureViewport(element);
-          // 接近顶部就再往前要一页；滚到真顶部反而不如提前一屏，滚动手感更连续。
           if (element.scrollTop < LOAD_OLDER_PX && history.hasOlder && !history.loadingOlder) {
             history.onLoadOlder();
           }
-          // 接近底部同理往后再要一页：只在尾巴被卸载后才可能，挨着真尾巴时按增量读走。
           if (
             element.scrollHeight - element.scrollTop - element.clientHeight < LOAD_OLDER_PX &&
             history.hasNewer &&
@@ -587,7 +555,6 @@ export function ChatThread({
           ) {
             history.onLoadNewer();
           }
-          // 还原中的位置不算用户的选择，不然半路丢掉页会让还原基准失效。
           if (pinning.current) return;
           const page = visiblePage(element);
           if (page === null || page === anchorPage.current) return;
@@ -693,7 +660,6 @@ export function ChatThread({
             type="button"
             data-testid="new-messages-jump"
             onClick={() => {
-              // 尾巴被卸载过就先整体换回最新一页，否则只是把当前窗口滚到底（贴底由 atBottom 的 effect 完成）。
               if (history !== undefined && history.hasNewer) history.onResetToLatest();
               setAtBottom(true);
             }}

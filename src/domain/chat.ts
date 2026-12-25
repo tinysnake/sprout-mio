@@ -328,11 +328,6 @@ function toMessage(
   };
 }
 
-/**
- * 治理判定的事实一次查齐：对话种类与所有者，加上 `project.created_by`。
- * 能力判定只吃这份事实（裁定 d6），调用方不需要、也不允许自己再比一次 owner。
- * 导出给会话读模型：页面要读的 `governance` 与领域拒绝读的是同一份输入。
- */
 export function chatGovernanceScope(row: Chat): ChatGovernanceScope {
   const parent = db
     .select({ createdBy: project.createdBy })
@@ -356,16 +351,6 @@ function assertGovernableCrew(row: Chat): void {
   if (row.kind !== "crew") throw new ChatError("forbidden", "只有 Crew 可以调整成员与 lead");
 }
 
-/**
- * Agent 执行身份的对话范围：run 自己的对话与 instance 是唯一判据，调用方传的 `projectId`
- * 与 `chatId` 不能抬高范围。Human 不受影响，历史读取能力原样保留。
- *
- * 两层一起构成「这次运行就在这个对话里」：
- * 1. run 的 Project/chat/instance 与 `ctx.agent` 一致——跨 Project、跨对话、拿别人的 instance 一律拒绝；
- * 2. 该分身仍是 `chat_effective_member`——参与权只认视图（d7），与工具网关的 actor() 同源，
- *    所以「成员行物理保留但已移出」的 instance 不会再被它自己读到。
- * 活跃状态是第三层，但只对发言生效（见 `assertActiveRun`：结束后的运行仍可读自己的历史）。
- */
 function assertChatScope(row: Chat, ctx: ProjectContext): void {
   if (!ctx.agent) return;
   const scope = readRunScope(ctx.agent.runId);
@@ -392,18 +377,12 @@ function assertChatScope(row: Chat, ctx: ProjectContext): void {
   if (!member) throw new ChatError("not_found", "对话成员不存在");
 }
 
-/** 发言比读取多一条：已结束的 run 不能再用它的身份写消息（N04）。 */
 function assertActiveRun(ctx: ProjectContext): void {
   if (!ctx.agent) return;
   const scope = readRunScope(ctx.agent.runId);
   if (!scope?.active) throw new ChatError("forbidden", "Agent run 不在活跃状态，不能发言");
 }
 
-/**
- * 有效参与权（裁定 d7）：只认 `chat_effective_member` 这一份视图，不在应用层另拼一份。
- * 能力表只判「是不是人」（`title_change` 的 member 档），「是不是这条对话的成员」是运行时事实，
- * 由这个判定补上——A03 的缺口就是两边都以为对方会查。
- */
 export function isEffectiveMember(
   actor: ChatActor,
   current: { readonly id: string; readonly projectId: string },
@@ -424,9 +403,7 @@ export function isEffectiveMember(
   return row !== undefined;
 }
 
-/**
- * 治理版本推进的两种前置：调用方自己读到的版本（CAS），与项目驱动变化的无版本推进（裁定 d30）。
- */
+/** 治理版本推进的两种前置：调用方读到的版本（CAS），或项目驱动变化的无版本推进。 */
 type GovernanceExpectation = number | "unconditional";
 
 /**
@@ -502,11 +479,6 @@ function projectInstanceIdsOf(projectId: string, agentProfileId: string): string
     .map((row: { id: string }) => row.id);
 }
 
-/**
- * 未下发输入的取消：只动 `pending`。`delivered` 已经进入那轮上下文，停它走 P4c 的执行取消路径
- * （裁定 d11）；把两套取消语义混在一起，历史里就说不清是谁停的。
- * 范围用 instance id 集合表达：群组移除给一个对话的，项目移除给整个 Project 的。
- */
 function cancelPendingRunInputs(instanceIds: readonly string[]): number {
   if (instanceIds.length === 0) return 0;
   const runs = db
@@ -649,7 +621,7 @@ function getChatForCrossChatWrite(chatId: string, ctx: ProjectContext): Chat {
  * 重命名标题。归属与权限在服务端领域层核对：不属于当前用户 Project 的 Chat
  * 与不存在的 Chat 都返回 not_found，不暴露存在性。
  * 标题写入是治理动作（`title_change`）：行动者的身份类别由能力表判定（Agent 一律 forbidden），
- * Human 还要是本对话的有效成员（R2-A03）——能力表只回答「是不是人」，参与权读视图。
+ * Human 还要是本对话的有效成员——能力表只回答「是不是人」，参与权读视图。
  */
 export function updateChatTitle(
   chatId: string,
@@ -727,11 +699,6 @@ export function clearChatTitle(
     .immediate();
 }
 
-/**
- * 成员列表读 `chat_effective_member`（裁定 d7），不读 `chat_member`：
- * 频道的成员来自 Project 成员，Project 级移除后该 Agent 立即不在这里出现，
- * 但它的历史消息、instance 与 run 仍然可读。
- */
 export function listChatMembers(chatId: string, ctx: ProjectContext): ChatMember[] {
   const current = getChat(chatId, ctx);
   return readChatEffectiveMembers(chatId, current.projectId);
@@ -990,7 +957,7 @@ export function sendMessage(
       throw new ChatError("conflict", "Crew 已停止接入新消息");
     if (input.senderKind !== "human" && input.senderKind !== "agent")
       throw new ChatError("forbidden", "来源消息只能由可信领域入口创建");
-    // N04：agent sender 必须带这次 run 的身份。`assertActiveRun` 对无 `ctx.agent` 直接返回，
+    // agent sender 必须带这次 run 的身份：`assertActiveRun` 对无 `ctx.agent` 直接返回，
     // 后面的成员与 instance 检查也证明不了「这次写入属于哪次运行」，所以在入口就拒绝。
     if (input.senderKind === "agent" && !ctx.agent)
       throw new ChatError("forbidden", "Agent 发言必须带本次 run 的身份");
@@ -1019,8 +986,6 @@ export function sendMessage(
     if (!sender || (input.senderKind === "human" && input.senderId !== ctx.userId)) {
       throw new ChatError("not_found", "对话成员不存在");
     }
-    // 裁定 d19：视图的 DM 分支不查 project_member，Agent 移出 Project 后旧 DM 行仍在视图里。
-    // DM 里的 Agent 发送者必须仍是该 Project 成员，参与权不留在两处判定。
     if (input.senderKind === "agent" && current.kind === "dm") {
       const membership = db
         .select({ agentProfileId: projectMember.agentProfileId })
@@ -1127,12 +1092,6 @@ export function sendMessage(
   return saved;
 }
 
-/**
- * 取得某 Agent 在本对话里的 instance，没有就建一个。
- * 成员资格以 `chat_effective_member` 为准（裁定 d7）：instance 行在 Agent 被移出后物理保留，
- * 历史消息与 run 还要引用它，但「还在这对话里」只认视图。fanout 与消息发送共用这一个入口，
- * 避免两处各写一份参与权判定。
- */
 export function ensureInstance(
   chatId: string,
   agentProfileId: string,
@@ -1401,7 +1360,7 @@ export function revokeProjectAgentEnrollment(projectId: string, agentProfileId: 
 }
 
 /**
- * 参与权剥夺本体：沿用 P5a 取消 pending 输入、删除普通 Group 成员并推进 governance_revision。
+ * 参与权剥夺本体：取消 pending 输入、删除普通 Group 成员并推进 governance_revision。
  * Public Channel 参与权随 Project 成员派生；DM 成员行保留，归档由 Agent 域在同事务内处理。
  *
  * 只由两种调用方使用：常规移除（刚复查过零阻塞）与强制移除（已逐项善后）。强制移除在无法

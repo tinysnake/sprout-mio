@@ -55,7 +55,7 @@ export const MCP_MAX_PROCESS_IDENTITIES = 8;
 export const MCP_MAX_SESSIONS_PER_MACHINE = 8;
 export const MCP_MAX_QUEUED_FRAMES = 32;
 export const MCP_MAX_UNACKED_BYTES = 2 * 1024 * 1024;
-/** 每次 exchange 最多下发的 s2c 帧数（design §6.2 的 `frames` 上界）。 */
+/** 每次 exchange 最多下发的 s2c 帧数。 */
 export const MCP_MAX_INBOUND_FRAMES = 2;
 
 type Registration = typeof mcpServerRegistration.$inferSelect;
@@ -78,11 +78,6 @@ export function parseMcpExchange(raw: unknown): ExchangeInput {
 const wake = new EventEmitter();
 wake.setMaxListeners(0);
 
-/**
- * 进程内唤醒：有新帧落库时立刻叫醒正在有界 hold 的 exchange。
- * `r1-worker` 的 `applyRemoteExchange` 落完 s2c 帧后调用即可；本单元没有该文件的写权限，
- * 所以当前 hold 只能等超时唤醒（实测值见报告）。
- */
 export function wakeMcpSession(sessionId: string): void {
   wake.emit(sessionId);
 }
@@ -131,7 +126,7 @@ function liveWorkerConnection(machineId: string, ctx: AgentRemoteContext) {
 /**
  * 逐请求重做授权检查：先 `assertAgentContext`（Project owner / Machine owner /
  * projectMachine 绑定 / instance / run / chat / grant / running），再过 lease 代次与持有者。
- * 撤权后连重放请求也不返回旧 success（design §6.2）。
+ * 撤权后连重放请求也不返回旧 success。
  */
 function relayMachine(input: LeaseInput): string {
   const machineId = environmentTarget(input.projectId, input.environmentId)?.machineId;
@@ -627,7 +622,7 @@ function exchangeDrain(
  * `mcp_session_exchange`：有界 hold 的那个 call。
  *
  * hold 的界是 `input.holdMs ≤ 2000`；`draining` 为真时不 hold，立即返回空并按既有
- * `retry-after` 语义让宿主退避（响应时间 < 100 ms，这是 design §6.1 的验收断言）。
+ * `retry-after` 语义让宿主退避（响应时间 < 100 ms）。
  * 不做空闲轮询：一次 exchange 最多一次有界等待，等不到就返回空批让下一次调用继续。
  */
 export async function mcpSessionExchange(raw: unknown, ctx: AgentRemoteContext) {
@@ -659,7 +654,6 @@ export async function mcpSessionExchange(raw: unknown, ctx: AgentRemoteContext) 
 }
 
 let holds = 0;
-/** 实测用的 hold 计数，供验收读取「空转请求次数」。 */
 export function mcpHoldCount(): number {
   return holds;
 }

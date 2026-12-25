@@ -148,10 +148,6 @@ export async function removeProjectMemberBoundary(
   });
 }
 
-/**
- * 强制移除的接线层：只做鉴权、输入校验与 `MachineContext` 组装，
- * 全部业务步骤都在已冻结的 `forceRemoveProjectMember` 事务里，这里不自建事务、不加规则。
- */
 export async function forceRemoveProjectMemberBoundary(
   raw: unknown,
   headers: Headers,

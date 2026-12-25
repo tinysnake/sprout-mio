@@ -2,7 +2,6 @@ import { createFileRoute } from "@tanstack/react-router";
 import { readAttachmentBoundary } from "../../server/functions/attachment";
 import { getRequestContext, REQUEST_ID_HEADER } from "../../server/request-context";
 
-// 读取路由要保留边界给出的状态：未登录是 401，越权是 403，缺失是 404。
 const STATUS_BY_CODE: Record<string, number> = {
   unauthorized: 401,
   forbidden: 403,

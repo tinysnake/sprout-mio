@@ -81,7 +81,6 @@ type Evidence = {
   };
 };
 
-/** 一次分页读的证据：成功时带窗口三元组，被 schema 拒掉时只有错误码与字段。 */
 type PageRead = {
   ids: string[];
   tailCursor: string | null;
@@ -221,7 +220,7 @@ beforeAll(() => {
         .get("req_b2", "req_b3").n;
 
       const ctx = { userId: userA.userId, requestId: "req_dom" };
-      // N04：agent sender 必须带本次 run 的身份。这条用例只验发言资格与顺序，
+      // agent sender 必须带本次 run 的身份。这条用例只验发言资格与顺序，
       // 所以直接写一条活跃 run 行（instance 就是 DM 创建时那个分身）。
       sqlite.prepare(
         "INSERT INTO agent_run (id, instance_id, chat_id, project_id, request_id, status, started_at, session_id) VALUES (?,?,?,?,?,'running',unixepoch(),?)",
@@ -564,12 +563,10 @@ describe("Chat DM 边界与分身身份", () => {
 
   it("同一秒插入的 3 条消息按 rowid 逐条推进，不漏也不重", () => {
     const { full, derivedCursors, steps, increasing } = evidence.messageCursor;
-    // 三条消息的 createdAt 相同，游标只靠 rowid 分先后。
     expect(new Set(derivedCursors.map((cursor) => cursor.split(":")[0])).size).toBe(1);
     expect(increasing).toBe(true);
     expect(full.ids).toHaveLength(3);
     expect(full.cursor).toBe(derivedCursors[2]);
-    // 每次 after 都只回它后面的消息，最后一批为空并回显同一个游标。
     expect(steps[0].ids).toEqual(full.ids.slice(1));
     expect(steps[0].cursor).toBe(derivedCursors[2]);
     expect(steps[1].ids).toEqual(full.ids.slice(2));
@@ -580,21 +577,16 @@ describe("Chat DM 边界与分身身份", () => {
   it("按 limit 从新往旧翻页：两页拼起来是全部消息，翻到底 hasOlder 变 false", () => {
     const { full, derivedCursors, paging } = evidence.messageCursor;
     const { latestPage, olderPage, emptyOlderPage } = paging;
-    // 最新一页只给最近 2 条，比真实总数少，所以 hasOlder 为 true。
     expect(latestPage.ids).toEqual(full.ids.slice(-2));
     expect(latestPage.hasOlder).toBe(true);
     expect(latestPage.tailCursor).toBe(derivedCursors[2]);
-    // 这一页的 head 就是上一页的 before，客户端据此只知道"还能往前"。
     expect(latestPage.olderCursor).toBe(derivedCursors[1]);
     expect(olderPage.ids).toEqual(full.ids.slice(0, 1));
     expect(olderPage.hasOlder).toBe(false);
     expect(olderPage.tailCursor).toBe(derivedCursors[0]);
-    // 拼接顺序：更早的页在前，最新一页在后，正好等于整段历史。
     expect([...olderPage.ids, ...latestPage.ids]).toEqual(full.ids);
-    // 再往前翻是空窗口：回显请求的 before，仍然没有更早的。
     expect(emptyOlderPage.ids).toEqual([]);
     expect(emptyOlderPage.hasOlder).toBe(false);
-    // 空窗口回显请求的游标，客户端可以无脑存，但 olderCursor 为 null 表示到头了。
     expect(emptyOlderPage.tailCursor).toBe(derivedCursors[0]);
     expect(emptyOlderPage.olderCursor).toBeNull();
   });
@@ -602,13 +594,10 @@ describe("Chat DM 边界与分身身份", () => {
   it("往新翻一页：hasNewer 只在后面确实还有消息时为 true", () => {
     const { full, derivedCursors, paging } = evidence.messageCursor;
     const { afterPage, tailAfterPage } = paging;
-    // after 第一条之后还有两条，只要一条也算没到底。
     expect(afterPage.ids).toEqual(full.ids.slice(1, 2));
     expect(afterPage.hasNewer).toBe(true);
     expect(afterPage.tailCursor).toBe(derivedCursors[1]);
-    // 往后翻不看更早，所以 hasOlder 恒为 false，由调用方按 before 另读。
     expect(afterPage.hasOlder).toBe(false);
-    // 从最后一条之后读是空窗口，回显请求的游标，并且没有更新的了。
     expect(tailAfterPage.ids).toEqual([]);
     expect(tailAfterPage.hasNewer).toBe(false);
     expect(tailAfterPage.tailCursor).toBe(derivedCursors[2]);
@@ -618,15 +607,11 @@ describe("Chat DM 边界与分身身份", () => {
     const { allIds, firstIds, secondIds, firstHasOlder, firstHasNewer, secondHasOlder } =
       evidence.messageCursor.pageSize;
     expect(allIds.length).toBe(60);
-    // 不传 limit 就读最新 50 条：第 11 到第 60 条。
     expect(firstIds).toEqual(allIds.slice(-50));
     expect(firstHasOlder).toBe(true);
-    // 尾巴读不看更新的一侧，hasNewer 恒为 false。
     expect(firstHasNewer).toBe(false);
-    // 再往前一页只剩 10 条，到最早了。
     expect(secondIds).toEqual(allIds.slice(0, 10));
     expect(secondHasOlder).toBe(false);
-    // 两页拼起来不重不漏。
     expect([...secondIds, ...firstIds]).toEqual(allIds);
   });
 
@@ -643,7 +628,6 @@ describe("Chat DM 边界与分身身份", () => {
       expect(result.code).toBe("validation_failed");
       expect(result.fields).toContain("after");
     }
-    // 领域层自己也拒：内部调用方传错游标时不能让增量读悄悄退化成整段读。
     expect(evidence.messageCursor.invalidCursorDomain).toBe("conflict");
   });
 
@@ -670,7 +654,6 @@ describe("Chat 标题的写入路径与权限反证", () => {
   });
 
   it("跨 Project 的调用者重命名返回 not_found", () => {
-    // 用户 B 用自己的 Project 引用用户 A 的 chat：借 Project 操作他人对话必须被拒。
     expect(evidence.title.crossProjectCode).toBe("not_found");
   });
 

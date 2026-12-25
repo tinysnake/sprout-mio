@@ -1038,7 +1038,6 @@ describe("Chat watch digest windows", () => {
     const action = (value: unknown) =>
       runAssistantAction(assistantActionSchema.parse(value), ctx, at(1));
 
-    // Human owns both projects: the legacy action must still reject a target from another Project.
     expect(
       action({
         action: "watch",
@@ -1050,7 +1049,6 @@ describe("Chat watch digest windows", () => {
       }),
     ).toMatchObject({ ok: false, error: { code: "not_found" } });
 
-    // An ordinary chat-side DM (worker, not assistant) cannot use the legacy watch entry.
     const ordinary = createAgentProfile({ name: `Ordinary chat ${sequence} worker` }, ctx);
     addProjectMember(project.id, ordinary.id, ctx);
     sqlite
@@ -1073,7 +1071,6 @@ describe("Chat watch digest windows", () => {
         .get(f.dm.id, ordinaryDm.id),
     ).toEqual({ n: 0 });
 
-    // A forged/migrated cross-Project watch row must not capture, summarize, or deliver.
     const crossWatchId = "watch_cross_project_legacy";
     const forgedWatch = {
       id: crossWatchId,

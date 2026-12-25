@@ -295,8 +295,6 @@ try {
   );
   await page.getByTestId("machine-detail-back").click();
   await page.getByTestId("machine-list").waitFor();
-  // 首次 revision 读取（null → rN）会触发一次自动重取；监听要在进入页面之前挂好，
-  // 否则会像旧代码那样等一个不存在的五秒周期。
   const pendingAutoRefresh = waitForRevisionRefresh(page, ids);
   await page.getByTestId("machine-item").filter({ hasText: "Production Mac" }).click();
   assert.equal((await page.getByTestId("machine-detail-id").innerText()).trim(), machineId);
@@ -565,7 +563,6 @@ try {
   await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
   await refreshRequested;
   const automaticRefreshDelayMs = Date.now() - automaticRefreshStartedAt;
-  // 重新可见时立刻补一次 revision 读并在事实变化时整页重取，不再等满旧的五秒周期。
   assert.ok(automaticRefreshDelayMs < 10_000, "详情页不需要手动刷新就会自己重新取数");
   const firstPaths = await page.getByTestId("machine-binding-path").allTextContents();
   assert.equal(firstPaths.length, 2);
@@ -582,7 +579,6 @@ try {
   const rootBeforeConflict = (await rpc("getMachineFn", { machineId })).data.machine;
   const concurrentRoot = join(nextRoot, "concurrent-root");
   mkdirSync(concurrentRoot);
-  // Suspend the real Worker so the UI can expose old observations before its next probe.
   worker.kill("SIGSTOP");
   try {
     await page.getByTestId("machine-root-directory").fill(nextRoot);
@@ -760,10 +756,6 @@ try {
   let pendingSurvivedRefresh = false;
   await page.route(savePattern, async (route) => {
     blockedSaves++;
-    // 保存还在路上时要观察一次整页重取。旧形态靠五秒定时器制造这次刷新，现在只能由
-    // 事实变化推进：在本页范围（Project B × Machine）里推进一步租约代次，相当于另一个
-    // actor 走完一次转换。只改 changed_at 不行——时间类列刻意不进 revision。
-    // 选租约而不是绑定，是为了不动本页后面要断言的绑定 revision 与目录观察。
     const autoRefresh = waitForRevisionRefresh(page, ids);
     const leaseEnvironmentId = `env_${machineId.slice(4, 12)}${projectB.id.slice(4, 12)}`;
     const bumped = db
@@ -891,7 +883,6 @@ try {
   pass(
     "directory revision failure, Worker stop and reconnect become visible through manual refresh",
   );
-  // Advance browser time to prove cancellation without fixed sleeps.
   await page.clock.install({ time: new Date() });
   await page.clock.pauseAt(new Date(Date.now() + 100));
   await page.addInitScript(() => {
@@ -905,8 +896,6 @@ try {
         timers.delete(id);
         callback(...args);
       }, ms);
-      // 详情页的活性来源是 3 秒一次的 revision 读取；整页重取只在 revision 变化时发生。
-      // 计时器集合因此看的是那条读取的周期，而不是旧的五秒 invalidate。
       if (ms === 3000) timers.add(id);
       return id;
     };

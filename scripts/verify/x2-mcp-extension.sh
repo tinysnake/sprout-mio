@@ -1,21 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-# 这条门禁需要宿主已安装的托管 Pi SDK（bin/pi 或 install/releases 任一形态）。先决条件不在时
-# 打印 SKIP 并退出 77，runner 会记为 skipped：不计失败，也不产生通过结论。
 node scripts/verify/lib/host-pi-sdk.mjs x2-mcp-extension || exit $?
 
-# Risk → Test
-# 依赖运行时的扩展入口（Pi MCP 深导入、handler 安装顺序、帧编码）写错 → 真实 Pi 加载真实代码。
-# 四个新 call 绕过既有认证/租约/事务边界 → 真实 HTTP /api/remote/agent + 真实 SQLite 隔离库。
-# 有界 hold 在 drain 期间拖长排空 → 真实 gateway 上测量 draining 时的响应时间。
-# 端到端 tools/list 必须同时满足真实帧往返与预期工具名集合。
-# 证据只写工具名、数量与错误码：不含 secret、IPC 帧内容或 MCP 工具输出。
 rand="$(od -An -N4 -tu4 /dev/urandom | tr -d ' ')"
 dir=".verify/x2-mcp-extension-$rand"
 mkdir -p "$dir"
 export DATABASE_URL="$dir/x2.sqlite"
-# 生产网关比对 `config.APP_ORIGIN`，而 config 在 import 时冻结：端口必须先选定。
 port="$(node --input-type=module -e 'const {createServer}=await import("node:net");const s=createServer();await new Promise(r=>s.listen(0,"127.0.0.1",r));console.log(s.address().port);await new Promise(r=>s.close(r));')"
 export APP_ORIGIN="http://127.0.0.1:$port"
 export SPROUT_PI_ENABLED=false
@@ -62,8 +53,6 @@ if (evidence.realServerToolsList === "pass") {
 }
 // 工具数从实际 listTools 结果推导，不写死常量：pinned server 升级或多出来的工具不会变成过期断言。
 assert.equal(evidence.toolCount, evidence.rawToolNames.length);
-// Pi 版本只要求存在且不低于 1.0.0：宿主安装的 release 会升级，写死字面量会在新版本上假红。
-// 这里仍然验证「跑在真实安装的 Pi SDK 上」，不是放弃版本维度。
 function atLeastSemver(actual, minimum) {
   const parse = (value, label) => {
     const match = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value);
@@ -74,7 +63,6 @@ function atLeastSemver(actual, minimum) {
   const b = parse(minimum, "minimum Pi version");
   for (let i = 0; i < 3; i++)
     if (a.numbers[i] !== b.numbers[i]) return a.numbers[i] > b.numbers[i];
-  // 同一数字三元组下，预发布版本低于正式版本；两者都正式时相等即满足。
   if (a.pre !== b.pre) return a.pre === null;
   return true;
 }

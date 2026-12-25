@@ -5,7 +5,7 @@ import { mcpSurfaceDiagnostics } from "./mcp-extension";
 /**
  * `sprout_status` 的载荷：版本 + 进程/会话事实 + 诊断槽。
  *
- * `worker` 与 `piSession` 原来是 P1 的边界声明（恒为 `"unimplemented"`）。P7 的分身已经是
+ * `worker` 与 `piSession` 原来是边界声明（恒为 `"unimplemented"`）。分身已经是
  * 真进程、真会话，诊断入口再报「未实现」就是把排查引到错的方向，所以这两条改成报实时事实：
  * `worker` 来自 `process` 与装载者自报，`piSession` 来自宿主写入的会话身份。
  */

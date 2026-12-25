@@ -178,7 +178,6 @@ async function inventoryCheckout(
     for (const name of names) context[name] = loaded[name];
   }
   context.sproutExtension = (await jiti.import(join(checkout, "src/extension/main.ts"))).default;
-  // No lease is part of this fixed fixture, so MCP registration must remain idle.
   const registerMcp = context.registerSproutMcp;
   context.registerSproutMcp = (pi, options) => registerMcp(pi, { ...options, piMcp: {} });
   const roles = {};

@@ -87,7 +87,6 @@ function ApprovalLive({
   const [loading, setLoading] = React.useState(true);
   const [error, setError] = React.useState<AppError | null>(null);
   const generation = React.useRef(0);
-  // null 表示还没建立基线：首屏已有的非阻塞卡只展示，不补一轮 toast。
   const knownNonBlocking = React.useRef<Set<string> | null>(null);
 
   const refresh = React.useCallback(async () => {
@@ -115,7 +114,6 @@ function ApprovalLive({
     } else {
       for (const card of dashboardResult.data.nonBlocking) {
         if (known.has(card.id)) continue;
-        // 只有新进入待处理状态的非阻塞卡才提醒；自己刚提交后的 answered 不提醒。
         if (card.status !== "pending" && card.status !== "unread") continue;
         toast.show({
           title: card.kind === "report" ? "收到只读报告" : "收到非阻塞请求",

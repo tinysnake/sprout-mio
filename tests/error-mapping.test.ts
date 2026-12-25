@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-/** 每个边界必须映射其调用图可达的全部领域错误类；这张表就是那份可达集合。 */
 const REACHABLE: Record<string, readonly string[]> = {
   project: ["ProjectError"],
   agent: ["AgentError", "ProjectAccessError"],

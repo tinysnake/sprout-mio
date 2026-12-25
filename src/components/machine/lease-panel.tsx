@@ -98,11 +98,8 @@ export function LeaseOverview({
           {visible.map((lease) => {
             const state = leaseStateLabel(lease.state);
             const holder = holderLabel(lease, holderNames);
-            // 挂靠行只投影 live 挂靠：LeaseView.escrow 只会是挂靠中的那一次。
             const escrow = liveEscrowOf(lease);
-            // 持有台数取同一份租约投影，不为这一行新增查询。
             const heldCount = holderMachineCount(visible, lease.holderInstanceId);
-            // 状态位互斥：挂靠中替代持有中。代次只在提交时匹配，界面不呈现。
             const status = leaseStatusLabel(lease);
             return (
               <div
@@ -143,7 +140,6 @@ export function LeaseOverview({
                     data-timeout-phase={leaseTimeoutPhase(escrow.timeout)}
                     className={toneText[escrowStateLabel(escrow.state).tone]}
                   >
-                    {/* 发起挂靠的分身恒等于当时的持有者（leaseViewSchema 的 superRefine），所以名称直接用 holder。 */}
                     {escrowTargetLabel(escrow, escrowNames)} · 由 {holder.name} 发起
                   </dd>
                 )}
@@ -156,8 +152,6 @@ export function LeaseOverview({
                   <span>取得/更新 {formatMoment(lease.changedAt)}</span>
                   {browseLink?.(lease)}
                 </dd>
-                {/* fencing 的长说明已收进问号 Dialog；这里不再平铺同一段文字。
-                    挂靠中也不再解释持有者能做什么：挂靠已经把操作权交出去了。 */}
                 {lease.state !== "fencing" && !dense && !escrow && (
                   <dd className="text-muted-foreground">{state.detail}</dd>
                 )}
@@ -177,10 +171,6 @@ export function LeaseOverview({
                     />
                   </dd>
                 )}
-                {/*
-                  强制收回会把租约推出 fencing，fencing 子树随之卸载。收据因此留在这
-                  一行上：它记录的是 Human 自己刚做过的动作，不能在 5 秒自动刷新后消失。
-                */}
                 {forcedReceipts[lease.environmentId] && (
                   <dd
                     data-testid={`${testId}-forced-receipt-${lease.environmentId}`}
@@ -243,7 +233,6 @@ export function MachineLeaseSection({
   revision?: string | null;
   testId?: string;
 }) {
-  // 详情页只投影这一台 Machine 的租约；同 Project 其他 Machine 的租约留在列表与 Project 视图。
   const scoped = visibleLeases(leases, projectId).filter(
     (lease) => lease.machineId === detail.machine.id,
   );

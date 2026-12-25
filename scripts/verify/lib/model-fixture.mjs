@@ -70,7 +70,6 @@ const leasePrefix = (action) =>
   `请使用 sprout_lease_${action} 工具执行以下租约请求，参数必须保持一致。先读取当前租约，若代次已变化请报告冲突，不要自动重试。只操作这台明确指定的 Machine；不要运行 shell 或修改文件。参数：`;
 const leaseSuffix = "。完成后报告服务端收据。";
 
-/** 租约请求的正文：界面已不再代人类发这条消息，集成脚本按同一格式直接发给 Chat 里的分身。 */
 export function leaseBody(action, parameters) {
   return `${leasePrefix(action)}${JSON.stringify(parameters)}${leaseSuffix}`;
 }
@@ -110,7 +109,6 @@ function stripTurnContext(text) {
 }
 
 function bindLeaseTurn(plan, rawUserText) {
-  // 轮初上下文以一行 JSON 前缀挂在同一条 user 消息上，租约意图是正文的开头与结尾。
   const userText = stripTurnContext(rawUserText);
   const { action, parameters } = plan.lease;
   const prefix = leasePrefix(action);
@@ -219,14 +217,11 @@ export async function startModelFixture({
       );
       const users = input.messages.filter((message) => message.role === "user");
       const latestUser = input.messages.findLastIndex((message) => message.role === "user");
-      // P6b 起，runner 把轮初上下文以一行 JSON 前缀进同一条 user 消息（`<context>\n\n<text>`）。
+      // runner 把轮初上下文以一行 JSON 前缀进同一条 user 消息（`<context>\n\n<text>`）。
       // 有的计划绑定整条消息（用 expectedUserPrefix 认领信封），有的绑定那轮真正的指令文本，
       // 所以两处都算匹配：原样文本与剥掉信封后的正文。信封本身由 bf-p6b-turn-context 证明。
       const userText = textContent(input.messages[latestUser]?.content);
       const userBody = stripTurnContext(userText);
-      // 被驱动的一轮和产品自己发起的一轮（撤销通知之类）会交错到达，所以按对话文本认领计划，
-      // 而不是按排队顺序：先布好的计划不会被晚到的一轮挤掉。
-      // 认领优先级：完全一致的对话文本 > 前缀（产品自己发起的通知轮次）> 未绑定文本的租约轮次。
       const claimRank = (candidate) =>
         candidate.expectedUserText === userText || candidate.expectedUserText === userBody
           ? 0

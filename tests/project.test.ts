@@ -137,7 +137,6 @@ beforeAll(() => {
 describe("Project 创建与查询", () => {
   it("创建成功后 Project 行与 project.created 诊断行指向同一个 project_id", () => {
     expect(evidence.created.ok).toBe(true);
-    // 注册已经播种一个默认 Project 和一条诊断，这里在其之上累加。
     expect(evidence.createdRows.projects).toBe(evidence.seededProjects + 1);
     expect(evidence.createdRows.events).toBe(evidence.seededEvents + 1);
     expect(evidence.createdRows.lastEvent.project_id).toBe(evidence.created.data.id);
@@ -188,7 +187,6 @@ describe("Project 创建与查询", () => {
   it("列表与详情重新读取同一个 Project", () => {
     expect(evidence.listed.ok).toBe(true);
     const ids = evidence.listed.data.map((project) => project.id);
-    // 最新创建的排在最前，默认 Project 在它之后。
     expect(ids[0]).toBe(evidence.created.data.id);
     expect(ids).toHaveLength(evidence.seededProjects + 1);
   });

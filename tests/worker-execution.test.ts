@@ -120,7 +120,6 @@ async function fixture(stateDirectory?: string) {
   });
   return { key, session, dispatcher, output, apply, command, cancellation };
 }
-/** 把未上行帧交给宿主并模拟 ACK，返回本批日志帧。 */
 function exchangeLogs(
   f: Awaited<ReturnType<typeof fixture>>,
   seq: number,
@@ -209,19 +208,15 @@ test("日志帧增量上行：跨流共享单调序、原始字节位点单调�
     );
     expect(frame.bytes ?? "").not.toContain("\0");
   }
-  // 每个流内位点严格单调，且 ACK 之后同一序号不再出现。
   for (const stream of ["stdout", "stderr"] as const) {
     const offsets = frames.filter((frame) => frame.stream === stream).map((f) => f.byteStart);
     expect(offsets).toEqual([...offsets].sort((a, b) => a - b));
     expect(new Set(offsets).size).toBe(offsets.length);
   }
-  // 帧归属于「下发这条命令的那一次投递」，而不是承载它的 exchange。
-  // command.dispatchSeq 是 1（下发批），而帧跨越了后续多个批次上行。
   expect(new Set(frames.map((frame) => frame.dispatchSeq))).toEqual(new Set([command.dispatchSeq]));
   const acknowledgedThrough = Math.max(...frames.map((frame) => frame.sequence));
   const resent = f.dispatcher.outgoing(1048576).logFrames ?? [];
   expect(resent.some((frame) => frame.sequence <= acknowledgedThrough)).toBe(false);
-  // 全部 ACK 后 outbox 清空，且 durable outbox 只剩未确认帧。
   const leftover = await readFile(
     join(directory, "executions", command.executionId, "frames.jsonl"),
     "utf8",
@@ -229,16 +224,12 @@ test("日志帧增量上行：跨流共享单调序、原始字节位点单调�
   expect(leftover.trim()).toBe("");
 });
 
-// 运行上限只有在 runner 落盘 childPid 之后才能打到命令组；在此之前取消按设计落在
-// 未确认态（`src/worker/remote.ts:556-565`）。这个宽度必须容得下 runner 自己启动，
-// 否则满载机器上测到的是 node 启动耗时，不是「先 TERM 后 KILL」的语义。
 const DEADLINE_WINDOW_MS = 5000;
 
 test("运行上限到期先 TERM 后 KILL：信号只打命令组，runner 落盘后终态是已知限时", async () => {
   const directory = await mkdtemp(join(tmpdir(), "p4c-runtime-"));
   const f = await fixture(directory);
   const runtimeDeadlineAt = new Date(Date.now() + DEADLINE_WINDOW_MS).toISOString();
-  // 忽略 TERM：只有宽限后的 KILL 才能停下它。
   const command = f.command(
     {
       kind: "shell",
@@ -252,10 +243,8 @@ test("运行上限到期先 TERM 后 KILL：信号只打命令组，runner 落�
   f.apply(1, f.output([command]));
   const report = await terminalOf(f.dispatcher, command.executionId, 3000);
   const elapsed = Date.now() - startedAt;
-  // TERM 被忽略，进程只在 2000ms 宽限后的 KILL 才死：耗时必须超过宽限，说明确实先 TERM 后 KILL。
   expect(elapsed).toBeGreaterThanOrEqual(2300);
   expect(elapsed).toBeLessThan(20000);
-  // 托管分离：KILL 只打命令组，runner 活着把 result.json 落盘，退出是被观测到的已知事实。
   const durable = JSON.parse(
     await readFile(join(directory, "executions", command.executionId, "result.json"), "utf8"),
   ) as { exitCode: number | null; signal: string | null };
@@ -270,7 +259,6 @@ test("运行上限到期先 TERM 后 KILL：信号只打命令组，runner 落�
 test("runner 缺席（命令杀掉自己的观察者）时不猜：终态停在带原因的未知", async () => {
   const directory = await mkdtemp(join(tmpdir(), "p4c-runner-absent-"));
   const f = await fixture(directory);
-  // 命令先杀掉 runner，再继续跑：磁盘上永远不会出现 result.json。
   const command = f.command({
     kind: "shell",
     command: "kill -9 $PPID; sleep 30",
@@ -279,14 +267,12 @@ test("runner 缺席（命令杀掉自己的观察者）时不猜：终态停在�
   });
   f.apply(1, f.output([command]));
   const report = await terminalOf(f.dispatcher, command.executionId);
-  // 退出没有被观测到：既不是限时也不是成功，只能带原因停在 unknown。
   expect(report.outcome).toBe("unknown");
   expect("failureReason" in report.payload && report.payload.failureReason).toBe("worker_lost");
   expect(report.recoveryReason).toBe("child-exited-without-result");
   await expect(
     readFile(join(directory, "executions", command.executionId, "result.json"), "utf8"),
   ).rejects.toThrow();
-  // 收尾：命令还在跑，按记录的 childPid 打命令组。
   const claim = JSON.parse(
     await readFile(join(directory, "executions", command.executionId, "runner.json"), "utf8"),
   ) as { childPid: number | null };
@@ -297,7 +283,6 @@ test("运行上限到期时命令在宽限内自行退出：runner result 落盘
   const directory = await mkdtemp(join(tmpdir(), "p4c-runtime-durable-"));
   const f = await fixture(directory);
   const runtimeDeadlineAt = new Date(Date.now() + DEADLINE_WINDOW_MS).toISOString();
-  // 尊重 TERM：宽限内退出，runner 能写下 result.json。这才是已知的「限时」终态。
   const command = f.command(
     { kind: "shell", command: "sleep 20", cwd: directory, waitMs: 10000 },
     { runtimeDeadlineAt, maxRuntimeMs: DEADLINE_WINDOW_MS },
@@ -328,7 +313,6 @@ test("下发窗口只约束准入：跨过截止时间仍在运行的长命令�
   );
   f.apply(1, f.output([command]));
   const report = await terminalOf(f.dispatcher, command.executionId);
-  // 下发窗口在准入之后不再参与任何判定：命令跑过 200ms 仍是真实成功。
   expect(report.outcome).toBe("succeeded");
   expect(
     report.payload.kind === "shell" && "stdout" in report.payload && report.payload.stdout,
@@ -346,14 +330,12 @@ test("断线不终止已开始的执行：重连后补送断线期间产生的�
   });
   f.apply(1, f.output([command]));
   await sleep(100);
-  // 连接断开（exchange 失败）：只关闭准入，不撤销已经开始执行的命令。
   f.dispatcher.disconnect();
   const report = await terminalOf(f.dispatcher, command.executionId);
   expect(report.outcome).toBe("succeeded");
   expect(
     report.payload.kind === "shell" && "stdout" in report.payload && report.payload.stdout,
   ).toContain("offline-done");
-  // 同一条终态报告在重连后的下一批上行里仍在，直到宿主 ACK。
   const resent = f.dispatcher
     .outgoing(1048576)
     .results.find((item) => item.executionId === command.executionId);
@@ -386,7 +368,6 @@ test("runner_token 跨重启报恢复事实，未观测到退出只报 unknown",
   ) as { runnerToken: string; pid: number };
   expect(claim.runnerToken).toBe("c".repeat(32));
   expect(claim.pid).toBe(pid);
-  // 上一个 Worker 停在原地：新会话（新 attemptId、新代次）只从 durable claim 里取事实。
   const second = await fixture(directory);
   const recoveries = second.dispatcher.registry.pendingRecoveries(second.session, 8);
   const fact = recoveries.find((item) => item.executionId === command.executionId);
@@ -396,10 +377,8 @@ test("runner_token 跨重启报恢复事实，未观测到退出只报 unknown",
   expect(fact!.observedExitedAt).toBeNull();
   expect(fact!.exitCode).toBeNull();
   expect(fact!.claimEvidenceAt).toBe(claimEvidence(fact!.claimEvidenceAt));
-  // 新会话的 outgoing 必须真的把恢复事实带出去。
   const wire = second.dispatcher.outgoing(1048576);
   expect(wire.recoveries?.some((item) => item.executionId === command.executionId)).toBe(true);
-  // 送达之后同一会话不重复上报同一条事实。
   second.apply(1, second.output([]));
   expect(
     second.dispatcher
@@ -423,7 +402,6 @@ test("上行预算内 fence 与终端报告优先，日志帧每批不超过上�
   });
   f.apply(1, f.output([noisy]));
   await sleep(400);
-  // 三种上限一起压：满额的终端报告、fence 与日志帧争同一份额。
   const frame = f.dispatcher.outgoing(1048576);
   expect((frame.logFrames ?? []).length).toBeLessThanOrEqual(EXECUTION_LOG_FRAMES_PER_EXCHANGE);
   const tiny = f.dispatcher.outgoing(4096);
@@ -443,7 +421,6 @@ test("无效 UTF-8 与 NUL 记为 gap，不静默丢弃也不假装是空输出"
   expect(sliceBuffer(Buffer.from("中文", "utf8"), false)).toEqual([
     { start: 0, end: 6, text: "中文" },
   ]);
-  // 末尾不完整码点等待下一批；final 时记为 gap。
   expect(sliceBuffer(Buffer.from([0xe4, 0xb8]), false)).toEqual([]);
   expect(sliceBuffer(Buffer.from([0xe4, 0xb8]), true)).toEqual([{ start: 0, end: 2, text: null }]);
   expect(sliceBuffer(Buffer.from([0x00]), true)).toEqual([{ start: 0, end: 1, text: null }]);
@@ -471,9 +448,7 @@ test("旧授权代次不得声称成功，且租约动作不终止进程（代�
   const pid = Number(await readFile(pidPath, "utf8"));
   f.apply(2, f.output([], [], 2));
   await sleep(500);
-  // 旧代次不能报成功；租约动作不发信号，进程继续运行（P4a/P4b 已确认的代价）。
   const report = await terminalOf(f.dispatcher, command.executionId);
-  // 撤权不是取消：没有人为这次执行下发终止信号，终态只能停在带原因的未知。
   expect(report.outcome).toBe("unknown");
   expect(report.payload).toMatchObject({ failureReason: "authorization_revoked" });
   expect(alive(pid)).toBe(true);
@@ -502,7 +477,6 @@ test("收到取消帧并因此终止的执行报 cancelled，不冒充撤权", a
   const pid = Number(await readFile(pidPath, "utf8"));
   f.apply(2, { ...f.output(), cancellations: [f.cancellation(command.executionId)] });
   const report = await terminalOf(f.dispatcher, command.executionId);
-  // 取消结果是确定的失败，不是「结果未知」：进程确实被我们按取消杀掉了。
   expect(report.outcome).toBe("failed");
   expect(report.payload).toMatchObject({ failureReason: "cancelled" });
   expect(alive(pid)).toBe(false);
@@ -542,7 +516,6 @@ test("未下发就被撤销的命令不执行，文件不存在", async () => {
 test("进程不在但无退出事实时恢复报 unknown，不猜退出码", async () => {
   const directory = await mkdtemp(join(tmpdir(), "p4c-unknown-"));
   const f = await fixture();
-  // 只留 claim、不 spawn：模拟上一代进程死在写退出事实之前。
   const executionId = newId(ID_PREFIXES.execution);
   new ExecutionStore(directory).saveClaim({
     executionId,
@@ -584,7 +557,6 @@ test("spawn 失败前不写 pid，恢复事实不得声称 exited", async () => 
     },
     { runnerToken: "e".repeat(32) },
   );
-  // 目录不在观察结果里：命令在 gate 处被拒，从未 spawn。
   const stale = { ...command, directoryRevision: 5 };
   f.apply(1, f.output([stale]));
   const report = await terminalOf(f.dispatcher, stale.executionId);
@@ -618,7 +590,6 @@ test("waitMs 快照交出 pid 但不落终态：真实退出后同一执行覆�
       !("failureReason" in snapshotPayload) &&
       snapshotPayload.pid > 0,
   ).toBe(true);
-  // ACK 快照只表示宿主收下了 pid；entry 仍在，不能把同一张快照每轮重发。
   f.apply(2, {
     ...f.output(),
     resultAcks: [{ executionId: command.executionId, disposition: "accepted" }],

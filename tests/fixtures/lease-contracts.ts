@@ -170,7 +170,6 @@ try {
     { state: "revoked", revoked_at: 9 },
     { state: "revoked", revoked_at: 10.5 },
     { state: "active", revoked_at: 11 },
-    // I-P8a：挂靠中的授权同样必须挂在某个持有者身上，且不能是已撤销的形态。
     { state: "escrowed", holder_instance_id: null },
     { state: "escrowed", revoked_at: 11 },
     { state: "invented" },
@@ -218,8 +217,6 @@ try {
     );
   });
   rollback(() => {
-    // I-P8a：escrowed 是挂靠中的授权态，escrow/claim/escrow_cancel 是它的收据理由；
-    // 挂靠中的授权同样占用唯一一个 live authorization 名额。
     sqlite
       .prepare(
         "UPDATE lease_authorization SET state = 'revoked', revoked_at = 11 WHERE project_id = 'a'",
@@ -419,7 +416,6 @@ try {
     claim_payload_hash: null,
     closed_at: null,
   };
-  // I-P8a：挂靠目标只能落在同一个 Project 的 chat 上，分身与 Agent 也必须在同一 Project。
   rejects("lease_escrow", { ...escrow, state: "invented" }, /CHECK/);
   rejects("lease_escrow", { ...escrow, escrow_payload_hash: "short" }, /CHECK/);
   rejects("lease_escrow", { ...escrow, escrow_generation: 0 }, /CHECK/);
@@ -430,7 +426,6 @@ try {
   rejects("lease_escrow", { ...escrow, escrowed_by_instance_id: "instance-b" }, /FOREIGN KEY/);
   rejects("lease_escrow", { ...escrow, environment_id: "missing" }, /FOREIGN KEY/);
   rejects("lease_escrow", { ...escrow, project_id: "b", chat_id: "chat-a" }, /FOREIGN KEY/);
-  // 活跃挂靠不能带领取痕迹，也不能带 closed_at。
   rejects(
     "lease_escrow",
     {
@@ -444,11 +439,9 @@ try {
     /CHECK/,
   );
   rejects("lease_escrow", { ...escrow, closed_at: 11 }, /CHECK/);
-  // 领取痕迹三者同生同灭，且领取代次必须大于挂靠代次。
   const claimed = {
     ...escrow,
     id: "escrow-claimed",
-    // 领取收据是另一行（真实实现里是同一行被更新），因此有自己的挂靠请求身份。
     escrow_request_id: "escrow-request-claimed",
     state: "claimed",
     claimed_by_instance_id: "instance-a",
@@ -466,17 +459,14 @@ try {
   rejects("lease_escrow", { ...claimed, closed_at: null }, /CHECK/);
   rejects("lease_escrow", { ...claimed, closed_at: 9 }, /CHECK/);
   rejects("lease_escrow", { ...claimed, claimed_at: 9 }, /CHECK/);
-  // 已撤销/已取代的挂靠也不能带领取者的身份字段。
   rejects("lease_escrow", { ...claimed, state: "cancelled", claimed_generation: 2 }, /CHECK/);
   rejects(
     "lease_escrow",
     { ...claimed, state: "superseded", claimed_by_instance_id: "instance-a" },
     /CHECK/,
   );
-  // 同一机器上只能有一条活跃挂靠。
   insert("lease_escrow", escrow);
   rejects("lease_escrow", { ...escrow, id: "escrow-live-2" }, /UNIQUE/);
-  // 挂靠请求与领取请求各自按身份幂等。
   rejects(
     "lease_escrow",
     { ...escrow, id: "escrow-superseded", state: "superseded", closed_at: 11 },

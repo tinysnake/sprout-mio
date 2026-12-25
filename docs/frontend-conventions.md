@@ -1,6 +1,6 @@
 # 前端开发约定
 
-状态：本约定立即适用于新增和修改的前端代码。存量页面与 shadcn 默认组件随 I-P1/P2 迁移收敛，不能因存量存在违规写法而新增一份。本文不表示静态门禁、组件演示或页面迁移已经完成。
+本约定适用于新增和修改的前端代码。存量违规写法不构成新增一份的理由。
 
 设计依据见 [前端设计基线](frontend-design.md)，业务边界与工程规则沿用 [P1 开发约定](p1/conventions.md)。编排必须从 [开发总计划](development-plan.md)进入。
 
@@ -19,8 +19,8 @@
 
 | 位置 | 职责 |
 | --- | --- |
-| `src/theme.css` | 基础及语义 token、浅暗对应值、Tailwind 主题映射的唯一所有者 |
-| `src/styles.css` | 样式入口、字体导入、全局 reset 与 base 规则 |
+| `src/theme.css` | 颜色与设计 token、浅暗对应值的唯一所有者 |
+| `src/styles.css` | 样式入口、字体导入、全局 reset 与 base 规则，不定义 token |
 | `src/components/ui/` | 基于 shadcn + Base UI 的无业务基础组件，如 Button、Dialog、输入和菜单 |
 | `src/components/layout/` | 应用侧栏、页面标题区、工作区分栏与响应式布局；迁移时建立 |
 | `src/components/<feature>/` | Chat、Agent、Project、Info Hub 等业务呈现与操作组件 |
@@ -34,14 +34,14 @@
 
 ## Tailwind 与 CSS
 
-1. 组件使用 Tailwind 工具类和语义颜色，如 `bg-background`、`text-muted-foreground`、`border-input`、`bg-primary`。不在组件写 hex / rgb / oklch 色值，不使用 `text-gray-*` 等另起色板，也不引用 `--bg`、`--fg` 等基础色板绕开语义层。
-2. `src/theme.css` 定义颜色及可复用的设计 token；`src/styles.css` 不成为第二个 token 文件。新增公共 token 时一并说明语义、浅暗对应和实际使用者，不为单个 margin 建 token。
+1. 组件使用 Tailwind 工具类和语义颜色，如 `bg-background`、`text-muted-foreground`、`border-input`、`bg-primary`。
+2. 新增公共 token 时一并说明语义、浅暗对应和实际使用者，不为单个 margin 建 token。
 3. 常规布局、间距、字号、状态与响应式优先使用 Tailwind。重复的样式和行为归入共享组件及 cva 变体，不通过复制一长串 class 维护多个 Button、Field 或菜单。
 4. CSS 仍可用于复杂选择器、滚动与 reduced-motion 等全局规则，以及工具类难以清楚表达的布局。局部 CSS 应与所属组件放在一起并限制作用范围，不能复制原型整份 app.css 或建立全局组件样式大杂烩。
 5. arbitrary value 可表达有依据的几何值或布局计算，不能用于偷塞新色板、另一套圆角或绕开共享变体。动态 inline style 限于拖拽宽度、测量视口等运行时数值；静态外观通过组件类和 token 表达。
-6. 跨主题的颜色变化优先由 token 处理；`dark:` 可表达主题确实不同的呈现细节，不能让每个页面重写整套颜色。禁止把 `bg-accent` 当作中性 hover，使用 `bg-hover` 或相应组件变体。
+6. 跨主题的颜色变化优先由 token 处理；`dark:` 可表达主题确实不同的呈现细节，不能让每个页面重写整套颜色。
 7. 调整公共组件从该组件自身及演示入手，不能在页面用 `!important`、任意后代选择器或连续 class 覆盖把它改成另一种按钮。迁移中的临时差异记录到章节材料，完成后移除。
-8. 相邻区域只画一条分隔线。tab 行本身已有下边框时，紧随其后的第一块不再画上边框（如 `[&>section:first-child]:border-t-0`），否则两条线相隔几十像素，页面看起来出现「双下巴」。`scripts/browser/ui-layout-flow.mjs` 的 `settings_tabs_do_not_stack_rules` 在 1440 与 900 两档、四个设置 tab 上检查 tab 行下方 40px 内没有第二条横线。
+8. 相邻区域只画一条分隔线。tab 行本身已有下边框时，紧随其后的第一块不再画上边框。
 
 ## 组件与状态的归属
 
@@ -65,7 +65,7 @@
 
 ## 开发演示与版本记录
 
-迁移时在 `src/dev/` 建立轻量的组件与页面场景入口，复用项目现有构建栈，不预先引入 Storybook 或另一套应用。入口应支持浅暗主题、指定场景、固定数据和独立复现，不依赖 OpenDesign 或个人绝对路径。
+在 `src/dev/` 维护轻量的组件与页面场景入口，复用项目现有构建栈，不预先引入 Storybook 或另一套应用。入口应支持浅暗主题、指定场景、固定数据和独立复现，不依赖 OpenDesign 或个人绝对路径。
 
 每个实际复用的基础组件提供它拥有的状态：Button 的默认 / pending / disabled，Field 的输入 / 错误 / 禁用，Dialog 的打开 / 关闭与焦点，业务页的正常 / 空数据 / 失败等。场景是可操作的实现证据，不只是静态截图，也不要求所有组件展示所有业务状态。
 
@@ -94,7 +94,5 @@
 按选定方案实现页面时，用与方案相同的视口截一张实现截图，与方案并排核对分区顺序、按钮对齐、可见性与收起行为，再交 Human review。结构按 brief 写完不等于方案已还原，对齐与可见性差异属于实现缺陷，不算方案变更。
 
 浏览器布局和主题行为通过 `bash scripts/verify/r-ui-layout.sh` 验证。
-
-这些检查针对源码中可识别的引用与颜色声明。布局、交互、信息层级、实际对比度和视觉一致性仍按上面的浏览器流程核对，不以正则或构建结果代替。
 
 交付时说明本次呈现和行为变化、复用 / 新增的组件、验证结果、证据、未验证项与待确认决定。遇到已确认基线与代码不符，修复代码或明确记录迁移差异，不默默改写基线为实现让路。

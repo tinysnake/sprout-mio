@@ -33,7 +33,6 @@ export type LogRow =
  */
 export function logRows(view: ExecutionLogReadView): LogRow[] {
   const rows: LogRow[] = [];
-  // 缺口行（`text: null`）与 `gapRanges` 可能描述同一段缺失：同一序号只出现一次。
   const gapSequences = new Set(
     view.frames.filter((frame) => frame.text === null).map((frame) => frame.sequence),
   );
@@ -150,10 +149,6 @@ export function ExecutionLogViewer({
       <p data-testid={`${testId}-state-detail`} className="text-xs leading-6 text-muted-foreground">
         {stateLabel.detail}
       </p>
-      {/*
-        不完整必须显示为不完整：`partial` / `gap` / `truncated` 各自点名，
-        即使一页里一行正文都没有，也不写成「没有输出」。
-      */}
       {incomplete && (
         <p data-testid={`${testId}-incomplete`} className={toneText.warning}>
           当前日志不完整，已显示的部分不是完整输出。

@@ -226,8 +226,6 @@ export function FeishuBindingPanel({
     setPending("finish");
     setActionError(null);
     try {
-      // 飞书私聊里的确认会把 revision 再推进一次，本地记下的 revision 已经过期，
-      // 所以先读最新状态：已绑定就直接收尾，否则用新 revision 拿服务端的中文提示。
       const current = await getFeishuBindingFn({ data: { projectId } });
       if (!current.ok) {
         setActionError(current.error);

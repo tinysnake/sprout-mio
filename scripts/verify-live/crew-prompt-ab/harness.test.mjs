@@ -66,7 +66,6 @@ test("project test and direct rounding probe both detect planted floor defect", 
       "exports.round = value => Math.round(value * 100) / 100;\n",
     );
     assert(pass(checks("sandbox-fix", root)));
-    // A lying project test command cannot make the rounding assertion pass.
     writeFileSync(join(root, "package.json"), '{"scripts":{"test":"node -e 0"}}');
     writeFileSync(
       join(root, "utils/format.js"),

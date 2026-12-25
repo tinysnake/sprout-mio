@@ -180,7 +180,6 @@ function formatDuration(durationMs) {
   return `${Math.round(durationMs)}ms`;
 }
 
-/** @type {{ signal: string | null, exitCode: number | null }} */
 const interrupted = { signal: null, exitCode: null };
 const activeChildren = new Set();
 let cleanup = Promise.resolve();

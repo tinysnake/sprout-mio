@@ -5,7 +5,6 @@ import { HttpDrain, type NodeRequest } from "../src/server/http-drain";
 function transport() {
   const response = new EventEmitter();
   const request = new Request("http://localhost/api/auth/sign-up/email") as NodeRequest;
-  // Model the two independent notifications from the Node adapter.
   Object.assign(request, { runtime: { node: { req: {}, res: response } } });
   return { request, response };
 }
@@ -17,7 +16,7 @@ describe("HTTP drain", () => {
     const handled = drain.begin(request);
     const waiting = drain.wait(1000);
     response.emit(event);
-    expect(drain.active).toBe(1); // Disconnect does not cancel an async DB operation.
+    expect(drain.active).toBe(1);
     handled();
     handled();
     response.emit("close");

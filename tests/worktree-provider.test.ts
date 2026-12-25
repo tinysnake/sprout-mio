@@ -387,7 +387,6 @@ test("an interrupted add or remove is repaired without leaving the broker lock h
   const released = release(target, generation);
   assert.equal(existsSync(lockPath), false, "release 后 broker 锁必须释放");
 
-  // Interrupted remove: the admin entry survives while the checkout is gone.
   rmSync(root, { recursive: true, force: true });
   const again = acquire(target, released);
   assert.ok(existsSync(root), "acquire 必须 prune 孤立 admin 记录并重建 checkout");

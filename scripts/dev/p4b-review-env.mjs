@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-/** A persistent, private P4b playground. Run directly; stdout contains login credentials. */
 import { spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -56,7 +55,6 @@ function start(command, args, label, env = process.env) {
     cwd: repo,
     env,
     detached: true,
-    // Auth, Worker identity and remote results must never reach a log file.
     stdio: "ignore",
   });
   const record = {
@@ -179,7 +177,6 @@ async function prepare() {
     NO_PROXY: process.env.NO_PROXY,
     no_proxy: process.env.no_proxy,
   };
-  // Always use the actual product Pi runner, even if the caller runs acceptance fixtures.
   delete env.SPROUT_PI_RUNNER;
   await run("pnpm", ["db:migrate"], "migrate", env);
   start(process.execPath, [".output/server/index.mjs"], "server", env);
@@ -314,7 +311,6 @@ async function prepare() {
   }
   const markerPath = join(machines[0].workspace, "p4b-survival.marker");
   const pidPath = join(machines[0].workspace, "p4b-survival.pid");
-  // The remote shell itself becomes a detached, silent sleep. No output is returned.
   const command = `touch ${quote(markerPath)}; printf '%s\\n' "$$" > ${quote(pidPath)}; exec /bin/sleep 86400`;
   async function agentRun() {
     const state = await call("getChatRunStateFn", { chatId: chat.id });
@@ -488,7 +484,6 @@ try {
   await prepare();
 } catch (error) {
   if (!shutdown.signal.aborted) {
-    // All errors generated here contain metadata only; never echo HTTP bodies or child output.
     const message =
       error instanceof Error && error.message.startsWith("fetch")
         ? "HTTP transport failed"

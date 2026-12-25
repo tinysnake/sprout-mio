@@ -70,11 +70,7 @@ export function InfoHubLiveProvider({
   refresh: InfoHubRefreshTransport;
   children: ReactNode;
 }) {
-  const input = useMemo(
-    () => ({ projectId, query }),
-    // query 是每次渲染新建的对象；用它的事实做 key，避免每帧重启 refresher。
-    [projectId, JSON.stringify(query)],
-  );
+  const input = useMemo(() => ({ projectId, query }), [projectId, JSON.stringify(query)]);
   const scope = JSON.stringify(input);
   const [last, setLast] = useState<{
     scope: string;
@@ -94,7 +90,6 @@ export function InfoHubLiveProvider({
   const value = useMemo<InfoHubLive>(
     () => ({
       state,
-      // 换 scope 后上一 scope 的视图立刻作废，不让它渲染成新 scope 的事实。
       view: last.scope === scope ? last.view : null,
       asOf: last.scope === scope ? last.asOf : null,
     }),
@@ -102,7 +97,6 @@ export function InfoHubLiveProvider({
   );
   return (
     <InfoHubLiveContext.Provider value={value}>
-      {/* 轮询状态只给门禁与调试看，正常态不占版面。 */}
       <div data-info-hub-live-state={state} style={{ display: "contents" }}>
         {["unauthorized", "forbidden"].includes(state) && (
           <div role="alert" className="p-4 text-sm">
@@ -117,7 +111,6 @@ export function InfoHubLiveProvider({
             )}
           </div>
         )}
-        {/* 轮询判定的身份/权限结论只加一条提示，不替页面决定渲染什么：页面自己的错误态更准。 */}
         {children}
       </div>
     </InfoHubLiveContext.Provider>

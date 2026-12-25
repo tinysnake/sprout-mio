@@ -144,7 +144,6 @@ export function MachineDetailPanel({
           <div className="min-w-0">{enrollmentSection}</div>
         )}
         <div className="min-w-0">
-          {/* 配置分组：连接、Shell 能力、root、绑定与安装维护都在这里，能力与信息一项不少。 */}
           <SettingsSection title="租约" testId="machine-lease-list-section">
             {detail.bindings.length === 0 ? (
               <p className="text-xs leading-6 text-muted-foreground">
@@ -481,7 +480,6 @@ function MachineRootForm({
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (pending) return;
-    // Refreshing current facts must not rebase a dirty draft before an explicit conflict retry.
     const expectedRevision = error?.code === "conflict" ? fact.revision : draftRevision;
     setError(null);
     setSaved(false);

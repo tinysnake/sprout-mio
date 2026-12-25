@@ -208,13 +208,15 @@ export function ApprovalCardDetailLive({
     void loadDetail();
   }, [cardId, loadDetail]);
 
+  const loadingRef = React.useRef(loading);
+  loadingRef.current = loading;
+  const detailRef = React.useRef(detail);
+  detailRef.current = detail;
   const lastLiveRevision = React.useRef(liveRevision);
   React.useEffect(() => {
     if (lastLiveRevision.current === liveRevision) return;
     lastLiveRevision.current = liveRevision;
-    if (!loading || detail) void loadDetail();
-    // detail 只用来判断首屏是否已经加载完，不应触发每次详情更新后的重复读取。
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!loadingRef.current || detailRef.current) void loadDetail();
   }, [liveRevision, loadDetail]);
 
   React.useEffect(() => {
@@ -222,7 +224,6 @@ export function ApprovalCardDetailLive({
     return () => window.clearInterval(timer);
   }, [clock]);
 
-  // 选择卡片 / 展开胶囊后才标已读；预览与列表从不触发这里。
   React.useEffect(() => {
     if (!detail || detail.read) return;
     if (autoMarked.current === detail.id) return;
@@ -290,7 +291,6 @@ export function ApprovalCardDetailLive({
     [],
   );
 
-  // 编辑会话到期就退出修正并保留已提交版本；服务端回收与本地计时双保险。
   React.useEffect(() => {
     const session = detail?.editSession;
     if (!detail || !session) return;

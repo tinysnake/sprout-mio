@@ -98,7 +98,6 @@ export function AssistantPanelProvider({
       else {
         const extra = new Set<string>();
         if (decisionId !== undefined) extra.add(decisionId);
-        // 取消关注后，同一目标的旧确认请求立即收起；重新发起会带上新的决策 id，仍会显示。
         if (data.action === "watch" && data.active === false) {
           for (const event of panel?.decisions ?? []) {
             if (event.fact.watchIntent && event.fact.targetChatId === data.targetChatId) {

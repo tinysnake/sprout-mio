@@ -3,7 +3,6 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// 真实 SQLite + 真实领域入口：先指连接再动态载入被测模块（装载时就建立连接）。
 const directory = mkdtempSync(join(tmpdir(), "chat-read-"));
 process.env.DATABASE_URL = join(directory, "chat-read.sqlite");
 
@@ -70,7 +69,6 @@ function codeOf(run: () => unknown): string {
   }
 }
 
-/** 每条用例用自己的对话：DM 会被 createDirectChat 去重，所以按需新建 profile。 */
 function freshChat(label: string) {
   const profile = createAgentProfile({ name: label, persona: "", harness: "pi" }, ctxA);
   addProjectMember(projectA.id, profile.id, ctxA);
@@ -98,9 +96,7 @@ describe("已读游标与未读数", () => {
     expect(markChatRead(chat.id, first, ctxA)).toEqual({ chatId: chat.id, unreadCount: 1 });
     expect(listChatUnread(projectA.id, ctxA).some((entry) => entry.chatId === chat.id)).toBe(true);
 
-    // 报一条更旧的消息不能让游标后退。
     expect(markChatRead(chat.id, first, ctxA)).toEqual({ chatId: chat.id, unreadCount: 1 });
-    // 前进到最新后归零，重复调用仍归零。
     expect(markChatRead(chat.id, second, ctxA)).toEqual({ chatId: chat.id, unreadCount: 0 });
     expect(markChatRead(chat.id, second, ctxA)).toEqual({ chatId: chat.id, unreadCount: 0 });
     expect(listChatUnread(projectA.id, ctxA).some((entry) => entry.chatId === chat.id)).toBe(false);

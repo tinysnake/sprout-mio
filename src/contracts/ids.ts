@@ -60,10 +60,6 @@ export const ID_PREFIXES = {
 export type IdPrefix = (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES];
 /** 前缀在类型中保留，避免混用不同类别的生成结果。 */
 export type AppId<P extends IdPrefix = IdPrefix> = `${P}_${string}`;
-/**
- * 随机段 8 位 hex：Prod 最大一族（diagnostic）约 9e3 行，单次插入撞上已存在 id 的概率是 2e-6。
- * 校验上限留到 16 位，将来加长 id 只需要改这里，不用再迁一次数据。
- */
 const SHORT_ID_HEX = 8;
 const SHORT_ID_HEX_MAX = 16;
 /** 不带锚点的匹配片段，供复合 id（如 membership 台账键）拼进更大的正则。 */

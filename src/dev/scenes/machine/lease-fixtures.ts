@@ -186,7 +186,6 @@ const demoEscrowBase = {
   claimedByInstanceId: null,
   claimedAt: null,
   claimedGeneration: null,
-  // I-P8b：超时只作为只读事实出现在挂靠视图上，演示数据不展示超时。
   timeout: {
     deadlineAt: "2026-10-18T09:30:00.000Z",
     notifiedAt: null,
@@ -288,18 +287,10 @@ export const demoEscrowResult: Record<string, LeaseEscrowView> = {
   },
 };
 
-/**
- * I-P8b 演示：挂靠超时的五种形态。时限按 30 分钟、升级时限按 2 小时写死，与
- * `LEASE_TIMEOUT_DEFAULT_MS` / `LEASE_ESCALATION_DEFAULT_MS` 一致。
- *
- * 「超时待处理」用的是契约里的 `awaitingHandling`，不由客户端时钟现算——
- * 只有 sweep 能把挂靠变成超时，客户端不许自己造一个倒计时。
- */
 export const demoTimeoutEscrows: Record<
   "humanOwner" | "agentOwner" | "escalated" | "waiting",
   LeaseEscrowView
 > = {
-  /** owner 是人类：提醒只落在 Group chat 里，T9 规定这种挂靠不再升级。 */
   humanOwner: {
     ...demoEscrowBase,
     projectId: demoProject.id,
@@ -832,11 +823,6 @@ export const demoExecutionRecords: ExecutionView[] = [
   demoReleasedLeaseExecution,
 ];
 
-/*
- * 日志正文在演示里是中性样例文本：真实远端输出可能含密钥，
- * 所以演示与截图里都不放任何像真实命令输出的内容（standing order #14）。
- * 行号、流与字节位点仍然齐全，续读与缺口因此可核对。
- */
 function demoLogLine(sequence: number): string {
   return `demo line ${sequence}\n`;
 }

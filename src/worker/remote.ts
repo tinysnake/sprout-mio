@@ -71,10 +71,6 @@ const MAX_EXCHANGE_BYTES = 1048576;
 const SIGNAL_GRACE_MS = 2000;
 /** 中止后等待真实退出事件的上限；到点只报运行态，不伪造终态。 */
 const EXIT_OBSERVATION_MS = 5000;
-/**
- * 信号发出后要等多久才承认「退出未观测」：先让声明的 TERM 宽限走完（KILL 已排队），
- * 再加固定退出观测。用固定窗口会把 10 秒宽限的合法取消提前交回 running，终态报告就没人发了。
- */
 function exitObservationBudgetMs(graceMs: number) {
   return Math.max(0, graceMs) + EXIT_OBSERVATION_MS;
 }
@@ -224,7 +220,6 @@ export class RemoteDispatcher {
     private mcp: McpRuntime = new McpRuntime(),
     registry?: ExecutionRegistry,
   ) {
-    // 时钟只有一个来源：注入的 `now`。不在这里就地读墙钟，见 docs/architecture-direction.md。
     this.registry = registry ?? new ExecutionRegistry(new ExecutionStore(), () => this.now());
     this.mcp.bind(session);
     // 进程重启后的遗留执行：装回 claim 与未确认帧，再由恢复事实与日志帧交代。
@@ -238,8 +233,6 @@ export class RemoteDispatcher {
   private shellCommand(command: RemoteCommand, shell: ShellFact, text: string) {
     const entry = runnerEntry();
     const stateDirectory = this.registry.store.stateDirectory;
-    // `runner: false` 是降级模式：没有 state-dir 或找不到 runner 时没有第三层，
-    // 退出证据只能来自本进程直接观测（见 docs/p0/recovery-promises.md 的三层权威）。
     if (!entry || !stateDirectory)
       return { ...shellInvocation(shell.path, shell.kind, text), env: undefined, runner: false };
     return {
@@ -433,7 +426,6 @@ export class RemoteDispatcher {
           !entry.done
         )
           // 租约动作不终止进程、不删文件：只让旧代次不能声称成功。
-          // 进程存活是 P4a/P4b 已确认的代价条款，P4c 不回退。
           entry.controller.abort();
     }
     for (const auth of frame.remote.authorizations) {
@@ -686,7 +678,6 @@ export class RemoteDispatcher {
           if (run.collecting) run.log.append("stderr", chunk);
         });
         run.log.bind({ stdout: child.stdout, stderr: child.stderr });
-        // 子进程管道不保持 Worker 存活：Worker 退出后命令继续跑，帧留给 durable outbox 与恢复事实。
         for (const pipe of [child.stdout, child.stderr])
           (pipe as unknown as { unref?: () => void }).unref?.();
         const exitedEvent = new Promise<void>((resolve, reject) => {

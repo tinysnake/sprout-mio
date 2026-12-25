@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 校验实例后置状态。脚本自身也要被校验，所以这里的每条断言都对应文档里的一条不变量。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -41,7 +40,6 @@ if [[ "$instance" != "prod" ]]; then
   fi
 fi
 
-# 探针会把 git-remote-https 这类子进程留在后面，按进程组收，不只杀直接子进程。
 run_bounded() {
   local limit="$1" pid waited=0
   shift
@@ -63,7 +61,6 @@ run_bounded() {
   wait "$pid"
 }
 
-# 远端地址可能带 token，报错只留主机与路径。
 redact_url() { printf '%s' "$1" | sed -E 's#//[^@/]*@#//***@#'; }
 
 check_git_egress() {
@@ -83,7 +80,6 @@ check_git_egress() {
     say "PASS 实例 $instance 没有需要探通的 http(s) 远端"
     return 0
   fi
-  # 实例能拿到的代理是实例 env 里的那份。只清调用方 shell 自己设的，否则会把实例配好的代理也清掉。
   local -a scrub=()
   for name in http_proxy https_proxy all_proxy HTTP_PROXY HTTPS_PROXY ALL_PROXY no_proxy NO_PROXY GIT_PROXY_COMMAND; do
     [[ -n "${!name:-}" ]] || continue
@@ -101,7 +97,6 @@ check_git_egress() {
   done
 }
 
-# 出网是 preflight 而不是后置不变量：默认不查，否则断网时连回滚都会因为这项检查变红。
 if [[ "${SPROUT_VERIFY_EGRESS:-}" == "1" ]]; then
   check_git_egress
 fi

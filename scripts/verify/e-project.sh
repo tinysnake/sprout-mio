@@ -71,7 +71,6 @@ async function freePort(value) {
     socket.once('error', (error) => error.code === 'ECONNREFUSED' ? resolve() : reject(error))
   })
 }
-/** server function 的请求体是 Seroval CrossJSON，客户端与 curl 走同一协议。 */
 function cross(value, state) {
   if (typeof value === 'string') return { t: 1, s: value }
   if (typeof value === 'number') return { t: 0, s: value }

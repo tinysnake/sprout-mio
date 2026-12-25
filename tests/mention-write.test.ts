@@ -3,8 +3,6 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-// 真实 SQLite + 真实领域入口：断言「人类发消息写时解析的 mention 行」与读模型的 offsets。
-// 与被测模块一致，先把连接指到临时库再动态载入（domain/chat.ts 装载时就建立连接）。
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "p6-mention-write-")), "mention.sqlite");
 const { createCrewChat, crewInput } = await import("./fixtures/crew-chat");
 
@@ -36,7 +34,6 @@ const ctx = { userId: creatorId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "点名落库" }, ctx);
 const amenda = createAgentProfile({ name: "Amenda", persona: "", harness: "pi" }, ctx);
 const bento = createAgentProfile({ name: "Bento", persona: "", harness: "pi" }, ctx);
-// 在 Project 里但不在这个 group：名字出现在正文里也只当普通文字，不能被落成 mention。
 const outsider = createAgentProfile({ name: "Outsider", persona: "", harness: "pi" }, ctx);
 for (const profile of [amenda, bento, outsider]) addProjectMember(project.id, profile.id, ctx);
 
@@ -140,7 +137,6 @@ describe("人类发消息写时解析 mention", () => {
       expect(body.slice(span.start, span.end)).toBe("@Bento");
       expect(body[span.start]).toBe("@");
     }
-    // 一批消息共用一次查询：读完所有消息后每条消息的 mentions 都在，不需要逐条再读。
     expect(
       listMessages(group.id, ctx).filter((entry) => entry.mentions.length > 0).length,
     ).toBeGreaterThan(1);

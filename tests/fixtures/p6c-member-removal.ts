@@ -100,7 +100,6 @@ assert.equal(
   fencing.pendingMutationId,
 );
 assert.match(blocked(remove).message, /等待确认或前往租约页处理/);
-// 释放要把三个拥有者字段一起清掉：free 的行的 owner_kind 与 holder_crew_chat_id 必须是空的。
 db.update(environmentLease)
   .set({ state: "free", holderInstanceId: null, ownerKind: null, holderCrewChatId: null })
   .where(eq(environmentLease.environmentId, held.key.environmentId))
@@ -189,9 +188,6 @@ assert.deepEqual(
 );
 pass("blockers.dm-assigned-tasks.excludes-other-states-and-group");
 
-// ── 跨 Project 对照组（设计 §2.1 最后一行、core-scope「移除不影响其他 Projects」）：
-// 同一个 Agent profile 在 B 里同时拥有 run、held 租约、Group owner、Project Lead 职责和 DM assigned Task。
-// A 的阻塞与移除都不得碰到 B 的任何一行。
 const projectB = createProject({ name: "P6c Other" }, f.ctx);
 addProjectMember(projectB.id, f.agent.id, f.ctx);
 const dmB = createDirectChat(projectB.id, f.agent.id, f.ctx);
@@ -274,7 +270,6 @@ for (const [label, id] of crossProjectIds)
   );
 for (const [label, id] of crossProjectIds)
   assert.ok(!JSON.stringify(collect()).includes(id), `A blockers must not mention B's ${label}`);
-/** B 的五类责任行，逐字段（不接受只比 id）在 A 移除前后比对。 */
 const crossProjectRows = () =>
   JSON.stringify(
     [
@@ -413,7 +408,6 @@ assert.equal(
     .get()?.holderInstanceId,
   f.instance.id,
 );
-// Human handles the now-held responsibility before removal.
 db.update(environmentLease)
   .set({ state: "free", holderInstanceId: null, ownerKind: null, holderCrewChatId: null })
   .where(eq(environmentLease.environmentId, handoff.key.environmentId))

@@ -33,7 +33,6 @@ function pass(check, output) {
 }
 function kill(child, signal = 'SIGTERM') {
   if (!child?.pid) return
-  // 进程组已消失（ESRCH）或子进程已被回收（EPERM）都只说明没有可停的东西。
   try { process.kill(-child.pid, signal) } catch (error) {
     if (error.code !== 'ESRCH' && error.code !== 'EPERM') throw error
   }
@@ -137,7 +136,6 @@ function groupAlive(pgid) {
 async function stop(child) {
   kill(child)
   const result = await bounded(child, 10000)
-  // 子进程已经退出，组里剩下的孙进程没有优雅收场可言：清掉它们，别把它们算成 shutdown 失败。
   if (groupAlive(child.pid)) kill(child, 'SIGKILL')
   for (let attempt = 0; attempt < 100; attempt++) {
     if (!groupAlive(child.pid)) return result

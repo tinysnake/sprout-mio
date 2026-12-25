@@ -172,7 +172,6 @@ test("reports and fence acknowledgements share a stable encoded batch budget wit
       f.command({ kind: "file_read", path, maxBytes: 262144 }),
     );
     f.apply(1, f.remote(commands));
-    // File reads finish independently; wait for the OS work before testing the queued batch.
     await new Promise((resolve) => setTimeout(resolve, 100));
     const output = f.remote();
     output.fences = commands.map((command) => ({
@@ -417,7 +416,6 @@ for (const rejection of [
     );
     try {
       await until(() => acknowledged || child.exitCode !== null, 10000);
-      // Keep failed assertions limited to booleans/lengths; never print execution output.
       console.log(
         JSON.stringify({
           rejection,
@@ -434,9 +432,6 @@ for (const rejection of [
       expect(validBeforeRejection).toBe(true);
       expect(degraded).toBe(rejection !== "budget" && rejection !== "lost_response");
       if (rejection === "lost_response") expect(replayUnchanged).toBe(true);
-      // Acknowledged only means the Worker answered the rejected dispatch; the shell
-      // command it launched appends to the counter on its own schedule. Wait for the
-      // write instead of sampling a file the subprocess may not have reached yet.
       let counted = 0;
       await until(() => {
         try {

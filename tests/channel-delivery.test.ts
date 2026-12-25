@@ -394,7 +394,6 @@ it("recovers persisted armed state as uncertain without another HTTP handoff, an
   s.reply();
   const { row } = pinned();
   onlyReady(row.id);
-  // Faithful restart boundary: this reader is independent of the domain connection, observes a committed armed record, and recovery runs before any subsequent drain.
   let calls = 0;
   let finish!: (value: ChannelOutcome) => void;
   const completion = new Promise<ChannelOutcome>((resolve) => {

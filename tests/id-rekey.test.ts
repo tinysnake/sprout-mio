@@ -278,7 +278,6 @@ describe("id 短格式重写迁移", () => {
       piDataRoot: piRoot,
     });
     const mapping = mappingOf(predicted);
-    // 仓库目录、实例目录、会话文件名各一处。
     expect(predicted.fs?.renames).toHaveLength(3);
     expect(predicted.fs?.rewrites).toHaveLength(1);
     expect(readdirSync(repoRoot)).toEqual([PROJECT_OLD]);

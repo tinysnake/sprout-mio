@@ -3,8 +3,6 @@ import { TestClock } from "effect/testing";
 import { expect, it } from "vite-plus/test";
 import { makePiHostLayer, PiHost, startPiHost } from "../src/server/pi-host/host";
 
-// 调度失败原本只落一行 console.error，既不进 diagnostic_event 也不进 health。
-// 常驻服务自己的失败必须可查，否则运维只能看见它活着还是死了。
 it("调度失败经由 reportFailure 上报，且轮询不被失败终止", async () => {
   const failures: string[] = [];
   let dispatches = 0;
@@ -34,7 +32,6 @@ it("调度失败经由 reportFailure 上报，且轮询不被失败终止", asyn
         expect(failures).toEqual(["pi_host.dispatch_failed:Pi host 调度失败"]);
         expect(dispatches).toBe(1);
 
-        // 失败不结束轮询：修好之后下一轮仍然调度。
         broken = false;
         yield* TestClock.adjust(100);
         yield* Clock.currentTimeMillis;

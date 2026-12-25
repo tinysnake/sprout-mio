@@ -25,7 +25,6 @@ const httpBoundary = createMiddleware().server(async ({ request, handlerType, ne
   return result;
 });
 
-// 构建期 shell 配置不能关闭运行期 SSR，两个入口必须同时设置。
 export const startInstance = createStart(() => ({
   defaultSsr: false,
   requestMiddleware: [httpBoundary],

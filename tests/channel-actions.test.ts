@@ -206,7 +206,6 @@ it("does not disclose consumed results after identity/route/permission loss", ()
 it("rejected watch intent stays rejected, duplicate rejection is safe and a fresh intent can still be confirmed", () => {
   const s = f.scenario();
   const { scope } = s.bind();
-  // Existing unrelated active watch must survive rejecting this intent.
   const other = f.agents.createAgentProfile({ name: "Other worker" }, s.ctx);
   f.agents.addProjectMember(s.project.id, other.id, s.ctx);
   const otherChat = f.chats.createDirectChat(s.project.id, other.id, s.ctx).chat;
@@ -312,7 +311,6 @@ it("safely projects durable semantic watch summary and refuses unknown/corrupt/r
   f.assistant.deliverAssistantEvents(s.now);
   expect(deliveries(s.dm.id).at(-1)?.envelope.text).toBe("Durable model summary");
   expect(JSON.stringify(deliveries(s.dm.id))).not.toMatch(/RAW|PRIVATE|SECRET/);
-  // Summary changes after prepare must suppress the obsolete prepared payload.
   const row = deliveries(s.dm.id).at(-1)!;
   sqlite
     .prepare("UPDATE channel_delivery SET state='failed' WHERE id<>? AND state='ready'")

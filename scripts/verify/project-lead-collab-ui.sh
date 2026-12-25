@@ -1,6 +1,4 @@
 #!/usr/bin/env bash
-# Real production page: Project Lead, collaboration rail, system events,
-# approval provenance and narrow layout on an isolated SQLite database.
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export NO_PROXY='*' no_proxy='*'

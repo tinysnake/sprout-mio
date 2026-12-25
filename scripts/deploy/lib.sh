@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 部署脚本共用函数。实例名只接受 prod / drill / dev。
 set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
@@ -9,7 +8,6 @@ say() { printf '%s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || fail "缺少命令 $1"; }
 
-# 运行根目录与仓库无关：显式变量优先，其次是本机指针文件，最后才是默认位置。
 runtime_root() {
   if [[ -n "${SPROUT_RUNTIME_ROOT:-}" ]]; then
     printf '%s' "$SPROUT_RUNTIME_ROOT"
@@ -23,7 +21,6 @@ runtime_root() {
   printf '%s' "$HOME/sprout-runtime"
 }
 
-# 部署来源用远端 URL，不用开发 checkout 的路径，prod 才能搬去任意位置。
 deploy_remote() {
   if [[ -n "${SPROUT_DEPLOY_REMOTE:-}" ]]; then
     printf '%s' "$SPROUT_DEPLOY_REMOTE"
@@ -55,7 +52,6 @@ launchd_installed() {
   local plist root
   plist="$(launchd_plist "$1")"
   [[ -f "$plist" ]] || return 1
-  # 同名实例可能属于另一个运行根目录：plist 里写的根不是当前根就不算托管。
   root="$(plutil -extract EnvironmentVariables.SPROUT_RUNTIME_ROOT raw -o - "$plist" 2>/dev/null || true)"
   [[ "$root" == "$(runtime_root)" ]]
 }
@@ -124,21 +120,17 @@ require_clean_tree() {
   [[ -z "$(git -C "$dir" status --porcelain)" ]] || fail "$dir 有未提交改动，部署只接受干净工作树"
 }
 
-# 迁移演练的判据是表名单，不是表数量：删一张加一张也要能看出来。
-# 「允许消失的表」写在应用目录的 scripts/deploy/declared-drops.txt，一行一个表名，# 起注释。
 list_tables() {
   local file="$1"
   [[ -f "$file" ]] || return 0
   sed -e 's/#.*//' "$file" | tr -s '[:space:]' '\n' | grep -v '^$' | LC_ALL=C sort -u || true
 }
 
-# 迁移后消失了、但没有申报的表，每行一个。输出为空表示都可以接受。
 migration_undeclared_drops() {
   local before="$1" after="$2" declared="$3"
   LC_ALL=C comm -23 "$before" "$after" | LC_ALL=C comm -23 - <(list_tables "$declared")
 }
 
-# 申报了、但这次迁移里并没有消失的表。清单过期只提示，不算失败。
 migration_stale_declarations() {
   local after="$1" declared="$2"
   LC_ALL=C comm -12 <(list_tables "$declared") "$after"

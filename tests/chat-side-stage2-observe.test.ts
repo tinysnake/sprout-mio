@@ -229,7 +229,6 @@ for (let index = 0; index < 24; index += 1)
     updatedAt: now.getTime() - index * 1000,
   });
 
-// Long bodies and enough messages to exercise chat paging and text budgets.
 for (let index = 0; index < 25; index += 1)
   chats.sendMessage(
     helperDm.id,
@@ -252,7 +251,6 @@ const workerRuns = sqlite
   .prepare("SELECT id FROM agent_run WHERE chat_id=? ORDER BY queued_at DESC,id DESC")
   .all(workerDm.id) as { id: string }[];
 
-// Task list plus an assigned task whose chat carries existing blockers.
 const createdTasks: { id: string; title: string; revision: number }[] = [];
 for (let index = 0; index < 22; index += 1) {
   const detail = mutateTask(
@@ -279,7 +277,6 @@ mutateTask(
 );
 const proposedTask = createdTasks.find((task) => task.title === "Task 1")!;
 const orphanTask = createdTasks.find((task) => task.title === "Task 2")!;
-// Existing assigned task whose visible chat is the child of an archived Crew.
 sqlite
   .prepare(
     "UPDATE task SET chat_id=?, status='assigned', revision=revision+1, assignment_revision=assignment_revision+1 WHERE id=?",
@@ -382,7 +379,6 @@ describe("chat-side stage 2 observe", () => {
       allChats.find((c) => c.chatId === workerDm.id);
     expect(helperNode).toBeTruthy();
     expect(workerNode).toBeTruthy();
-    // Ensure nodes are inspected on full first page where present; use direct chat views for child pagination below.
     const helperView = observeProject(
       project.id,
       ctx,
@@ -454,7 +450,6 @@ describe("chat-side stage 2 observe", () => {
     expect(orphanView.delegations.items).toEqual([]);
     expect(JSON.stringify(orphanView)).not.toContain(archivedCrewId);
 
-    // Cursors are bound to project, view, object and list.
     assertNotFound(() =>
       observeProject(
         project.id,
@@ -855,7 +850,7 @@ describe("Chat-side observation recovery counting", () => {
     });
     const counts = initialObserveExposureCounts([
       result("obs_legacy"),
-      assistant, // legacy model request before exposure records existed
+      assistant,
       exposure(["obs_legacy"]),
       assistant,
       exposure(["obs_legacy", "obs_other"]),

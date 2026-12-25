@@ -13,11 +13,6 @@ type LegacyCrewInput = {
   initialOwner?: { kind: "human" | "agent"; id: string };
 };
 
-/**
- * 测试建 Crew：Project 已有 Crew 时复用它，把入参里的成员与 lead 写进去。
- * 旧用例以 Group 的方式描述成员集与 initialOwner，这里只保留其中 Crew 仍成立的部分：
- * lead 必须是 Agent，人类创建者始终是 owner。
- */
 export function createCrewChat(projectId: string, input: LegacyCrewInput, actor: ChatActor): Chat {
   const owner = db
     .select({ createdBy: project.createdBy })
@@ -56,7 +51,6 @@ export function createCrewChat(projectId: string, input: LegacyCrewInput, actor:
   return getChat(chatId, actor.ctx);
 }
 
-/** 旧用例把「换 Owner」当治理动作；Crew 上对应的是换 lead，人类 owner 不可换。 */
 export function setChatOwnerCompat(
   chatId: string,
   owner: { kind: "human" | "agent"; id: string },
@@ -67,7 +61,6 @@ export function setChatOwnerCompat(
   return seedLegacyHumanOwnerFixture(chatId, owner.id, expectedRevision, actor);
 }
 
-/** 仅为旧 Human owner 场景造数；不代表生产治理入口。 */
 export function seedLegacyHumanOwnerFixture(
   chatId: string,
   humanId: string,
@@ -86,7 +79,6 @@ export function seedLegacyHumanOwnerFixture(
   return getChat(chatId, actor.ctx);
 }
 
-/** 旧用例用 `createGroupChatInput.parse` 构造入参；Crew 的建群入口不再有公共契约，直接给对象。 */
 export function crewInput(input: LegacyCrewInput): LegacyCrewInput {
   return input;
 }

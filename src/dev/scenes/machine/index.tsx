@@ -80,9 +80,9 @@ type DemoState = {
   conflictRoot: boolean;
   throwRenew: boolean;
   projectId: string;
-  /** I-P8a：挂靠中的既有挂靠（不含超时写死的事实）。 */
+  /** 挂靠中的既有挂靠（不含超时的事实）。 */
   escrowScene: boolean;
-  /** I-P8b：挂靠超时的五种形态（含已升级与领取后不再超时）。 */
+  /** 挂靠超时的五种形态（含已升级与领取后不再超时）。 */
   timeoutScene: boolean;
   /** 第一台 Machine 的平台与执行环境场景，决定能力快照的基线。 */
   platformScene: PlatformScene;

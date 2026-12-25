@@ -121,7 +121,6 @@ await test("every gate and unit file has an explicit target; only split A/B over
 
 await test("browser groups run in the pinned Playwright image, tool chains stay on the runner", () => {
   const workflow = readFileSync(join(root, ".github/workflows/ci.yml"), "utf8");
-  // 浏览器与系统依赖靠镜像预装，容器里的 job 不能依赖 apt 安装的工具（lsof 只在 runner 上装）。
   assert.match(jobBlock(workflow, "portableBrowser"), /^\s+container:\n\s+image: (\S+)/m);
   assert.doesNotMatch(jobBlock(workflow, "portable"), /^\s+container:/m);
   const container = matrixGroups(workflow, "portableBrowser");

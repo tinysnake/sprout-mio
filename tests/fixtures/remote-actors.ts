@@ -4,7 +4,6 @@ import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { hashCredential } from "../../src/domain/machine";
 import type { AgentRemoteContext } from "../../src/server/lease";
 
-/** Private fixtures only; production grants are created by pi-host, never by callers. */
 let remoteActorSeq = 0;
 
 export function seedRemoteActor(

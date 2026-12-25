@@ -1,7 +1,4 @@
 #!/usr/bin/env bash
-# Risk → assertion:
-# - dev 场景页随 UI 漂移、却没人发现 → 这条 gate 起一个真实 dev server 跑完 `scripts/browser/ui-scenarios.mjs`，
-#   场景里失效的等待会直接红，而不是等到下一次有人手动跑才发现。
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1

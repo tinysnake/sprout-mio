@@ -143,7 +143,6 @@ describe("Project Lead 任命与协作", () => {
       forceRemoveProjectMember(flow.id, second.id, { ...ctx, bootId: "boot-test", now }),
     ).toThrow(/先换任/);
     expect(() => setProjectLead(flow.id, null as unknown as string, ctx)).toThrow(/不能清空/);
-    // 唯一合格成员时保留现任，不进入可移除分支。
     setProjectLead(flow.id, first.id, ctx);
     expect(() => removeProjectMember(flow.id, first.id, ctx)).toThrow(/阻塞/);
     expect(() =>
@@ -419,7 +418,7 @@ describe("Project Lead 任命与协作", () => {
         systemChatId,
         opened.event.id,
       ),
-    ).toBe(1); // 重复信号只更新活跃事件，不追加事实消息
+    ).toBe(1);
 
     const expanded = fault.recordSystemEvent(
       {
@@ -477,7 +476,6 @@ describe("Project Lead 任命与协作", () => {
     ).toBe(1);
     expect(collabRuns(initSystemChatId)).toHaveLength(0);
 
-    // 首位普通 worker 加入即自动任命，待处理系统唤醒接着投递。
     addProjectMember(initProject.id, workerB.id, ctx);
     expect(
       sqlite.prepare("select lead_profile_id from project where id=?").get(initProject.id)!
@@ -517,7 +515,6 @@ describe("Project Lead 任命与协作", () => {
       ),
     ).toBe(1);
     expect(collabRuns(initSystemChatId, workerB.id).length).toBeGreaterThanOrEqual(2);
-    // 历史事件与系统协作会话在换任后保留
     const history = collab.listSystemEvents(project.id, ctx, { limit: 50 });
     expect(history.some((event) => event.id === opened.event.id)).toBe(true);
     expect(history.find((event) => event.id === opened.event.id)?.status).toBe("resolved");

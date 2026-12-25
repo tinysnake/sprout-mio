@@ -10,10 +10,6 @@ import {
 } from "../src/domain/workspace";
 import { workspaceContentType, workspacePreviewKind } from "../src/lib/workspace-preview";
 
-/**
- * 这些用例锁的是边界本身：路径规范化、realpath 之后的符号链接逃逸、
- * 以及 Range 切片的语义。任何一条放松，工作区就变成了能读到宿主任意文件的入口。
- */
 const root = mkdtempSync(join(tmpdir(), "workspace-root-"));
 const outside = mkdtempSync(join(tmpdir(), "workspace-outside-"));
 

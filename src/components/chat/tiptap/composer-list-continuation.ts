@@ -42,7 +42,6 @@ function parseListMarker(line: string): ParsedListMarker | null {
       contentColumn: contentColumn(indent, ordered[1].length + 1, space),
     };
   }
-  // The checkbox is item content, so a task's content starts after "- ".
   const task = rest.match(/^-(\s)\[[ xX]\]((?:[ \t]+)|\s*$)/);
   if (task && task[1] !== undefined) {
     return {
@@ -124,7 +123,6 @@ function renumberFollowingItems(
       tokenIndex += 1;
       token = tokens[tokenIndex];
     }
-    // A newline inside a chip does not start a list item.
     if (token && token.start < lineStart) continue;
 
     const line = value.slice(lineStart, lineEnd);
@@ -183,7 +181,6 @@ function* listMarkersAbove(
   while (lineStart > 0) {
     const lineEnd = lineStart - 1;
     lineStart = value.lastIndexOf("\n", lineEnd - 1) + 1;
-    // A newline inside a chip does not start a list item.
     for (let token = tokens[tokenIndex]; token; token = tokens[tokenIndex]) {
       if (token.start >= lineStart) tokenIndex -= 1;
       else if (token.end > lineStart) lineStart = value.lastIndexOf("\n", token.start - 1) + 1;

@@ -4,7 +4,7 @@
 // 挪到运行之前。手工复跑单条门禁仍可随时用 SPROUT_VERIFY_ALLOW_LOADED=1 绕过。
 //
 // 判定只看 loadavg，不看可用内存：macOS 的 os.freemem() 只报 free 列表，健康机器上就只有几百 MB
-// （实测 228MB），拿它做门槛会把正常机器当成「不适合验证」。内存数字仍写进报告，供判红时参考。
+// （约 228MB），拿它做门槛会把正常机器当成「不适合验证」。内存数字仍写进报告，供判红时参考。
 import { availableParallelism, freemem, loadavg, totalmem } from "node:os";
 
 /** 复跑前提示「负载偏高」的阈值：loadavg 达到这个核数倍数。 */

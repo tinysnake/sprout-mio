@@ -37,7 +37,7 @@ export const leaseEscrowViewSchema = leaseKeySchema
     claimedByInstanceId: instanceIdSchema.nullable(),
     claimedAt: timestampSchema.nullable(),
     claimedGeneration: positiveSafeIntegerSchema.nullable(),
-    /** I-P8b 超时事实：只读标记，不参与占用与权限判定（T6）。 */
+    /** 超时事实：只读标记，不参与占用或权限判定。 */
     timeout: leaseEscrowTimeoutSchema,
   })
   .superRefine((value, ctx) => {

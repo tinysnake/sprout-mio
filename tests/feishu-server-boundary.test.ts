@@ -1,7 +1,6 @@
 import { afterAll, expect, it } from "vite-plus/test";
 import { channelNativeFixture } from "./fixtures/channel-native";
 
-// fixture 先设置 DATABASE_URL 与环境变量，再动态导入会话/配置相关模块。
 const f = await channelNativeFixture();
 const contracts = await import("../src/contracts/feishu-channel");
 const functions = await import("../src/server/functions/feishu");

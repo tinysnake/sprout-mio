@@ -80,7 +80,6 @@ it("syntax spans freeze for human, authenticated remote sender and settled Agent
   const renderedText = (markup: string) => markup.replace(/<[^>]*>/g, "");
   const before = html();
   expect(before.match(/data-testid="message-skill"/g)).toHaveLength(2);
-  // 技能芯片与输入区同一副样：图标加名字，正文里的 `📖` 不再出现在渲染结果里。
   expect(before.match(/data-testid="message-skill"[^>]*markdown-chip/g)).toHaveLength(2);
   expect(renderedText(before)).toContain("missing");
   expect(renderedText(before)).not.toContain("📖");

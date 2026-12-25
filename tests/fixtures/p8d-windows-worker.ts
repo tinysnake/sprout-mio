@@ -1,12 +1,3 @@
-/**
- * P8d 真实 Windows Worker 验收：在 Windows 机器上跑真实探测、真实 runner 与真实进程树终止。
- *
- * 这里验证的是「平台适配 + 执行与恢复的可观测事实」，不是完整 Worker↔服务端链路；
- * 协议与重连去重由本机单测覆盖。缺 Windows 时由 p8d-windows-worker.sh 明确报错，不静默跳过。
- *
- * 用法：node p8d-windows-worker.mjs <runner.js> [expectSessionId]
- * 产物：stdout 的 PASS 行与最后一行 `P8D_WINDOWS_E2E_OK {json}`；失败抛错并以非零码退出。
- */
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -62,7 +53,6 @@ const session: WorkerSession = {
   attemptId: "00000000-0000-4000-8000-000000000000",
 };
 
-/** 真实 runner：命令正文走环境变量，退出事实只认 result.json。 */
 async function runCommand(shell: ShellFact, text: string) {
   const executionId = `exe_${crypto.randomUUID()}`;
   const stateDirectory = join(work, `state-${executionId}`);
@@ -103,7 +93,6 @@ try {
   assert(process.platform === "win32", `not Windows: ${process.platform}`);
   pass("platform", `${process.platform} ${process.arch} node ${process.version}`);
 
-  // 1) 能力探测：三种 shell 必须按实际可执行文件区分，不能只报一个 powershell。
   const capability = await probeCapability(now());
   assert(capability.platform === "win32", `capability platform ${capability.platform}`);
   const shells = new Map(capability.shells.map((fact) => [fact.kind, fact]));
@@ -131,7 +120,6 @@ try {
       .join(" "),
   );
 
-  // 2) 执行环境：Session 0 与桌面必须落在不同取值，且与 SessionId 自洽。
   const environment = capability.executionEnvironment;
   assert(environment, "executionEnvironment missing");
   assert(
@@ -150,7 +138,6 @@ try {
     );
   pass("execution environment", `session=${environment.sessionId} kind=${environment.sessionKind}`);
 
-  // 3) 目录：Windows 绝对路径按原生分隔符派生，探测结果带真实 realPath。
   const projectId = "prj_00000000-0000-4000-8000-000000000000";
   const root = join(work, "root");
   mkdirSync(join(root, projectId), { recursive: true });
@@ -165,7 +152,6 @@ try {
   );
   pass("directory", observation.result.realPath);
 
-  // 4) 真实 runner：三种 shell 各自执行成功并回传退出码。
   const okShells: ShellFact[] = [
     shells.get("pwsh")!,
     shells.get("powershell")!,
@@ -189,7 +175,6 @@ try {
   );
   pass("runner exit code", "cmd exit /b 7 -> 7");
 
-  // 5) 进程树终止：taskkill /T /F 打命令组，runner 活着把退出事实落盘。
   const treeScript = join(work, "tree.mjs");
   const pidFile = join(work, "tree-pids.txt");
   writeFileSync(
@@ -239,7 +224,6 @@ try {
     `group=${groupPid} tree=${treePid} grandchild=${grandchildPid} exit=${String(treeResult.exitCode)}`,
   );
 
-  // 6) runner 被杀：命令仍活着，磁盘上没有 result —— 恢复事实是「未观测」，不是重跑。
   const lost = await startBackground(shells.get("pwsh")!, "Start-Sleep -Seconds 60");
   const runnerPid = Number(lost.claim.pid);
   const commandPid = Number(lost.claim.childPid);
@@ -283,7 +267,6 @@ try {
   rmSync(work, { recursive: true, force: true });
 }
 
-/** 起一个后台命令（不等退出），返回 claim 与目录。 */
 async function startBackground(shell: ShellFact, text: string) {
   const executionId = `exe_${crypto.randomUUID()}`;
   const stateDirectory = join(work, `state-${executionId}`);

@@ -93,7 +93,6 @@ function pass(name: string) {
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
 let server: ReturnType<typeof spawn> | undefined;
 let ownedProcessPid: number | undefined;
-/** 第三层 runner 是进程组组长：命令的 pid 不再是组长，按它自己的 pgid 找组。 */
 function processGroupOf(pid: number): number | null {
   const ps = spawnSync("ps", ["-o", "pgid=", "-p", String(pid)], { encoding: "utf8" });
   const pgid = Number(ps.stdout.trim());
@@ -313,8 +312,6 @@ try {
   const survivor = join(directory, "preserved-file");
   const pidPath = join(directory, "survivor-pid");
   const late = join(directory, "late-side-effect");
-  // 副作用由测试放行，而不是靠固定 sleep 与 UI 流程竞速：这个 shell 一直活到
-  // Human 强制收回之后，再由放行文件让它落地，因此旧副作用仍能写出而不依赖 25 秒窗口。
   const ackPath = join(directory, "side-effect-go");
   const sentinel = join(directory, "old-generation-must-not-execute");
   const submit = (input: unknown) => good<ExecutionView>("execution_submit", input);
@@ -437,7 +434,6 @@ try {
   ])
     await rejected("lease_mutate", input, "lease_fencing", grant, 200);
   pass("ordinary release and handoff still return lease_fencing without Human override");
-  // 租约事实只出现在独立租约路由上：Machine 设置页现在只列绑定。
   await page.goto(`${base}/machines/${machineId}/lease?projectId=${projectId}`);
   const widget = page.getByTestId("lease-fencing-facts").first();
   await widget.waitFor();
@@ -498,7 +494,6 @@ try {
       .get(execution.executionId),
     { state: "unknown", failure_reason: "worker_lost", drained_at: null },
   );
-  // 强制收回后代次前进到 2、holder 清空：旧 holder 的真实 HTTP 读取被拒，状态由库事实核。
   await rejected(
     "execution_get",
     { ...key, executionId: execution.executionId },
@@ -549,7 +544,6 @@ try {
   );
   process.kill(survivorPid, 0);
   assert.equal(statSync(survivor).size, 1);
-  // 强制收回已完成、新持有者已拿到租约，此刻才让旧 shell 落地副作用。
   writeFileSync(ackPath, "go");
   await until(
     () => existsSync(late) && statSync(late).size === 1,
@@ -626,9 +620,7 @@ try {
     try {
       const group = processGroupOf(ownedProcessPid);
       if (group) process.kill(-group, "SIGTERM");
-    } catch {
-      /* Already exited. */
-    }
+    } catch {}
   }
   if (server?.connected) await control("cleanup").catch(() => {});
   for (const child of children.reverse()) await stop(child);

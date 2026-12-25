@@ -2,8 +2,6 @@ import { describe, expect, it } from "vite-plus/test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-// 真实 SQLite + 真实领域入口：本文件只断言「参与权撤销后还能不能改成员」这一条边界。
-// 与被测模块一致，先把连接指到临时库再动态载入（domain/chat.ts 装载时就建立连接）。
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "p5a-member-")), "p5a.sqlite");
 const { createCrewChat, crewInput } = await import("./fixtures/crew-chat");
 
@@ -56,7 +54,6 @@ const group = createCrewChat(
   creator,
 );
 
-// Crew 创建者不能被移出，直接删成员行模拟历史数据里的撤出状态。
 sqlite
   .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='human' AND member_id=?")
   .run(group.id, creatorId);

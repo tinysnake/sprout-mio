@@ -74,7 +74,6 @@ async function freePort(value) {
     socket.once('error', (error) => error.code === 'ECONNREFUSED' ? resolve() : reject(error))
   })
 }
-/** server function 的请求体是 Seroval CrossJSON，客户端与 curl 走同一协议。 */
 function cross(value, state) {
   if (typeof value === 'string') return { t: 1, s: value }
   if (typeof value === 'number') return { t: 0, s: value }
@@ -215,7 +214,7 @@ try {
   assert(noOrigin.text.includes('unauthorized'), '无 Origin 且未登录必须返回 unauthorized 载荷')
   pass('无 Origin 未登录调用返回 unauthorized', { status: noOrigin.status, requestId: noOrigin.requestId })
 
-  // I-P8c 的强制移除只由 UI 线接线：这里只验边界转发（未登录 / 校验 / 不存在），
+  // 强制移除只由 UI 线接线：这里只验边界转发（未登录 / 校验 / 不存在），
   // 端到端善后语义归 p8c-int。
   const forceAnonymous = await curl(`${base}/_serverFn/${ids.forceRemoveProjectMemberFn}`, 'force-anonymous', {
     header: ['x-tsr-serverfn: true', origin, 'accept: application/x-tss-framed, application/json'],

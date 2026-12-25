@@ -41,11 +41,9 @@ export function WorkspacePreviewPane({
   const source: WorkspaceSource = machineId
     ? { kind: "machine", projectId, machineId }
     : { kind: "workspace", projectId, chatId };
-  // 旧链接可能只带 `file` 不带 `files`：当前文件始终算一个页签。
   const tabs = file && !files.includes(file) ? [...files, file] : files;
   const list = useRef<HTMLDivElement>(null);
 
-  // 换到被滚出视口的页签时把它带回来，不然选中了却看不见。
   useEffect(() => {
     list.current
       ?.querySelector('[role="tab"][aria-selected="true"]')
@@ -61,7 +59,6 @@ export function WorkspacePreviewPane({
           aria-label="中栏内容"
           data-testid="center-tab-list"
           onWheel={(event) => {
-            // 页签条是横向的：滚轮在它上面就横向滚，不把页面跟着推走。
             const element = list.current;
             if (!element || element.scrollWidth <= element.clientWidth) return;
             if (event.deltaY === 0) return;

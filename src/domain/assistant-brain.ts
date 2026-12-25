@@ -463,7 +463,6 @@ function storedResultFromRow(row: StoredResultRow): AssistantBrainResultRecord {
 
 function storedResultAssociationValid(row: StoredResultRow): boolean {
   if (row.delivery_status === "delivered" || row.delivery_status === "acknowledged") {
-    // 0081 之前的投递没有公开消息 id 列，迁移保留状态与时间并标记 legacy，不能按新绑定判损坏。
     if (row.legacy_delivery === 1) {
       if (row.delivered_message_id !== null || row.delivered_at === null) return false;
     } else {

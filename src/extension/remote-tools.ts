@@ -416,10 +416,6 @@ function leaseWaitResult(
   return { content: [{ type: "text", text: JSON.stringify(details) }], details, isError: true };
 }
 
-/**
- * N1–N8：反复读 `lease_get`，直到拿到、不再有对象或到点（N5：阻塞当前 run）。
- * 全程只读轮询：不抢占、不释放、不向持有者发任何请求（N3），对持有者完全不可见。
- */
 async function runLeaseWait(
   client: RemoteToolClient,
   environmentId: string,

@@ -42,10 +42,6 @@ export function ChatTitleEditor({
   submit: (title: string) => Promise<ChatResult<Chat>>;
   restore: () => Promise<ChatResult<Chat>>;
   onChanged: () => void;
-  /**
-   * `icon` 是 DM 消息头部的铅笔入口（P4b 形状）；`button` 是右栏治理段的
-   * 文字入口，与「更改 Owner」同一行样式。两个入口共用同一套弹窗与提交。
-   */
   variant?: "icon" | "button";
 }) {
   const [open, setOpen] = useState(false);
@@ -87,7 +83,6 @@ export function ChatTitleEditor({
     event.preventDefault();
     const entry = new FormData(event.currentTarget).get("title");
     const value = typeof entry === "string" ? entry : "";
-    // 清空即恢复默认；空标题不写库，留空由 title 的 null 语义表达。
     if (value.trim().length === 0) return void apply("restore", "");
     return void apply("save", value.trim());
   }

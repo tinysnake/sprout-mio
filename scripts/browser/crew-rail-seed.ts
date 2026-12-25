@@ -38,14 +38,12 @@ for (let i = 0; i < 200; i++)
     },
     ctx,
   );
-// 分页按 created_at 取游标；同一秒内 200 条会让「更早」页无法区分，gate 加载不出 4 页。
 const seededMessages = sqlite
   .prepare("SELECT id FROM message WHERE chat_id=? ORDER BY rowid")
   .all(crew.id) as { id: string }[];
 const messageBase = Math.floor(Date.now() / 1000) - seededMessages.length;
 const stampMessage = sqlite.prepare("UPDATE message SET created_at=? WHERE id=?");
 for (const [index, row] of seededMessages.entries()) stampMessage.run(messageBase + index, row.id);
-// 直接建一条运行中的委派：本机没有 pi provider 时真实 dispatch 会失败，验收卡会变成“需要你”。
 const crewFacts = db
   .select({ epoch: chat.crewEpoch, lead: chat.leadProfileId })
   .from(chat)

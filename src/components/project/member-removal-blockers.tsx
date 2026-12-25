@@ -34,7 +34,6 @@ export function MemberRemovalBlockers({
       <div
         data-testid="member-removal-blockers"
         data-mode={mode}
-        // 清单有界滚动：页脚的动作按钮必须始终可见（长清单不能把「强制移除」推到屏幕外）。
         className="max-h-[32dvh] space-y-4 overflow-y-auto overscroll-contain pr-1 text-xs leading-6 break-words"
       >
         <p>
@@ -173,7 +172,6 @@ export function MemberRemovalBlockers({
           </section>
         ))}
       </div>
-      {/* 有界滚动区在 macOS 上默认不显示滚动条：给出一条固定的可滚动提示。 */}
       <p data-testid="member-removal-blockers-hint" className="text-xs text-muted-foreground">
         共 {details.blockers.length} 类阻塞事项；此区域可滚动查看全部。
       </p>

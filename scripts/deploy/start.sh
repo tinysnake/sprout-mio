@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 启动实例：pid 文件记进程号，健康检查通过才算启动成功。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
@@ -34,7 +33,6 @@ if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
 fi
 assert_port_free "$port"
 
-# 以 app 为工作目录，避免 runner 等相对路径命中调用者仓库。
 cd "$app"
 PORT="$port" nohup node "$app/.output/server/index.mjs" >>"$log_file" 2>&1 &
 echo $! > "$pid_file"

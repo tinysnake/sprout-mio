@@ -62,12 +62,10 @@ export function ProjectMembers({
   const [pending, setPending] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState<AppError | null>(null);
-  // 善后结果连同产生它的阻塞快照一起留住：结果面板需要它们解释「未处理的租约」。
   const [outcome, setOutcome] = useState<{
     result: ProjectMemberRemovalOutcome;
     blockers: ProjectMemberRemovalBlockers | null;
   } | null>(null);
-  // 阻塞快照独立于当前 error 存活：强制移除再次失败时，前置说明与一次确认入口不能消失。
   const [blockedError, setBlockedError] = useState<ProjectMemberRemovalBlockedError | null>(null);
 
   const byId = new Map(profiles.map((profile) => [profile.id, profile]));
@@ -129,7 +127,6 @@ export function ProjectMembers({
    */
   async function handleForceRemove() {
     if (pending || !removing) return;
-    // 阻塞快照已经在本地；请求期间保留它，确认框不会在提交中退回普通态。
     const blocked = blockedError;
     setPending(true);
     setError(null);
@@ -163,7 +160,6 @@ export function ProjectMembers({
         <p data-testid="members-count" className="text-xs text-muted-foreground">
           {members.length} 位 Agent · 1 位 Human
         </p>
-        {/* 没有可添加的 profile 时不显示入口，避免一个点了也无事可做的按钮。 */}
         {candidates.length > 0 && (
           <Button
             type="button"
@@ -190,7 +186,6 @@ export function ProjectMembers({
           {feedback}
         </p>
       )}
-      {/* 移除失败的错误在确认框内呈现，列表上方只在没有确认框时显示，避免重复诊断节点。 */}
       {error && !removing && (
         <div className="mt-4">
           <ResultError error={error} testId="members-error" />
@@ -383,7 +378,6 @@ export function ProjectMembers({
           {error && error.code !== "project_member_removal_blocked" && (
             <ResultError error={error} testId="members-error" />
           )}
-          {/* 阻塞不是意外失败：用安静的事实说明代替红色告警，避免与标题、阻止清单重复。 */}
           {blockedError && (
             <p
               data-testid="members-blocked-note"

@@ -67,7 +67,6 @@ for (const profile of profiles) {
     "running",
     {
       configSnapshot: {
-        // Preset metadata does not decide tool authorization.
         purpose: "worker",
         side: run.side,
         provider: "transport",

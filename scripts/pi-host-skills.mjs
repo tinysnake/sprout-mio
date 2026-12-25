@@ -34,7 +34,6 @@ export function jsonFile(path, fallback) {
 }
 
 export async function resolveHostSkillPaths(sdk, config) {
-  // Project 配置按分身的实际 cwd 生效。
   const settingsManager = sdk.SettingsManager.create(config.cwd, config.agentDir);
   const packageManager = new sdk.DefaultPackageManager({
     cwd: config.cwd,

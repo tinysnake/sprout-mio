@@ -23,21 +23,12 @@ import type { ProjectContext } from "./project";
 
 type LeaseEscrowRow = typeof leaseEscrow.$inferSelect;
 
-/**
- * 系统提醒的发送者标识。
- *
- * `message.senderKind` 只有 human / agent（info-hub 明确不引入合成 system Agent），所以超时提醒
- * 以这个保留的 sender id 落在挂靠所在 Group 的 chat 里。它是**直接写库消息**、不走 `sendMessage`，
- * 因此不会触发唤醒——这正是 T4 要求的「提醒消息不触发唤醒」。
- * 它没有 mention span，也不进成员表，UI 会把它显示为未知发送者（见报告里的 UI 交接点）。
- */
 export const LEASE_TIMEOUT_SENDER_ID = "sprout.lease-timeout";
 
 export type LeaseTimeoutRecipient =
   | { readonly kind: "agent"; readonly agentProfileId: string }
   | { readonly kind: "human"; readonly userId: string };
 
-/** T3：提醒对象是挂靠所在 Group 的 owner；owner 的种类决定是唤醒还是只发消息。 */
 export function leaseTimeoutOwner(row: {
   ownerKind: "human" | "agent";
   ownerId: string;
@@ -65,10 +56,6 @@ export function projectOwnerUserId(projectId: string): string | undefined {
     .get()?.createdBy;
 }
 
-/**
- * T9 的升级对象：挂靠发起者背后的人类 + Project owner，去重。
- * 升级只走 chat 消息（T4 的通道限制），所以这里只需要人类 id。
- */
 export function leaseEscalationRecipients(row: LeaseEscrowRow): LeaseTimeoutRecipient[] {
   const initiator = db
     .select({ createdBy: agentProfile.createdBy })
@@ -83,14 +70,6 @@ export function leaseEscalationRecipients(row: LeaseEscrowRow): LeaseTimeoutReci
   return [...ids].map((userId) => ({ kind: "human" as const, userId }));
 }
 
-/**
- * 超时状态机。**纯函数**：只按挂靠的接受时刻、提醒/升级事实与时限算出这一刻该做什么，
- * 任何写入都由调用方按返回的步骤执行。
- *
- * T1 计时起点是 `escrowedAt`（挂靠被接受那一刻的 `lease_escrow` 创建时间），不是申请时刻。
- * T5 只提醒一次：`notifiedAt` 有值之后不再 `remind`，只可能在**唤醒投递失败**时重试投递（T8），
- * 提醒消息本身不重发。T9 升级只在 owner 是 Agent 时发生——人类 owner 收到提醒后不再升级。
- */
 export type LeaseTimeoutStep =
   | { readonly kind: "pending"; readonly remindAt: Date }
   | {
@@ -135,16 +114,11 @@ export function leaseTimeoutStep(input: {
   return { kind: "awaiting_handling" };
 }
 
-/**
- * T8：投递失败按 `src/domain/retry.ts` 的既有间隔表重试，不新造退避、次数或间隔参数。
- * 既有间隔表用尽（返回 null）就停止重试；「超时待处理」状态仍然常驻。
- */
 export function leaseTimeoutRetryAt(attempt: number, now: Date): Date | null {
   const delay = retryDelay(attempt);
   return delay === null ? null : new Date(now.getTime() + delay);
 }
 
-/** 挂靠视图里的超时事实（只读，T6）。租约占用与权限不受这些字段影响。 */
 export function leaseTimeoutFacts(
   row: LeaseEscrowRow,
   timeouts: LeaseTimeouts,
@@ -155,7 +129,6 @@ export function leaseTimeoutFacts(
     deadlineAt: deadline.toISOString(),
     notifiedAt: row.timeoutNotifiedAt?.toISOString() ?? null,
     escalatedAt: row.timeoutEscalatedAt?.toISOString() ?? null,
-    // T5/T6：「超时待处理」常驻，直到被处理——领取、撤销、强制收回会关掉这一行，届时自然消失。
     awaitingHandling: row.state === "escrowed" && now.getTime() >= deadline.getTime(),
     ownerAutoAttemptsPaused: row.timeoutEscalatedAt !== null,
   };
@@ -194,10 +167,6 @@ function reminderContext(row: LeaseEscrowRow): ReminderContext {
   };
 }
 
-/**
- * T3/T4 的超时提醒正文。必须说清「要处理什么」：谁要用哪台 Machine、租约挂在哪个 Group、
- * 要 owner 决定归还还是继续占用。人类 owner 的版本额外说明这条提醒不触发唤醒、也不再升级。
- */
 function reminderBody(
   context: ReminderContext,
   row: LeaseEscrowRow,
@@ -227,7 +196,6 @@ function escalationBody(
   }）`;
 }
 
-/** 只写 chat 消息：不经 `sendMessage`，因此不触发唤醒（T4）。 */
 function writeReminderMessage(chatId: string, body: string, now: Date): string {
   const id = newId(ID_PREFIXES.message);
   db.insert(message)
@@ -249,14 +217,6 @@ export type LeaseTimeoutSweepResult = {
   readonly escalated: number;
 };
 
-/**
- * 推进所有活跃挂靠的超时提醒与升级（T1–T10）。
- *
- * T10：超时提醒与升级不受任何运行时开关影响，照发。
- *
- * T6：整个函数只写 message 与 lease_escrow 的四个超时列，绝不释放租约、绝不动
- * machine_lease / lease_authorization。超时不是「自动收回」。
- */
 export function sweepLeaseEscrowTimeouts(now: Date): LeaseTimeoutSweepResult {
   let reminded = 0;
   let rewoken = 0;
@@ -326,7 +286,6 @@ export function sweepLeaseEscrowTimeouts(now: Date): LeaseTimeoutSweepResult {
       }
       continue;
     }
-    // escalate：只写 chat 消息，不触发唤醒（T9），之后停止对该 owner 的自动尝试。
     db.update(leaseEscrow)
       .set({ timeoutEscalatedAt: now, timeoutNoticeAttempt: null, timeoutNoticeNextAt: null })
       .where(and(eq(leaseEscrow.id, row.id), isNull(leaseEscrow.timeoutEscalatedAt)))
@@ -346,10 +305,6 @@ type WakeOutcome =
   | { readonly ok: true }
   | { readonly ok: false; readonly attempt: number; readonly nextAt: Date | null };
 
-/**
- * 超时提醒的投递（T3/T7/T8）：先把提醒写进 chat，agent owner 再直接唤醒。
- * 唤醒失败**保留提醒消息**（提醒只发一次）并给出按既有规则算出的下一次重试时刻。
- */
 function deliverOwnerReminder(
   row: LeaseEscrowRow,
   owner: LeaseTimeoutRecipient,

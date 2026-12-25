@@ -1,5 +1,4 @@
 #!/usr/bin/env bash
-# 直接改实例里的账号密码：不依赖发信服务，忘记密码时用它。
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
