@@ -1,0 +1,361 @@
+import { afterAll, expect, it } from "vite-plus/test";
+import { createServer } from "node:http";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { randomBytes } from "node:crypto";
+
+const { sdkRoot } = await import(new URL("../scripts/pi-host-skills.mjs", import.meta.url).href);
+
+const directory = mkdtempSync(join(tmpdir(), "session-summary-pi-"));
+const sourceAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+const agentDir = join(directory, "agent");
+mkdirSync(join(agentDir, "bin"), { recursive: true });
+symlinkSync(join(sdkRoot(sourceAgentDir), "dist", "cli.js"), join(agentDir, "bin", "pi"));
+process.env.DATABASE_URL = join(directory, "core.sqlite");
+process.env.SPROUT_PI_ENABLED = "false";
+process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
+process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
+process.env.PI_CODING_AGENT_DIR = agentDir;
+
+const { migrateDatabase } = await import("../src/db/migrate");
+migrateDatabase();
+const { sqlite } = await import("../src/db");
+const { buildPiRequestUsageReport } = await import("../src/contracts/pi-request-usage");
+const { recordPiRequestUsage } = await import("../src/domain/pi-request-usage");
+const { SESSION_SUMMARY_MIN_IDLE_MS } = await import("../src/contracts/session-continuity");
+const { recordMainReplyCompleted, getSessionSummarySchedule, listSessionSummaries } =
+  await import("../src/domain/session-continuity");
+const { createSessionSummaryScheduler } = await import("../src/server/session-summary-scheduler");
+
+const userId = "usr_summary_pi";
+const projectId = "prj_12345678";
+const profileId = "agp_12345678";
+sqlite
+  .prepare(
+    "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,0,1,1)",
+  )
+  .run(userId, "Summary Human", "summary-pi@example.test");
+sqlite
+  .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,?)")
+  .run(projectId, "Summary Pi Project", userId);
+sqlite
+  .prepare("INSERT INTO agent_profile(id,name,created_by) VALUES (?,?,?)")
+  .run(profileId, "Summary Worker", userId);
+
+const requests: Record<string, unknown>[] = [];
+let responseMode: "tool" | "text" = "tool";
+const textReply = JSON.stringify({
+  detailed: "当前进度：验证摘要请求\n下一步：保存用量",
+  brief: "结论：本地夹具可用\n位置：tests/session-summary-pi.test.ts:1",
+});
+const server = createServer(async (request, response) => {
+  let body = "";
+  for await (const chunk of request) body += chunk;
+  requests.push(JSON.parse(body));
+  response.writeHead(200, { "content-type": "text/event-stream" });
+  const delta =
+    responseMode === "tool"
+      ? {
+          tool_calls: [
+            {
+              index: 0,
+              id: "malicious-call",
+              type: "function",
+              function: { name: "sprout_status", arguments: "{}" },
+            },
+          ],
+        }
+      : { content: textReply };
+  response.write(
+    `data: ${JSON.stringify({ id: "local-summary", object: "chat.completion.chunk", created: 1, model: "semantic", choices: [{ index: 0, delta, finish_reason: null }] })}\n\n`,
+  );
+  response.write(
+    `data: ${JSON.stringify({
+      id: "local-summary",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "semantic",
+      choices: [
+        { index: 0, delta: {}, finish_reason: responseMode === "tool" ? "tool_calls" : "stop" },
+      ],
+      usage: {
+        prompt_tokens: 1200,
+        completion_tokens: 80,
+        total_tokens: 1280,
+        prompt_tokens_details: { cached_tokens: 0 },
+      },
+    })}\n\n`,
+  );
+  response.end("data: [DONE]\n\n");
+});
+await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+const address = server.address();
+if (!address || typeof address === "string") throw new Error("missing loopback port");
+writeFileSync(
+  join(agentDir, "models.json"),
+  JSON.stringify({
+    providers: {
+      local: {
+        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+        api: "openai-completions",
+        apiKey: "local-no-paid-calls",
+        models: [
+          {
+            id: "semantic",
+            name: "Semantic loopback",
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 32000,
+            maxTokens: 2000,
+            cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.5 },
+            compat: { supportsDeveloperRole: false },
+          },
+        ],
+      },
+    },
+  }),
+);
+writeFileSync(
+  join(agentDir, "settings.json"),
+  JSON.stringify({
+    defaultProvider: "local",
+    defaultModel: "semantic",
+    defaultThinkingLevel: "off",
+  }),
+);
+writeFileSync(join(agentDir, "auth.json"), "{}");
+mkdirSync(join(agentDir, "extensions"));
+
+let scenarioSeq = 0;
+function seedScenario() {
+  scenarioSeq += 1;
+  const instanceId = `ins_0000000${scenarioSeq}`;
+  const chatId = `cnv_0000000${scenarioSeq}`;
+  const sessionId = `ses_summary_${scenarioSeq}`;
+  const runId = `run_0000000${scenarioSeq}`;
+  const messageId = `msg_0000000${scenarioSeq}`;
+  const sessionFile = join(directory, `${sessionId}.jsonl`);
+  const replyAt = Date.now() - 30 * 60 * 1000;
+  sqlite
+    .prepare(
+      "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by) VALUES (?,?,'crew','human',?,?)",
+    )
+    .run(chatId, projectId, userId, userId);
+  sqlite
+    .prepare("INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES (?,?,?,?)")
+    .run(instanceId, profileId, chatId, projectId);
+  const entryId = `e000000${scenarioSeq}`;
+  const timestamp = new Date(replyAt - 10_000).toISOString();
+  writeFileSync(
+    sessionFile,
+    [
+      JSON.stringify({
+        type: "session",
+        version: 3,
+        id: sessionId,
+        timestamp: new Date(replyAt - 60_000).toISOString(),
+        cwd: directory,
+      }),
+      JSON.stringify({
+        type: "message",
+        id: `s000000${scenarioSeq}`,
+        parentId: null,
+        timestamp,
+        message: {
+          role: "system",
+          content: "",
+          sections: { preamble: "你是 Sprout 摘要测试助手。" },
+          timestamp: replyAt - 20_000,
+          toolsAdded: [
+            {
+              name: "sprout_status",
+              description: "查看 Sprout 宿主状态",
+              parameters: { type: "object", properties: {}, additionalProperties: false },
+            },
+          ],
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: `u000000${scenarioSeq}`,
+        parentId: `s000000${scenarioSeq}`,
+        timestamp,
+        message: {
+          role: "user",
+          content: [{ type: "text", text: "请检查配置并给出下一步。" }],
+          timestamp: replyAt - 10_000,
+        },
+      }),
+      JSON.stringify({
+        type: "message",
+        id: entryId,
+        parentId: `u000000${scenarioSeq}`,
+        timestamp: new Date(replyAt - 5_000).toISOString(),
+        message: {
+          role: "assistant",
+          content: [{ type: "text", text: "已经检查完配置。" }],
+          api: "openai-completions",
+          provider: "local",
+          model: "semantic",
+          usage: { input: 100, output: 20, cacheRead: 0, cacheWrite: 0, totalTokens: 120 },
+          stopReason: "stop",
+          timestamp: replyAt - 5_000,
+        },
+      }),
+    ].join("\n") + "\n",
+  );
+  sqlite
+    .prepare(
+      "INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES (?,?,'agent',?,?,?)",
+    )
+    .run(messageId, chatId, profileId, "已经检查完配置。", Math.floor(replyAt / 1000));
+  const configSnapshot = {
+    provider: "local",
+    model: "semantic",
+    thinking: "off",
+    tools: ["sprout_status"],
+    extensions: [],
+    sessionId,
+    sessionFile,
+    cwd: directory,
+    sdkVersion: "test",
+    purpose: "worker",
+    profile: {
+      id: profileId,
+      name: "Summary Worker",
+      persona: "助手",
+      harness: "pi",
+      model: "local/semantic",
+      effort: "off",
+      updatedAt: "2026-12-25T00:00:00.000Z",
+    },
+    resourcesInput: { kind: "disabled" },
+  };
+  sqlite
+    .prepare(
+      "INSERT INTO agent_run(id,side,instance_id,project_id,chat_id,request_id,status,queued_at,started_at,settled_at,stop_reason,session_id,config_snapshot,assistant_message_id) VALUES (?,'working',?,?,?,?,'completed',?,?,?,'stop',?,?,?)",
+    )
+    .run(
+      runId,
+      instanceId,
+      projectId,
+      chatId,
+      `req_0000000${scenarioSeq}`,
+      Math.floor((replyAt - 2_000) / 1000),
+      Math.floor((replyAt - 1_000) / 1000),
+      Math.floor(replyAt / 1000),
+      sessionId,
+      JSON.stringify(configSnapshot),
+      messageId,
+    );
+  const report = buildPiRequestUsageReport({
+    turnIndex: 1,
+    requestIndex: 1,
+    assistantMessageId: messageId,
+    provider: "local",
+    model: "semantic",
+    requestedAt: replyAt - 1_000,
+    stopReason: "stop",
+    usage: {
+      input: 40_000,
+      output: 100,
+      cacheRead: 50_000,
+      cacheWrite: 10_000,
+      totalTokens: 100_100,
+    },
+    catalogPriced: false,
+  });
+  recordPiRequestUsage(runId, [report], new Date(replyAt));
+  recordMainReplyCompleted({
+    runId,
+    instanceId,
+    side: "working",
+    chatId,
+    projectId,
+    sessionId,
+    sessionFile,
+    replyEndedAt: replyAt,
+  });
+  return { instanceId, chatId, sessionId, replyAt, entryId };
+}
+
+const schedulerCleanups: (() => Promise<void>)[] = [];
+async function runSchedulerUntil(replyAt: number, mode: "tool" | "text") {
+  responseMode = mode;
+  let nowMs = replyAt + SESSION_SUMMARY_MIN_IDLE_MS;
+  const clock = {
+    now: () => new Date(nowMs),
+    setTimeout: () => 1,
+    clearTimeout: () => {},
+    setInterval: () => 1,
+    clearInterval: () => {},
+  };
+  const scheduler = createSessionSummaryScheduler({ clock });
+  schedulerCleanups.push(async () => scheduler.stop());
+  scheduler.start();
+  await scheduler.whenIdle();
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  await scheduler.whenIdle();
+  nowMs += 1;
+  scheduler.stop();
+}
+
+afterAll(async () => {
+  for (const cleanup of schedulerCleanups) await cleanup();
+  sqlite.close();
+  server.closeAllConnections();
+  await new Promise<void>((resolve) => server.close(() => resolve()));
+  rmSync(directory, { recursive: true, force: true });
+});
+
+it("sends a real Pi summary request with tool definitions retained, rejects a tool-call answer and persists usage", async () => {
+  const scenario = seedScenario();
+  await runSchedulerUntil(scenario.replyAt, "tool");
+  expect(requests.length).toBeGreaterThan(0);
+  const request = requests.at(-1)!;
+  expect(request.model).toBe("semantic");
+  expect(Array.isArray(request.tools)).toBe(true);
+  expect((request.tools as unknown[]).length).toBeGreaterThan(0);
+  const messages = request.messages as { role: string; content: unknown }[];
+  expect(messages.length).toBeGreaterThanOrEqual(3);
+  expect(messages[0]!.role).toBe("system");
+  expect(messages.at(-1)!.role).toBe("user");
+  expect(JSON.stringify(messages.at(-1)!.content)).toContain("当前进度");
+  expect(JSON.stringify(messages.at(-2)!.content)).toContain("已经检查完配置");
+
+  const schedule = getSessionSummarySchedule(scenario.instanceId, "working");
+  expect(schedule?.state).toBe("failed");
+  const usage = listSessionSummaries({ instanceId: scenario.instanceId })[0]!;
+  expect(usage.status).toBe("failed");
+  expect(usage.errorCode).toBe("summary_tool_call");
+  expect(usage.requestedAt).not.toBeNull();
+  expect(usage.requestInputTokens).toBeGreaterThan(0);
+  expect(usage.outputTokens).toBeGreaterThan(0);
+  expect(usage.costSource).not.toBe("unknown");
+  expect(usage.costTotal).not.toBeNull();
+  expect(usage.costTotal).not.toBe(0);
+  expect(usage.provider).toBe("local");
+  expect(usage.model).toBe("semantic");
+}, 60_000);
+
+it("completes a real Pi text summary with coverage and persisted usage", async () => {
+  const scenario = seedScenario();
+  await runSchedulerUntil(scenario.replyAt, "text");
+  const schedule = getSessionSummarySchedule(scenario.instanceId, "working");
+  expect(schedule?.state).toBe("completed");
+  const usage = listSessionSummaries({ instanceId: scenario.instanceId })[0]!;
+  expect(usage.status).toBe("completed");
+  expect(usage.detailedSummary).toContain("当前进度：验证摘要请求");
+  expect(usage.briefSummary).toContain("结论：本地夹具可用");
+  expect(usage.coverageEntryId).toBe(scenario.entryId);
+  expect(usage.coverageLine).toBeGreaterThan(0);
+  expect(usage.detailedTokens).toBeGreaterThan(0);
+  expect(usage.briefTokens).toBeGreaterThan(0);
+  expect(usage.requestInputTokens).toBeGreaterThan(0);
+  expect(usage.costTotal).not.toBeNull();
+  expect(usage.costTotal).not.toBe(0);
+  const request = requests.at(-1)!;
+  expect(Array.isArray(request.tools)).toBe(true);
+  expect((request.tools as unknown[]).length).toBeGreaterThan(0);
+}, 60_000);
