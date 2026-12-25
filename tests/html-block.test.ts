@@ -8,7 +8,7 @@ import {
 } from "../src/components/chat/html-block";
 import { ARTIFACT_APPEARANCE_MESSAGE } from "../src/components/chat/html-artifact-theme";
 import { MessageMarkdown } from "../src/components/chat/message-markdown";
-import { replyStreamView } from "../src/components/chat/reply-stream-state";
+import { replyStreamView, resolveReplyStreamTarget } from "../src/components/chat/reply-stream-state";
 
 function render(body: string) {
   return renderToStaticMarkup(createElement(MessageMarkdown, { body, mentions: [], skills: [] }));
@@ -162,5 +162,69 @@ describe("回复流弹窗正文", () => {
       text: "打开时正文",
       streaming: false,
     });
+  });
+});
+
+describe("回复流弹窗最终消息定位", () => {
+  const messages = [
+    { id: "msg_a", body: "A 的最终回复" },
+    { id: "msg_b", body: "B 的最终回复" },
+  ];
+
+  it("群聊并发 run：latest 指向别的 run 时不借用它的消息，改为按 runId 查询", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        messages,
+      }),
+    ).toEqual({ needsRunLookup: true });
+  });
+
+  it("按 runId 查询到最终消息后取对应正文，且不再重复查询", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        lookedUpMessageId: "msg_a",
+        messages,
+      }),
+    ).toEqual({ assistantMessageId: "msg_a", finalText: "A 的最终回复", needsRunLookup: false });
+  });
+
+  it("终态先到、最终消息尚未出现在列表里时继续按 runId 定位，不回退", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        latestRun: { id: "run_a", assistantMessageId: "msg_a" },
+        messages: [],
+      }),
+    ).toEqual({ assistantMessageId: "msg_a", needsRunLookup: false });
+  });
+
+  it("已结束 run 的工具记录带出产出消息时直接取正文，不需要查询", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: false,
+        settledAssistantMessageId: "msg_a",
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        messages,
+      }),
+    ).toEqual({ assistantMessageId: "msg_a", finalText: "A 的最终回复", needsRunLookup: false });
+  });
+
+  it("run 仍在活动列表里时不查询，也不把其他 run 的消息当成最终正文", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_a",
+        hasActiveRow: true,
+        latestRun: { id: "run_b", assistantMessageId: "msg_b" },
+        messages,
+      }),
+    ).toEqual({ needsRunLookup: false });
   });
 });
