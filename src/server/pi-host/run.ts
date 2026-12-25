@@ -53,7 +53,12 @@ import { issueRemoteToolGrant, revokeRemoteToolGrant } from "../remote-agent-gat
 import { machineRuntimeContext } from "../runtime";
 import { PiHostFailure, ensurePiSessionDirectory } from "./process";
 import type { PiSessionProcess } from "./process";
-import { clearRunActivity, recordRunActivity } from "./run-activity";
+import {
+  clearRunActivity,
+  readRunReplyText,
+  recordRunActivity,
+  stripBrainResultMarker,
+} from "./run-activity";
 import { resolveSideRuntime } from "./side-runtime";
 import { AGENT_SIDE, resolveSideModel } from "../../contracts/agent-execution";
 import { chatDisplayTitle } from "../../contracts/chat";
@@ -132,6 +137,14 @@ function crewDisplayName(chat: ReturnType<typeof getChat>): string {
     .all()
     .map((row: { name: string }) => row.name);
   return chatDisplayTitle(chat, names);
+}
+
+/** 最终消息正文：宿主回复流优先，runner 文本兜底；协议标记不得进入正文。 */
+function finalReplyText(runId: string, runnerText?: string): string | undefined {
+  const streamed = readRunReplyText(runId);
+  if (streamed) return streamed;
+  if (!runnerText) return undefined;
+  return stripBrainResultMarker(runnerText, true).trim() || undefined;
 }
 
 export function executeRun(
@@ -576,7 +589,14 @@ export function executeRun(
         ).pipe(Effect.ensuring(Effect.sync(() => hints.dispose())));
         yield* close;
         yield* Effect.sync(() => {
-          if (!signals.isStopping()) completeAgentRun(run.id, result.text, result.stopReason, ctx);
+          if (!signals.isStopping())
+            completeAgentRun(
+              run.id,
+              finalReplyText(run.id, result.text) ?? "",
+              result.stopReason,
+              ctx,
+              result.resultIds,
+            );
         });
       }).pipe(
         Effect.catchDefect((error) => Effect.fail(error)),
@@ -625,7 +645,11 @@ export function executeRun(
                 };
                 if (current.status === "queued") transitionAgentRun(run.id, "failed", data, ctx);
                 else
-                  settleAgentRun(run.id, { status: "failed", ...data, reply: failure.text }, ctx);
+                  settleAgentRun(
+                    run.id,
+                    { status: "failed", ...data, reply: finalReplyText(run.id, failure.text) },
+                    ctx,
+                  );
               }
             }
           }),

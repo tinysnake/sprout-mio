@@ -327,6 +327,7 @@ export class PiSessionProcess {
   ): Promise<{
     text: string;
     stopReason: string;
+    resultIds?: string[];
     usage?: AssistantBrainUsage;
   }> {
     assertPreparedPiMessage(prepared);
