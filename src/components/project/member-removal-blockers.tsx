@@ -40,7 +40,7 @@ export function MemberRemovalBlockers({
         <p>
           {force
             ? details.blockers.some((blocker) => blocker.kind === "project_lead")
-              ? "Project Lead 职责需先换任；其余事项可以逐项处理，或在确认强制移除时自动处理/保留为占用待处理。"
+              ? "项目小助理是固定成员，无法移除。"
               : "以下事项可以逐项处理后再重试常规移除；确认强制移除时，它们会被自动处理或保留为占用待处理。"
             : "先处理以下事项，再重试移除。"}
         </p>
@@ -48,22 +48,8 @@ export function MemberRemovalBlockers({
           <section key={blocker.kind} data-testid={`member-blocker-${blocker.kind}`}>
             {blocker.kind === "project_lead" && (
               <>
-                <h3 className="font-medium">Project Lead 职责</h3>
-                <p className="text-muted-foreground">
-                  现任 Project Lead 不能直接移除。请先在项目设置中换任给其他普通 Agent
-                  成员，再回来移除；没有其他合格成员时保留现任。
-                  {force ? "强制移除不能绕过换任。" : ""}
-                </p>
-                <p>
-                  <Link
-                    to="/projects/$projectId/settings"
-                    params={{ projectId: details.projectId }}
-                    data-testid="member-blocker-project-lead-link"
-                    className="underline underline-offset-3"
-                  >
-                    前往项目设置换任
-                  </Link>
-                </p>
+                <h3 className="font-medium">项目小助理</h3>
+                <p className="text-muted-foreground">每个项目必须保留一名小助理。</p>
               </>
             )}
             {blocker.kind === "active_runs" && (

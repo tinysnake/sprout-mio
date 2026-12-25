@@ -1,3 +1,4 @@
+import type { AgentSide } from "../../contracts/agent-execution";
 import { Cause, Context, Effect, Exit, Fiber, Layer, Scope } from "effect";
 
 export const POLL_INTERVAL = "100 millis";
@@ -7,7 +8,7 @@ export const POLL_INTERVAL = "100 millis";
 export const STOP_DEADLINE_MS = 5_000;
 export const STOP_DEADLINE = `${STOP_DEADLINE_MS} millis`;
 
-export type PiHostWorkItem = { readonly instanceId: string };
+export type PiHostWorkItem = { readonly instanceId: string; readonly side?: AgentSide };
 export type PiHostRun = {
   readonly runId: string;
   readonly pid: number | undefined;
@@ -43,7 +44,11 @@ export type PiHostShape = {
 
 export class PiHost extends Context.Service<PiHost, PiHostShape>()("sprout/PiHost") {}
 
-type ActiveRun = { readonly run: PiHostRun; readonly fiber: Fiber.Fiber<void> };
+type ActiveRun = {
+  readonly instanceId: string;
+  readonly run: PiHostRun;
+  readonly fiber: Fiber.Fiber<void>;
+};
 type HostPhase =
   | { readonly _tag: "Dormant" }
   | { readonly _tag: "Running"; readonly poll: Fiber.Fiber<void> }
@@ -68,17 +73,15 @@ export const makePiHostLayer = <W extends PiHostWorkItem>(
         if (signals.isStopping()) return;
         const dispatched = new Set<string>();
         for (const work of deps.loadWork()) {
-          // 去重键是 instance，不是 chat 也不是 run：一个会话里的扇出 run 属于不同 instance，
-          // 必须各自被拾起；同一 instance 同时只允许一条活跃 run（数据库部分唯一索引），
-          // 所以这个键既不漏跑也不重复跑。dispatched 只挡同一次 loadWork 里的重复行。
-          if (dispatched.has(work.instanceId) || registry.has(work.instanceId)) continue;
-          dispatched.add(work.instanceId);
+          const key = JSON.stringify([work.instanceId, work.side ?? "working"]);
+          if (dispatched.has(key) || registry.has(key)) continue;
+          dispatched.add(key);
           const run = deps.prepareRun(work, signals);
           const fiber = yield* run.body.pipe(
-            Effect.ensuring(Effect.sync(() => registry.delete(work.instanceId))),
+            Effect.ensuring(Effect.sync(() => registry.delete(key))),
             Effect.forkIn(ownerScope),
           );
-          registry.set(work.instanceId, { run, fiber });
+          registry.set(key, { instanceId: work.instanceId, run, fiber });
         }
       }).pipe(
         // prepareRun starts a child. Interruption before registration would leave it unowned and skip close at stop.
@@ -143,7 +146,10 @@ export const makePiHostLayer = <W extends PiHostWorkItem>(
         stop,
         snapshot: () => ({
           stopping: signals.isStopping(),
-          active: [...registry].map(([instanceId, { run }]) => ({ instanceId, pid: run.pid })),
+          active: [...registry.values()].map(({ instanceId, run }) => ({
+            instanceId,
+            pid: run.pid,
+          })),
         }),
         abort: (runId) => {
           for (const { run } of registry.values()) {

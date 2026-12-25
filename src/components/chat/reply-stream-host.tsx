@@ -9,6 +9,7 @@ import type {
 import type { ChatResult, Message } from "../../contracts/chat";
 import { getChatRunFn } from "../../server/functions/agent-run";
 import { ReplyStreamDialog, type ReplySession } from "./reply-stream";
+import { allActiveRunRows } from "./chat-run-display";
 import {
   createReplyStreamRunLookup,
   replyStreamView,
@@ -31,12 +32,15 @@ export function useReplyStreamOverlay({
   messages,
   runState,
   runActivityByMessage,
+  settledRunsByRun,
   loadRun,
 }: {
   chatId: string;
   messages: ChatResult<Message[]>;
   runState: AgentRunResult<ChatRunState>;
   runActivityByMessage?: ReadonlyMap<string, ChatRunActivity>;
+  /** 全部已结束记录按 runId 索引，包含没有最终消息的工作侧记录。 */
+  settledRunsByRun?: ReadonlyMap<string, ChatRunActivity>;
   /** 生产环境默认查询 run 摘要；演示场景传 null 可禁用（不调用任何服务）。 */
   loadRun?: RunLookup | null;
 }): {
@@ -55,31 +59,44 @@ export function useReplyStreamOverlay({
     setSession(null);
   }, [chatId]);
 
+  const allSettledRuns = settledRunsByRun ?? runActivityByMessage;
+
   useLayoutEffect(() => {
     if (!runState.ok) return;
-    for (const row of runState.data.active) {
+    for (const row of allActiveRunRows(runState.data)) {
       const text = row.activity?.responseStream?.text;
       if (text) remembered.current.set(row.id, text);
     }
   }, [runState]);
 
-  const activeRows = runState.ok ? runState.data.active : [];
+  const activeRows = runState.ok ? allActiveRunRows(runState.data) : [];
   const sessionRow =
     sessionRunId === null ? undefined : activeRows.find((row) => row.id === sessionRunId);
   const liveText = sessionRow?.activity?.responseStream?.text || undefined;
-  const settledActivity =
-    sessionRunId === null
-      ? undefined
-      : [...(runActivityByMessage?.values() ?? [])].find((record) => record.runId === sessionRunId);
+  const settledRecord = sessionRunId === null ? undefined : allSettledRuns?.get(sessionRunId);
+  const settledReplyText =
+    settledRecord && !settledRecord.assistantMessageId
+      ? settledRecord.activity.responseStream?.text
+      : undefined;
   const lookedUpMessageId = sessionRunId === null ? undefined : lookedUp.get(sessionRunId);
+  const latestCandidates = runState.ok
+    ? [runState.data.latest, runState.data.sides?.chat.latest, runState.data.sides?.working.latest]
+    : [];
+  const latestRun =
+    (sessionRunId === null
+      ? undefined
+      : latestCandidates.find((candidate) => candidate?.id === sessionRunId)) ??
+    (runState.ok ? runState.data.latest : null);
   const target =
     sessionRunId === null
       ? undefined
       : resolveReplyStreamTarget({
           runId: sessionRunId,
           hasActiveRow: sessionRow !== undefined,
-          settledAssistantMessageId: settledActivity?.assistantMessageId,
-          latestRun: runState.ok ? runState.data.latest : null,
+          settledAssistantMessageId: settledRecord?.assistantMessageId,
+          settledReplyText,
+          hasSettledRecord: settledRecord !== undefined,
+          latestRun,
           lookedUpMessageId,
           messages: messages.ok ? messages.data : undefined,
         });

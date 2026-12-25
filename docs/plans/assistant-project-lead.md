@@ -1,6 +1,6 @@
 # Stage 4 小助理担任项目负责人
 
-状态：产品契约已冻结，等待独立回复流合入后实施。2026-12-25 核对 `origin/main`（`69054f84`，#115）：[活动采集](../../src/server/pi-host/run-activity.ts)仍将文本块写入 `entries`，[Run 领域](../../src/domain/agent-run.ts)仍要求成功结束有 `assistantMessageId`，历史活动也依赖该字段。开工前重新 fetch，确认回复流独立于活动条目、最终消息只取回复流，并核对相应用例。
+状态：4a–4c 已实现，基于 #118 的独立回复流。
 
 ## 已确认的产品契约
 
@@ -8,7 +8,7 @@
 
 Project 的 `leadProfileId` 指向本项目小助理（`purpose = assistant`，启用 `chatSideEnabled` 和 `chatSideAssistant`）。它是只读、不可移除的项目成员。Human 无需任命或换任。旧负责人保留普通成员身份，加入顺序不再决定负责人。系统事件、主动沟通的 `project_lead`、Crew lead、Task 默认负责人和 `dispatchLeadProfileId` 都解析到同一个小助理。委派执行者仍须是普通 worker。
 
-实施 4a 前需 Human 决定项目没有小助理或有多位小助理时如何确定唯一负责人，包括新建项目和旧库迁移。现有 Profile 的名称按 owner 唯一，成员关系按 Project 建立，无法从名称或加入顺序推断归属。迁移前先统计候选数，禁止静默替 Human 选择或删除成员。
+每个项目有且仅有一名小助理。新建项目或迁移旧项目缺少小助理时，在事务内自动创建并加入。禁止添加第二名、移除、强制移除或删除项目小助理。存量多位时按加入时间、Profile ID 稳定排序，保留首位的项目成员身份，其余 Profile 和历史记录保留。
 
 ### 入口与会话
 
@@ -30,7 +30,7 @@ Project 的 `leadProfileId` 指向本项目小助理（`purpose = assistant`，�
 
 仅小助理自身 Human DM 的工作侧在完成、失败、中止、中断或提出 Human 问题时触发。结束路径和提问路径共用同一写入操作。在状态落库事务中写内部输入，以 `(chatId, workingRunId)` 唯一约束去重，先提问后结束也只投一次。输入注明“这是你自己的工作侧结果”，附工作 run ID、状态、摘要或末次回复摘录及展开原记录查看全文的提示。只在原 Chat 内解析引用。对话侧结束不触发回传。
 
-输入自身保存排队与投递状态，重启后恢复未投递输入。对话侧忙时排队，禁止 steer 或打断当前回合。仅相邻成功结果可合并，失败和提问逐条处理。对话侧主动告知 Human 结果、问题或失败。内部输入从气泡、未读、预览、历史、搜索、话题锚点、观察和 watch 摘要中排除。回传无需调用 `sprout_observe`，该工具继续服务其他只读查询。复用[既有内部唤醒](../../src/domain/assistant-brain-wake.ts)的来源隔离和跳过打断语义，去掉结果表依赖及领取、确认、取代流程。
+输入自身保存排队与投递状态，重启后恢复未投递输入。对话侧忙时排队，禁止 steer 或打断当前回合。仅相邻成功结果可合并，失败和提问逐条处理。对话侧主动告知 Human 结果、问题或失败。内部输入从气泡、未读、预览、历史、搜索、话题锚点、观察和 watch 摘要中排除。回传无需调用 `sprout_observe`，该工具继续服务其他只读查询。[交办与回传](../../src/domain/assistant-dispatch.ts)共用持久输入和运行侧隔离。
 
 ## 编排单元与验收
 
@@ -56,4 +56,7 @@ Project 的 `leadProfileId` 指向本项目小助理（`purpose = assistant`，�
 
 按[验证约定](../verification.md)执行每步 typecheck 和相关单测，覆盖成员、协作、话题、自动化、Task、助理、旧任务归档。复跑 `crew-delegation`、`n-pi-session`、`o-turn-semantics`、`assistant-core`、`crew-resource` 及受影响的协作 UI 和其他领域门禁。每步同步功能地图与现行契约，最终核查旧术语和入口。真实模型记录交办、工作期间追问、工作侧提问与答复的 run ID 和消息次数。桌面及手机记录真实页面证据和 Human 结论，跳过项单列原因。
 
-当前仅完成契约与计划。4a、4b、4c、真实模型及 Human 页面验收均待执行。
+- `pnpm typecheck` 通过；`pnpm exec vp test run --exclude tests/worker-report-budget.test.ts` 通过 113 个测试文件、963 项。随后新增宿主并发回归，旧版只启动对话侧，新版同时启动两侧且等待同侧后继。该文件 3 项全过。内部输入接手回归先复现 `task_input_invalid`，修复后与归档迁移合计 30 项通过。
+- 门禁 `crew-delegation`、`n-pi-session`、`o-turn-semantics`、`assistant-core`、`crew-resource`、`p6c-member-removal`、`p8c-removal-integration`、`run-attention`、`p8b-timeout`、`l-docs` 均通过。Worker 实进程报文文件在当前 Linux 宿主上失败，基线复现相同的协议收口错误，实际 Worker 仅支持 macOS 和 Windows。
+- `bash scripts/verify/project-lead-collab-ui.sh` 在生产构建中通过桌面及 390px 窄屏 13 项。证据目录为 `.verify/project-lead-collab-ui/run.bqVkNC/evidence`，双侧运行 `run_790443cf`、`run_0703d6f3` 的工作记录截图为 `20-assistant-work-reply-desktop.png`、`21-assistant-work-reply-narrow.png`。
+- 真实模型门禁要求显式配置 `SPROUT_VERIFY_PI_MODEL`，本次缺少该配置。浏览器门禁使用协议夹具；Human 页面确认待单独记录。

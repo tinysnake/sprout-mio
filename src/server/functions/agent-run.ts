@@ -6,8 +6,11 @@ import {
   chatRunActivitiesInput,
   chatRunStateInput,
   chatRunSelectionInput,
+  type ChatRunActiveRun,
+  type ChatRunSideState,
   type ChatRunSummary,
 } from "../../contracts/agent-run";
+import type { AgentSide } from "../../contracts/agent-execution";
 import type {
   AgentRun,
   AgentRunResult,
@@ -37,7 +40,6 @@ async function serverDeps() {
 }
 type ServerDeps = Awaited<ReturnType<typeof serverDeps>>;
 type DiagnosticRecorder = (input: DiagnosticInput) => boolean;
-
 async function failure(
   error: unknown,
   requestId: string,
@@ -90,25 +92,41 @@ export async function getChatRunStateBoundary(
   return agentRunBoundary<ChatRunState>(headers, requestId, (deps, context) => {
     const parsed = chatRunStateInput.safeParse(raw);
     if (!parsed.success) return invalidInput(parsed.error, requestId);
-    const latest = deps.latestAgentRun(parsed.data.chatId, context);
     const { piHostSnapshot } = deps;
+    const readSide = (side: AgentSide): ChatRunSideState => {
+      const latest = deps.latestAgentRun(parsed.data.chatId, context, side);
+      const active = deps
+        .listActiveAgentRuns(parsed.data.chatId, context, side)
+        .map((row): ChatRunActiveRun => {
+          const activity = readRunActivity(row.id);
+          return {
+            id: row.id,
+            side,
+            instanceId: row.instanceId,
+            queuedAt: row.queuedAt,
+            status: row.status,
+            ...(row.originRunId ? { originRunId: row.originRunId } : {}),
+            ...(row.attention ? { attention: row.attention } : {}),
+            ...(activity ? { activity } : {}),
+          };
+        });
+      return {
+        latest,
+        active,
+        inputs: latest ? deps.listAgentRunInputs(latest.id, context) : [],
+      };
+    };
+    const chat = readSide("chat");
+    const working = readSide("working");
+    // 顶层保持给单侧读取者：有对话侧记录时（小助理 DM）优先对话侧，否则回落工作侧。
+    const primary = chat.latest !== null || chat.active.length > 0 ? chat : working;
     return ok(
       {
         enabled: piHostSnapshot().enabled,
-        active: deps
-          .listActiveAgentRuns(parsed.data.chatId, context)
-          .map(({ id, instanceId, status, attention }) => {
-            const activity = readRunActivity(id);
-            return {
-              id,
-              instanceId,
-              status,
-              ...(attention ? { attention } : {}),
-              ...(activity ? { activity } : {}),
-            };
-          }),
-        latest,
-        inputs: latest ? deps.listAgentRunInputs(latest.id, context) : [],
+        active: primary.active,
+        latest: primary.latest,
+        inputs: primary.inputs,
+        sides: { chat, working },
       },
       requestId,
     );

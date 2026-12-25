@@ -10,7 +10,8 @@ const { migrateDatabase } = await import("../src/db/migrate");
 const { db, sqlite } = await import("../src/db");
 const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { createProject } = await import("../src/domain/project");
-const { addProjectMember, createAgentProfile } = await import("../src/domain/agent");
+const { addProjectMember, createAgentProfile, getAgentProfile } =
+  await import("../src/domain/agent");
 const { createDirectChat, sendMessage } = await import("../src/domain/chat");
 const { createThread } = await import("../src/domain/thread");
 const { dispatchDelegation } = await import("../src/domain/delegation");
@@ -30,8 +31,8 @@ const project = createProject({ name: "Child Sessions" }, human);
 const lead = createAgentProfile({ name: "Lead", persona: "", harness: "pi" }, human);
 const worker = createAgentProfile({ name: "Worker", persona: "", harness: "pi" }, human);
 const other = createAgentProfile({ name: "Other", persona: "", harness: "pi" }, human);
-const assistant = createAgentProfile({ name: "Assistant", purpose: "assistant" }, human);
-for (const agent of [lead, worker, other, assistant]) addProjectMember(project.id, agent.id, human);
+const assistant = getAgentProfile(project.leadProfileId!, human);
+for (const agent of [lead, worker, other]) addProjectMember(project.id, agent.id, human);
 const crew = createCrewChat(
   project.id,
   crewInput({
@@ -39,11 +40,12 @@ const crew = createCrewChat(
     title: "Child Crew",
     members: [
       { kind: "human", id: userId },
+      { kind: "agent", id: assistant.id },
       { kind: "agent", id: lead.id },
       { kind: "agent", id: worker.id },
       { kind: "agent", id: other.id },
     ],
-    initialOwner: { kind: "agent", id: lead.id },
+    initialOwner: { kind: "agent", id: assistant.id },
   }),
   { kind: "human", userId, ctx: human },
 );
@@ -124,8 +126,13 @@ describe("Child session rails", () => {
       /只能从 DM 或 Crew 开启话题/,
     );
     const assistantDm = createDirectChat(project.id, assistant.id, human);
-    expect(() => createThread({ parentChatId: assistantDm.chat.id }, human)).toThrow(
-      /小助手不支持子话题/,
+    const assistantTopic = createThread({ parentChatId: assistantDm.chat.id }, human);
+    expect(assistantTopic.chat.kind).toBe("thread");
+    const assistantRail = listChildSessions(
+      { projectId: project.id, chatId: assistantDm.chat.id },
+      human,
     );
+    expect(assistantRail.topics.map((card) => card.chatId)).toEqual([assistantTopic.chat.id]);
+    expect(assistantRail.delegations.active).toEqual([]);
   });
 });

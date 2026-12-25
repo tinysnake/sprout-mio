@@ -78,16 +78,6 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     expect(dm.canRenameTitle).toBe(true);
   });
 
-  it("大脑协作标题固定，不能重命名", () => {
-    const facts = factsFor(
-      { kind: "collab", collabKind: "brain", ownerKind: "human", ownerId: "usr_owner" },
-      human("usr_owner"),
-    );
-    expect(facts.canChangeMembers).toBe(false);
-    expect(facts.canChangeLead).toBe(false);
-    expect(facts.canRenameTitle).toBe(false);
-  });
-
   it("判定值与能力表的档位同源：member 档对 Human 开，owner 档看归属", () => {
     expect(CHAT_CAPABILITIES.member_add.human).toBe("member");
     expect(CHAT_CAPABILITIES.lead_change.human).toBe("owner");
@@ -97,27 +87,29 @@ describe("chat 治理事实（领域算、页面只读）", () => {
 });
 
 describe("治理段文案读 facts，不再自己判身份", () => {
-  it("能换 lead 的治理者看到条件是当前 Human owner", () => {
+  it("能改成员的 Human 看到 Crew 由项目小助理负责", () => {
     const facts = factsFor(
       { kind: "crew", ownerKind: "agent", ownerId: "agp_1", projectCreatedBy: "usr_owner" },
       human("usr_owner"),
     );
-    expect(governanceNote("crew", facts)).toContain("lead 变更需要当前 Human owner");
+    expect(governanceNote("crew", facts)).toBe("Crew 由项目小助理负责。");
   });
 
-  it("非兜底者看到的是「当前身份不能变更 lead」", () => {
+  it("非兜底 Human 仍能改成员，看到 Crew 由项目小助理负责", () => {
     const facts = factsFor(
       { kind: "crew", ownerKind: "agent", ownerId: "agp_1", projectCreatedBy: "usr_owner" },
       human("usr_other"),
     );
-    const note = governanceNote("crew", facts);
-    expect(note).toContain("当前身份不能变更 lead");
-    expect(note).toContain("Agent 不参与治理");
+    expect(facts.canChangeMembers).toBe(true);
+    expect(facts.readOnlyReason).toBeUndefined();
+    expect(governanceNote("crew", facts)).toBe("Crew 由项目小助理负责。");
   });
 
   it("Agent 行动者看到领域给的只读原因", () => {
-    const note = governanceNote("crew", factsFor(crew, agent("agp_1")));
-    expect(note).toContain("Agent 不参与治理");
+    const facts = factsFor(crew, agent("agp_1"));
+    const note = governanceNote("crew", facts);
+    expect(note).toBe(facts.readOnlyReason!);
+    expect(note).toContain("Agent");
   });
 
   it("DM 没有治理文案", () => {

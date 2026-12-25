@@ -28,22 +28,16 @@ import {
   environmentLease,
   task,
 } from "../../src/db/schema";
-import { addProjectMember, createAgentProfile } from "../../src/domain/agent";
-import {
-  addCrewMember,
-  createDirectChat,
-  ensureInstance,
-  getChat,
-  setCrewLead,
-} from "../../src/domain/chat";
+import { addProjectMember, createAgentProfile, getAgentProfile } from "../../src/domain/agent";
+import { createDirectChat, ensureInstance } from "../../src/domain/chat";
 
 import { mutateTask } from "../../src/domain/task";
-import { createProject, setProjectLead } from "../../src/domain/project";
+import { createProject } from "../../src/domain/project";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
 import { openInitialMembership } from "../../src/server/membership";
 import { createCrewChat, crewInput } from "./crew-chat";
 
-export function setup({ stayingLead = false } = {}) {
+export function setup() {
   migrateDatabase();
   const userId = "p6c-human";
   sqlite
@@ -53,30 +47,24 @@ export function setup({ stayingLead = false } = {}) {
     .run(userId, userId, "p6c@example.test");
   const ctx = { userId, requestId: newId(ID_PREFIXES.request) };
   const project = createProject({ name: "P6c" }, ctx);
+  const assistant = getAgentProfile(project.leadProfileId!, ctx);
   const agent = createAgentProfile({ name: "Leaving", persona: "", harness: "pi" }, ctx);
   addProjectMember(project.id, agent.id, ctx);
-  const lead = stayingLead
-    ? createAgentProfile({ name: "Staying lead", persona: "", harness: "pi" }, ctx)
-    : agent;
-  if (stayingLead) {
-    addProjectMember(project.id, lead.id, ctx);
-    setProjectLead(project.id, lead.id, ctx);
-  }
   const dm = createDirectChat(project.id, agent.id, ctx);
   const group = createCrewChat(
     project.id,
     crewInput({
       projectId: project.id,
       title: "Group",
-      initialOwner: { kind: "agent", id: lead.id },
+      initialOwner: { kind: "agent", id: agent.id },
       members: [
         { kind: "human", id: userId },
         { kind: "agent", id: agent.id },
-        ...(stayingLead ? [{ kind: "agent" as const, id: lead.id }] : []),
       ],
     }),
     { kind: "human", userId, ctx },
   );
+  db.update(chat).set({ leadProfileId: assistant.id }).where(eq(chat.id, group.id)).run();
   const instance = ensureInstance(group.id, agent.id, ctx);
   const channel = db
     .select()
@@ -88,18 +76,6 @@ export function setup({ stayingLead = false } = {}) {
       "INSERT OR IGNORE INTO chat_member(chat_id,member_kind,member_id,added_at) VALUES (?,'agent',?,?)",
     )
     .run(channel.id, agent.id, 1);
-  if (stayingLead) {
-    addCrewMember(channel.id, { kind: "agent", id: lead.id }, channel.governanceRevision, {
-      kind: "human",
-      userId,
-      ctx,
-    });
-    setCrewLead(channel.id, lead.id, getChat(channel.id, ctx).governanceRevision, {
-      kind: "human",
-      userId,
-      ctx,
-    });
-  }
   const bootId = newId(ID_PREFIXES.boot);
   sqlite
     .prepare(
@@ -123,8 +99,8 @@ export function setup({ stayingLead = false } = {}) {
   return {
     ctx,
     project,
+    assistant,
     agent,
-    lead,
     dm,
     group,
     instance,
@@ -134,7 +110,7 @@ export function setup({ stayingLead = false } = {}) {
     makeMachine,
   };
 }
-export type Fixture = Omit<ReturnType<typeof setup>, "lead">;
+export type Fixture = ReturnType<typeof setup>;
 export function seedRun(
   f: Fixture,
   status: typeof agentRun.$inferSelect.status = "queued",

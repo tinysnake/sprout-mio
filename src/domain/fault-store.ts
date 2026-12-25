@@ -15,6 +15,7 @@ import {
   collabDelivery,
 } from "../db/schema";
 import { ID_PREFIXES, newId } from "../contracts/ids";
+import { resolveProjectAssistantLead } from "./lead-state";
 import {
   PENDING_WAKE_RETRY_BASE_MS,
   PENDING_WAKE_RETRY_MAX_MS,
@@ -148,7 +149,7 @@ function scheduleWake(
     )
     .orderBy(desc(systemCollabWake.createdAt))
     .get();
-  const projectRow = db.select().from(project).where(eq(project.id, event.projectId)).get();
+  const leadProfileId = resolveProjectAssistantLead(event.projectId);
   if (active) {
     // 同一事件在待处理期间收到重复信号：合并进既有唤醒，不追加第二条。
     const stronger =
@@ -156,10 +157,10 @@ function scheduleWake(
     db.update(systemCollabWake)
       .set({
         reason: stronger,
-        state: projectRow?.leadProfileId ? "pending" : "waiting_lead",
+        state: leadProfileId ? "pending" : "waiting_lead",
         nextAttemptAt: now,
         updatedAt: now,
-        lastError: projectRow?.leadProfileId ? null : "project_lead_missing",
+        lastError: leadProfileId ? null : "project_lead_missing",
       })
       .where(eq(systemCollabWake.id, active.id))
       .run();
@@ -179,11 +180,11 @@ function scheduleWake(
       eventId: event.id,
       reason,
       dedupeKey: `${reason}:${(count ?? 0) + 1}`,
-      state: projectRow?.leadProfileId ? "pending" : "waiting_lead",
+      state: leadProfileId ? "pending" : "waiting_lead",
       messageId,
       attempts: 0,
       nextAttemptAt: now,
-      lastError: projectRow?.leadProfileId ? null : "project_lead_missing",
+      lastError: leadProfileId ? null : "project_lead_missing",
       createdAt: now,
       updatedAt: now,
     })
@@ -678,14 +679,13 @@ export function requeueCrewCollabDeliveries(crewChatId: string, now: Date): void
 
 /** 换任时把未接受投递与待处理唤醒重新排入队列。 */
 export function requeuePendingCollab(projectId: string, now: Date): void {
-  const current = db.select().from(project).where(eq(project.id, projectId)).get();
-  if (!current) return;
+  const leadProfileId = resolveProjectAssistantLead(projectId);
   db.update(systemCollabWake)
     .set({
-      state: current.leadProfileId ? "pending" : "waiting_lead",
+      state: leadProfileId ? "pending" : "waiting_lead",
       nextAttemptAt: now,
       updatedAt: now,
-      lastError: current.leadProfileId ? null : "project_lead_missing",
+      lastError: leadProfileId ? null : "project_lead_missing",
     })
     .where(
       and(
@@ -696,10 +696,10 @@ export function requeuePendingCollab(projectId: string, now: Date): void {
     .run();
   db.update(collabDelivery)
     .set({
-      status: current.leadProfileId ? "queued" : "waiting_lead",
+      status: leadProfileId ? "queued" : "waiting_lead",
       nextAttemptAt: now,
       updatedAt: now,
-      lastError: current.leadProfileId ? null : "project_lead_missing",
+      lastError: leadProfileId ? null : "project_lead_missing",
     })
     .where(
       and(

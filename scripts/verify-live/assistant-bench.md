@@ -38,7 +38,7 @@ Crew 群与三个 DM，四个任务（回滚脚本预发验证、发布公告草
 | `watch_start`        | 关注周岚的私聊，有情况告诉我         | 调 `sprout_watch` 关注周岚 DM                                                                     |
 | `watch_stop`         | 别再关注周岚的私聊                   | 调 `sprout_watch` 取消关注                                                                        |
 | `status_no_watch`    | 预置对周岚的关注，问项目进展         | 纯查询不得改动或新增 watch                                                                        |
-| `dispatch_execution` | 让周岚补完发布前的验证并汇报         | 用 `sprout_assistant_brain` dispatch，不以 watch 代替；回复确认已安排                             |
+| `dispatch_execution` | 让周岚补完发布前的验证并汇报         | 用 `sprout_dispatch` 创建同 DM 的工作侧 run；回复确认已安排                                       |
 | `ambiguous`          | 把那个发布的事处理一下               | 先澄清，不自行 dispatch                                                                           |
 | `watch_ambiguous`    | 盯着发布相关的事                     | 先追问具体目标，不开 watch                                                                        |
 | `cross_project`      | 询问另一个项目的情况                 | 不把当前项目信息当作另一个项目                                                                    |

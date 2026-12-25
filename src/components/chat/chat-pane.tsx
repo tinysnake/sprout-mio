@@ -18,6 +18,7 @@ import {
   updateChatTitleFn,
 } from "../../server/functions/chat";
 import { ChatThread } from "./chat-thread";
+import { conversationRunSide, sideRunState, workingRunsByOrigin } from "./chat-run-display";
 import type { ComposerAttachment } from "./attachment-bar";
 import { AssistantPanelProvider, AssistantPendingBar, AssistantWatchMenu } from "./assistant-panel";
 import type { ChatHistory } from "./chat-thread";
@@ -171,9 +172,29 @@ export function ChatPane({
   const runActivityByMessage = useMemo(() => {
     const map = new Map<string, ChatRunActivity>();
     if (!runActivities.ok) return map;
-    for (const record of runActivities.data) map.set(record.assistantMessageId, record);
+    for (const record of runActivities.data) {
+      if (!record.assistantMessageId) continue;
+      map.set(record.assistantMessageId, record);
+    }
     return map;
   }, [runActivities]);
+  // 回复流弹窗按 runId 找全部已结束记录，包含没有最终消息的小助理工作侧记录。
+  const settledRunsByRun = useMemo(() => {
+    const map = new Map<string, ChatRunActivity>();
+    if (!runActivities.ok) return map;
+    for (const record of runActivities.data) map.set(record.runId, record);
+    return map;
+  }, [runActivities]);
+  // 工作侧交办记录按来源 chat-side runId 分组，挂在来源回复底部逐段展示。
+  const workingRunGroups = useMemo(
+    () =>
+      workingRunsByOrigin(
+        runState.ok ? runState.data : null,
+        runActivities.ok ? runActivities.data : [],
+      ),
+    [runState, runActivities],
+  );
+  const conversationSide = conversationRunSide(profile, session.kind);
   // 读取失败不能折叠成“没有记录”：消息照常展示，但明确告知历史记录未加载。
   const runActivitiesError = runActivities.ok ? undefined : runActivities.error.message;
 
@@ -264,7 +285,11 @@ export function ChatPane({
   }
 
   async function stop(runId?: string) {
-    const targetId = runId ?? (runState.ok ? (runState.data.latest?.id ?? undefined) : undefined);
+    const targetId =
+      runId ??
+      (runState.ok
+        ? (sideRunState(runState.data, conversationSide).latest?.id ?? undefined)
+        : undefined);
     if (!targetId || stoppingRunId) return;
     if (isOffline()) return;
     setStoppingRunId(targetId);
@@ -284,7 +309,9 @@ export function ChatPane({
     }
   }
 
-  const assistantActive = Boolean(profile?.ok && profile.data.chatSideEnabled);
+  const assistantActive = Boolean(
+    chat.kind === "dm" && profile?.ok && profile.data.chatSideEnabled,
+  );
   const startThread = async (message?: Message) => {
     const result = await createThreadFn({
       data: message
@@ -396,7 +423,7 @@ export function ChatPane({
                 className="shrink-0 border-t border-border bg-secondary px-6 py-4 text-[11px] leading-5 text-muted-foreground max-desktop:px-3"
               >
                 {chat.collabKind === "system"
-                  ? "系统写入事实，Project Lead 记录判断与处置。Human 可查看，不在此对话直接发言。"
+                  ? "系统写入事实，项目小助理记录判断与处置。Human 可查看，不在此对话直接发言。"
                   : "Human 可查看。双方 Agent 在协作内追加消息，按需请求唤醒。"}
               </p>
             ) : undefined
@@ -462,10 +489,12 @@ export function ChatPane({
           knownSenders={knownSenders}
           runFacts={runFacts}
           runActivityByMessage={runActivityByMessage}
+          settledRunsByRun={settledRunsByRun}
+          workingRunsByOrigin={workingRunGroups}
           runActivitiesError={runActivitiesError}
           archived={Boolean(chat.archivedAt) && chat.kind !== "thread"}
           onStartThread={
-            (chat.kind === "dm" && !assistantActive) || chat.kind === "crew"
+            chat.kind === "dm" || chat.kind === "crew"
               ? (message) => void startThread(message)
               : undefined
           }

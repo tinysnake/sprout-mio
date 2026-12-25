@@ -23,7 +23,7 @@ import {
   collectProjectMemberRemovalBlockers,
   removeProjectMember,
 } from "../../src/domain/agent";
-import { addCrewMember, createDirectChat, ensureInstance, getChat } from "../../src/domain/chat";
+import { createDirectChat, ensureInstance } from "../../src/domain/chat";
 import { chatGovernanceFacts } from "../../src/domain/chat-capabilities";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
 import { createProject } from "../../src/domain/project";
@@ -42,12 +42,14 @@ import {
   seedTask,
   blocked,
 } from "./p6c-member-fixture";
-import { createCrewChat, setChatOwnerCompat, crewInput } from "./crew-chat";
+import { createCrewChat, crewInput } from "./crew-chat";
 
-const f = setup({ stayingLead: true });
+const f = setup();
 const collect = () => collectProjectMemberRemovalBlockers(f.project.id, f.agent.id);
 const remove = () => removeProjectMember(f.project.id, f.agent.id, f.ctx);
 const pass = (name: string) => console.log(`PASS ${name}`);
+const setRawCrewLead = (chatId: string, profileId: string) =>
+  db.update(chat).set({ leadProfileId: profileId }).where(eq(chat.id, chatId)).run();
 function rejectsUnchanged(kind: string) {
   const before = snapshot();
   const error = blocked(remove);
@@ -128,19 +130,9 @@ assert.equal(
     .length,
   0,
 );
-setChatOwnerCompat(
-  f.group.id,
-  { kind: "agent", id: f.agent.id },
-  getChat(f.group.id, f.ctx).governanceRevision,
-  human,
-);
+for (const crewId of [f.group.id, f.channel.id, unprovisionedGroup.id])
+  setRawCrewLead(crewId, f.agent.id);
 rejectsUnchanged("owner_duties");
-setChatOwnerCompat(
-  f.channel.id,
-  { kind: "agent", id: f.agent.id },
-  getChat(f.channel.id, f.ctx).governanceRevision,
-  human,
-);
 db.update(chat).set({ archivedAt: new Date() }).where(eq(chat.id, f.group.id)).run();
 const ownerBlock = collect()[0];
 assert.equal(ownerBlock.kind, "owner_duties");
@@ -156,22 +148,10 @@ const facts = chatGovernanceFacts(
 assert.equal(facts.canChangeLead, true);
 assert.equal(facts.canChangeMembers, true);
 db.update(chat).set({ archivedAt: null }).where(eq(chat.id, f.group.id)).run();
-for (const crewId of [f.group.id, f.channel.id, unprovisionedGroup.id]) {
-  addCrewMember(
-    crewId,
-    { kind: "agent", id: f.lead.id },
-    getChat(crewId, f.ctx).governanceRevision,
-    human,
-  );
-  setChatOwnerCompat(
-    crewId,
-    { kind: "agent", id: f.lead.id },
-    getChat(crewId, f.ctx).governanceRevision,
-    human,
-  );
-}
+for (const crewId of [f.group.id, f.channel.id, unprovisionedGroup.id])
+  setRawCrewLead(crewId, f.assistant.id);
 assert.deepEqual(collect(), [], "普通 worker 不承担 lead 职责");
-pass("blockers.lead-duties.resolved-by-transfer");
+pass("blockers.owner-duties.resolved-by-transfer");
 
 const task1 = seedTask(f);
 rejectsUnchanged("dm_assigned_tasks");
@@ -190,7 +170,7 @@ assert.deepEqual(
 pass("blockers.dm-assigned-tasks.excludes-other-states-and-group");
 
 // ── 跨 Project 对照组（设计 §2.1 最后一行、core-scope「移除不影响其他 Projects」）：
-// 同一个 Agent profile 在 B 里同时拥有 run、held 租约、Group owner、Project Lead 职责和 DM assigned Task。
+// 同一个 Agent profile 在 B 里同时拥有 run、held 租约、Group owner 和 DM assigned Task。
 // A 的阻塞与移除都不得碰到 B 的任何一行。
 const projectB = createProject({ name: "P6c Other" }, f.ctx);
 addProjectMember(projectB.id, f.agent.id, f.ctx);
@@ -209,6 +189,7 @@ const groupB = createCrewChat(
   human,
 );
 const instanceB = ensureInstance(groupB.id, f.agent.id, f.ctx);
+setRawCrewLead(groupB.id, f.agent.id);
 const runB = newId(ID_PREFIXES.run);
 db.insert(agentRun)
   .values({
@@ -256,15 +237,14 @@ mutateTask(
 const blockersB = collectProjectMemberRemovalBlockers(projectB.id, f.agent.id);
 assert.deepEqual(
   blockersB.map((group) => group.kind),
-  ["active_runs", "leases", "owner_duties", "project_lead", "dm_assigned_tasks"],
-  "the control Project must own all five responsibility classes",
+  ["active_runs", "leases", "owner_duties", "dm_assigned_tasks"],
+  "the control Project must own all four removable-worker responsibility classes",
 );
 const serializedB = JSON.stringify(blockersB);
 const crossProjectIds: [string, string][] = [
   ["run", runB],
   ["lease", machineKeyB.machineId],
   ["owner duty", groupB.id],
-  ["Project Lead", projectB.id],
   ["DM task", taskB.id],
 ];
 for (const [label, id] of crossProjectIds)
@@ -274,7 +254,7 @@ for (const [label, id] of crossProjectIds)
   );
 for (const [label, id] of crossProjectIds)
   assert.ok(!JSON.stringify(collect()).includes(id), `A blockers must not mention B's ${label}`);
-/** B 的五类责任行，逐字段（不接受只比 id）在 A 移除前后比对。 */
+/** B 的责任与归属行，逐字段（不接受只比 id）在 A 移除前后比对。 */
 const crossProjectRows = () =>
   JSON.stringify(
     [
@@ -301,7 +281,27 @@ const crossProjectRows = () =>
       rows: rows.map((row: unknown) => JSON.stringify(row)).sort(),
     })),
   );
+const projectBLead = db
+  .select({ leadProfileId: project.leadProfileId })
+  .from(project)
+  .where(eq(project.id, projectB.id))
+  .get()?.leadProfileId;
+assert.ok(
+  projectBLead && projectBLead !== f.assistant.id,
+  "each Project has its own assistant lead",
+);
 pass("blockers.cross-project.same-profile-control-group");
+
+const beforeAssistantRefusal = snapshot();
+let assistantRefusal: unknown;
+try {
+  removeProjectMember(f.project.id, f.assistant.id, f.ctx);
+} catch (error) {
+  assistantRefusal = error;
+}
+assert.ok(assistantRefusal, "assistant cannot be removed");
+assert.deepEqual(snapshot(), beforeAssistantRefusal, "refused assistant removal writes nothing");
+pass("assistant.remove-refused-without-writes");
 
 const busyRun = seedRun(f);
 const busyLease = seedLease(f);
@@ -362,12 +362,7 @@ db.update(environmentLease)
   .set({ state: "free", holderInstanceId: null, ownerKind: null, holderCrewChatId: null })
   .where(eq(environmentLease.environmentId, busyLease.key.environmentId))
   .run();
-setChatOwnerCompat(
-  f.channel.id,
-  { kind: "agent", id: f.lead.id },
-  getChat(f.channel.id, f.ctx).governanceRevision,
-  human,
-);
+setRawCrewLead(f.channel.id, f.assistant.id);
 for (const row of db
   .select()
   .from(task)

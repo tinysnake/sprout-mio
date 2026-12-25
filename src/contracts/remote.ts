@@ -22,10 +22,6 @@ import {
   collabWriteResultSchema,
   systemEventReportSchema,
 } from "./collab";
-import {
-  assistantBrainControlInputSchema,
-  assistantBrainSubmitInputSchema,
-} from "./assistant-brain";
 import { chatSessionSchema, messageCursorSchema, messageSchema } from "./chat";
 import { crewMutateInputSchema, delegationMutateInputSchema } from "./delegation";
 import {
@@ -784,17 +780,20 @@ export const infoHubGetCall = z.strictObject({
 export const infoHubGetResponseSchema = infoHubViewSchema;
 export type InfoHubGetResponse = z.infer<typeof infoHubGetResponseSchema>;
 
+export const assistantDispatchInputSchema = z.strictObject({
+  projectId: id(ID_PREFIXES.project),
+  body: z.string().trim().min(1, "消息不能为空").max(8000, "消息最多 8000 字"),
+});
+export const assistantDispatchResponseSchema = z.strictObject({ runId: runIdSchema });
+export type AssistantDispatchResponse = z.infer<typeof assistantDispatchResponseSchema>;
+
 export const remoteAgentRequestSchema = z.strictObject({
   version: z.literal(2),
   call: z.discriminatedUnion("type", [
     ...assistantCallSchema.options,
     z.strictObject({
-      type: z.literal("assistant_brain_control"),
-      input: assistantBrainControlInputSchema,
-    }),
-    z.strictObject({
-      type: z.literal("assistant_brain_submit"),
-      input: assistantBrainSubmitInputSchema,
+      type: z.literal("dispatch"),
+      input: assistantDispatchInputSchema,
     }),
     z.strictObject({ type: z.literal("lease_mutate"), input: agentMutationInputSchema }),
     z.strictObject({ type: z.literal("lease_get"), input: leaseReadInputSchema }),

@@ -32,6 +32,7 @@ import {
 } from "../db/schema";
 import { attachDelegationInput } from "./agent-run";
 import { ensureInstance } from "./chat";
+import { resolveProjectAssistantLead } from "./lead-state";
 import { agentRunInput, message, project } from "../db/schema";
 import { completeLeaseMutation, ensureLease } from "../server/lease";
 
@@ -58,6 +59,7 @@ function read(id: string): Request {
 }
 function lead(crewId: string, epoch: number, actor: CrewResourceActor) {
   const c = db.select().from(chat).where(eq(chat.id, crewId)).get();
+  const crewLead = c ? resolveProjectAssistantLead(c.projectId) : null;
   const i = db.select().from(agentInstance).where(eq(agentInstance.id, actor.instanceId)).get();
   const r = db.select().from(agentRun).where(eq(agentRun.id, actor.runId)).get();
   if (
@@ -66,9 +68,10 @@ function lead(crewId: string, epoch: number, actor: CrewResourceActor) {
     c.archivedAt ||
     c.projectId !== actor.projectId ||
     c.crewEpoch !== epoch ||
+    !crewLead ||
     !i ||
     i.chatId !== c.id ||
-    i.agentProfileId !== c.leadProfileId ||
+    i.agentProfileId !== crewLead ||
     !r ||
     r.instanceId !== i.id ||
     r.status !== "running"
@@ -105,8 +108,9 @@ function eligibility(r: Request): string | null {
   )
     return "crew_epoch_changed";
   if (control?.mode === "stopped") return "crew_stopped";
+  const crewLead = resolveProjectAssistantLead(c.projectId);
   if (
-    !c.leadProfileId ||
+    !crewLead ||
     !db
       .select()
       .from(chatEffectiveMember)
@@ -114,7 +118,7 @@ function eligibility(r: Request): string | null {
         and(
           eq(chatEffectiveMember.chatId, c.id),
           eq(chatEffectiveMember.memberKind, "agent"),
-          eq(chatEffectiveMember.memberId, c.leadProfileId),
+          eq(chatEffectiveMember.memberId, crewLead),
         ),
       )
       .get()
@@ -157,7 +161,7 @@ function eligibility(r: Request): string | null {
       !["running", "blocked"].includes(d.status)
     )
       return "delegation_invalid";
-  } else if (instance.agentProfileId !== c.leadProfileId || instance.chatId !== c.id)
+  } else if (instance.agentProfileId !== crewLead || instance.chatId !== c.id)
     return "lead_changed";
   const member = db
     .select()
@@ -1092,13 +1096,14 @@ export function deliverCrewResourceEvents(): number {
       let runId = r.runId,
         chatId = r.chatId;
       const messageId = newId(ID_PREFIXES.message);
-      const sender = r.approvedByProfileId ?? crew.leadProfileId;
+      const crewLead = resolveProjectAssistantLead(crew.projectId);
+      const sender = r.approvedByProfileId ?? crewLead;
       if (!sender) continue;
       if (e.audience === "lead") {
         const owner = db.select().from(project).where(eq(project.id, r.projectId)).get();
-        if (!owner || !crew.leadProfileId) continue;
+        if (!owner || !crewLead) continue;
         chatId = crew.id;
-        const instance = ensureInstance(chatId, crew.leadProfileId, {
+        const instance = ensureInstance(chatId, crewLead, {
           userId: owner.createdBy,
           requestId: newId(ID_PREFIXES.request),
         });
@@ -1167,7 +1172,7 @@ export function hasCrewResourceResponsibilities(crewId: string, profileId: strin
     .all()
     .some(
       (r: Request) =>
-        crew?.leadProfileId === profileId ||
+        (crew ? resolveProjectAssistantLead(crew.projectId) : null) === profileId ||
         db
           .select()
           .from(agentInstance)

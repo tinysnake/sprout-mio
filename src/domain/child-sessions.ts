@@ -37,7 +37,7 @@ export function listChildSessions(
             and(
               eq(message.id, chatThread.anchorMessageId),
               eq(message.chatId, chatThread.parentChatId),
-              ne(message.senderKind, "assistant_brain_wake"),
+              ne(message.senderKind, "assistant_work_input"),
               visibleMessageCondition(current.id, current.projectId, ctx),
             ),
           )

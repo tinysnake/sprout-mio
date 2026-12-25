@@ -74,8 +74,7 @@ export type RunConfigSnapshot = {
   sessionFile: string;
   cwd: string;
   sdkVersion: string;
-  /** 大脑持久会话打开时是否已有 seed 标记（旧快照没有，可选）。 */
-  brainHistorySeeded?: boolean;
+  /** 工作侧会话打开时已存在的 seed 标记，供历史快照读取。 */
   /**
    * 本轮 Pi resource loader 的实际装载结果与继承开关状态。
    * 旧快照没有这一段字段，读取侧可选。
@@ -103,13 +102,21 @@ export type RunConfigSnapshot = {
 
 /**
  * 已结束 run 的完整工作记录。它只在收尾时随 run 行一起落库，之后不再变化；
- * 有产出消息的 run 由消息底部按 assistantMessageId 读取，没有产出消息的
- * 失败/中止 run 由状态面板的 latest 摘要带出。
+ * 有产出消息的 run 由消息底部按 assistantMessageId 读取；小助理 DM 的
+ * 工作侧成功没有 assistantMessageId，按 originRunId 挂到来源 chat-side 回复，
+ * 保留自己的回复流。没有产出消息的失败/中止 run 由状态面板的 latest 摘要带出。
  */
 export type ChatRunActivity = {
   runId: string;
   instanceId: string;
-  assistantMessageId: string;
+  /** 小助理工作侧成功没有最终消息时为缺省。 */
+  assistantMessageId?: string;
+  /** 小助理 DM 的工作侧 run 记录来源 chat-side run；其他 run 缺省。 */
+  originRunId?: string;
+  /** 所属运行侧；活动与回复流按侧区分。 */
+  side?: import("./agent-execution").AgentSide;
+  /** 用于与活动行一起按交办顺序排列。 */
+  queuedAt?: string;
   status: AgentRunStatus;
   attention?: RunAttentionFacts;
   activity: RunActivity;
@@ -118,6 +125,8 @@ export type ChatRunActivity = {
 export type AgentRun = {
   id: string;
   side: import("./agent-execution").AgentSide;
+  /** 小助理 DM 工作侧 run 的来源 chat-side run ID；其他 run 可空。 */
+  originRunId?: string;
   instanceId: string;
   chatId: string;
   projectId: string;
@@ -161,7 +170,7 @@ export const chatRunActivitiesInput = chatIdInput;
  */
 export type ChatRunSummary = Omit<AgentRun, "configSnapshot"> & { sessionFile?: string };
 
-/** 运行中 reply stream 快照。终态落库前丢弃（最终消息已承载全文）。 */
+/** 运行中 reply stream 快照；小助理工作侧成功没有最终消息时随历史记录保留。 */
 export type RunResponseStream = {
   /** 到目前为止聚合出的完整回复流文本（已剥离协议标记、逐块 trim、空块过滤、\n\n 连接）。 */
   text: string;
@@ -195,7 +204,7 @@ export type RunActivity = {
   /** 本 run 的工作记录，最新在前；保留完整历史，上限见 RUN_ACTIVITY_ENTRY_LIMIT。 */
   entries: RunActivityStep[];
   updatedAt: string;
-  /** 仅运行中快照携带；历史落库 activity 没有该字段。 */
+  /** 运行中快照携带；没有最终消息的工作侧成功记录也保留作独立回复流。 */
   responseStream?: RunResponseStream;
   /** 仅运行中快照携带：按事件顺序最近一次更新来自回复流还是工具活动，用于收起态二选一。缺省按 activity。 */
   latestKind?: "response_stream" | "activity";
@@ -204,10 +213,22 @@ export type RunActivity = {
 /** 活动 run 回答「哪个分身在跑、跑到哪个状态」，并按需带上即时活动。 */
 export type ChatRunActiveRun = {
   id: string;
+  /** 所属运行侧；对话侧与工作侧可同时活动，按侧分别展示与取消。 */
+  side: import("./agent-execution").AgentSide;
+  /** 小助理 DM 工作侧 run 的来源 chat-side run ID；其他 run 可空。 */
+  originRunId?: string;
+  queuedAt?: string;
   instanceId: string;
   status: AgentRunStatus;
   attention?: RunAttentionFacts;
   activity?: RunActivity;
+};
+
+/** 单个运行侧的事实，对话侧与工作侧各自独立，互不覆盖。 */
+export type ChatRunSideState = {
+  latest: ChatRunSummary | null;
+  active: ChatRunActiveRun[];
+  inputs: AgentRunInput[];
 };
 
 export type ChatRunState = {
@@ -218,6 +239,11 @@ export type ChatRunState = {
   latest: ChatRunSummary | null;
   /** `latest` 的输入投递态。 */
   inputs: AgentRunInput[];
+  /**
+   * 按 side 区分的事实：对话侧与工作侧各自持有 latest/active/inputs。
+   * 顶层 latest/active/inputs 保持给单侧读取者（普通 Agent DM、路由与验收脚本）。
+   */
+  sides?: Record<import("./agent-execution").AgentSide, ChatRunSideState>;
 };
 
 export type AgentRunResult<T> = AppResult<T> & { fieldErrors?: FieldErrors };

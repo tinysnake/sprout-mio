@@ -19,11 +19,10 @@ export async function channelNativeFixture() {
       .run(humanId, humanId, `${humanId}@example.test`);
     const ctx = { userId: humanId, requestId: `req_channel_${sequence}` };
     const project = projects.createProject({ name: "Channel project" }, ctx);
-    const helper = agents.createAgentProfile({ name: "Helper", purpose: "assistant" }, ctx);
+    const helper = agents.updateAgentProfile(project.leadProfileId!, { name: "Helper" }, ctx);
     const worker = agents.createAgentProfile({ name: "Worker" }, ctx);
     const crewLead = agents.createAgentProfile({ name: `Crew lead ${project.id}` }, ctx);
     agents.addProjectMember(project.id, crewLead.id, ctx);
-    agents.addProjectMember(project.id, helper.id, ctx);
     agents.addProjectMember(project.id, worker.id, ctx);
     const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
     const work = chats.createDirectChat(project.id, worker.id, ctx).chat;

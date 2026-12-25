@@ -1,7 +1,7 @@
 import { and, eq } from "drizzle-orm";
 import type { AutomationAction } from "../contracts/automation";
 import { db } from "../db";
-import { agentProfile, chatEffectiveMember, projectMember } from "../db/schema";
+import { chatEffectiveMember, projectMember } from "../db/schema";
 import { assertProjectAccess, ProjectAccessError, type ProjectContext } from "./access";
 import { getChat, createDirectChat, readCrewLeadId, ChatError } from "./chat";
 
@@ -19,11 +19,7 @@ export function validateAutomationDmAgent(
     )
     .get();
   if (!member) return "agent_not_participating";
-  if (
-    db.select().from(agentProfile).where(eq(agentProfile.id, agentProfileId)).get()
-      ?.chatSideEnabled !== false
-  )
-    return "agent_not_worker";
+
   return null;
 }
 
@@ -73,11 +69,7 @@ export function resolveAutomationTarget(
       )
       .get();
     if (!participant || !member) return { reason: "agent_not_participating" };
-    if (
-      db.select().from(agentProfile).where(eq(agentProfile.id, agentProfileId)).get()
-        ?.chatSideEnabled !== false
-    )
-      return { reason: "agent_not_worker" };
+
     return { chatId: current.id, agentProfileId };
   } catch (error) {
     if (error instanceof ProjectAccessError || error instanceof ChatError)

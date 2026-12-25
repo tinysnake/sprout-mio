@@ -16,7 +16,6 @@ import {
 } from "../../contracts/prompt";
 import type { RemoteToolGrant } from "../../contracts/remote";
 import { agentSideSchema, type AgentSide } from "../../contracts/agent-execution";
-import { assistantBrainUsageSchema } from "../../contracts/assistant-brain";
 import type { ChatSideContext } from "../../contracts/chat-side";
 
 export type OpenSession = {
@@ -42,21 +41,11 @@ export type OpenSession = {
   /** 与 `profile` 平级：应由服务端认定的运行处境，旧宿主可能缺省。 */
   situation?: Situation;
   projectContext?: ProjectContext;
-  /** 当前 run 的 Agent 是否为本 Project 的 Project Lead（用于提示词职责注入）。 */
+  /** 当前 run 的 Agent 是否为本 Project 的 项目负责人（用于提示词职责注入）。 */
   projectLead?: boolean;
   /** Server-computed chat-side context; absent for working-side runs. */
   chatSide?: ChatSideContext;
   remote: RemoteToolGrant;
-  /** 大脑持久会话模式：受限工具面与固定背景指令；不使用 turnContext。 */
-  brain?: boolean;
-  brainTaskId?: string;
-  brainLeaseMs?: number;
-  /** 已由服务端筛选的公开 DM 历史；runner 按 messageId 标记去重后 append-only 写入。 */
-  brainHistory?: {
-    seed: boolean;
-    confirmed?: { rowId: number; messageId: string; role: "human" | "assistant"; text: string }[];
-    entries: { rowId: number; messageId: string; role: "human" | "assistant"; text: string }[];
-  };
 };
 export type PiHostCommand =
   | OpenSession
@@ -66,9 +55,7 @@ export type PiHostCommand =
       messageId: string;
       text: string;
       turnContext?: TurnContextPromptInput;
-      brainSteer?: boolean;
     }
-  | { type: "brain_heartbeat"; id: string }
   | { type: "info_hub_hint"; id: string; hint: InfoHubHint }
   | {
       type: "steer";
@@ -111,7 +98,6 @@ const snapshotSchema = z.object({
   sessionFile: z.string().min(1),
   cwd: z.string().min(1),
   sdkVersion: z.string().min(1),
-  brainHistorySeeded: z.boolean().optional(),
   side: agentSideSchema.optional(),
   profile: z.object({
     purpose: z.enum(["worker", "assistant"]).optional(),
@@ -170,17 +156,9 @@ export const piHostEvent = z.discriminatedUnion("type", [
     id: z.string(),
     text: z.string(),
     stopReason: z.string(),
-    resultIds: z.array(z.string()).optional(),
-    usage: assistantBrainUsageSchema.optional(),
   }),
   z.object({ type: z.literal("input_queued"), id: z.string(), messageId: z.string() }),
   z.object({ type: z.literal("input_consumed"), id: z.string(), messageId: z.string() }),
-  z.object({
-    type: z.literal("usage_receipt"),
-    id: z.string(),
-    receiptId: z.string().min(1).max(200),
-    usage: assistantBrainUsageSchema,
-  }),
   z.object({
     type: z.literal("failure"),
     id: z.string(),
@@ -188,7 +166,6 @@ export const piHostEvent = z.discriminatedUnion("type", [
     message: z.string().max(500),
     stopReason: z.string().optional(),
     text: z.string().optional(),
-    usage: assistantBrainUsageSchema.optional(),
   }),
 ]);
 export type PiHostEvent = z.infer<typeof piHostEvent>;

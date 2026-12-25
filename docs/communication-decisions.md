@@ -20,7 +20,7 @@
 
 ### 一期：Project 成员移除与对话状态
 
-- Agent 有活动 runs、持有租约、担任 Crew lead 或其 DM 仍有 assigned Tasks 时阻止移除；Human 先手动停止、释放或交接、改任 lead、重新分配任务，再移除。
+- Agent 有活动 runs、持有租约、其 DM 仍有 assigned Tasks 时阻止移除；Human 先手动停止、释放或交接、重新分配任务，再移除。
 - 正常移除后，该 Agent 退出所在 Crew，其 DM 归档、不可继续聊天。旧 run、待处理唤醒和新消息不能恢复被撤销的参与权；历史、施工记录及已结束 Tasks 保留，其他 Projects 不受影响。
 - 同一 Agent 重新加入 Project 时，恢复既有 DM；不自动回到原 Crew，重新加入 Crew 需要 Human 显式添加。
 
@@ -32,8 +32,8 @@
 
 ### Crew 管理
 
-- 每个 Crew 有一位 lead，必须是本 Crew 的当前 Agent 成员。每个 Project 的 Crew 唯一，不提供创建、解散或合并。
-- 第一版只有 Human 可以调整 Crew 成员和改任 lead。
+- 每个 Project 的 Crew 由项目小助理负责。小助理以工作侧出现在 Crew 成员中。每个 Project 的 Crew 唯一。
+- Human 可以调整 Crew 的普通成员。项目小助理作为固定负责人。
 - Agent lead 可以组织工作、管理任务和协作说明，不能自行执行上述 Crew 管理变更。
 
 ### Crew 内的分工与回报

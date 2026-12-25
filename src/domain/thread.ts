@@ -91,11 +91,12 @@ export function createThread(
   if (!isEffectiveMember(actor, parent)) throw new ChatError("forbidden", "不是父会话成员");
   const agentProfileId = parentPrimaryAgent(parent.id);
   const parentAgent = db
-    .select({ chatSideEnabled: agentProfile.chatSideEnabled })
+    .select({ chatSideEnabled: agentProfile.chatSideEnabled, purpose: agentProfile.purpose })
     .from(agentProfile)
     .where(eq(agentProfile.id, agentProfileId))
     .get();
-  if (parentAgent?.chatSideEnabled) throw new ChatError("conflict", "小助手不支持子话题");
+  if (parentAgent?.chatSideEnabled && parentAgent.purpose !== "assistant")
+    throw new ChatError("conflict", "小助手不支持子话题");
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
     .from(projectMember)
@@ -115,7 +116,7 @@ export function createThread(
           and(
             eq(message.id, input.anchorMessageId),
             eq(message.chatId, parent.id),
-            ne(message.senderKind, "assistant_brain_wake"),
+            ne(message.senderKind, "assistant_work_input"),
             visibleMessageCondition(parent.id, parent.projectId, ctx),
           ),
         )
@@ -292,7 +293,7 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
         and(
           eq(message.id, input.anchorMessageId),
           eq(message.chatId, row.id),
-          ne(message.senderKind, "assistant_brain_wake"),
+          ne(message.senderKind, "assistant_work_input"),
           visibleMessageCondition(row.id, row.projectId, ctx),
         ),
       )

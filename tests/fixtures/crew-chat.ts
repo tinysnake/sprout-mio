@@ -4,7 +4,7 @@ import { newId, ID_PREFIXES } from "../../src/contracts/ids";
 import { db } from "../../src/db";
 import { chat, chatMember, crewControl, project } from "../../src/db/schema";
 import type { ChatActor } from "../../src/domain/chat-actor";
-import { getChat, initializeCrewLead, readCrewLeadId, setCrewLead } from "../../src/domain/chat";
+import { getChat, initializeCrewLead, setCrewLead } from "../../src/domain/chat";
 
 type LegacyCrewInput = {
   projectId: string;
@@ -50,7 +50,12 @@ export function createCrewChat(projectId: string, input: LegacyCrewInput, actor:
   }
   const lead =
     input.initialOwner?.kind === "agent" ? input.initialOwner.id : (agents[0]?.id ?? undefined);
-  if (lead && readCrewLeadId(chatId) === undefined) initializeCrewLead(chatId, lead);
+  const raw = db
+    .select({ leadProfileId: chat.leadProfileId })
+    .from(chat)
+    .where(eq(chat.id, chatId))
+    .get();
+  if (!raw?.leadProfileId) initializeCrewLead(chatId, lead ?? "");
   if (input.title !== undefined)
     db.update(chat).set({ title: input.title }).where(eq(chat.id, chatId)).run();
   return getChat(chatId, actor.ctx);

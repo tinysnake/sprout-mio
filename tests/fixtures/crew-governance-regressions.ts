@@ -31,27 +31,22 @@ for (const id of [ctx.userId, "crew-other"])
     .run(id, id, `${id}@test.example`);
 function fixture() {
   const project = createProject({ name: "Crew" }, ctx);
-  const lead = agents.createAgentProfile(
-    { name: `Lead ${project.id}`, persona: "", harness: "pi" },
-    ctx,
-  );
+  const leadId = project.leadProfileId!;
   const worker = agents.createAgentProfile(
     { name: `Worker ${project.id}`, persona: "", harness: "pi" },
     ctx,
   );
-  agents.addProjectMember(project.id, lead.id, ctx);
   agents.addProjectMember(project.id, worker.id, ctx);
   const row = db
     .select()
     .from(s.chat)
     .where(and(eq(s.chat.projectId, project.id), eq(s.chat.kind, "crew")))
     .get()!;
-  for (const agent of [lead, worker])
-    db.insert(s.chatMember)
-      .values({ chatId: row.id, memberKind: "agent", memberId: agent.id })
-      .onConflictDoNothing()
-      .run();
-  chats.initializeCrewLead(row.id, lead.id);
+  db.insert(s.chatMember)
+    .values({ chatId: row.id, memberKind: "agent", memberId: worker.id })
+    .onConflictDoNothing()
+    .run();
+  chats.initializeCrewLead(row.id, leadId);
   const current = () => chats.getChat(row.id, ctx);
   const instance = (profileId: string, chatId = row.id) => {
     const id = newId(ID_PREFIXES.instance);
@@ -60,7 +55,7 @@ function fixture() {
       .run();
     return id;
   };
-  return { project, lead, worker, chatId: row.id, current, instance };
+  return { project, leadId, worker, chatId: row.id, current, instance };
 }
 function lease(
   f: ReturnType<typeof fixture>,
@@ -168,55 +163,110 @@ afterAll(() => {
 });
 
 describe("CR1 Crew governance regressions", () => {
-  it("enrolls only the first Project Agent into its initial Crew atomically", () => {
-    const project = createProject({ name: "Manual project" }, ctx);
-    const first = agents.createAgentProfile({ name: "First", persona: "", harness: "pi" }, ctx);
-    const second = agents.createAgentProfile({ name: "Second", persona: "", harness: "pi" }, ctx);
+  it("creates the assistant lead with its Project membership and Crew seat atomically", () => {
+    let rolledBack: { id: string; leadProfileId: string | null } | undefined;
     expect(() =>
-      agents.addProjectMember(project.id, first.id, ctx, {
-        afterWrite: () => {
-          throw new Error("rollback-first-enrollment");
+      createProject({ name: "Rollback project" }, ctx, {
+        afterProjectInsert: (created) => {
+          rolledBack = created;
+          throw new Error("rollback-project");
         },
       }),
-    ).toThrow("rollback-first-enrollment");
-    const initial = db.select().from(s.chat).where(eq(s.chat.projectId, project.id)).get()!;
-    expect(agents.listProjectMembers(project.id, ctx)).toEqual([]);
-    expect(chats.getChat(initial.id, ctx)).toMatchObject({ crewEpoch: 0 });
-    expect(chats.listChatMembers(initial.id, ctx).filter((m) => m.memberKind === "agent")).toEqual(
-      [],
-    );
-    agents.addProjectMember(project.id, first.id, ctx);
+    ).toThrow("rollback-project");
+    expect(rolledBack?.leadProfileId).toBeTruthy();
+    expect(
+      db.select().from(s.project).where(eq(s.project.id, rolledBack!.id)).get(),
+    ).toBeUndefined();
+    expect(
+      db
+        .select()
+        .from(s.agentProfile)
+        .where(eq(s.agentProfile.id, rolledBack!.leadProfileId!))
+        .get(),
+    ).toBeUndefined();
+    expect(
+      db.select().from(s.projectMember).where(eq(s.projectMember.projectId, rolledBack!.id)).all(),
+    ).toEqual([]);
+    expect(
+      db.select().from(s.chat).where(eq(s.chat.projectId, rolledBack!.id)).get(),
+    ).toBeUndefined();
+
+    const project = createProject({ name: "Assistant lead" }, ctx);
+    const assistantId = project.leadProfileId!;
+    expect(
+      db.select().from(s.agentProfile).where(eq(s.agentProfile.id, assistantId)).get(),
+    ).toMatchObject({
+      purpose: "assistant",
+      chatSideEnabled: true,
+      chatSideAssistant: true,
+    });
+    expect(agents.listProjectMembers(project.id, ctx).map((m) => m.agentProfileId)).toEqual([
+      assistantId,
+    ]);
     const crew = db.select().from(s.chat).where(eq(s.chat.projectId, project.id)).get()!;
-    expect(chats.getChat(crew.id, ctx)).toMatchObject({ leadProfileId: first.id, crewEpoch: 1 });
-    agents.addProjectMember(project.id, second.id, ctx);
+    expect(chats.getChat(crew.id, ctx)).toMatchObject({
+      leadProfileId: assistantId,
+      crewEpoch: 1,
+    });
+    const worker = agents.createAgentProfile({ name: `Later worker ${project.id}` }, ctx);
+    agents.addProjectMember(project.id, worker.id, ctx);
     expect(
       chats
         .listChatMembers(crew.id, ctx)
         .filter((m) => m.memberKind === "agent")
         .map((m) => m.memberId),
-    ).toEqual([first.id]);
+    ).toEqual([assistantId]);
+    expect(chats.getChat(crew.id, ctx)).toMatchObject({
+      leadProfileId: assistantId,
+      crewEpoch: 1,
+    });
   });
 
-  it.each(["vacant", "assigned"] as const)(
-    "does not auto-enroll the first Project Agent into a previously initialized %s Crew",
-    (kind) => {
-      const project = createProject({ name: "Previously initialized" }, ctx);
-      const profile = agents.createAgentProfile({ name: `Later first ${project.id}` }, ctx);
-      const row = db.select().from(s.chat).where(eq(s.chat.projectId, project.id)).get()!;
-      db.update(s.chat)
-        .set({
-          crewEpoch: kind === "assigned" ? 0 : 5,
-          leadProfileId: kind === "assigned" ? profile.id : null,
-        })
-        .where(eq(s.chat.id, row.id))
-        .run();
-      agents.addProjectMember(project.id, profile.id, ctx);
-      expect(chats.listChatMembers(row.id, ctx).filter((m) => m.memberKind === "agent")).toEqual(
-        [],
-      );
-      expect(chats.getChat(row.id, ctx).crewEpoch).toBe(kind === "assigned" ? 0 : 5);
-    },
-  );
+  it("adds ordinary Project Agents to the Crew only through explicit Crew membership", () => {
+    const project = createProject({ name: "Explicit Crew membership" }, ctx);
+    const assistantId = project.leadProfileId!;
+    const worker = agents.createAgentProfile({ name: `Ordinary ${project.id}` }, ctx);
+    agents.addProjectMember(project.id, worker.id, ctx);
+    const row = db
+      .select()
+      .from(s.chat)
+      .where(and(eq(s.chat.projectId, project.id), eq(s.chat.kind, "crew")))
+      .get()!;
+    const before = chats.getChat(row.id, ctx);
+    expect(before).toMatchObject({ leadProfileId: assistantId, crewEpoch: 1 });
+    expect(
+      chats
+        .listChatMembers(row.id, ctx)
+        .filter((m) => m.memberKind === "agent")
+        .map((m) => m.memberId),
+    ).toEqual([assistantId]);
+
+    const added = chats.addCrewMember(
+      row.id,
+      { kind: "agent", id: worker.id },
+      before.governanceRevision,
+      actor,
+    );
+    expect(added).toMatchObject({
+      leadProfileId: assistantId,
+      crewEpoch: before.crewEpoch,
+      governanceRevision: before.governanceRevision + 1,
+    });
+    const memberIds = chats
+      .listChatMembers(row.id, ctx)
+      .filter((m) => m.memberKind === "agent")
+      .map((m) => m.memberId);
+    expect(memberIds).toHaveLength(2);
+    expect(memberIds).toEqual(expect.arrayContaining([assistantId, worker.id]));
+    const again = chats.addCrewMember(
+      row.id,
+      { kind: "agent", id: worker.id },
+      added.governanceRevision,
+      actor,
+    );
+    expect(again.governanceRevision).toBe(added.governanceRevision);
+    expect(again.leadProfileId).toBe(assistantId);
+  });
 
   it("ignores responsibility held by the same Agent in a different chat", () => {
     const f = fixture();
@@ -234,7 +284,7 @@ describe("CR1 Crew governance regressions", () => {
       removed.governanceRevision,
       actor,
     );
-    const leadDm = chats.createDirectChat(f.project.id, f.lead.id, ctx);
+    const leadDm = chats.createDirectChat(f.project.id, f.leadId, ctx);
     db.insert(s.agentRun)
       .values({
         id: newId(ID_PREFIXES.run),
@@ -247,27 +297,61 @@ describe("CR1 Crew governance regressions", () => {
         startedAt: new Date(),
       })
       .run();
+    const synced = chats.setCrewLead(f.chatId, f.leadId, enrolled.governanceRevision, actor);
+    expect(synced.leadProfileId).toBe(f.leadId);
+    expect(synced.crewEpoch).toBe(enrolled.crewEpoch);
+    expect(() =>
+      chats.setCrewLead(f.chatId, f.worker.id, synced.governanceRevision, actor),
+    ).toThrowError(expect.objectContaining({ code: "conflict" }));
+  });
+
+  it("resolves a Crew target to the fixed Project assistant lead", () => {
+    const f = fixture();
     expect(
-      chats.setCrewLead(f.chatId, f.worker.id, enrolled.governanceRevision, actor).leadProfileId,
-    ).toBe(f.worker.id);
-  });
-
-  it("resolves a Crew target to the lead and rejects an empty lead", () => {
-    const f = fixture();
-    const action = { kind: "crew" as const, chatId: f.chatId };
-    expect(resolveAutomationTarget(f.project.id, action, ctx)).toEqual({
+      resolveAutomationTarget(f.project.id, { kind: "crew" as const, chatId: f.chatId }, ctx),
+    ).toEqual({
       chatId: f.chatId,
-      agentProfileId: f.lead.id,
-    });
-    db.update(s.chat).set({ leadProfileId: null }).where(eq(s.chat.id, f.chatId)).run();
-    expect(resolveAutomationTarget(f.project.id, action, ctx)).toEqual({
-      reason: "crew_lead_missing",
+      agentProfileId: f.leadId,
     });
   });
 
-  it("blocks lead changes while the old lead has a run, then advances epoch and revision", () => {
+  it("protects the Project assistant as the fixed Crew lead from reassignment and removal", () => {
     const f = fixture();
-    const instanceId = f.instance(f.lead.id);
+    const before = f.current();
+    expect(() =>
+      chats.setCrewLead(f.chatId, f.worker.id, before.governanceRevision, actor),
+    ).toThrowError(expect.objectContaining({ code: "conflict" }));
+    expect(f.current()).toEqual(before);
+    expect(() =>
+      chats.removeCrewMember(
+        f.chatId,
+        { kind: "agent", id: f.leadId },
+        before.governanceRevision,
+        actor,
+      ),
+    ).toThrowError(expect.objectContaining({ code: "conflict" }));
+    expect(f.current()).toEqual(before);
+
+    const synced = chats.setCrewLead(f.chatId, f.leadId, before.governanceRevision, actor);
+    expect(synced).toMatchObject({
+      leadProfileId: f.leadId,
+      crewEpoch: before.crewEpoch,
+      governanceRevision: before.governanceRevision,
+    });
+    blocked(() => agents.removeProjectMember(f.project.id, f.leadId, ctx), "project_lead");
+    expect(() =>
+      agents.forceRemoveProjectMember(f.project.id, f.leadId, {
+        ...ctx,
+        bootId: "boot-crew-protect",
+        now: new Date(),
+      }),
+    ).toThrowError(expect.objectContaining({ code: "conflict" }));
+    expect(f.current().leadProfileId).toBe(f.leadId);
+  });
+
+  it("blocks ordinary Crew member removal while it has an active run, then re-admits it without changing the lead", () => {
+    const f = fixture();
+    const instanceId = f.instance(f.worker.id);
     const runId = newId(ID_PREFIXES.run);
     db.insert(s.agentRun)
       .values({
@@ -283,7 +367,13 @@ describe("CR1 Crew governance regressions", () => {
       .run();
     const before = f.current();
     blocked(
-      () => chats.setCrewLead(f.chatId, f.worker.id, before.governanceRevision, actor),
+      () =>
+        chats.removeCrewMember(
+          f.chatId,
+          { kind: "agent", id: f.worker.id },
+          before.governanceRevision,
+          actor,
+        ),
       "active_runs",
     );
     expect(f.current()).toEqual(before);
@@ -291,84 +381,117 @@ describe("CR1 Crew governance regressions", () => {
       .set({ status: "interrupted", settledAt: new Date() })
       .where(eq(s.agentRun.id, runId))
       .run();
-    const next = setChatOwnerCompat(
+    const removed = chats.removeCrewMember(
       f.chatId,
       { kind: "agent", id: f.worker.id },
       before.governanceRevision,
       actor,
     );
-    expect(next).toMatchObject({
-      leadProfileId: f.worker.id,
-      crewEpoch: before.crewEpoch + 1,
+    expect(removed).toMatchObject({
+      leadProfileId: f.leadId,
+      crewEpoch: before.crewEpoch,
       governanceRevision: before.governanceRevision + 1,
     });
-    expect(() =>
-      chats.setCrewLead(f.chatId, f.lead.id, before.governanceRevision, actor),
-    ).toThrowError(expect.objectContaining({ code: "conflict" }));
-  });
-
-  it.each(
-    (["lead", "worker"] as const).flatMap((role) =>
-      (["held", "fencing", "handoff_target"] as const).map((kind) => ({ role, kind })),
-    ),
-  )("blocks $role governance for $kind responsibility", ({ role, kind }) => {
-    const f = fixture();
-    const target = f.instance(f[role].id);
-    const other = f.instance(f[role === "lead" ? "worker" : "lead"].id);
-    const release = lease(
-      f,
-      kind === "handoff_target" ? other : target,
-      kind === "held" ? "held" : "fencing",
-      kind === "handoff_target" ? target : undefined,
+    expect(
+      chats
+        .listChatMembers(f.chatId, ctx)
+        .filter((m) => m.memberKind === "agent")
+        .map((m) => m.memberId),
+    ).not.toContain(f.worker.id);
+    const added = chats.addCrewMember(
+      f.chatId,
+      { kind: "agent", id: f.worker.id },
+      removed.governanceRevision,
+      actor,
     );
-    const before = f.current();
-    const action = () =>
-      role === "lead"
-        ? chats.setCrewLead(f.chatId, f.worker.id, before.governanceRevision, actor)
-        : chats.removeCrewMember(
-            f.chatId,
-            { kind: "agent", id: f.worker.id },
-            before.governanceRevision,
-            actor,
-          );
-    blocked(action, "leases", kind === "handoff_target" ? "handoff_target" : "holder");
-    expect(f.current()).toEqual(before);
-    release();
-    expect(action().governanceRevision).toBe(before.governanceRevision + 1);
+    expect(added).toMatchObject({
+      leadProfileId: f.leadId,
+      crewEpoch: before.crewEpoch,
+      governanceRevision: removed.governanceRevision + 1,
+    });
+    expect(
+      chats
+        .listChatMembers(f.chatId, ctx)
+        .filter((m) => m.memberKind === "agent")
+        .map((m) => m.memberId),
+    ).toContain(f.worker.id);
   });
 
-  it("never reinitializes a vacant lead after epoch zero", () => {
+  it.each(["held", "fencing", "handoff_target"] as const)(
+    "blocks ordinary member removal for $kind responsibility",
+    (kind) => {
+      const f = fixture();
+      const target = f.instance(f.worker.id);
+      const other = f.instance(f.leadId);
+      const release = lease(
+        f,
+        kind === "handoff_target" ? other : target,
+        kind === "held" ? "held" : "fencing",
+        kind === "handoff_target" ? target : undefined,
+      );
+      const before = f.current();
+      const action = () =>
+        chats.removeCrewMember(
+          f.chatId,
+          { kind: "agent", id: f.worker.id },
+          before.governanceRevision,
+          actor,
+        );
+      blocked(action, "leases", kind === "handoff_target" ? "handoff_target" : "holder");
+      expect(f.current()).toEqual(before);
+      release();
+      expect(action().governanceRevision).toBe(before.governanceRevision + 1);
+    },
+  );
+
+  it("binds a legacy vacant Crew lead back to the fixed Project assistant", () => {
     const f = fixture();
     db.update(s.chat)
       .set({ leadProfileId: null, crewEpoch: 7 })
       .where(eq(s.chat.id, f.chatId))
       .run();
+    const rawBefore = db.select().from(s.chat).where(eq(s.chat.id, f.chatId)).get()!;
     chats.initializeCrewLead(f.chatId, f.worker.id);
-    expect(f.current()).toMatchObject({ crewEpoch: 7 });
-    expect(f.current().leadProfileId).toBeUndefined();
+    const rawAfter = db.select().from(s.chat).where(eq(s.chat.id, f.chatId)).get()!;
+    expect(rawAfter).toMatchObject({
+      leadProfileId: f.leadId,
+      crewEpoch: 8,
+      governanceRevision: rawBefore.governanceRevision + 1,
+    });
+    expect(f.current()).toMatchObject({ leadProfileId: f.leadId, crewEpoch: 8 });
     const added = chats.addCrewMember(
       f.chatId,
       { kind: "agent", id: f.worker.id },
       f.current().governanceRevision,
       actor,
     );
-    expect(added.leadProfileId).toBeUndefined();
-    const assigned = chats.setCrewLead(f.chatId, f.worker.id, added.governanceRevision, actor);
-    expect(assigned.crewEpoch).toBe(8);
+    expect(added).toMatchObject({ leadProfileId: f.leadId, crewEpoch: 8 });
+    expect(() =>
+      chats.setCrewLead(f.chatId, f.worker.id, added.governanceRevision, actor),
+    ).toThrowError(expect.objectContaining({ code: "conflict" }));
   });
 
-  it("routes compatibility governance through owner authorization", () => {
+  it("enforces owner authorization for fixed Crew lead governance", () => {
     const f = fixture();
     const otherCtx = { ...ctx, userId: "crew-other" };
+    const before = f.current();
+    expect(() =>
+      setChatOwnerCompat(f.chatId, { kind: "agent", id: f.worker.id }, before.governanceRevision, {
+        kind: "human",
+        userId: otherCtx.userId,
+        ctx: otherCtx,
+      }),
+    ).toThrow();
     expect(() =>
       setChatOwnerCompat(
         f.chatId,
         { kind: "agent", id: f.worker.id },
-        f.current().governanceRevision,
-        { kind: "human", userId: otherCtx.userId, ctx: otherCtx },
+        before.governanceRevision,
+        actor,
       ),
-    ).toThrow();
-    expect(f.current().leadProfileId).toBe(f.lead.id);
+    ).toThrowError(expect.objectContaining({ code: "conflict" }));
+    expect(f.current()).toEqual(before);
+    expect(f.current().leadProfileId).toBe(f.leadId);
   });
 
   it("exposes Crew stop through an authenticated and validated server boundary", async () => {
@@ -411,7 +534,7 @@ describe("CR1 Crew governance regressions", () => {
         id: runId,
         projectId: f.project.id,
         chatId: f.chatId,
-        instanceId: f.instance(f.lead.id),
+        instanceId: f.instance(f.leadId),
         requestId: randomUUID(),
         status: "running",
         sessionId: randomUUID(),
@@ -453,7 +576,7 @@ describe("CR1 Crew governance regressions", () => {
     ).toThrowError(expect.objectContaining({ code: "conflict" }));
     const active = chats.setCrewMode(f.chatId, "active", stopped.governanceRevision, actor);
     expect(active.control).toBe("active");
-    expect(taskResponsibilityFacts(f.chatId, ctx)).toMatchObject({ agentProfileId: f.lead.id });
+    expect(taskResponsibilityFacts(f.chatId, ctx)).toMatchObject({ agentProfileId: f.leadId });
     expect(
       chats.sendMessage(
         f.chatId,

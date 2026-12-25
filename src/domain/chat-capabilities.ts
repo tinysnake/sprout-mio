@@ -69,9 +69,8 @@ export function chatGovernanceFacts(scope: ChatGovernanceScope, actor: ChatActor
   const can = (action: ChatAction) => crew && decide(action, scope, actor.kind, actorId);
   const canChangeMembers = can("member_add") && can("member_remove");
   const canChangeLead = can("lead_change");
-  // 标题是会话自身的名字，DM 也该能改名；大脑协作标题固定，不属于可编辑治理。
-  const canRenameTitle =
-    scope.collabKind !== "brain" && decide("title_change", scope, actor.kind, actorId);
+  // 标题是会话自身的名字，DM 也该能改名。
+  const canRenameTitle = decide("title_change", scope, actor.kind, actorId);
   const reason = crew && !canChangeMembers ? denialReason(scope, actor.kind) : undefined;
   return {
     ownerKind: scope.ownerKind,
@@ -117,8 +116,6 @@ export function assertChatCapability(
 ): void {
   const level = CHAT_CAPABILITIES[action][actor.kind];
   if (level === "never") throw new ChatError("forbidden", "当前身份不能执行该对话操作");
-  if (action === "title_change" && scope?.collabKind === "brain")
-    throw new ChatError("forbidden", "大脑协作标题固定，不能重命名");
   if (level === "member") return;
   if (!scope) throw new ChatError("forbidden", "缺少对话归属信息，无法确认所有者");
   const facts = chatGovernanceFacts(scope, actor);

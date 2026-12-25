@@ -194,7 +194,7 @@ export function prepareSyntheticPiMessage(
       | "resource_notice"
       | "assistant_work"
       | "assistant_human"
-      | "assistant_brain_wake"
+      | "assistant_work_input"
       | "delegation";
     messageId: string;
     text: string;

@@ -1,14 +1,12 @@
 # 原生助理契约
 
-> [Stage 4 小助理担任项目负责人](plans/assistant-project-lead.md) 已明确同 DM 双侧独立运行、工作记录展示和单向内部回传。独立回复流合入后实施，以下保留实施前的契约与验证依据。
-
-本单元在现有 Project DM 中实现独立助理。Feishu、语音和外部 channel 仍在后续范围。Human UI 体验确认保持 pending。
+每个 Project 自动配备一名不可移除的小助理。负责人提供项目协调、默认工作承接和系统事件处理。Human 在自己的小助理 DM 使用对话侧，在 Crew、话题和协作入口使用工作侧。详见[阶段契约](plans/assistant-project-lead.md)。
 
 ## Profile 与运行边界
 
-Agent profile 默认只有工作侧。小助手预设（`purpose = "assistant"`）同时启用对话侧和工作侧；`chatSideAssistant` 标记小助手能力，并把对话侧入口限定在 Human 所有的 Project DM。普通 Agent 默认只运行 working-side；Stage 1 的 side 授权按每次已授权 run 的 `side` 判定，不依赖 profile 名称或 `purpose` 分支。Human 明确交办的执行与协调归 working-side，chat-side 只读取当前 Project 的可见业务事实、做即时回应与澄清。Crew、webhook、cron 和 Task 继续使用已有的目标资格规则。
+Agent profile 默认只有工作侧。小助手预设（`purpose = "assistant"`）同时启用对话侧和工作侧；`chatSideAssistant` 标记小助手能力，并把对话侧入口限定在 Human 所有的 Project DM。普通 Agent 默认只运行 working-side；Stage 1 的 side 授权按每次已授权 run 的 `side` 判定，不依赖 profile 名称或 `purpose` 分支。Human 明确交办的执行与协调归 working-side，chat-side 只读取当前 Project 的可见业务事实、做即时回应与澄清。Crew、webhook、cron 和 Task 通过普通工作侧任务入口运行。
 
-对话侧使用私有 Pi 工作目录和会话。宿主关闭工作仓库和继承资源。对话侧工具面按当前 run 的 side 与能力注册：所有启用 chat-side 的 Agent（DM 与 Crew）默认注册私有只读入口 `sprout_observe`，小助理在 Human 所有的自身的 Project DM 中额外注册 `sprout_watch`、内部 `sprout_assistant_brain` 与 `sprout_status`。对话侧无法取得工作侧工具、租约或远程执行授权；旧 `sprout_assistant_observe` / `sprout_assistant_propose` / `sprout_assistant_watch` 入口已下线。运行历史按 side 和会话 ID 复用，迁移保留已有会话 ID。
+对话侧使用私有 Pi 工作目录和会话。宿主关闭工作仓库和继承资源。对话侧工具面按当前 run 的 side 与能力注册：所有启用 chat-side 的 Agent默认注册私有只读入口 `sprout_observe`，小助理在 Human 所有的自身的 Project DM 中额外注册 `sprout_watch`、`sprout_dispatch` 与 `sprout_status`。对话侧无法取得工作侧工具、租约或远程执行授权；旧 `sprout_assistant_observe` / `sprout_assistant_propose` / `sprout_assistant_watch` 入口已下线。运行历史按 side 和会话 ID 复用，迁移保留已有会话 ID。
 
 Gateway grant 冻结 run 的 `side`，并在每次调用时核对 active grant、run、instance、Chat 和 Human 当前权限。工具输入不含 `projectId` / `targetProjectId`，Project 与 Human 来自当前已授权 run；从对象 ID 或游标解析出的目标必须属于当前 Project，每次查询按 Human 当前读取权限过滤对象、正文和关联引用，越权与对象不存在返回同一结果。Crew 中按 Human 可见范围可查询其他可见 Chat（包括私聊）。用户明确交办时由 working-side 执行或协调；需要扩大范围或已有流程要求 Human 确认时进入既有 `approval`（Approval Cards），不走新提案流程。
 
@@ -48,16 +46,12 @@ bash scripts/verify/assistant-core.sh
 
 Core 使用真实迁移的 SQLite、runtime grant 与生命周期，覆盖 side 与权限矩阵、四视图结果/分页/权限过滤、共享协作 chatId、watch 直接生效与停止、旧提案与旧工具下线、观察结果过期、system prompt 稳定性和真实 Pi 请求行为；同时回归 webhook、cron、chat 与 runtime。历史提案仍保留作只读记录，旧入口与跨 Project watch 由 Stage 2 迁移清理。旧助理 Server Function（`assistantActionFn`）复用同一来源/目标校验：仅小助理的 chat-side DM 可操作，且来源与目标属于同一 Project；采集、摘要与投递各阶段对历史记录同样复查来源能力、可见性与项目边界，越界内容被抑制。
 
-## 工作侧与「大脑」
+## 工作侧交办与回传
 
-小助手在对话侧处理公开消息，可把需要持续执行的任务交给同一 Agent 的工作侧。Human 界面沿用「大脑」。每个小助手 DM 按需创建一个稳定的工作侧 Pi 会话。工作侧把结构化结果（`message` 或 `question`）交给对话侧，由对话侧向 Human 回复。会话在接近上下文上限时做 checkpoint。
+`sprout_dispatch` 将交办写入同一 DM 的普通工作侧 run。每个 Chat 对同一 Profile 只创建一个 instance。对话侧与工作侧分别排队和续接，会话首次使用 `<instanceId>-chat` 和 `<instanceId>`，后续各自复用该侧会话。Profile 用 `model/effort` 保存工作侧配置，用 `chat_side_model/chat_side_effort` 保存对话侧配置。工作侧优先使用自己的配置，其次沿用对话侧模型配置，均为空时使用 Pi 默认值。
 
-Profile 持久化用 `model/effort` 存工作侧配置，用 `chat_side_model/chat_side_effort` 存对话侧配置。迁移将旧助手的设置移到对话侧，将旧大脑覆盖移到工作侧。设置界面上的 model、effort 仍读取和更新对话侧。工作侧优先使用自己的模型和思考强度，未指定工作模型时沿用已配置的对话侧模型与思考强度，两侧均无模型时由 Pi 取默认配置。调度器首次领取时解析并固定模型与思考强度，重试复用该快照。
+工作侧工具活动和回复流独立保存到工作记录，按来源 run 展示在原 DM 的对话侧回复下方。Human 可展开活动和查看回复全文。普通协作、系统事件、话题与 Crew 的工作侧回复保留在各自 Chat。
 
-Human 明确取消时，系统取消大脑任务并静默作废结果。新的普通消息默认排队，插话可 steer 到当前任务。每个 DM 同时只有一个活跃大脑任务。任务完成时若对话侧正忙，结果等当前回复结束后继续投递。失败经过有限次重试后由对话侧向 Human 说明。
+同 DM 的工作侧在终态或阻塞审批提问时写入内部唤醒，携带工作 run ID 和摘要。同一工作 run 最多写一次。正在运行的对话侧先处理当前输入，回传进入下一轮。对话侧向 Human 说明结果或问题；审批答复交回工作侧。内部输入只在对应运行侧可读。
 
-大脑 attempt 持久化为 `side = "working"`。宿主按工作侧解析项目资源，使用既有独立大脑会话。大脑的远程 grant 绑定任务和 attempt，允许观察、关注和提交结果。修改受保护状态需要 Human 决定时走 working-side 既有 approval 流程。普通工作 run 继续按实例租约和对应的 gateway grant 授权。重启后调度器从持久化尝试状态恢复。
-
-大脑进度复用协作入口：每条小助手 DM 懒创建一条稳定的 `collabKind: "brain"` 协作记录，标题「大脑」，挂在小助手 DM 右栏「协作」列表中；它不写普通消息、不产生未读，也不进入默认列表/全局搜索。右栏卡片按大脑任务状态显示「空闲 / 处理中 / 排队 N」，打开后是只读任务页：以只读消息展示任务 brief、补充要求、结果/疑问与失败原因，并列出任务状态、尝试与取消入口（可取消当前或单条排队任务）。页面不提供输入框，也不展示 context、工具细节或推理过程。归档或移除小助手会停止其活跃与排队任务并保留历史；已归档后仍可只读回看，但不能取消。
-
-新表与迁移：`assistant_brain`、`assistant_brain_task`、`assistant_brain_steer`、`assistant_brain_attempt`、`assistant_brain_result`、`assistant_brain_usage_receipt`、`assistant_brain_event`、`assistant_brain_tool_grant`，以及 `collabKind = "brain"` 的 Chat/协作读模型。相关入口：`src/domain/assistant-brain.ts`、`src/domain/assistant-brain-collab.ts`、`src/server/assistant-brain-scheduler.ts`、`src/components/chat/brain-collab-page.tsx`。验证入口：相关 `tests/assistant-brain*.test.ts`、`tests/project-lead-collab.test.ts` 与 `pnpm typecheck`。
+迁移将旧工作任务归入 `assistant_work_archive`，保存原状态、交办内容、补充指令和已有结果。待处理与执行中记录一并归档，迁移取消尚未投递的旧回传。系统不自动重放；归档中的 `running` 表示切换前的状态，旧任务可能已对外部资源产生影响。运维可按旧任务 ID 或原 Chat ID 查询只读归档。旧任务入口和结果工具随迁移移除。

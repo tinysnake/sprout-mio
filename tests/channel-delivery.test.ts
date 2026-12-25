@@ -98,7 +98,7 @@ it("captures Web and Feishu-origin replies in their native commit and rolls sour
   ).toBeUndefined();
 });
 
-it("never scans historical outputs at bind/reconnect/switch and excludes Human/worker messages", () => {
+it("never scans historical outputs at bind/reconnect/rebind and excludes Human/worker messages", () => {
   const s = f.scenario();
   s.reply("before bind");
   const before = rows().length;
@@ -121,24 +121,15 @@ it("never scans historical outputs at bind/reconnect/switch and excludes Human/w
     .run(wrun.id);
   f.runs.settleAgentRun(wrun.id, { status: "aborted", reply: "worker output" }, s.ctx);
   expect(rows()).toHaveLength(before + 1);
-  const other = f.agents.createAgentProfile(
-    { name: "Other assistant", purpose: "assistant" },
-    s.ctx,
-  );
-  f.agents.addProjectMember(s.project.id, other.id, s.ctx);
-  const otherDm = f.chats.createDirectChat(s.project.id, other.id, s.ctx).chat;
-  const switched = f.feishu.startFeishuChallenge(
-    { projectId: s.project.id, chatId: otherDm.id },
-    s.ctx,
-  );
-  f.feishu.finishFeishuChallenge(s.project.id, switched.challenge, s.identity, s.ctx.requestId);
+  const binding = f.feishu.getFeishuBinding(s.project.id, s.ctx);
+  f.feishu.unbindFeishuIdentity(s.project.id, binding.revision, s.ctx);
   s.reply("old DM");
   expect(rows()).toHaveLength(before + 1);
-  const restored = f.feishu.startFeishuChallenge(
+  const rebound = f.feishu.startFeishuChallenge(
     { projectId: s.project.id, chatId: s.dm.id },
     s.ctx,
   );
-  f.feishu.finishFeishuChallenge(s.project.id, restored.challenge, s.identity, s.ctx.requestId);
+  f.feishu.finishFeishuChallenge(s.project.id, rebound.challenge, s.identity, s.ctx.requestId);
   expect(rows()).toHaveLength(before + 1);
 });
 
@@ -180,7 +171,10 @@ it.each(["unbind", "reconnect", "rights"] as const)(
               s.ctx,
             );
           if (change === "reconnect") s.reconnect();
-          if (change === "rights") f.agents.removeProjectMember(s.project.id, s.helper.id, s.ctx);
+          if (change === "rights")
+            sqlite
+              .prepare("UPDATE project SET created_by=? WHERE id=?")
+              .run("other-human", s.project.id);
         } catch (error) {
           preparationError = error;
           throw error;

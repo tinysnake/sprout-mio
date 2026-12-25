@@ -13,7 +13,8 @@ const { sqlite } = await import("../src/db");
 const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { messageSchema } = await import("../src/contracts/chat");
 const { createProject } = await import("../src/domain/project");
-const { addProjectMember, createAgentProfile } = await import("../src/domain/agent");
+const { addProjectMember, createAgentProfile, getAgentProfile } =
+  await import("../src/domain/agent");
 const { listMessages, sendMessage } = await import("../src/domain/chat");
 type ChatActor = import("../src/domain/chat-actor").ChatActor;
 type MentionSpan = import("../src/contracts/chat").MentionSpan;
@@ -34,11 +35,11 @@ for (const [id, name] of [
 
 const ctx = { userId: creatorId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "点名落库" }, ctx);
-const amenda = createAgentProfile({ name: "Amenda", persona: "", harness: "pi" }, ctx);
+const amenda = getAgentProfile(project.leadProfileId!, ctx);
 const bento = createAgentProfile({ name: "Bento", persona: "", harness: "pi" }, ctx);
 // 在 Project 里但不在这个 group：名字出现在正文里也只当普通文字，不能被落成 mention。
 const outsider = createAgentProfile({ name: "Outsider", persona: "", harness: "pi" }, ctx);
-for (const profile of [amenda, bento, outsider]) addProjectMember(project.id, profile.id, ctx);
+for (const profile of [bento, outsider]) addProjectMember(project.id, profile.id, ctx);
 
 const actor: ChatActor = { kind: "human", userId: creatorId, ctx };
 const group = createCrewChat(

@@ -24,8 +24,7 @@ export async function feishuNativeFixture() {
       .run(userId, userId, `${userId}@example.test`);
   }
   const project = projects.createProject({ name: "Feishu project" }, ctx);
-  const helper = agents.createAgentProfile({ name: "Helper", purpose: "assistant" }, ctx);
-  agents.addProjectMember(project.id, helper.id, ctx);
+  const helper = agents.updateAgentProfile(project.leadProfileId!, { name: "Helper" }, ctx);
   const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
   return {
     directory,

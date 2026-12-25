@@ -69,7 +69,10 @@ describe("chat-side Stage 2 legacy cleanup", () => {
           ('ev_delivered_intent','pending',0,1),
           ('ev_history','completed',0,1);
       `);
+      // 表重建迁移要求连接级关闭外键（与 src/db/migrate.ts 一致）。
+      sqlite.pragma("foreign_keys = OFF");
       migrate(drizzle(sqlite), { migrationsFolder: "drizzle" });
+      sqlite.pragma("foreign_keys = ON");
       expect(sqlite.pragma("foreign_key_check")).toEqual([]);
       expect(sqlite.prepare("SELECT id,status FROM assistant_proposal ORDER BY id").all()).toEqual([
         { id: "prop_pending", status: "revoked" },

@@ -5,7 +5,11 @@ import { ID_PREFIXES, newId } from "../../../src/contracts/ids";
 import type { ProjectContext } from "../../../src/domain/access";
 import type { ChatActor } from "../../../src/domain/chat-actor";
 import { createProject } from "../../../src/domain/project";
-import { addProjectMember, createAgentProfile } from "../../../src/domain/agent";
+import {
+  addProjectMember,
+  createAgentProfile,
+  updateAgentProfile,
+} from "../../../src/domain/agent";
 import { addCrewMember, createDirectChat, getChat, listChats } from "../../../src/domain/chat";
 import { createTask, mutateTask } from "../../../src/domain/task";
 
@@ -49,7 +53,7 @@ function updateChecklistItem(detail: any, itemIndex: number, ctx: ProjectContext
   ).detail;
 }
 
-export function seedFixture(input: { assistantId: string; humanId: string; label: string }) {
+export function seedFixture(input: { model: string; humanId: string; label: string }) {
   const ctx: ProjectContext = {
     userId: input.humanId,
     requestId: `req_assistant_bench_${input.label.replace(/[^a-zA-Z0-9]/g, "_")}`,
@@ -62,7 +66,11 @@ export function seedFixture(input: { assistantId: string; humanId: string; label
     },
     ctx,
   );
-  addProjectMember(project.id, input.assistantId, ctx);
+  const assistant = updateAgentProfile(
+    project.leadProfileId!,
+    { model: input.model, effort: "off", persona: "你在项目里担任小助理。" },
+    ctx,
+  );
 
   let workers = workerCache.get(input.humanId);
   if (!workers) {
@@ -295,6 +303,7 @@ export function seedFixture(input: { assistantId: string; humanId: string; label
 
   return {
     projectId: project.id,
+    assistantId: assistant.id,
     crewId: group.id,
     agents: { planner, builder, designer },
     dms: { planner: plannerDm.id, builder: builderDm.id, designer: designerDm.id },

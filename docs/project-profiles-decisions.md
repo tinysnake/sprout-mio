@@ -11,8 +11,8 @@
 - 每个 Project 内的 DM 各自属于该 Project，另有 Project 唯一的 Crew；不同 Project 的对话和历史互不混用。
 - 同一组参与者在不同 Project 中有独立的对话，不合并为全局对话。
 - 分身仍由 Agent profile × Chat 唯一确定，因此不同 Project 对话中的分身也是独立个体。
-- Project 维护自己的 Agent 成员集合，支持添加和移除 Agent；这取代此前“不设 Project 成员名单、所有 profiles 默认参与任意 Project”的决定。
-- Crew 由 Project 创建且唯一，成员显式加入，不随 Project 成员自动同步；Human 只能把本 Project 的 worker Agent 与 Project 创建者加入 Crew。
+- Project 有且仅有一名担任项目负责人的小助理，系统在新建和迁移时补齐，禁止换任、移除和删除。普通 Agent 可以加入与退出。
+- Crew 创建时由项目小助理担任 lead。Human 可添加本项目的普通 Agent，委派执行者只能是普通 worker。
 - 第一版仍不设置项目级 Agent 权限等级；Crew 成员与 lead 的管理以及未来申请批准机制见 communication-decisions.md。profile 的职位只是展示标签，不构成权限。
 - 从 Project 移除 Agent 时，该 Agent 退出所在 Crew；人类与其既有 DM 归档，不能继续聊天。
 - 同一 Agent 重新加入 Project 时，既有 DM 重新激活、可继续聊天；不自动回到原 Crew，需另行显式加入。

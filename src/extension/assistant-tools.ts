@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { ASSISTANT_TOOL_SPEC } from "../contracts/assistant";
-import { ASSISTANT_BRAIN_CONTROL_TOOL_SPEC } from "../contracts/assistant-brain";
-import { remoteAgentRequestSchema } from "../contracts/remote";
+import { assistantDispatchInputSchema, remoteAgentRequestSchema } from "../contracts/remote";
 import type { RemoteToolClient } from "./remote-client";
 import { objectToolParameters } from "./tool-parameters";
 import type { SproutExtensionAPI } from "./types";
@@ -12,7 +11,12 @@ export function registerAssistantTools(
 ) {
   const specs = {
     ...ASSISTANT_TOOL_SPEC,
-    ...ASSISTANT_BRAIN_CONTROL_TOOL_SPEC,
+    sprout_dispatch: {
+      call: "dispatch",
+      description:
+        "把需要持续处理或后台执行的明确任务交给同一助理的工作侧异步处理。body 写清对象、事项和所需产出；工作侧回传后再向 Human 回复。",
+      input: assistantDispatchInputSchema,
+    },
   };
   for (const [name, spec] of Object.entries(specs)) {
     if (options.exclude?.has(name)) continue;

@@ -17,7 +17,6 @@ import {
 } from "../../server/functions/chat";
 import { listChildSessionsFn } from "../../server/functions/child-sessions";
 import { getCollabSummaryFn, listSystemEventsFn } from "../../server/functions/collab";
-import { getAssistantBrainCollabFn } from "../../server/functions/assistant-brain-collab";
 
 /** Project 上下文从 URL 推导：chat 不属于 URL 中的 projectId 时按 not_found 呈现。 */
 export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId")({
@@ -42,15 +41,8 @@ export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId
         : await listChildSessionsFn({
             data: { projectId: params.projectId, chatId: params.chatId },
           });
-    const isBrainCollab =
-      session.data.chat.kind === "collab" && session.data.chat.collabKind === "brain";
-    const brainCollab = isBrainCollab
-      ? await getAssistantBrainCollabFn({
-          data: { projectId: params.projectId, collabChatId: params.chatId },
-        })
-      : undefined;
     const collabSummary =
-      session.data.chat.kind === "collab" && !isBrainCollab
+      session.data.chat.kind === "collab"
         ? await getCollabSummaryFn({
             data: { projectId: params.projectId, collabChatId: params.chatId },
           })
@@ -95,7 +87,6 @@ export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId
       runActivities,
       childSessions,
       skills,
-      ...(brainCollab ? { brainCollab } : {}),
       ...(collabSummary ? { collabSummary } : {}),
       ...(systemEvents ? { systemEvents } : {}),
     };

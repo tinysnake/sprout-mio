@@ -139,8 +139,8 @@ it.each(["identity", "switch", "expiry", "altered", "unknown", "permission", "co
     if (change === "unknown") token = "opaque-not-real";
     if (change === "permission") {
       sqlite
-        .prepare("DELETE FROM project_member WHERE project_id=? AND agent_profile_id=?")
-        .run(s.project.id, s.crewLead.id);
+        .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
+        .run(s.dm.id, s.helper.id);
     }
     if (change === "content") {
       expect(() =>
@@ -188,8 +188,8 @@ it("does not disclose consumed results after identity/route/permission loss", ()
     ),
   ).toThrow();
   sqlite
-    .prepare("DELETE FROM project_member WHERE project_id=? AND agent_profile_id=?")
-    .run(s.project.id, s.crewLead.id);
+    .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
+    .run(s.dm.id, s.helper.id);
   expect(() =>
     f.delivery.consumeFeishuAction(s.identity, s.scope, s.card.confirm, s.now),
   ).toThrow();

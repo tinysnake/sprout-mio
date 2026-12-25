@@ -54,7 +54,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 ## Project 隔离、成员与 Machine 归属
 
 - Project 是 Sprout 管理的 Agent 信息、上下文与操作授权的硬边界。Sprout 只向 Agent 提供当前 Project 的对话、Tasks、运行、租约及协调信息。Agent status 只汇总当前 Project 内的 runs。
-- 首位普通 Agent 自动担任 Project Lead，Human 可换任。Crew Lead 负责 Crew 内部协调，Project Lead 负责项目级及跨 Agent 事项、项目级模型判断和故障处置，跨 Project 事项由各自项目负责人处理。小助手主动沟通通过 Project Lead，现任负责人退出前须先换任。见 [Project Lead 与协作](plans/project-lead-collab.md)。
+- 每个项目固定一名小助理，缺少时自动创建，禁止删除或移除。小助理负责项目协调、模型判断与故障处置。见[小助理担任项目负责人](plans/assistant-project-lead.md)。
 - Machine 加入 Project 后才供其分身查看和申请；同一物理 Machine 可以加入多个 Projects。
 - 租约互斥单位为 Project × Machine。一期同一 Project 内一台 Machine 只能由一个分身持有；二期挂靠期间也保持占用。不同 Projects 可以同时在同一物理 Machine 上持有独立租约。
 - 申请、直接交接、释放和收回均限于当前 Project；二期挂靠、领取和遇阻等待也遵守此边界。其他 Project 的租约不影响本项目申请或占用显示，也不暴露其工作信息。
@@ -113,7 +113,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 - **租约挂靠与领取**：支持 Crew 或 Crew + 指定 Agent；只对 Crew 挂靠，不支持 DM。期间保持占用，原持有者交出操作权，由符合条件的分身领取。
 - **申请遇阻等待与自决**：申请遇阻时不做自动协调、不向持有者发任何请求，只做一次阻塞式等待——等多久由申请方 Agent 自己指定（建议 5 分钟，上限 1 小时），期间不抢占也不释放；到点仍拿不到就以“失败 + 原因”直接返回，由它自己决定下一步。不提供按 Project 配置的等待参数。
 - **挂靠超时处理**：提醒 Human；通知或唤醒 lead 协调，无法处理时升级给 Human。超时不自动释放。
-- **Agent 强制移除及自动善后**：中止本项目 runs、撤权，Crew lead 责任默认转 Human、Tasks 留在原对话，DM 未完成 Tasks 退回 proposed；确认旧操作权撤销后释放租约，无法确认时保留待处理占用。历史、施工记录、文件和进程不随之删除，其他 Projects 不受影响。
+- **Agent 强制移除及自动善后**：中止本项目 runs、撤权，Crew 继续由项目小助理负责，Tasks 留在原对话，DM 未完成 Tasks 退回 proposed；确认旧操作权撤销后释放租约，无法确认时保留待处理占用。历史、施工记录、文件和进程不随之删除，其他 Projects 不受影响。
 - **Windows Worker**：一期支持 macOS，二期补齐 Windows，并验证 Windows 路径、shell、进程和长命令能力。
 
 ## 未来方向：保留想法，时间未定

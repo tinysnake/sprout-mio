@@ -10,14 +10,14 @@
 
 - 对话侧（chat-side）：Agent 可选的运行侧，用于即时对话、判断、确认及向工作侧交接。run 记录为 `side = "chat"`。
 - 工作侧（working-side）：Agent 默认的运行侧，用于持续执行工作，按工作授权取得工具、资源与会话。run 记录为 `side = "working"`。
-- 助理（assistant）：启用两种运行侧的 Agent 预设，在 Human 所有的 Project DM 中观察、提出工作与关注建议，并通过「大脑」在工作侧持续处理任务。详见[原生助理契约](assistant-core.md)。
+- 小助理（assistant）：项目唯一且不可移除的负责人。对话侧在 Human DM 回应，工作侧接收交办、系统事件与协作。详见[原生助理契约](assistant-core.md)。
 - 关注（watch）：Human 在某个助理 DM 激活的持续 Chat 观察关系，代码为 `assistant_watch`；不等于工作 Agent 的运行生命周期。
 - 工作提案（proposal）：固定目标与正文、经 Human 单次确认后产生原生 `assistant_work` input 的记录，代码为 `assistant_proposal`。
 
-## Project Lead 与协作
+## 项目负责人和协作
 
-- Project Lead：由 Human 任命的项目负责人，代码为 `project.lead_profile_id`。负责项目级判断、协调、故障处置及小助手的主动沟通，可同时担任 Crew Lead。
-- 协作（collab）：`chat.kind = 'collab'` 的共享对话，普通协作由参与双方从各自 Chat 进入同一 Chat ID，系统事件协作按 Project 唯一。详见 [Project Lead 与协作](plans/project-lead-collab.md)。
+- 项目负责人：每个项目唯一的小助理，记录在 `project.lead_profile_id`。系统自动补齐缺少的小助理，禁止删除、移除或换任。
+- 协作（collab）：`chat.kind = 'collab'` 的共享对话，普通协作由参与双方从各自 Chat 进入同一 Chat ID，系统事件协作按 Project 唯一。详见 [项目协作](plans/project-lead-collab.md)。
 
 ## 已移除的旧概念
 

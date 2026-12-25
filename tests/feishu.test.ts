@@ -37,10 +37,9 @@ function scenario(identity = verified(`app-${++sequence}`)) {
     .run(userId, userId, `${userId}@example.test`);
   const ctx = { userId, requestId: `req_${sequence}` };
   const project = projects.createProject({ name: "Feishu" }, ctx);
-  const helper = agents.createAgentProfile({ name: "Assistant", purpose: "assistant" }, ctx);
+  const helper = agents.updateAgentProfile(project.leadProfileId!, { name: "Assistant" }, ctx);
   const crewLead = agents.createAgentProfile({ name: `Crew lead ${sequence}` }, ctx);
   agents.addProjectMember(project.id, crewLead.id, ctx);
-  agents.addProjectMember(project.id, helper.id, ctx);
   const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
   const target = { projectId: project.id, chatId: dm.id };
   const lifecycle = feishu.createFeishuConnectionLifecycle(identity.appId, ctx.requestId, at);
@@ -110,8 +109,8 @@ it("keeps one Human bound independently in two Projects and rejects cross-Projec
   const s = scenario();
   const first = s.bind();
   const other = projects.createProject({ name: "Second channel" }, s.ctx);
-  agents.addProjectMember(other.id, s.helper.id, s.ctx);
-  const dm = chats.createDirectChat(other.id, s.helper.id, s.ctx).chat;
+  const otherAssistant = agents.getAgentProfile(other.leadProfileId!, s.ctx);
+  const dm = chats.createDirectChat(other.id, otherAssistant.id, s.ctx).chat;
   const identity = {
     ...s.identity,
     appId: "second-app",
@@ -255,7 +254,7 @@ it("binding rejects worker, archived, unauthorized and cross-Project targets; fi
   bindingError(() => feishu.startFeishuChallenge(s.target, s.ctx, at), "target_unavailable");
   sqlite.prepare("UPDATE chat SET archived_at=NULL WHERE id=?").run(s.dm.id);
   const pending = feishu.startFeishuChallenge(s.target, s.ctx, at);
-  agents.removeProjectMember(s.project.id, s.helper.id, s.ctx);
+  sqlite.prepare("UPDATE project SET created_by=? WHERE id=?").run("other-human", s.project.id);
   bindingError(
     () =>
       feishu.finishFeishuChallenge(
@@ -285,14 +284,7 @@ for (const change of ["binding", "switch"] as const) {
       );
     } else {
       const { binding } = s.bind();
-      const helper = agents.createAgentProfile({ name: "Next", purpose: "assistant" }, s.ctx);
-      agents.addProjectMember(s.project.id, helper.id, s.ctx);
-      const dm = chats.createDirectChat(s.project.id, helper.id, s.ctx).chat;
-      const { challenge } = feishu.startFeishuChallenge(
-        { projectId: s.project.id, chatId: dm.id },
-        s.ctx,
-        at,
-      );
+      const { challenge } = feishu.startFeishuChallenge(s.target, s.ctx, at);
       const switched = feishu.finishFeishuChallenge(
         s.project.id,
         challenge,
@@ -301,7 +293,7 @@ for (const change of ["binding", "switch"] as const) {
         activation,
       );
       expect(switched.revision).toBe(binding.revision + 1);
-      expect(switched.route?.chatId).toBe(dm.id);
+      expect(switched.route?.chatId).toBe(s.dm.id);
     }
     const scope = feishu.captureFeishuAdmissionScope(s.project.id, s.identity, s.epoch)!;
     const before = counts();
@@ -404,13 +396,7 @@ it("switching takes a fresh challenge, freezes the previous route, and rejects c
   const { scope, binding } = s.bind();
   const event = text(s.identity);
   const first = feishu.admitFeishuText(event, scope, s.ctx.requestId);
-  const otherHelper = agents.createAgentProfile(
-    { name: "Second assistant", purpose: "assistant" },
-    s.ctx,
-  );
-  agents.addProjectMember(s.project.id, otherHelper.id, s.ctx);
-  const next = chats.createDirectChat(s.project.id, otherHelper.id, s.ctx).chat;
-  const target = { projectId: s.project.id, chatId: next.id };
+  const target = s.target;
   bindingError(
     () => feishu.startFeishuChallenge(scenario().target, s.ctx, at),
     "target_unavailable",
@@ -437,8 +423,11 @@ it("switching takes a fresh challenge, freezes the previous route, and rejects c
   );
   expect(current.revision).toBe(binding.revision + 1);
   expect(current.route?.id).not.toBe(binding.route?.id);
+  const crewChat = sqlite
+    .prepare("SELECT id FROM chat WHERE project_id=? AND kind='crew'")
+    .get(s.project.id) as { id: string };
   expect(() =>
-    sqlite.prepare("UPDATE feishu_route SET chat_id=? WHERE id=?").run(next.id, scope.routeId),
+    sqlite.prepare("UPDATE feishu_route SET chat_id=? WHERE id=?").run(crewChat.id, scope.routeId),
   ).toThrow("feishu route is immutable");
   expect(() =>
     sqlite.prepare("UPDATE feishu_route SET closed_at_ms=NULL WHERE id=?").run(scope.routeId),
@@ -460,8 +449,7 @@ it("switching takes a fresh challenge, freezes the previous route, and rejects c
     feishu.admitFeishuText(text(s.identity, "new-target"), nextScope, s.ctx.requestId),
   ).toMatchObject({ status: "accepted" });
   expect(first.status).toBe("accepted");
-  expect(chats.listMessages(s.dm.id, s.ctx)).toHaveLength(1);
-  expect(chats.listMessages(next.id, s.ctx)).toHaveLength(1);
+  expect(chats.listMessages(s.dm.id, s.ctx)).toHaveLength(2);
 });
 
 it("unbind preserves accepted history/work and invalidates old scopes and pending challenges", () => {
@@ -620,8 +608,8 @@ for (const loss of ["membership", "archive", "project-access"] as const) {
     const before = counts();
     if (loss === "membership")
       sqlite
-        .prepare("DELETE FROM project_member WHERE project_id=? AND agent_profile_id=?")
-        .run(s.project.id, s.helper.id);
+        .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
+        .run(s.dm.id, s.helper.id);
     if (loss === "archive") sqlite.prepare("UPDATE chat SET archived_at=1 WHERE id=?").run(s.dm.id);
     if (loss === "project-access")
       sqlite.prepare("UPDATE project SET created_by=? WHERE id=?").run("other-human", s.project.id);

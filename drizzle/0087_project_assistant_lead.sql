@@ -1,0 +1,323 @@
+DROP INDEX `agent_run_one_active_instance`;--> statement-breakpoint
+CREATE UNIQUE INDEX `agent_run_one_active_instance` ON `agent_run` (`instance_id`,`side`) WHERE "agent_run"."status" = 'running' OR ("agent_run"."status" = 'queued' AND "agent_run"."origin_run_id" IS NULL);--> statement-breakpoint
+CREATE TRIGGER agent_run_origin_scope_insert BEFORE INSERT ON agent_run
+WHEN NEW.origin_run_id IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM agent_run v WHERE v.id = NEW.origin_run_id AND v.side = 'chat'
+ AND v.instance_id = NEW.instance_id AND v.chat_id = NEW.chat_id AND v.project_id = NEW.project_id
+)
+BEGIN
+ SELECT RAISE(ABORT, 'agent_run_origin_scope');
+END;--> statement-breakpoint
+CREATE TRIGGER agent_run_origin_scope_update BEFORE UPDATE OF origin_run_id, instance_id, chat_id, project_id ON agent_run
+WHEN NEW.origin_run_id IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM agent_run v WHERE v.id = NEW.origin_run_id AND v.side = 'chat'
+ AND v.instance_id = NEW.instance_id AND v.chat_id = NEW.chat_id AND v.project_id = NEW.project_id
+)
+BEGIN
+ SELECT RAISE(ABORT, 'agent_run_origin_scope');
+END;--> statement-breakpoint
+PRAGMA foreign_keys=OFF;--> statement-breakpoint
+DROP VIEW IF EXISTS `chat_effective_member`;--> statement-breakpoint
+CREATE TABLE `__new_project` (
+	`id` text PRIMARY KEY NOT NULL,
+	`name` text NOT NULL,
+	`runtime_policy` text,
+	`kind` text DEFAULT 'custom' NOT NULL,
+	`agent_prompt` text,
+	`description` text,
+	`lead_profile_id` text,
+	`created_by` text NOT NULL,
+	`created_at` integer DEFAULT (unixepoch()) NOT NULL,
+	`updated_at` integer DEFAULT (unixepoch()) NOT NULL,
+	FOREIGN KEY (`lead_profile_id`) REFERENCES `agent_profile`(`id`) ON UPDATE no action ON DELETE no action,
+	FOREIGN KEY (`created_by`) REFERENCES `user`(`id`) ON UPDATE no action ON DELETE no action,
+	CONSTRAINT "project_kind_check" CHECK("__new_project"."kind" IN ('coding', 'work', 'custom')),
+	CONSTRAINT "project_agent_prompt_check" CHECK("__new_project"."agent_prompt" IS NULL OR length("__new_project"."agent_prompt") <= 2000)
+);
+--> statement-breakpoint
+INSERT INTO `__new_project`("id", "name", "runtime_policy", "kind", "agent_prompt", "description", "lead_profile_id", "created_by", "created_at", "updated_at") SELECT "id", "name", "runtime_policy", "kind", "agent_prompt", "description", "lead_profile_id", "created_by", "created_at", "updated_at" FROM `project`;--> statement-breakpoint
+DROP TABLE `project`;--> statement-breakpoint
+ALTER TABLE `__new_project` RENAME TO `project`;--> statement-breakpoint
+CREATE UNIQUE INDEX `project_id_owner_unique` ON `project` (`id`,`created_by`);--> statement-breakpoint
+-- Preserve the previous worker's project membership even for older raw data.
+INSERT OR IGNORE INTO project_member (project_id, agent_profile_id, added_by, added_at)
+SELECT p.id, ap.id, p.created_by, p.created_at
+FROM project p JOIN agent_profile ap ON ap.id = p.lead_profile_id AND ap.purpose = 'worker';
+--> statement-breakpoint
+CREATE TEMP TABLE `__stage4a_assistant` (
+	`project_id` text PRIMARY KEY NOT NULL,
+	`profile_id` text NOT NULL,
+	`name` text NOT NULL
+);
+--> statement-breakpoint
+INSERT INTO `__stage4a_assistant` (`project_id`, `profile_id`, `name`)
+SELECT p.`id`,
+	'agp_' || lower(hex(randomblob(16))),
+	CASE
+		WHEN EXISTS (
+			SELECT 1 FROM `agent_profile` ap
+			WHERE ap.`created_by` = p.`created_by` AND ap.`name` = 'Amenda · ' || p.`id`
+		) THEN 'Amenda · ' || p.`id` || ' · ' || lower(hex(randomblob(4)))
+		ELSE 'Amenda · ' || p.`id`
+	END
+FROM `project` p
+WHERE NOT EXISTS (
+	SELECT 1 FROM `project_member` pm
+	JOIN `agent_profile` ap ON ap.`id` = pm.`agent_profile_id`
+	WHERE pm.`project_id` = p.`id` AND ap.`purpose` = 'assistant'
+      AND ap.created_by = p.created_by AND ap.chat_side_enabled = 1 AND ap.chat_side_assistant = 1
+);
+--> statement-breakpoint
+INSERT INTO `agent_profile` (
+	`id`, `name`, `purpose`, `job_title`, `description`, `persona`, `harness`,
+	`model`, `effort`, `chat_side_enabled`, `chat_side_assistant`, `chat_side_model`,
+	`chat_side_effort`, `created_by`, `created_at`, `updated_at`
+)
+SELECT s.`profile_id`, s.`name`, 'assistant', '全能秘书', NULL,
+	'随和明快，说话简短。' || char(10) || '主动接住杂事，把待办和上下文整理清楚。' || char(10) || '需要判断的事先问，不替人做决定。',
+	'pi', NULL, NULL, 1, 1, NULL, NULL,
+	p.`created_by`, p.`created_at`, p.`updated_at`
+FROM `__stage4a_assistant` s
+JOIN `project` p ON p.`id` = s.`project_id`;
+--> statement-breakpoint
+INSERT INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
+SELECT s.`project_id`, s.`profile_id`, p.`created_by`, p.`created_at`
+FROM `__stage4a_assistant` s
+JOIN `project` p ON p.`id` = s.`project_id`;
+--> statement-breakpoint
+UPDATE `project`
+SET `lead_profile_id` = (
+	SELECT ap.`id`
+	FROM `project_member` pm
+	JOIN `agent_profile` ap ON ap.`id` = pm.`agent_profile_id`
+	WHERE pm.`project_id` = `project`.`id` AND ap.`purpose` = 'assistant'
+      AND ap.created_by = project.created_by AND ap.chat_side_enabled = 1 AND ap.chat_side_assistant = 1
+	ORDER BY pm.`added_at` ASC, ap.`id` ASC
+	LIMIT 1
+);
+--> statement-breakpoint
+DROP TABLE `__stage4a_assistant`;--> statement-breakpoint
+-- Keep every profile and its messages. Only the earliest assistant retains membership.
+DELETE FROM project_member
+WHERE agent_profile_id IN (SELECT id FROM agent_profile WHERE purpose = 'assistant')
+  AND agent_profile_id <> (SELECT lead_profile_id FROM project WHERE id = project_member.project_id);
+--> statement-breakpoint
+CREATE TRIGGER project_one_assistant BEFORE INSERT ON project_member
+WHEN EXISTS (SELECT 1 FROM agent_profile WHERE id = NEW.agent_profile_id AND purpose = 'assistant')
+ AND EXISTS (SELECT 1 FROM project WHERE id = NEW.project_id AND lead_profile_id IS NOT NULL AND lead_profile_id <> NEW.agent_profile_id)
+BEGIN
+ SELECT RAISE(ABORT, 'project_already_has_assistant');
+END;--> statement-breakpoint
+CREATE TRIGGER project_assistant_member_update BEFORE UPDATE OF project_id, agent_profile_id ON project_member
+WHEN (OLD.project_id <> NEW.project_id OR OLD.agent_profile_id <> NEW.agent_profile_id)
+ AND EXISTS (SELECT 1 FROM agent_profile WHERE id IN (NEW.agent_profile_id, OLD.agent_profile_id) AND purpose = 'assistant')
+BEGIN
+ SELECT RAISE(ABORT, 'project_assistant_cannot_be_removed');
+END;--> statement-breakpoint
+CREATE TRIGGER `project_lead_assistant_insert`
+BEFORE INSERT ON project
+WHEN NEW.`lead_profile_id` IS NOT NULL AND (EXISTS (
+  SELECT 1 FROM project WHERE lead_profile_id = NEW.lead_profile_id
+) OR NOT EXISTS (
+	SELECT 1 FROM `agent_profile`
+	WHERE `id` = NEW.`lead_profile_id` AND `purpose` = 'assistant' AND `created_by` = NEW.`created_by`
+      AND chat_side_enabled = 1 AND chat_side_assistant = 1
+))
+BEGIN
+	SELECT RAISE(ABORT, 'project_lead_not_assistant');
+END;--> statement-breakpoint
+CREATE TRIGGER `project_auto_assistant_insert`
+AFTER INSERT ON project
+WHEN NEW.`lead_profile_id` IS NULL
+BEGIN
+	INSERT INTO `agent_profile` (
+		`id`, `name`, `purpose`, `job_title`, `description`, `persona`, `harness`,
+		`model`, `effort`, `chat_side_enabled`, `chat_side_assistant`, `chat_side_model`,
+		`chat_side_effort`, `created_by`, `created_at`, `updated_at`
+	) VALUES (
+		'agp_' || NEW.`id`,
+		CASE
+			WHEN EXISTS (
+				SELECT 1 FROM `agent_profile`
+				WHERE `created_by` = NEW.`created_by` AND `name` = 'Amenda'
+			) THEN 'Amenda · ' || NEW.`id`
+			ELSE 'Amenda'
+		END,
+		'assistant', '全能秘书', NULL,
+		'随和明快，说话简短。' || char(10) || '主动接住杂事，把待办和上下文整理清楚。' || char(10) || '需要判断的事先问，不替人做决定。',
+		'pi', NULL, NULL, 1, 1, NULL, NULL,
+		NEW.`created_by`, NEW.`created_at`, NEW.`updated_at`
+	);
+	INSERT INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
+	VALUES (NEW.`id`, 'agp_' || NEW.`id`, NEW.`created_by`, NEW.`created_at`);
+	UPDATE `project` SET `lead_profile_id` = 'agp_' || NEW.`id` WHERE `id` = NEW.`id`;
+END;--> statement-breakpoint
+CREATE TRIGGER `project_ensure_lead_member_insert`
+AFTER INSERT ON project
+WHEN NEW.`lead_profile_id` IS NOT NULL AND NOT EXISTS (
+	SELECT 1 FROM `project_member`
+	WHERE `project_id` = NEW.`id` AND `agent_profile_id` = NEW.`lead_profile_id`
+)
+BEGIN
+	INSERT INTO `project_member` (`project_id`, `agent_profile_id`, `added_by`, `added_at`)
+	VALUES (NEW.`id`, NEW.`lead_profile_id`, NEW.`created_by`, NEW.`created_at`);
+END;--> statement-breakpoint
+CREATE TRIGGER `project_lead_assistant_update`
+BEFORE UPDATE OF `lead_profile_id` ON project
+WHEN NEW.`lead_profile_id` IS NULL OR (OLD.lead_profile_id IS NOT NULL AND OLD.lead_profile_id <> NEW.lead_profile_id)
+	OR NOT EXISTS (
+		SELECT 1 FROM `agent_profile`
+		WHERE `id` = NEW.`lead_profile_id` AND `purpose` = 'assistant' AND `created_by` = NEW.`created_by`
+      AND chat_side_enabled = 1 AND chat_side_assistant = 1
+	)
+	OR NOT EXISTS (
+		SELECT 1 FROM `project_member`
+		WHERE `project_id` = NEW.`id` AND `agent_profile_id` = NEW.`lead_profile_id`
+	)
+BEGIN
+	SELECT RAISE(ABORT, 'project_lead_must_be_assistant_member');
+END;--> statement-breakpoint
+CREATE TRIGGER `project_assistant_purpose_immutable`
+BEFORE UPDATE OF `purpose` ON agent_profile
+WHEN OLD.purpose <> NEW.purpose AND EXISTS (SELECT 1 FROM project_member WHERE agent_profile_id = OLD.id)
+BEGIN
+	SELECT RAISE(ABORT, 'project_assistant_purpose_immutable');
+END;--> statement-breakpoint
+CREATE TRIGGER `project_assistant_profile_delete_forbidden`
+BEFORE DELETE ON agent_profile
+WHEN EXISTS (SELECT 1 FROM `project` WHERE `lead_profile_id` = OLD.`id`)
+BEGIN
+	SELECT RAISE(ABORT, 'project_assistant_cannot_be_deleted');
+END;--> statement-breakpoint
+CREATE TRIGGER `project_assistant_member_delete_forbidden`
+BEFORE DELETE ON project_member
+WHEN EXISTS (
+	SELECT 1 FROM `project`
+	WHERE `id` = OLD.`project_id` AND `lead_profile_id` = OLD.`agent_profile_id`
+)
+BEGIN
+	SELECT RAISE(ABORT, 'project_assistant_cannot_be_removed');
+END;--> statement-breakpoint
+CREATE TRIGGER project_assistant_flags_immutable
+BEFORE UPDATE OF chat_side_enabled, chat_side_assistant, created_by ON agent_profile
+WHEN (NEW.chat_side_enabled <> 1 OR NEW.chat_side_assistant <> 1 OR NEW.created_by <> OLD.created_by)
+ AND EXISTS (SELECT 1 FROM project WHERE lead_profile_id = OLD.id)
+BEGIN
+ SELECT RAISE(ABORT, 'project_assistant_flags_immutable');
+END;--> statement-breakpoint
+INSERT OR IGNORE INTO chat_member(chat_id, member_kind, member_id, added_at)
+SELECT c.id, 'agent', p.lead_profile_id, c.created_at
+FROM chat c JOIN project p ON p.id = c.project_id WHERE c.kind = 'crew';
+--> statement-breakpoint
+UPDATE chat
+SET lead_profile_id = (SELECT lead_profile_id FROM project WHERE id = chat.project_id),
+    crew_epoch = crew_epoch + 1,
+    governance_revision = governance_revision + 1
+WHERE kind = 'crew' AND lead_profile_id IS NOT (SELECT lead_profile_id FROM project WHERE id = chat.project_id);
+--> statement-breakpoint
+CREATE VIEW `chat_effective_member` AS
+WITH RECURSIVE chat_root(chat_id, crew_id) AS (
+    SELECT id, id FROM chat WHERE kind = 'crew'
+    UNION ALL
+    SELECT c.id, r.crew_id
+    FROM chat c
+    JOIN chat_root r ON c.parent_crew_chat_id = r.chat_id
+    WHERE c.kind = 'delegation'
+  ),
+  delegation_parent_lead(child_chat_id, parent_chat_id, parent_lead_profile_id) AS (
+    SELECT d.child_chat_id, d.parent_crew_chat_id,
+      CASE
+        WHEN p.kind = 'crew' THEN p.lead_profile_id
+        WHEN p.kind = 'delegation' THEN (
+          SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id
+        )
+        ELSE NULL
+      END
+    FROM delegation d
+    JOIN chat p ON p.id = d.parent_crew_chat_id
+  )
+  SELECT
+    c.id AS chat_id,
+    c.project_id,
+    cm.member_kind,
+    cm.member_id,
+    cm.added_at,
+    'chat_member' AS source
+  FROM chat c
+  JOIN chat_member cm ON cm.chat_id = c.id
+  WHERE c.kind IN ('dm', 'crew', 'thread') AND (
+    cm.member_kind = 'human' OR c.kind = 'dm' OR EXISTS (
+      SELECT 1 FROM project_member pm
+      WHERE pm.project_id = c.project_id AND pm.agent_profile_id = cm.member_id
+    )
+  )
+  UNION ALL
+  SELECT c.id, c.project_id, cm.member_kind, cm.member_id, cm.added_at, 'delegation'
+  FROM chat c
+  JOIN chat_root r ON r.chat_id = c.id
+  JOIN chat_member cm ON cm.chat_id = r.crew_id AND cm.member_kind = 'human'
+  WHERE c.kind = 'delegation'
+    AND EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', l.parent_lead_profile_id, d.created_at, 'delegation'
+  FROM chat c
+  JOIN delegation d ON d.child_chat_id = c.id
+  JOIN delegation_parent_lead l ON l.child_chat_id = c.id
+  WHERE c.kind = 'delegation' AND l.parent_lead_profile_id IS NOT NULL
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', d.worker_profile_id, d.created_at, 'delegation'
+  FROM chat c
+  JOIN delegation d ON d.child_chat_id = c.id
+  WHERE c.kind = 'delegation'
+  UNION ALL
+  SELECT c.id, c.project_id, 'human', cm.member_id, cm.added_at, 'delegation'
+  FROM chat c
+  JOIN chat p ON p.id = c.parent_crew_chat_id
+  JOIN chat_member cm ON cm.chat_id = p.id AND cm.member_kind = 'human'
+  WHERE c.kind = 'delegation'
+    AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent',
+    CASE
+      WHEN p.kind = 'crew' THEN p.lead_profile_id
+      WHEN p.kind = 'delegation' THEN (
+        SELECT pd.worker_profile_id FROM delegation pd WHERE pd.child_chat_id = p.id
+      )
+      ELSE NULL
+    END,
+    c.created_at,
+    'delegation'
+  FROM chat c
+  JOIN chat p ON p.id = c.parent_crew_chat_id
+  WHERE c.kind = 'delegation'
+    AND NOT EXISTS (SELECT 1 FROM delegation d WHERE d.child_chat_id = c.id)
+    AND (
+      (p.kind = 'crew' AND p.lead_profile_id IS NOT NULL)
+      OR (p.kind = 'delegation' AND EXISTS (
+        SELECT 1 FROM delegation pd WHERE pd.child_chat_id = p.id
+      ))
+    )
+  UNION ALL
+  SELECT c.id, c.project_id, 'human', c.created_by, c.created_at, 'chat_member'
+  FROM chat c
+  WHERE c.kind = 'collab'
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', p.endpoint_profile_id, p.created_at, 'collab'
+  FROM chat c
+  JOIN collab_participant p ON p.collab_chat_id = c.id
+  WHERE c.kind = 'collab' AND p.endpoint_kind = 'agent'
+    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = p.endpoint_profile_id)
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', e.lead_profile_id, p.created_at, 'collab'
+  FROM chat c
+  JOIN collab_participant p ON p.collab_chat_id = c.id AND p.endpoint_kind = 'crew'
+  JOIN chat e ON e.id = p.entry_chat_id AND e.kind = 'crew'
+  WHERE c.kind = 'collab' AND e.lead_profile_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = e.lead_profile_id)
+  UNION ALL
+  SELECT c.id, c.project_id, 'agent', pr.lead_profile_id, c.created_at, 'collab'
+  FROM chat c
+  JOIN project pr ON pr.id = c.project_id
+  WHERE c.kind = 'collab' AND c.collab_kind = 'system' AND pr.lead_profile_id IS NOT NULL
+    AND EXISTS (SELECT 1 FROM project_member pm WHERE pm.project_id = c.project_id AND pm.agent_profile_id = pr.lead_profile_id);--> statement-breakpoint
+PRAGMA foreign_keys=ON;

@@ -558,7 +558,7 @@ function messageItems(
     limit: LIMITS.messageDefault,
   });
   const items = window.messages
-    .filter((m) => m.senderKind !== ("assistant_brain_wake" as never))
+    .filter((m) => m.senderKind !== ("assistant_work_input" as never))
     .map((m) => {
       const body = truncate(m.body, LIMITS.messageChars);
       let senderName: string | null = null;
@@ -575,7 +575,7 @@ function messageItems(
           null;
       }
       const senderKind =
-        m.senderKind === ("assistant_brain_wake" as never) ? "system_event" : m.senderKind;
+        m.senderKind === ("assistant_work_input" as never) ? "system_event" : m.senderKind;
       return {
         messageId: m.id,
         senderKind: senderKind as

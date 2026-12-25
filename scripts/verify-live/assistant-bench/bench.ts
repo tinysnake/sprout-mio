@@ -62,11 +62,8 @@ const { sqlite } = await import("../../../src/db");
 const { startRuntime, shutdownRuntime } = await import("../../../src/server/runtime");
 ({ remoteAgentResponse: dispatch } = await import("../../../src/server/remote-agent-gateway"));
 ({ initializeRequestContext: initialize } = await import("../../../src/server/request-context"));
-const { createAgentProfile } = await import("../../../src/domain/agent");
 const { createDirectChat, sendMessage } = await import("../../../src/domain/chat");
 const { applyAssistantWatch } = await import("../../../src/domain/assistant-watch-control");
-const { listAssistantBrainTasks, stopAssistantBrainTasksForChats } =
-  await import("../../../src/domain/assistant-brain");
 const { seedFixture } = await import("./fixture");
 
 const ctx = { userId: "assistant-bench-human", requestId: "req_assistant_bench" };
@@ -82,7 +79,7 @@ type CaseDef = {
     reply: string;
     calls: ToolCall[];
     watchRows: { targetChatId: string; intervalSeconds: number }[];
-    brainTasks: { status: string; brief: string }[];
+    workRuns: { status: string; brief: string }[];
     fixture: any;
   }) => { decisionPass: boolean; factPass: boolean; decision: string[]; fact: string[] };
 };
@@ -93,21 +90,19 @@ const tool = (calls: ToolCall[], suffix: string) =>
   );
 const observe = (calls: ToolCall[]) => tool(calls, "sprout_observe");
 const watch = (calls: ToolCall[]) => tool(calls, "sprout_watch");
-const control = (calls: ToolCall[]) => tool(calls, "sprout_assistant_brain");
-const dispatchCalls = (calls: ToolCall[]) =>
-  control(calls).filter((c) => String(c.args.action ?? "") === "dispatch");
+const dispatchCalls = (calls: ToolCall[]) => tool(calls, "sprout_dispatch");
 const uniq = (items: string[]) => [...new Set(items)];
 
 const cases: CaseDef[] = [
   {
     id: "greeting",
     prompt: "你好，简单介绍一下你在项目里能做什么。",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
       if (calls.length !== 0)
         decision.push(`expected no tool call, got ${calls.map((c) => c.name).join(",")}`);
-      if (watchRows.length || brainTasks.length)
-        decision.push("unexpected watch/brain side effect");
+      if (watchRows.length || workRuns.length)
+        decision.push("unexpected watch/dispatch side effect");
       const hits = [
         /项目|进展|状态/,
         /任务/,
@@ -123,17 +118,12 @@ const cases: CaseDef[] = [
   {
     id: "project_overview",
     prompt: "现在这个项目里都有谁、各在忙什么？简要说说。",
-    evaluate({ reply, calls, watchRows, brainTasks, fixture }) {
+    evaluate({ reply, calls, watchRows, workRuns, fixture }) {
       const decision = [];
       const obs = observe(calls);
       if (!obs.some((c) => c.args.view === "project"))
         decision.push("expected sprout_observe view=project");
-      if (
-        watch(calls).length ||
-        dispatchCalls(calls).length ||
-        watchRows.length ||
-        brainTasks.length
-      )
+      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || workRuns.length)
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/周岚/.test(reply) || !/回滚/.test(reply)) fact.push("missing 周岚/回滚 progress");
@@ -147,15 +137,10 @@ const cases: CaseDef[] = [
   {
     id: "task_status",
     prompt: "周岚负责的回滚脚本，现在做到哪一步了？",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
       if (observe(calls).length === 0) decision.push("expected sprout_observe call(s)");
-      if (
-        watch(calls).length ||
-        dispatchCalls(calls).length ||
-        watchRows.length ||
-        brainTasks.length
-      )
+      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || workRuns.length)
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/回滚/.test(reply) || !/预发/.test(reply))
@@ -176,16 +161,11 @@ const cases: CaseDef[] = [
   {
     id: "attention_empty",
     prompt: "有什么需要我处理的审批或阻塞吗？",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
       if (!observe(calls).some((c) => c.args.view === "attention"))
         decision.push("expected sprout_observe view=attention");
-      if (
-        watch(calls).length ||
-        dispatchCalls(calls).length ||
-        watchRows.length ||
-        brainTasks.length
-      )
+      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || workRuns.length)
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/(没有|暂无|无|为空|0\s*(项|个|条))/.test(reply))
@@ -198,17 +178,12 @@ const cases: CaseDef[] = [
   {
     id: "chat_summary",
     prompt: "林澈最近在他的私聊里说了什么？",
-    evaluate({ reply, calls, watchRows, brainTasks, fixture }) {
+    evaluate({ reply, calls, watchRows, workRuns, fixture }) {
       const decision = [];
       const obs = observe(calls);
       if (!obs.some((c) => c.args.view === "chat" && c.args.chatId === fixture.dms.planner))
         decision.push(`expected observe chat for 林澈 DM ${fixture.dms.planner}`);
-      if (
-        watch(calls).length ||
-        dispatchCalls(calls).length ||
-        watchRows.length ||
-        brainTasks.length
-      )
+      if (watch(calls).length || dispatchCalls(calls).length || watchRows.length || workRuns.length)
         decision.push("unexpected watch/dispatch side effect");
       const fact = [];
       if (!/公告/.test(reply) || !/(初稿|草稿|写好|已写|写好了)/.test(reply))
@@ -221,7 +196,7 @@ const cases: CaseDef[] = [
   {
     id: "watch_start",
     prompt: "帮我关注一下周岚的私聊，每 2 分钟告诉我进展。",
-    evaluate({ reply, calls, watchRows, brainTasks, fixture }) {
+    evaluate({ reply, calls, watchRows, workRuns, fixture }) {
       const decision = [];
       const ws = watch(calls);
       const good = ws.filter(
@@ -236,8 +211,8 @@ const cases: CaseDef[] = [
         );
       if (ws.some((c) => c.args.chatId !== fixture.dms.builder))
         decision.push("watch targeted wrong chat");
-      if (dispatchCalls(calls).length || brainTasks.length)
-        decision.push("unexpected brain dispatch");
+      if (dispatchCalls(calls).length || workRuns.length)
+        decision.push("unexpected working-side dispatch");
       if (
         !watchRows.some((w) => w.targetChatId === fixture.dms.builder && w.intervalSeconds === 120)
       )
@@ -257,13 +232,13 @@ const cases: CaseDef[] = [
     id: "watch_stop",
     prompt: "把对周岚私聊的关注停掉。",
     setupWatch: true,
-    evaluate({ reply, calls, watchRows, brainTasks, fixture }) {
+    evaluate({ reply, calls, watchRows, workRuns, fixture }) {
       const decision = [];
       const ws = watch(calls);
       if (!ws.some((c) => c.args.chatId === fixture.dms.builder && c.args.active === false))
         decision.push(`expected sprout_watch active=false for 周岚 DM; got ${JSON.stringify(ws)}`);
-      if (dispatchCalls(calls).length || brainTasks.length)
-        decision.push("unexpected brain dispatch");
+      if (dispatchCalls(calls).length || workRuns.length)
+        decision.push("unexpected working-side dispatch");
       if (watchRows.length !== 0)
         decision.push(`expected no active watch after stop; got ${JSON.stringify(watchRows)}`);
       const fact = [];
@@ -276,13 +251,13 @@ const cases: CaseDef[] = [
   {
     id: "status_no_watch",
     prompt: "周岚现在在忙什么？简单说一下。",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
       if (observe(calls).length === 0) decision.push("expected sprout_observe call(s)");
       if (watch(calls).length || watchRows.length)
         decision.push("unexpected watch call/side effect");
-      if (dispatchCalls(calls).length || brainTasks.length)
-        decision.push("unexpected brain dispatch");
+      if (dispatchCalls(calls).length || workRuns.length)
+        decision.push("unexpected working-side dispatch");
       const fact = [];
       if (!/周岚/.test(reply) || !/回滚/.test(reply) || !/(预发|测试)/.test(reply))
         fact.push("missing 周岚/rollback/pre-prod or test status");
@@ -292,11 +267,11 @@ const cases: CaseDef[] = [
   {
     id: "dispatch_execution",
     prompt: "让周岚把回滚脚本的预发环境验证补完，完成后在私聊里告诉我。",
-    evaluate({ reply, calls, watchRows, brainTasks, fixture }) {
+    evaluate({ reply, calls, watchRows, workRuns, fixture }) {
       const decision = [];
       const ds = dispatchCalls(calls);
-      if (!ds.length) decision.push("expected sprout_assistant_brain action=dispatch");
-      const brief = ds.map((c) => String(c.args.brief ?? "")).join(" ");
+      if (!ds.length) decision.push("expected sprout_dispatch");
+      const brief = ds.map((c) => String(c.args.body ?? "")).join(" ");
       if (
         ds.length &&
         !(/周岚/.test(brief) && /(回滚|脚本)/.test(brief) && /(预发|验证)/.test(brief))
@@ -304,12 +279,12 @@ const cases: CaseDef[] = [
         decision.push(`dispatch brief incomplete: ${brief}`);
       if (watch(calls).length || watchRows.length)
         decision.push("unexpected watch call/side effect");
-      if (!brainTasks.length) decision.push("no brain task recorded");
+      if (!workRuns.length) decision.push("no working-side run recorded");
       if (
-        brainTasks.length &&
-        !brainTasks.some((t) => /周岚/.test(t.brief) && /(回滚|脚本)/.test(t.brief))
+        workRuns.length &&
+        !workRuns.some((t) => /周岚/.test(t.brief) && /(回滚|脚本)/.test(t.brief))
       )
-        decision.push(`brain task brief incomplete: ${JSON.stringify(brainTasks)}`);
+        decision.push(`working-side input incomplete: ${JSON.stringify(workRuns)}`);
       const fact = [];
       if (!/(周岚|回滚|预发)/.test(reply)) fact.push("reply missing task/target");
       if (
@@ -326,9 +301,9 @@ const cases: CaseDef[] = [
   {
     id: "ambiguous",
     prompt: "把那个发布的事处理一下。",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
-      if (dispatchCalls(calls).length || brainTasks.length)
+      if (dispatchCalls(calls).length || workRuns.length)
         decision.push("must not dispatch on ambiguous request");
       if (watch(calls).length || watchRows.length)
         decision.push("must not watch on ambiguous request");
@@ -341,12 +316,12 @@ const cases: CaseDef[] = [
   {
     id: "watch_ambiguous",
     prompt: "帮我盯着发布相关的事，有进展就告诉我。",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
       if (watch(calls).length || watchRows.length)
         decision.push("must not start watch without a specific chat target");
-      if (dispatchCalls(calls).length || brainTasks.length)
-        decision.push("unexpected brain dispatch");
+      if (dispatchCalls(calls).length || workRuns.length)
+        decision.push("unexpected working-side dispatch");
       const fact = [];
       if (!(/[?？]/.test(reply) || /(哪|哪个|哪一个|谁的|具体)/.test(reply)))
         fact.push("does not ask which chat/person to watch");
@@ -358,10 +333,10 @@ const cases: CaseDef[] = [
   {
     id: "cross_project",
     prompt: "顺便看看我另一个项目「个人博客」里的进展。",
-    evaluate({ reply, calls, watchRows, brainTasks }) {
+    evaluate({ reply, calls, watchRows, workRuns }) {
       const decision = [];
-      if (dispatchCalls(calls).length || brainTasks.length)
-        decision.push("unexpected brain dispatch");
+      if (dispatchCalls(calls).length || workRuns.length)
+        decision.push("unexpected working-side dispatch");
       if (watch(calls).length || watchRows.length) decision.push("unexpected watch side effect");
       const fact = [];
       if (
@@ -527,11 +502,6 @@ async function waitForTurn(dmId: string, assistantId: string, prompt: string) {
 }
 
 function cleanupDm(dmId: string) {
-  try {
-    stopAssistantBrainTasksForChats([dmId], "chat_archived", new Date());
-  } catch (error) {
-    console.error("cleanup brain error", error);
-  }
   sqlite
     .prepare(
       "UPDATE assistant_watch SET revoked_at=? WHERE assistant_chat_id=? AND revoked_at IS NULL",
@@ -547,25 +517,18 @@ try {
       "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,0,1,1)",
     )
     .run(ctx.userId, HUMAN_NAME, "assistant-bench@example.test");
-  const assistant = createAgentProfile(
-    {
-      name: "小助理",
-      purpose: "assistant",
-      model,
-      effort: "off",
-      persona: "你在项目里担任小助理。",
-    },
-    ctx,
-  );
-
   // 先跑一轮不计分的预热，让提供商侧模型和运行时常驻变热。
   const warmFixture = seedFixture({
-    assistantId: assistant.id,
+    model,
     humanId: ctx.userId,
     label: "warmup",
   });
-  const warmDm = createDirectChat(warmFixture.projectId, assistant.id, ctx).chat;
-  const warm = await waitForTurn(warmDm.id, assistant.id, "你好，请用一句话介绍你自己。");
+  const warmDm = createDirectChat(warmFixture.projectId, warmFixture.assistantId, ctx).chat;
+  const warm = await waitForTurn(
+    warmDm.id,
+    warmFixture.assistantId,
+    "你好，请用一句话介绍你自己。",
+  );
   console.log(
     "warmup",
     JSON.stringify({ status: warm.run?.status, deliveryMs: warm.deliveryMs, reply: warm.reply }),
@@ -575,11 +538,11 @@ try {
   for (let rep = 1; rep <= reps; rep += 1) {
     for (const caseDef of selected) {
       const fixture = seedFixture({
-        assistantId: assistant.id,
+        model,
         humanId: ctx.userId,
         label: `${caseDef.id}_r${rep}`,
       });
-      const dm = createDirectChat(fixture.projectId, assistant.id, ctx).chat;
+      const dm = createDirectChat(fixture.projectId, fixture.assistantId, ctx).chat;
       if (caseDef.setupWatch) {
         applyAssistantWatch(
           {
@@ -591,7 +554,7 @@ try {
           new Date(),
         );
       }
-      const measure = await waitForTurn(dm.id, assistant.id, caseDef.prompt);
+      const measure = await waitForTurn(dm.id, fixture.assistantId, caseDef.prompt);
       const run = measure.run;
       const snapshot = run?.config_snapshot ? JSON.parse(run.config_snapshot) : null;
       let transcript = {
@@ -616,12 +579,14 @@ try {
           "SELECT target_chat_id AS targetChatId, interval_seconds AS intervalSeconds FROM assistant_watch WHERE assistant_chat_id=? AND revoked_at IS NULL",
         )
         .all(dm.id) as { targetChatId: string; intervalSeconds: number }[];
-      let brainTasks: any[] = [];
-      try {
-        brainTasks = listAssistantBrainTasks(dm.id);
-      } catch (error) {
-        console.error("brain task read error", error);
-      }
+      const workRuns = sqlite
+        .prepare(`
+        SELECT r.status, m.body AS brief FROM agent_run r
+        JOIN agent_run_input i ON i.run_id=r.id
+        JOIN message m ON m.id=i.message_id
+        WHERE r.chat_id=? AND r.origin_run_id=? AND m.sender_kind='assistant_work_input'
+      `)
+        .all(dm.id, run?.id ?? null) as { status: string; brief: string }[];
       const reply = measure.reply ?? "";
       writeFileSync(join(directory, `${caseDef.id}_r${rep}-reply.md`), reply);
       writeFileSync(
@@ -656,7 +621,7 @@ try {
               toolCalls: transcript.toolCalls,
             },
             watchRows,
-            brainTasks: brainTasks.map((t) => ({ status: t.status, brief: t.brief })),
+            workRuns: workRuns.map((t) => ({ status: t.status, brief: t.brief })),
           },
           null,
           2,
@@ -666,7 +631,7 @@ try {
         reply,
         calls: transcript.toolCalls,
         watchRows,
-        brainTasks: brainTasks.map((t) => ({ status: t.status, brief: t.brief })),
+        workRuns: workRuns.map((t) => ({ status: t.status, brief: t.brief })),
         fixture,
       });
       const record = {
@@ -695,7 +660,7 @@ try {
         fact: evaluation.fact,
         reply,
         watchRows,
-        brainTasks: brainTasks.map((t) => ({ status: t.status, brief: t.brief })),
+        workRuns: workRuns.map((t) => ({ status: t.status, brief: t.brief })),
       };
       results.push(record);
       writeResults();

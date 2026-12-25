@@ -42,7 +42,12 @@ type Environment = {
 };
 
 export function isActiveRunState(runState: AgentRunResult<ChatRunState>): boolean {
-  return runState.ok && runState.data.active.length > 0;
+  if (!runState.ok) return false;
+  const { data } = runState;
+  if (data.sides) {
+    return data.sides.chat.active.length > 0 || data.sides.working.active.length > 0;
+  }
+  return data.active.length > 0;
 }
 
 /**
@@ -52,11 +57,19 @@ export function isActiveRunState(runState: AgentRunResult<ChatRunState>): boolea
  */
 function runSignature(runState: AgentRunResult<ChatRunState>): string | null {
   if (!runState.ok) return null;
-  const { active, latest } = runState.data;
-  const observed = active.map((run) => `${run.id}:${run.status}`);
-  // 收尾那一 tick 只剩 latest 在变，它不在活跃集合里时也要算进指纹。
-  if (latest && !active.some((run) => run.id === latest.id)) {
-    observed.push(`${latest.id}:${latest.status}`);
+  const { data } = runState;
+  const sides = data.sides
+    ? [data.sides.chat, data.sides.working]
+    : [{ latest: data.latest, active: data.active }];
+  const observed: string[] = [];
+  for (const side of sides) {
+    const activeIds = new Set(side.active.map((run) => run.id));
+    for (const run of side.active) observed.push(`${run.id}:${run.status}`);
+    // 收尾那一 tick 只剩 latest 在变，它不在活跃集合里时也要算进指纹。
+    // 两侧分别计数：对话侧收尾不能盖掉工作侧的起跑或收尾。
+    if (side.latest && !activeIds.has(side.latest.id)) {
+      observed.push(`${side.latest.id}:${side.latest.status}`);
+    }
   }
   return observed.join(",");
 }

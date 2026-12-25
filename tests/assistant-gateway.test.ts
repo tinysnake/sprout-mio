@@ -326,7 +326,13 @@ describe("Agent gateway side and Human authority matrix", () => {
     };
     const actualCalls = remoteAgentRequestSchema.shape.call.options
       .map((option) => option.shape.type.value)
-      .filter((type) => !type.startsWith("assistant_") && type !== "observe" && type !== "watch");
+      .filter(
+        (type) =>
+          !type.startsWith("assistant_") &&
+          type !== "observe" &&
+          type !== "watch" &&
+          type !== "dispatch",
+      );
     expect(Object.keys(forbidden).sort()).toEqual(actualCalls.sort());
     for (const [type, input] of Object.entries(forbidden)) {
       expect(
@@ -338,6 +344,7 @@ describe("Agent gateway side and Human authority matrix", () => {
     const assistantInputs = {
       observe: { view: "project" },
       watch: { chatId: active[1].chatId, active: true },
+      dispatch: { projectId: project.id, body: "Forged" },
     };
     for (const [type, input] of Object.entries(assistantInputs)) {
       expect(
@@ -346,7 +353,13 @@ describe("Agent gateway side and Human authority matrix", () => {
       ).toBe(true);
       expect((await invoke(1, type, input)).body.ok, type).toBe(false);
     }
-    for (const legacy of ["assistant_observe", "assistant_watch", "assistant_propose"])
+    for (const legacy of [
+      "assistant_observe",
+      "assistant_watch",
+      "assistant_propose",
+      "assistant_brain_control",
+      "assistant_brain_submit",
+    ])
       expect(
         remoteAgentRequestSchema.safeParse({
           version: 2,

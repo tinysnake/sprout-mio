@@ -1,23 +1,12 @@
 import { createHash } from "node:crypto";
 import { promptWithTurnContext } from "./pi-host-turn-context.mjs";
-import { existsSync, closeSync, openSync, mkdirSync, readFileSync } from "node:fs";
-import { spawn } from "node:child_process";
-import {
-  readBrainSession,
-  verifyBrainHistory,
-  persistBrainSessionSnapshot,
-  brainSteerIds,
-} from "./pi-brain-session.mjs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { createPiModelRuntime } from "./pi-model-runtime.mjs";
 import { jsonFile } from "./pi-host-skills.mjs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath, pathToFileURL } from "node:url";
-
-process.once("exit", () => {
-  releaseBrainSessionLock();
-});
 
 const input = createInterface({ input: process.stdin });
 const line = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -29,66 +18,9 @@ let openId = "unknown";
 let turnContextPromptInputSchema;
 let assistantInputContextSchema;
 let chatSideMode = false;
-let brainMode = false;
-let brainHistorySeeded = false;
 let infoHubHintSchema;
-let sessionLock;
-let sessionLockFd;
-let brainTaskId;
-let roundSteerIds = [];
-const toolSteerIds = new Map();
 let observeExposureCounts = new Map();
 const submittedContexts = new Set();
-const queuedBrainSteerMessageIds = new Set();
-const consumedBrainSteerMessageIds = new Set();
-
-async function acquireBrainSessionLock(config) {
-  mkdirSync(config.sessionDirectory, { recursive: true, mode: 0o700 });
-  const lockPath = join(config.sessionDirectory, `.brain-session-${config.sessionId}.lock`);
-  // Both processes hold the same open file description. A watchdog crash cannot
-  // release the flock while the SDK runner still owns its descriptor.
-  sessionLockFd = openSync(lockPath, "a+", 0o600);
-  const child = spawn(
-    "python3",
-    [
-      join(dirname(fileURLToPath(import.meta.url)), "pi-brain-session-lock.py"),
-      String(config.brainLeaseMs ?? 15000),
-      config.id,
-    ],
-    { stdio: ["pipe", "pipe", "inherit", sessionLockFd] },
-  );
-  sessionLock = child;
-  child.stdin.on("error", () => {
-    if (!closing) process.exit(1);
-  });
-  await new Promise((resolveLock, rejectLock) => {
-    child.once("error", rejectLock);
-    child.once("exit", () => {
-      rejectLock(new Error("持久 Pi session lock 已退出"));
-      if (!closing) process.exit(1);
-    });
-    child.stdout.once("data", (data) => {
-      if (String(data).trim() === "locked") resolveLock();
-      else rejectLock(new Error("持久 Pi session lock 协议错误"));
-    });
-  });
-}
-
-function releaseBrainSessionLock() {
-  // The inode remains stable and the helper holds its descriptor until runner exit.
-  if (sessionLockFd !== undefined) closeSync(sessionLockFd);
-  sessionLockFd = undefined;
-  sessionLock = undefined;
-}
-
-function steerMessage(command) {
-  return {
-    customType: "sprout_brain_steer",
-    content: command.text,
-    display: false,
-    details: { taskId: brainTaskId, messageId: command.messageId },
-  };
-}
 
 /** 小助手对话侧的表达约定。 */
 const ASSISTANT_GUIDE = `
@@ -96,24 +28,17 @@ const ASSISTANT_GUIDE = `
 
 你是这个助理的 chat-side，负责这个 DM 的公开回复。working-side 是同一个 Agent 的工作分身，会异步完成任务并把结果交给你，所以可以从 working-side 的视角理解这项工作已交出去。不要暴露私有推理、内部工具调用或后台过程，用第一人称自然转述结论，而不是生硬贴出结果或声称“working-side 说”。
 
-每条 Human 消息都由你先正常处理：能直接回答就直接回答；需要耗时调研、整理或独立后台工作，可用 sprout_assistant_brain 的 dispatch 把明确任务交给 working-side（异步，不阻塞你回应）。用户明确要求交给 working-side/后台处理时照做；意图不确定时直接回答或简短澄清，不要盲目派发。频道、关注摘要、提案通知、自动化和 Project Lead 执行不会自动触发 working-side，按原职责处理。
+每条 Human 消息都由你先正常处理：能直接回答就直接回答；需要耗时调研、整理或独立后台工作，可用 sprout_dispatch({ body }) 把明确任务交给 working-side（异步，不阻塞你回应）。用户明确要求交给 working-side/后台处理时照做；意图不确定时直接回答或简短澄清，不要盲目派发。按各入口的职责处理频道、关注摘要、历史提案通知和自动化。
 
-同一 DM 同时只跑一个 working-side 任务。忙碌时你决定：自己回答、用 steer 给当前任务补充/纠正（插话）、用 dispatch 排队新任务（不会取代当前任务），或用 cancel 取消当前任务（取消当前活跃任务不会动排队项，排队项可用 taskId 单独取消）。用户说取消/停止当前任务时用 cancel；取消静默生效，不要向用户编造失败消息或旧任务结果。没有自动取代。
+working-side 回传会作为一条内部输入到达，它不是 Human 消息，也不是公开成品：输入会说明这是你自己的工作侧结果，并给出工作 run、状态、摘要或末次回复摘录与展开原记录的提示。每次回传都要主动回复 Human 一次：成功结果自然简短地转述结论，失败或中止说明这次没拿到结论及已知原因，不假装成功或编造；若工作侧提出需要补充的疑问，就把问题清楚转达并等待 Human 回答。不要向 Human 泄露内部 ID、工具字段或推理过程。只有你正常的公开回复成功落库，Human 才看得到；不要用普通工具消息代替回复。
 
-working-side 完成或最终失败时，你会收到一条内部唤醒通知（不是 Human 消息，也不是成品）。先用 sprout_assistant_brain 的 status 查看与当前对话相关的结果：用 claim(mode="deliver") 为当前 run 预留仍适用的结果，再自然简短转述或总结给用户；只有你的正常公开 assistant 回复成功落库时系统才自动提交投递确认，失败、崩溃或未公开都不会确认，结果仍可重投。最终回复若实际呈现领取结果，必须在正文最后独立一行附上 <!-- sprout-brain-results: ["resultId"] -->，数组只列本次正文真实呈现的结果 ID，宿主会在公开前移除这一行并验证领取与时效。没有呈现结果则不附声明。acknowledge 只作领取检查。取消首次调用必须提供 Human 来源 sourceMessageId 和预期 taskId；确定性派发默认复用该来源任务，独立请求才传 independentRequest=true。短结果可忠实转述，长结果提炼关键结论。claim(mode="summarize") 只用于明确过期的结果：仅总结、保留 pending，不计作投递。若 status 标明结果已落后（stale：之后已有新 Human 消息或新任务），不要把它当最新回答压过新消息：用 claim(mode="summarize") 仅总结并保留结果，或用 supersede 作废旧且未交付的 pending 结果，必要时重新 dispatch。不要重复投递同一结果，不要丢弃仍需后续的结果，也不要把过期结果说成新结论。失败结果没有结论：明确告诉用户这次没拿到结果及已知原因，不要假装成功或编造内容。
-
-working-side 提出澄清问题（question）时，由你把它需要的信息用自然问题公开转达给用户并用 claim 预留；同样只有公开回复落库后才算把问题呈现给用户，未公开的 pending 问题不能回答。用户真实公开回复后，把回复通过 dispatch 带 replyToResultId（status 的 waitingQuestions 给出）继续同一个 working-side 会话，不要另起新会话。只有用户可见的你的公开回复才算对用户发言。`;
-
-/** 工作侧的固定指令。任务细节放在每轮输入尾部。 */
-const BRAIN_GUIDE = `
-
-你是这个助理的 working-side，在 working-side 会话中持续工作，把成品交给 chat-side。用户看不到这里的中间过程或工具返回。只把真实、可核实的事实与自己的推断分开；缺少必要信息时用 question 请求 Human 补充。需要 Human 确认的工作通过 working-side 既有 approval 流程处理，不能直接向频道发消息或自行发起独立提案；依照工具权限与 Human 确认规则处理任务。完成后调用 sprout_brain_submit 提交最终结果：给 chat-side 的成品用 kind="message"，确需人类补充时用 kind="question"。不要用普通聊天回复代替结构化提交。`;
+同一 DM 的公开历史只包含 Human 对话与你的公开回复；需要展开工作记录时按提示用 sprout_observe 读取。不要重复回复同一条回传，也不要把已经失效的旧结果当成新结论。`;
 
 /** 消息里的 HTML 代码块会进沙箱，这段说清沙箱里有什么、没什么。 */
 const HTML_ARTIFACT_GUIDE = `
 消息里的 HTML 代码块在沙箱渲染成页面，用于交付图表、原型和报告。页面无应用样式与网络：不引用外部图片/字体/CDN，图片用 data URI，脚本内联。颜色用主题变量（深色自动换值，写死颜色在深色失真）：--background、--foreground、--muted、--muted-foreground、--border、--border-soft、--card、--card-foreground、--primary、--primary-foreground、--secondary、--accent、--accent-foreground、--destructive、--status-success、--status-warning、--status-failed、--chart-1~--chart-5、--radius、--font-body、--font-display、--font-sans、--font-mono。高度随内容自适应回填；不要给 html/body 设 100vh 或固定高度。整份文档或片段均可，片段会自动补外壳。`;
 
-function failure(id, code, message, stopReason, text, usage) {
+function failure(id, code, message, stopReason, text) {
   line({
     type: "failure",
     id,
@@ -121,40 +46,7 @@ function failure(id, code, message, stopReason, text, usage) {
     message,
     ...(stopReason ? { stopReason } : {}),
     ...(text ? { text } : {}),
-    ...(usage ? { usage } : {}),
   });
-}
-
-function brainUsage(entries) {
-  const number = (value) =>
-    typeof value === "number" && Number.isFinite(value) && value >= 0 ? Math.trunc(value) : 0;
-  let found = false;
-  const total = {
-    inputTokens: 0,
-    outputTokens: 0,
-    cacheReadTokens: 0,
-    cacheWriteTokens: 0,
-    totalTokens: 0,
-  };
-  for (const entry of entries) {
-    const usage = entry?.usage;
-    if (!usage || typeof usage !== "object") continue;
-    found = true;
-    const inputTokens = number(usage.input ?? usage.inputTokens);
-    const outputTokens = number(usage.output ?? usage.outputTokens);
-    const cacheReadTokens = number(usage.cacheRead ?? usage.cacheReadTokens);
-    const cacheWriteTokens = number(usage.cacheWrite ?? usage.cacheWriteTokens);
-    total.inputTokens += inputTokens;
-    total.outputTokens += outputTokens;
-    total.cacheReadTokens += cacheReadTokens;
-    total.cacheWriteTokens += cacheWriteTokens;
-    total.totalTokens += number(
-      usage.totalTokens ??
-        usage.total ??
-        inputTokens + outputTokens + cacheReadTokens + cacheWriteTokens,
-    );
-  }
-  return found ? total : undefined;
 }
 
 async function open(config) {
@@ -182,8 +74,7 @@ async function open(config) {
   mkdirSync(config.sessionDirectory, { recursive: true, mode: 0o700 });
   const settingsManager = sdk.SettingsManager.inMemory({
     retry: { enabled: false },
-    // 大脑持久会话必须 append-only；压缩会重写旧历史，超出 M2 契约。
-    compaction: { enabled: config.brain !== true },
+    compaction: { enabled: true },
   });
   const controlledDir = join(config.cwd, ".sprout-pi");
   mkdirSync(controlledDir, { recursive: true, mode: 0o700 });
@@ -263,11 +154,6 @@ async function open(config) {
   const side = agentSideSchema.parse(config.side);
   const isChatSide = side === AGENT_SIDE.chat;
   chatSideMode = isChatSide;
-  brainMode = config.brain === true;
-  if (isChatSide && brainMode) throw new Error("对话侧不能打开 working-side 会话");
-  brainHistorySeeded = false;
-  queuedBrainSteerMessageIds.clear();
-  consumedBrainSteerMessageIds.clear();
   const remoteClient = createRemoteClient(config.remote, {
     instanceId: config.instanceId,
     runId: config.id,
@@ -275,13 +161,6 @@ async function open(config) {
   const { registerAssistantTools } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/assistant-tools.ts"),
   );
-  const { registerBrainTools } = await jiti.import(
-    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/brain-tools.ts"),
-  );
-  const { ASSISTANT_BRAIN_SUBMIT_TOOL } = await jiti.import(
-    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant-brain.ts"),
-  );
-  const brainToolNames = ["sprout_status", ASSISTANT_BRAIN_SUBMIT_TOOL];
   ({ assistantInputContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/assistant.ts"),
   ));
@@ -310,7 +189,7 @@ async function open(config) {
   const chatSideToolNames = [
     "sprout_status",
     "sprout_observe",
-    ...(chatSide?.assistantDm ? ["sprout_watch", "sprout_assistant_brain"] : []),
+    ...(chatSide?.assistantDm ? ["sprout_watch", "sprout_dispatch"] : []),
   ];
   const { composeSystemPrompt, projectLeadSection } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/agent-prompt.ts"),
@@ -330,8 +209,7 @@ async function open(config) {
   // 受控目录是分身自己的 loader/session 根。证据里报的 agentDir 就是这个对象里的值：
   // 不让「声明的目录」和「喂给 loader 的目录」变成两个可以互相飘的常量。
   const webAccessEntry = isChatSide ? undefined : resolveWebAccessExtension(config.agentDir);
-  const workingSessionProjectExtensions =
-    !isChatSide && !brainMode ? (config.projectExtensions ?? []) : [];
+  const workingSessionProjectExtensions = !isChatSide ? (config.projectExtensions ?? []) : [];
   const workingFactories = [
     {
       name: "codemode",
@@ -390,130 +268,119 @@ async function open(config) {
     // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
     additionalPromptTemplatePaths: inheritedPaths.prompts,
-    extensionFactories:
-      brainMode || isChatSide
-        ? [
-            ...(brainMode ? workingFactories : []),
-            {
-              name: "sprout-assistant",
-              factory: async (pi) => {
-                if (brainMode) {
-                  registerBrainTools(pi, remoteClient, (toolCallId) =>
-                    toolSteerIds.get(toolCallId),
-                  );
-                  registerCurrentTimeTool(pi);
-                  registerSleepTool(pi);
-                  registerGitReadTool(pi);
-                } else {
-                  registerAssistantTools(pi, remoteClient, {
-                    include: new Set(chatSideToolNames),
+    extensionFactories: isChatSide
+      ? [
+          {
+            name: "sprout-assistant",
+            factory: async (pi) => {
+              registerAssistantTools(pi, remoteClient, {
+                include: new Set(chatSideToolNames),
+              });
+              pi.on("context", (event) => {
+                const exposedIds = observeResultIds(event.messages);
+                if (exposedIds.length > 0)
+                  manager.appendCustomEntry(OBSERVE_EXPOSURE_ENTRY_TYPE, {
+                    version: 1,
+                    toolCallIds: exposedIds,
                   });
-                  pi.on("context", (event) => {
-                    const exposedIds = observeResultIds(event.messages);
-                    if (exposedIds.length > 0)
-                      manager.appendCustomEntry(OBSERVE_EXPOSURE_ENTRY_TYPE, {
-                        version: 1,
-                        toolCallIds: exposedIds,
-                      });
-                    const messages = applyObserveStaleness(event.messages, observeExposureCounts);
-                    if (messages !== event.messages) return { messages };
-                  });
-                }
-                registerSproutStatus(pi);
-              },
+                const messages = applyObserveStaleness(event.messages, observeExposureCounts);
+                if (messages !== event.messages) return { messages };
+              });
+              registerSproutStatus(pi);
             },
-          ]
-        : [
-            ...workingFactories,
-            {
-              name: "sprout-extension",
-              factory: async (pi) => {
-                sproutExtension(pi);
-                let target = null;
-                let mcp;
-                const remote = {
-                  projectId: remoteClient.projectId,
-                  async request(request, signal) {
-                    const response = await remoteClient.request(request, signal);
-                    if (response.outcome === "response" && response.result.ok) {
-                      const { call } = request;
-                      const data = response.result.data;
-                      let next;
-                      if (call.type === "lease_get")
-                        next =
-                          data.lease.state === "held"
-                            ? {
-                                environmentId: call.input.environmentId,
-                                generation: data.lease.generation,
-                              }
-                            : null;
-                      if (call.type === "lease_mutate")
-                        next =
-                          call.input.action === "acquire" && data.state === "completed"
-                            ? {
-                                environmentId: call.input.environmentId,
-                                generation: data.completedGeneration,
-                              }
-                            : null;
-                      if (next !== undefined && JSON.stringify(next) !== JSON.stringify(target)) {
-                        target = next;
-                        const refreshed = await mcp.refresh();
-                        // 不假装成功：目录已变但工具面没跟进时，把失败推到 stderr 的 runner 协议行外，
-                        // 由 `sprout_status` 的诊断槽与验收脚本读取。
-                        if (refreshed.outcome === "failed")
-                          line({
-                            type: "progress",
-                            id: config.id,
-                            kind: "mcp_surface_failed",
-                            message: refreshed.error.message.slice(0, 500),
-                          });
-                      }
+          },
+        ]
+      : [
+          ...workingFactories,
+          {
+            name: "sprout-extension",
+            factory: async (pi) => {
+              sproutExtension(pi);
+              let target = null;
+              let mcp;
+              const remote = {
+                projectId: remoteClient.projectId,
+                async request(request, signal) {
+                  const response = await remoteClient.request(request, signal);
+                  if (response.outcome === "response" && response.result.ok) {
+                    const { call } = request;
+                    const data = response.result.data;
+                    let next;
+                    if (call.type === "lease_get")
+                      next =
+                        data.lease.state === "held"
+                          ? {
+                              environmentId: call.input.environmentId,
+                              generation: data.lease.generation,
+                            }
+                          : null;
+                    if (call.type === "lease_mutate")
+                      next =
+                        call.input.action === "acquire" && data.state === "completed"
+                          ? {
+                              environmentId: call.input.environmentId,
+                              generation: data.completedGeneration,
+                            }
+                          : null;
+                    if (next !== undefined && JSON.stringify(next) !== JSON.stringify(target)) {
+                      target = next;
+                      const refreshed = await mcp.refresh();
+                      // 不假装成功：目录已变但工具面没跟进时，把失败推到 stderr 的 runner 协议行外，
+                      // 由 `sprout_status` 的诊断槽与验收脚本读取。
+                      if (refreshed.outcome === "failed")
+                        line({
+                          type: "progress",
+                          id: config.id,
+                          kind: "mcp_surface_failed",
+                          message: refreshed.error.message.slice(0, 500),
+                        });
                     }
-                    return response;
-                  },
-                };
-                mcp = await registerSproutMcp(pi, {
-                  remote,
-                  environmentId: () => target?.environmentId ?? null,
-                  authorizationGeneration: () => target?.generation ?? null,
-                });
-                const rolePi = {
-                  ...pi,
-                  registerTool(tool) {
-                    const isCrew =
-                      situation?.kind === "crew_lead" || situation?.kind === "delegation_worker";
-                    if (isCrew && tool.name.startsWith("sprout_lease_")) return;
-                    if (
-                      situation?.kind === "delegation_worker" &&
-                      (tool.name.startsWith("sprout_task_") ||
-                        tool.name.startsWith("sprout_approval_") ||
-                        [
-                          "sprout_resource_takeover",
-                          "sprout_resource_approve",
-                          "sprout_resource_revoke",
-                        ].includes(tool.name))
-                    )
-                      return;
-                    pi.registerTool(
-                      isCrewDeferredTool(situation, tool.name)
-                        ? { ...tool, exposure: "deferred" }
-                        : tool,
-                    );
-                  },
-                };
-                registerRemoteTools(rolePi, remote);
-                registerTaskTools(rolePi, remote);
-                registerDelegationTools(pi, remote);
-                registerCrewDelegationTools(pi, remote);
-                registerInfoHubTools(pi, remote);
-                registerApprovalTools(rolePi, remote);
-                registerCurrentTimeTool(pi);
-                registerSleepTool(pi);
-                registerGitReadTool(pi);
-                registerSproutStatus(pi);
-              },
+                  }
+                  return response;
+                },
+              };
+              mcp = await registerSproutMcp(pi, {
+                remote,
+                environmentId: () => target?.environmentId ?? null,
+                authorizationGeneration: () => target?.generation ?? null,
+              });
+              const rolePi = {
+                ...pi,
+                registerTool(tool) {
+                  const isCrew =
+                    situation?.kind === "crew_lead" || situation?.kind === "delegation_worker";
+                  if (isCrew && tool.name.startsWith("sprout_lease_")) return;
+                  if (
+                    situation?.kind === "delegation_worker" &&
+                    (tool.name.startsWith("sprout_task_") ||
+                      tool.name.startsWith("sprout_approval_") ||
+                      [
+                        "sprout_resource_takeover",
+                        "sprout_resource_approve",
+                        "sprout_resource_revoke",
+                      ].includes(tool.name))
+                  )
+                    return;
+                  pi.registerTool(
+                    isCrewDeferredTool(situation, tool.name)
+                      ? { ...tool, exposure: "deferred" }
+                      : tool,
+                  );
+                },
+              };
+              registerRemoteTools(rolePi, remote);
+              registerTaskTools(rolePi, remote);
+              registerDelegationTools(pi, remote);
+              registerCrewDelegationTools(pi, remote);
+              registerInfoHubTools(pi, remote);
+              registerApprovalTools(rolePi, remote);
+              registerCurrentTimeTool(pi);
+              registerSleepTool(pi);
+              registerGitReadTool(pi);
+              registerSproutStatus(pi);
             },
-          ],
+          },
+        ],
     systemPrompt:
       situation?.kind === "crew_lead" || situation?.kind === "delegation_worker"
         ? composeSystemPrompt({
@@ -525,13 +392,11 @@ async function open(config) {
           }) +
           (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
           (config.projectLead ? `\n\n${projectLeadSection()}` : "")
-        : brainMode
-          ? `${config.profile.persona}${config.profile.description ? `\n\n工作描述：${config.profile.description}` : ""}${projectContext ? `\n\n项目语境：${JSON.stringify(projectContext)}` : ""}${BRAIN_GUIDE}`
-          : isChatSide && chatSidePrompt
-            ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
-            : isChatSide
-              ? `${config.profile.persona}${ASSISTANT_GUIDE}`
-              : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+        : isChatSide && chatSidePrompt
+          ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
+          : isChatSide
+            ? `${config.profile.persona}${ASSISTANT_GUIDE}`
+            : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
@@ -550,7 +415,6 @@ async function open(config) {
       );
     })
     .flatMap((extension) => [...extension.tools.keys()]);
-  if (brainMode) await acquireBrainSessionLock(config);
   const existing = sdk.SessionManager.findById(
     config.cwd,
     config.sessionId,
@@ -559,18 +423,6 @@ async function open(config) {
   if (config.sessionFile && !existsSync(config.sessionFile))
     throw new Error("持久 Pi session 文件缺失，拒绝创建替代会话");
   const sessionFile = config.sessionFile ?? existing;
-  if (brainMode && sessionFile) {
-    try {
-      verifyBrainHistory(
-        readBrainSession(sessionFile, config.sessionId),
-        config.brainHistory?.confirmed ?? [],
-        !config.brainHistory?.seed,
-      );
-    } catch (error) {
-      console.error(`Pi brain session validation failed: ${error?.name ?? "Error"}`);
-      throw new Error("持久 Pi session 历史损坏或缺失，需修复原始文件后重试");
-    }
-  }
   const manager = sessionFile
     ? sdk.SessionManager.open(sessionFile, config.sessionDirectory, config.cwd)
     : sdk.SessionManager.create(config.cwd, config.sessionDirectory, { id: config.sessionId });
@@ -590,69 +442,6 @@ async function open(config) {
         });
     }
   }
-  if (brainMode) {
-    brainTaskId = config.brainTaskId;
-    // SDK 1.11.0 _appendEntry calls _persist transactionally. Replace its direct append
-    // with an atomic snapshot, tagging assistant entries before the durable commit.
-    manager._persist = (entry) => {
-      if (entry.type === "message" && entry.message.role === "assistant")
-        entry.sproutBrainAttemptId = config.id;
-      persistBrainSessionSnapshot(manager, manager.getSessionFile());
-      if (entry.sproutBrainAttemptId) {
-        const usage = brainUsage([entry.message]);
-        if (usage)
-          line({
-            type: "usage_receipt",
-            id: config.id,
-            receiptId: `${config.sessionId}:${entry.id}`,
-            usage,
-          });
-      }
-    };
-    manager._rewriteFile = () => persistBrainSessionSnapshot(manager, manager.getSessionFile());
-    const entries = manager.getEntries();
-    const seen = new Set(
-      entries
-        .filter(
-          (entry) => entry.type === "custom_message" && entry.customType === "sprout_brain_history",
-        )
-        .map((entry) => entry.details?.messageId)
-        .filter((id) => typeof id === "string"),
-    );
-    const alreadySeeded = entries.some(
-      (entry) => entry.type === "custom" && entry.customType === "sprout_brain_seed",
-    );
-    const history = config.brainHistory;
-    if (
-      history &&
-      (history.seed ? !alreadySeeded || history.entries.length > 0 : history.entries.length > 0)
-    ) {
-      for (const item of history.entries) {
-        if (seen.has(item.messageId)) continue;
-        const speaker = item.role === "human" ? "Human" : "助理";
-        manager.appendCustomMessageEntry(
-          "sprout_brain_history",
-          `[公开 DM 历史 · ${speaker} · ${item.messageId}]\n${item.text}`,
-          false,
-          { messageId: item.messageId, role: item.role },
-        );
-        seen.add(item.messageId);
-      }
-      if (history.seed && !alreadySeeded)
-        manager.appendCustomEntry("sprout_brain_seed", { version: 1 });
-      brainHistorySeeded = alreadySeeded || history.seed;
-    } else if (alreadySeeded) brainHistorySeeded = true;
-    const persistedFile = manager.getSessionFile();
-    if (!persistedFile) throw new Error("持久 Pi session 尚未分配文件路径");
-    // SDK 在首条 user/assistant message 之前只把 custom 历史留在内存；此处原子落盘并核对，
-    // 否则首个 prompt 前崩溃会让宿主持有 seededAt 却指向不存在的 sessionFile。
-    persistBrainSessionSnapshot(manager, persistedFile);
-    verifyBrainHistory(
-      readBrainSession(persistedFile, config.sessionId),
-      [...(history?.confirmed ?? []), ...(history?.entries ?? [])],
-      brainHistorySeeded,
-    );
-  }
   const createSession = () =>
     sdk.createAgentSession({
       cwd: config.cwd,
@@ -666,43 +455,41 @@ async function open(config) {
       // `orchestrate/sprout-mio-r1/reports/remediation-extension.md`。
       tools: isChatSide
         ? chatSideToolNames
-        : brainMode
-          ? [...brainToolNames, ...hostToolNames(webAccessEntry)]
-          : [
-              "sprout_status",
-              ...projectExtensionToolNames,
-              ...hostToolNames(webAccessEntry),
-              "mcp__*",
-              ...Object.keys(remoteToolInputSchemas).filter(
-                (name) =>
-                  !(
-                    (situation?.kind === "crew_lead" || situation?.kind === "delegation_worker") &&
-                    name.startsWith("sprout_lease_")
-                  ) &&
-                  !(
-                    situation?.kind === "delegation_worker" &&
-                    [
-                      "sprout_resource_takeover",
-                      "sprout_resource_approve",
-                      "sprout_resource_revoke",
-                    ].includes(name)
-                  ),
-              ),
-              // sprout_chat_send 暂不声明给模型：宿主会把 run 的最终回答自动发到 Chat，
-              // 再暴露发送工具会让同一轮出现「工具消息 + 最终消息」两条。registry 仍保留，
-              // 后续跨 Chat 或 Agent 间通信再启用。
-              ...Object.keys(taskToolInputSchemas).filter(
-                (name) =>
-                  name !== "sprout_chat_send" &&
-                  !(situation?.kind === "delegation_worker" && name.startsWith("sprout_task_")),
-              ),
-              ...Object.keys(infoHubToolInputSchemas),
-              ...Object.keys(approvalToolInputSchemas).filter(
-                (name) =>
-                  !(situation?.kind === "delegation_worker" && name.startsWith("sprout_approval_")),
-              ),
-              ...delegationToolNames(situation),
-            ],
+        : [
+            "sprout_status",
+            ...projectExtensionToolNames,
+            ...hostToolNames(webAccessEntry),
+            "mcp__*",
+            ...Object.keys(remoteToolInputSchemas).filter(
+              (name) =>
+                !(
+                  (situation?.kind === "crew_lead" || situation?.kind === "delegation_worker") &&
+                  name.startsWith("sprout_lease_")
+                ) &&
+                !(
+                  situation?.kind === "delegation_worker" &&
+                  [
+                    "sprout_resource_takeover",
+                    "sprout_resource_approve",
+                    "sprout_resource_revoke",
+                  ].includes(name)
+                ),
+            ),
+            // sprout_chat_send 暂不声明给模型：宿主会把 run 的最终回答自动发到 Chat，
+            // 再暴露发送工具会让同一轮出现「工具消息 + 最终消息」两条。registry 仍保留，
+            // 后续跨 Chat 或 Agent 间通信再启用。
+            ...Object.keys(taskToolInputSchemas).filter(
+              (name) =>
+                name !== "sprout_chat_send" &&
+                !(situation?.kind === "delegation_worker" && name.startsWith("sprout_task_")),
+            ),
+            ...Object.keys(infoHubToolInputSchemas),
+            ...Object.keys(approvalToolInputSchemas).filter(
+              (name) =>
+                !(situation?.kind === "delegation_worker" && name.startsWith("sprout_approval_")),
+            ),
+            ...delegationToolNames(situation),
+          ],
       resourceLoader,
       settingsManager,
       sessionManager: manager,
@@ -710,11 +497,6 @@ async function open(config) {
   ({ session } = await createSession());
   const subscribeSession = () =>
     session.subscribe((event) => {
-      if (brainMode && event.type === "message_end" && event.message?.role === "assistant") {
-        for (const block of event.message.content) {
-          if (block.type === "toolCall") toolSteerIds.set(block.id, [...roundSteerIds]);
-        }
-      }
       if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
         line({
           type: "progress",
@@ -823,27 +605,6 @@ async function open(config) {
     if (JSON.stringify(registered) !== JSON.stringify([...chatSideToolNames].sort()))
       throw new Error("对话侧工具超出授权范围");
   }
-  if (brainMode) {
-    const convert = session.agent.convertToLlm;
-    session.agent.convertToLlm = async (messages) => {
-      // agent-loop invokes convertToLlm after it has persisted queued messages and
-      // immediately before streaming this model call, including the first turn.
-      roundSteerIds = brainSteerIds(messages, brainTaskId);
-      if (roundSteerIds.some((id) => !consumedBrainSteerMessageIds.has(id))) {
-        manager.appendCustomEntry("sprout_brain_context", {
-          taskId: brainTaskId,
-          messageIds: roundSteerIds,
-        });
-      }
-      for (const messageId of roundSteerIds) {
-        if (consumedBrainSteerMessageIds.has(messageId)) continue;
-        consumedBrainSteerMessageIds.add(messageId);
-        queuedBrainSteerMessageIds.delete(messageId);
-        line({ type: "input_consumed", id: config.id, messageId });
-      }
-      return convert(messages);
-    };
-  }
   // 边界证据随 ready 快照返回：谁被加载、谁没被加载由 loader 自己的读取结果回答，
   // 不靠读代码推断。只写名字与计数，不写 skill/prompt 正文。
   line({
@@ -895,29 +656,11 @@ async function open(config) {
       sdkVersion: pkg.version,
       side,
       purpose: config.purpose ?? "worker",
-      ...(brainMode ? { brainHistorySeeded } : {}),
       ...(situation ? { situation } : {}),
       ...(projectContext ? { projectContext } : {}),
       profile: config.profile,
     },
   });
-}
-
-const BRAIN_RESULT_DECLARATION = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/;
-
-function parseBrainResultIds(text) {
-  const declaration = BRAIN_RESULT_DECLARATION.exec(text);
-  if (!declaration) return undefined;
-  let parsed;
-  try {
-    parsed = JSON.parse(declaration[1]);
-  } catch {
-    throw new Error("大脑结果投递声明无效");
-  }
-  if (!Array.isArray(parsed) || !parsed.every((id) => typeof id === "string")) {
-    throw new Error("大脑结果投递声明无效");
-  }
-  return parsed;
 }
 
 async function prompt(command) {
@@ -935,34 +678,17 @@ async function prompt(command) {
       )
       .join("\n\n")
       .trim();
-  if (!brainMode || !command.brainSteer)
-    line({ type: "input_delivered", id: command.id, messageId: command.messageId });
+  line({ type: "input_delivered", id: command.id, messageId: command.messageId });
   try {
-    if (brainMode) {
-      if (command.turnContext) throw new Error("brain prompt must not carry turn context");
-      if (command.brainSteer) {
-        if (brainSteerIds(session.messages, brainTaskId).includes(command.messageId)) {
-          await session.prompt("请继续根据已经收到的最新补充完成任务。", {
-            expandPromptTemplates: false,
-            source: "rpc",
-          });
-        } else await session.sendCustomMessage(steerMessage(command), { triggerTurn: true });
-      } else await session.prompt(command.text, { expandPromptTemplates: false, source: "rpc" });
-    } else
-      await promptWithTurnContext(
-        session,
-        command,
-        turnContextPromptInputSchema,
-        submittedContexts,
-        line,
-      );
-    for (const messageId of queuedBrainSteerMessageIds) {
-      if (!consumedBrainSteerMessageIds.has(messageId))
-        queuedBrainSteerMessageIds.delete(messageId);
-    }
+    await promptWithTurnContext(
+      session,
+      command,
+      turnContextPromptInputSchema,
+      submittedContexts,
+      line,
+    );
     const assistants = assistantMessages();
     const text = replyText();
-    const usage = brainMode ? brainUsage(assistants) : undefined;
     const failed = assistants.find(
       (entry) => entry.stopReason === "error" || entry.stopReason === "aborted",
     );
@@ -973,7 +699,6 @@ async function prompt(command) {
         "Pi 模型未正常完成本轮",
         failed.stopReason,
         text,
-        usage,
       );
       return;
     }
@@ -985,26 +710,11 @@ async function prompt(command) {
         "Pi 没有返回正常停止原因",
         last?.stopReason ?? "missing",
         text,
-        brainUsage(assistantMessages()),
       );
       return;
     }
-    if (!text && !brainMode) {
+    if (!text) {
       failure(command.id, "invalid_reply", "Pi 回复为空", last.stopReason);
-      return;
-    }
-    let resultIds;
-    try {
-      resultIds = parseBrainResultIds(text);
-    } catch (error) {
-      failure(
-        command.id,
-        "run_failed",
-        error instanceof Error ? error.message : "大脑结果投递声明无效",
-        last.stopReason,
-        text,
-        usage,
-      );
       return;
     }
     line({
@@ -1012,18 +722,9 @@ async function prompt(command) {
       id: command.id,
       text,
       stopReason: last.stopReason,
-      ...(resultIds ? { resultIds } : {}),
-      ...(usage ? { usage } : {}),
     });
   } catch {
-    failure(
-      command.id,
-      "prompt_failed",
-      "Pi prompt 调用失败",
-      undefined,
-      replyText(),
-      brainUsage(assistantMessages()),
-    );
+    failure(command.id, "prompt_failed", "Pi prompt 调用失败", undefined, replyText());
   } finally {
     prompting = false;
   }
@@ -1054,35 +755,7 @@ async function deliverSteer(command) {
     )
       throw new Error("assistant_context_identity_mismatch");
     const text = context ? `${context.serializedText}\n\n${command.text}` : command.text;
-    const alreadyInContext =
-      brainMode && brainSteerIds(session.messages, brainTaskId).includes(command.messageId);
-    if (brainMode) {
-      if (alreadyInContext) {
-        line({
-          type: consumedBrainSteerMessageIds.has(command.messageId)
-            ? "input_consumed"
-            : "input_queued",
-          id: command.id,
-          messageId: command.messageId,
-        });
-        return;
-      }
-      if (!queuedBrainSteerMessageIds.has(command.messageId)) {
-        queuedBrainSteerMessageIds.add(command.messageId);
-        try {
-          await session.sendCustomMessage(steerMessage(command), {
-            triggerTurn: true,
-            deliverAs: "steer",
-          });
-        } catch (error) {
-          queuedBrainSteerMessageIds.delete(command.messageId);
-          throw error;
-        }
-      }
-      line({ type: "input_queued", id: command.id, messageId: command.messageId });
-      return;
-    }
-    if (!alreadyInContext) await session.steer(text, undefined, { source: "rpc" });
+    await session.steer(text, undefined, { source: "rpc" });
     line({
       type: "input_delivered",
       id: command.id,
@@ -1106,7 +779,6 @@ async function close() {
     await session?.abort();
   } finally {
     session?.dispose();
-    releaseBrainSessionLock();
     input.close();
     process.exit(0);
   }
@@ -1117,10 +789,6 @@ input.on("line", (raw) => {
   try {
     command = JSON.parse(raw);
   } catch {
-    return;
-  }
-  if (command.type === "brain_heartbeat" && command.id === openId) {
-    sessionLock?.stdin.write("heartbeat\n");
     return;
   }
   if (command.type === "open" && !opening) {
@@ -1151,7 +819,6 @@ input.on("line", (raw) => {
       if (!known) console.error(`pi-host-runner open failed: ${error?.stack ?? error}`);
       failure(command.id, "session_open_failed", message);
       session?.dispose();
-      releaseBrainSessionLock();
       input.close();
       process.exitCode = 1;
     });

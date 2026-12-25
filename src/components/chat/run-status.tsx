@@ -1,7 +1,9 @@
 import { cn } from "cn";
+import type { AgentSide } from "../../contracts/agent-execution";
 import type { AgentRunStatus, ChatRunState, ChatRunSummary } from "../../contracts/agent-run";
 import type { ChatKind, Message } from "../../contracts/chat";
 import type { AppResult } from "../../contracts/result";
+import { sideRunState, type WorkingRunView } from "./chat-run-display";
 import { RunActivityGroup } from "./run-activity";
 import { RunAttentionNotice } from "./run-attention";
 
@@ -24,15 +26,15 @@ const STATUS_TONE: Record<string, string> = {
   interrupted: "text-status-interrupted",
 };
 
-export function runStatusLabel(state: ChatRunState): string {
-  const run = state.latest;
+export function runStatusLabel(state: ChatRunState, side?: AgentSide): string {
+  const run = sideRunState(state, side).latest;
   if (!state.enabled) return "宿主未启用";
   if (!run) return "尚未运行";
   return RUN_STATUS_LABELS[run.status] ?? run.status;
 }
 
-export function isRunActive(state: ChatRunState): boolean {
-  return state.enabled && state.active.length > 0;
+export function isRunActive(state: ChatRunState, side?: AgentSide): boolean {
+  return state.enabled && sideRunState(state, side).active.length > 0;
 }
 
 export function RunStatusBadge({ status }: { status: AgentRunStatus }) {
@@ -103,6 +105,8 @@ export function RunStatusPanel({
   onStopRun,
   stoppingRunId,
   onOpenReplyStream,
+  side,
+  workingRunsByOrigin,
 }: {
   state: ChatRunState;
   messages: Message[];
@@ -119,17 +123,22 @@ export function RunStatusPanel({
   stoppingRunId?: string | null;
   /** 打开回复流弹窗；弹窗宿主挂在读取错误分支之外，不随面板卸载。 */
   onOpenReplyStream?: (runId: string, text: string, trigger: HTMLButtonElement) => void;
+  /** 当前会话对应的运行侧；小助理 DM 为 chat，普通 Chat 为 working。 */
+  side?: AgentSide;
+  /** 来源 chat-side 回复尚未落库/出现时，按来源 runId 把工作 run 挂在状态面板下。 */
+  workingRunsByOrigin?: ReadonlyMap<string, readonly WorkingRunView[]>;
 }) {
-  const run = state.latest;
+  const current = sideRunState(state, side);
+  const run = current.latest;
   const group = chatKind !== undefined && chatKind !== "dm";
-  const active = state.active;
+  const active = current.active;
   const runningCount = active.filter((row) => row.status === "running").length;
   const queuedCount = active.filter((row) => row.status === "queued").length;
   const groupStatus =
     runningCount && queuedCount
       ? `${active.length} 个 Agent 进行中（${runningCount} 运行中 · ${queuedCount} 排队中）`
       : `${active.length} 个 Agent ${runningCount ? "运行中" : "排队中"}`;
-  const pending = state.inputs.filter((input) => input.disposition === "pending");
+  const pending = current.inputs.filter((input) => input.disposition === "pending");
   const undelivered = pending
     .map(
       (input) =>
@@ -145,6 +154,15 @@ export function RunStatusPanel({
   const restoreBody = undelivered[undelivered.length - 1];
   const showRestore = Boolean(onRestoreDraft && restoreBody);
   const failureName = run ? agentNames?.get(run.instanceId) : undefined;
+  // 来源 chat-side 回复未落库时，运行中的来源 run 可能是较早的 active 行而不是最新 queued 行；
+  // 用状态面板正在展示的 activityRun.id 定位来源 runId，回复落库后由消息底部接管。
+  const sourceRunId = activityRun?.id;
+  const sourceReplyPersisted =
+    run && run.id === sourceRunId ? Boolean(run.assistantMessageId) : false;
+  const sourceChildren =
+    !group && sourceRunId && !sourceReplyPersisted
+      ? (workingRunsByOrigin?.get(sourceRunId) ?? [])
+      : [];
 
   if (!showStatus && pending.length === 0 && !showRestore) return null;
 
@@ -167,7 +185,7 @@ export function RunStatusPanel({
               {group ? "Agent 运行状态：" : "分身运行状态："}
             </span>
             <span data-testid="pi-host-status">
-              {group && active.length > 0 ? groupStatus : runStatusLabel(state)}
+              {group && active.length > 0 ? groupStatus : runStatusLabel(state, side)}
             </span>
           </span>
         )}
@@ -230,6 +248,8 @@ export function RunStatusPanel({
                     <RunActivityGroup
                       activity={row.activity}
                       status={row.status}
+                      runId={row.id}
+                      side={row.side}
                       onOpenReplyStream={
                         onOpenReplyStream &&
                         ((text, trigger) => onOpenReplyStream(row.id, text, trigger))
@@ -244,16 +264,41 @@ export function RunStatusPanel({
           })}
         </ul>
       ) : (
-        activityRun?.activity && (
-          <RunActivityGroup
-            activity={activityRun.activity}
-            status={activityRun.status}
-            onOpenReplyStream={
-              onOpenReplyStream &&
-              ((text, trigger) => onOpenReplyStream(activityRun.id, text, trigger))
-            }
-          />
-        )
+        <>
+          {activityRun?.activity && (
+            <RunActivityGroup
+              activity={activityRun.activity}
+              status={activityRun.status}
+              runId={activityRun.id}
+              side={activityRun.side ?? side}
+              onOpenReplyStream={
+                onOpenReplyStream &&
+                ((text, trigger) => onOpenReplyStream(activityRun.id, text, trigger))
+              }
+            />
+          )}
+          {sourceChildren.map((work) => (
+            <div
+              key={work.runId}
+              data-testid="working-run"
+              data-run-id={work.runId}
+              data-origin-run-id={work.originRunId}
+              className="mt-2"
+            >
+              <RunActivityGroup
+                activity={work.activity}
+                status={work.status}
+                runId={work.runId}
+                side="working"
+                replyFromTop
+                onOpenReplyStream={
+                  onOpenReplyStream &&
+                  ((text, trigger) => onOpenReplyStream(work.runId, text, trigger))
+                }
+              />
+            </div>
+          ))}
+        </>
       )}
       {run?.status === "failed" && (
         <div

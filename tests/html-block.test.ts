@@ -15,6 +15,24 @@ import {
   resolveReplyStreamTarget,
   type ReplyStreamLookupResponse,
 } from "../src/components/chat/reply-stream-state";
+import type {
+  AgentRunStatus,
+  ChatRunActivity,
+  ChatRunState,
+  ChatRunSummary,
+  RunActivity,
+} from "../src/contracts/agent-run";
+import type { AgentProfile, AgentResult } from "../src/contracts/agent";
+import type { Message } from "../src/contracts/chat";
+import {
+  conversationRunSide,
+  sideRunState,
+  sourceRunIdForMessage,
+  workingRunsByOrigin,
+} from "../src/components/chat/chat-run-display";
+import { MessageList } from "../src/components/chat/message-list";
+import { RunActivityGroup } from "../src/components/chat/run-activity";
+import { isRunActive, RunStatusPanel, runStatusLabel } from "../src/components/chat/run-status";
 
 function render(body: string) {
   return renderToStaticMarkup(createElement(MessageMarkdown, { body, mentions: [], skills: [] }));
@@ -404,5 +422,336 @@ describe("回复流弹窗最终消息定位", () => {
         messages,
       }),
     ).toEqual({ needsRunLookup: false });
+  });
+});
+
+describe("小助理 DM 工作侧 run 展示", () => {
+  const at = "2026-12-25T01:00:00.000Z";
+
+  function step(id: string, detail: string) {
+    return {
+      id,
+      kind: "bash" as const,
+      label: "Bash 命令",
+      detail,
+      toolName: "bash",
+      startedAt: at,
+      status: "done" as const,
+      durationMs: 10,
+    };
+  }
+
+  function activity(entries: ReturnType<typeof step>[], reply?: string): RunActivity {
+    return {
+      current: null,
+      entries,
+      updatedAt: at,
+      ...(reply ? { responseStream: { text: reply, updatedAt: at } } : {}),
+    };
+  }
+
+  function summary(
+    id: string,
+    side: "chat" | "working",
+    status: AgentRunStatus = "completed",
+    extra: Partial<ChatRunSummary> = {},
+  ): ChatRunSummary {
+    return {
+      id,
+      side,
+      instanceId: "ins_demo",
+      chatId: "chat_demo",
+      projectId: "prj_demo",
+      requestId: `req_${id}`,
+      status,
+      queuedAt: at,
+      sessionId: "ses_demo",
+      ...extra,
+    };
+  }
+
+  function runState(): ChatRunState {
+    const chatLatest = summary("run_chat", "chat");
+    const workingActive = summary("run_work_active", "working", "running", {
+      queuedAt: "2026-12-25T01:00:02.000Z",
+      originRunId: "run_chat",
+    });
+    const workingLatest = summary("run_work_done", "working", "completed", {
+      queuedAt: "2026-12-25T01:00:01.000Z",
+      originRunId: "run_chat",
+    });
+    return {
+      enabled: true,
+      latest: chatLatest,
+      active: [],
+      inputs: [],
+      sides: {
+        chat: { latest: chatLatest, active: [], inputs: [] },
+        working: {
+          latest: workingLatest,
+          active: [
+            {
+              id: workingActive.id,
+              side: "working",
+              instanceId: workingActive.instanceId,
+              status: "running",
+              originRunId: "run_chat",
+              queuedAt: workingActive.queuedAt,
+              activity: activity([step("call_active", "pnpm test")], "正在跑测试\n最后一行"),
+            },
+          ],
+          inputs: [],
+        },
+      },
+    };
+  }
+
+  function message(id: string, senderId = "prof_demo"): Message {
+    return {
+      id,
+      chatId: "chat_demo",
+      senderKind: "agent",
+      senderId,
+      body: "来源回复正文",
+      createdAt: at,
+      skills: [],
+      mentions: [],
+      attachments: [],
+      attachmentSpans: [],
+    };
+  }
+
+  it("按侧读取 latest/active/inputs，工作侧活动不会伪装成对话侧活动", () => {
+    const state = runState();
+    expect(sideRunState(state, "chat").active).toEqual([]);
+    expect(sideRunState(state, "working").active.map((row) => row.id)).toEqual(["run_work_active"]);
+    expect(runStatusLabel(state, "chat")).toBe("已完成");
+    expect(runStatusLabel(state, "working")).toBe("已完成");
+    expect(isRunActive(state, "chat")).toBe(false);
+    expect(isRunActive(state, "working")).toBe(true);
+    // 未指定侧时保留单侧读取者的顶层面。
+    expect(isRunActive(state)).toBe(false);
+    expect(runStatusLabel(state)).toBe("已完成");
+  });
+
+  function profileResult(chatSideEnabled: boolean): AgentResult<AgentProfile> {
+    return {
+      ok: true,
+      requestId: "req_profile",
+      data: {
+        id: "agt_demo",
+        name: "小助理",
+        purpose: "assistant",
+        persona: "",
+        harness: "pi",
+        chatSideEnabled,
+        chatSideAssistant: chatSideEnabled,
+        createdBy: "usr_demo",
+        createdAt: at,
+        updatedAt: at,
+      },
+    };
+  }
+
+  it("只有启用 chatSide 的小助理 DM 对话侧是 chat；其他 Chat 都是 working", () => {
+    const assistant = profileResult(true);
+    const worker = profileResult(false);
+    expect(conversationRunSide(assistant, "dm")).toBe("chat");
+    expect(conversationRunSide(worker, "dm")).toBe("working");
+    expect(conversationRunSide(assistant, "thread")).toBe("working");
+    expect(conversationRunSide(assistant, "crew")).toBe("working");
+    expect(conversationRunSide(null, "dm")).toBe("working");
+  });
+
+  it("工作侧历史与活动按来源 runId 分组，同 runId 不重复挂载", () => {
+    const state = runState();
+    const settled: ChatRunActivity[] = [
+      {
+        runId: "run_work_done",
+        side: "working",
+        instanceId: "ins_demo",
+        originRunId: "run_chat",
+        queuedAt: "2026-12-25T01:00:01.000Z",
+        status: "completed",
+        activity: activity([step("call_done", "git status")], "工作一\n最后一行"),
+      },
+      {
+        runId: "run_work_active",
+        side: "working",
+        instanceId: "ins_demo",
+        originRunId: "run_chat",
+        queuedAt: "2026-12-25T01:00:02.000Z",
+        status: "completed",
+        activity: activity([step("call_stale", "旧快照")], "旧快照"),
+      },
+      {
+        runId: "run_chat",
+        side: "chat",
+        instanceId: "ins_demo",
+        assistantMessageId: "msg_source",
+        status: "completed",
+        activity: activity([step("call_chat", "对话侧工具")]),
+      },
+    ];
+    const grouped = workingRunsByOrigin(state, settled);
+    expect([...grouped.keys()]).toEqual(["run_chat"]);
+    const runs = grouped.get("run_chat")!;
+    expect(runs.map((run) => run.runId)).toEqual(["run_work_done", "run_work_active"]);
+    expect(runs.find((run) => run.runId === "run_work_active")?.status).toBe("running");
+    expect(runs.find((run) => run.runId === "run_work_active")?.activity.entries[0]?.detail).toBe(
+      "pnpm test",
+    );
+    expect(
+      runs.find((run) => run.runId === "run_work_done")?.activity.responseStream?.text,
+    ).toContain("最后一行");
+  });
+
+  it("来源消息按 chat-side 记录 runId 或 InfoHub 关联定位来源 run", () => {
+    const record = { runId: "run_chat" } as ChatRunActivity;
+    expect(sourceRunIdForMessage(record, [{ runId: "run_other" }])).toBe("run_chat");
+    expect(sourceRunIdForMessage(undefined, [{ runId: "run_links" }])).toBe("run_links");
+    expect(sourceRunIdForMessage(undefined, undefined)).toBeUndefined();
+  });
+
+  it("小助理 DM 的来源回复底部按 runId 分别挂载工作 run，对话侧与工作侧互不包裹", () => {
+    const state = runState();
+    const sourceMessage = message("msg_source");
+    const chatRecord: ChatRunActivity = {
+      runId: "run_chat",
+      side: "chat",
+      instanceId: "ins_demo",
+      assistantMessageId: sourceMessage.id,
+      status: "completed",
+      activity: activity([step("call_chat", "sprout_delegate")]),
+    };
+    const workRecord: ChatRunActivity = {
+      runId: "run_work_done",
+      side: "working",
+      instanceId: "ins_demo",
+      originRunId: "run_chat",
+      queuedAt: "2026-12-25T01:00:01.000Z",
+      status: "completed",
+      activity: activity(
+        [step("call_work", "pnpm verify")],
+        "工作侧第一行\n工作侧中间\n工作侧最后一行",
+      ),
+    };
+    const workingRuns = workingRunsByOrigin(state, [chatRecord, workRecord]);
+    const html = renderToStaticMarkup(
+      createElement(MessageList, {
+        projectId: "prj_demo",
+        messages: [sourceMessage],
+        profile: null,
+        humanName: "Human",
+        runActivityByMessage: new Map([[sourceMessage.id, chatRecord]]),
+        workingRunsByOrigin: workingRuns,
+        onOpenReplyStream: () => {},
+      }),
+    );
+    expect(html.match(/data-testid="message-run-activity"/g)).toHaveLength(1);
+    expect(html.match(/data-testid="working-run"/g)).toHaveLength(2);
+    expect(html).toContain('data-run-id="run_work_done"');
+    expect(html).toContain('data-run-id="run_work_active"');
+    expect(html).toContain('data-origin-run-id="run_chat"');
+    // 工作 run 独立回复流：完整文本与工具记录都在自己的组里。
+    expect(html).toContain("工作侧第一行");
+    expect(html).toContain("工作侧最后一行");
+    expect(html).toContain("pnpm verify");
+    expect(html).toContain("pnpm test");
+    // 收起态显示回复末行。
+    expect(html).toContain("工作侧最后一行");
+    // 工作侧组不与对话侧组互相嵌套：message-run-activity 在 working-run 之前闭合。
+    const chatStart = html.indexOf('data-testid="message-run-activity"');
+    const workStart = html.indexOf('data-testid="working-run"');
+    expect(chatStart).toBeGreaterThan(-1);
+    expect(workStart).toBeGreaterThan(chatStart);
+    const between = html.slice(chatStart, workStart);
+    expect(between.match(/<\/details>/g)).toHaveLength(1);
+    expect(between.match(/<details/g)).toHaveLength(1);
+  });
+
+  it("工作 run 的展开回复流从顶部阅读，保留全文弹窗入口", () => {
+    const markup = renderToStaticMarkup(
+      createElement(RunActivityGroup, {
+        activity: activity(
+          [step("call_work", "pnpm verify")],
+          "第一行\n第二行\n第三行\n第四行\n第五行\n第六行",
+        ),
+        status: "completed",
+        runId: "run_work",
+        side: "working",
+        replyFromTop: true,
+        onOpenReplyStream: () => {},
+      }),
+    );
+    expect(markup).toContain('data-run-id="run_work"');
+    expect(markup).toContain('data-run-side="working"');
+    expect(markup).toContain('data-reply-align="start"');
+    expect(markup).toContain('data-testid="reply-stream"');
+  });
+
+  it("已结束工作 run 的独立回复流直接作为全文，不需要再查最终消息", () => {
+    expect(
+      resolveReplyStreamTarget({
+        runId: "run_work",
+        hasActiveRow: false,
+        hasSettledRecord: true,
+        settledReplyText: "工作侧完整回复",
+        latestRun: summary("run_chat", "chat", "completed", { assistantMessageId: "msg_chat" }),
+        messages: [{ id: "msg_chat", body: "来源回复正文" }],
+      }),
+    ).toEqual({ finalText: "工作侧完整回复", needsRunLookup: false });
+  });
+
+  it("来源回复尚未落库时，状态面板按来源 runId 挂在活动 chat-side 下", () => {
+    const base = runState();
+    const chatActive = summary("run_chat", "chat", "running");
+    const state: ChatRunState = {
+      ...base,
+      latest: chatActive,
+      sides: {
+        ...base.sides!,
+        chat: {
+          latest: chatActive,
+          active: [
+            {
+              id: chatActive.id,
+              side: "chat",
+              instanceId: chatActive.instanceId,
+              status: "running",
+              queuedAt: chatActive.queuedAt,
+              activity: activity([step("call_chat_live", "sprout_dispatch")], "正在交办"),
+            },
+          ],
+          inputs: [],
+        },
+      },
+    };
+    const settledWork: ChatRunActivity[] = [
+      {
+        runId: "run_work_done",
+        side: "working",
+        instanceId: "ins_demo",
+        originRunId: "run_chat",
+        queuedAt: "2026-12-25T01:00:01.000Z",
+        status: "completed",
+        activity: activity([step("call_done", "git status")], "工作回复"),
+      },
+    ];
+    const markup = renderToStaticMarkup(
+      createElement(RunStatusPanel, {
+        state,
+        messages: [],
+        chatKind: "dm",
+        side: "chat",
+        workingRunsByOrigin: workingRunsByOrigin(state, settledWork),
+        onOpenReplyStream: () => {},
+      }),
+    );
+    expect(markup).toContain('data-testid="working-run"');
+    expect(markup).toContain('data-run-id="run_work_done"');
+    expect(markup).toContain('data-origin-run-id="run_chat"');
+    expect(markup).toContain('data-run-side="chat"');
+    expect(markup).toContain('data-run-side="working"');
   });
 });

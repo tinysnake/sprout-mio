@@ -28,10 +28,6 @@ import {
 } from "../contracts/assistant-response";
 import type { AppError, AppResult } from "../contracts/result";
 import {
-  assistantBrainControlResponseSchema,
-  assistantBrainSubmitResponseSchema,
-} from "../contracts/assistant-brain";
-import {
   mcpCatalogViewSchema,
   mcpSessionCloseOutputSchema,
   mcpSessionExchangeOutputSchema,
@@ -44,6 +40,7 @@ import {
   holderExecutionListViewSchema,
   remoteAgentRequestSchema,
   remoteToolGrantSchema,
+  assistantDispatchResponseSchema,
   taskGetResponseSchema,
   taskListResponseSchema,
   taskMutateResponseSchema,
@@ -70,8 +67,7 @@ const leaseReadSchema = z.strictObject({
 type RemoteData =
   | ObserveResponse
   | WatchResponse
-  | z.infer<typeof assistantBrainSubmitResponseSchema>
-  | z.infer<typeof assistantBrainControlResponseSchema>
+  | z.infer<typeof assistantDispatchResponseSchema>
   | z.infer<typeof infoHubViewSchema>
   | z.infer<typeof approvalCreateResponseSchema>
   | z.infer<typeof approvalAwaitResponseSchema>
@@ -160,27 +156,14 @@ function readResponse(
     call.type === "thread_send_back"
   )
     return { outcome: "unknown", reason: "invalid_response" };
-  if (call.type === "assistant_brain_submit") {
-    const parsed = assistantBrainSubmitResponseSchema.safeParse(envelope.data.data);
+  if (call.type === "dispatch") {
+    const parsed = assistantDispatchResponseSchema.safeParse(envelope.data.data);
     return parsed.success
       ? {
           outcome: "response",
           result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },
         }
       : { outcome: "unknown", reason: "invalid_response" };
-  }
-  if (call.type === "assistant_brain_control") {
-    const parsed = assistantBrainControlResponseSchema.safeParse(envelope.data.data);
-    if (
-      parsed.success &&
-      parsed.data.projectId === call.input.projectId &&
-      parsed.data.action === call.input.action
-    )
-      return {
-        outcome: "response",
-        result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },
-      };
-    return { outcome: "unknown", reason: "invalid_response" };
   }
   if (call.type === "observe" || call.type === "watch") {
     if (call.type === "observe") {

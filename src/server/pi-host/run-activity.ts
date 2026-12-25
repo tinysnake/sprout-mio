@@ -29,33 +29,8 @@ function iso(at: number): string {
   return new Date(at).toISOString();
 }
 
-const BRAIN_RESULT_DECLARATION = /\n\s*<!-- sprout-brain-results: (\[[^\n]*\]) -->\s*$/;
-const BRAIN_RESULT_MARKER_PREFIX = "<!-- sprout-brain-results:";
-
-/** 模型协议标记只供宿主解析，不能进入公开活动记录或最终消息正文。 */
-export function stripBrainResultMarker(value: string, streaming = false): string {
-  const complete = BRAIN_RESULT_DECLARATION.exec(value);
-  if (complete) return value.slice(0, complete.index);
-  if (!streaming) return value;
-  for (
-    let length = Math.min(BRAIN_RESULT_MARKER_PREFIX.length, value.length);
-    length > 0;
-    length--
-  ) {
-    if (value.endsWith(BRAIN_RESULT_MARKER_PREFIX.slice(0, length))) return value.slice(0, -length);
-  }
-  const markerStart = value.lastIndexOf(BRAIN_RESULT_MARKER_PREFIX);
-  if (markerStart >= 0) {
-    const tail = value.slice(markerStart);
-    if (!tail.includes("<!--", 1) && (!tail.includes("-->") || /-->\s*$/.test(tail)))
-      return value.slice(0, markerStart);
-  }
-  return value;
-}
-
-/** 单个文本块统一清洗：剥离 brain 结果标记（含流式不完整前缀）后 trim。 */
 function cleanTextBlock(value: string): string {
-  return stripBrainResultMarker(value, true).trim();
+  return value.trim();
 }
 
 function streamTextOf(snapshot: RunActivitySnapshot | undefined): string {

@@ -27,7 +27,7 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function openSide(side: "chat" | "working", options: { brain?: boolean } = {}) {
+async function openSide(side: "chat" | "working") {
   const child = spawn(process.execPath, ["--import", "tsx", runnerPath], {
     cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
@@ -74,7 +74,6 @@ async function openSide(side: "chat" | "working", options: { brain?: boolean } =
       JSON.stringify({
         type: "open",
         side,
-        ...(options.brain ? { brain: true } : {}),
         id: "run_00000000",
         instanceId: "ins_00000000",
         sessionId: randomUUID(),
@@ -120,8 +119,4 @@ it("declares configured Project extension tools only for working sessions", asyn
   const chat = await openSide("chat");
   expect(chat.extensions).not.toContain(extensionDir);
   expect(chat.tools).not.toContain("probe_extension_tool");
-
-  const brain = await openSide("working", { brain: true });
-  expect(brain.extensions).not.toContain(extensionDir);
-  expect(brain.tools).not.toContain("probe_extension_tool");
 }, 60000);

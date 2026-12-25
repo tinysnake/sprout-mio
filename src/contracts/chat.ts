@@ -182,8 +182,7 @@ export const chatSchema = z.object({
   id: chatId,
   projectId,
   kind: chatKindSchema,
-  /** collab 的三个子类：agent（两端 Agent/Crew）、system（每 Project 单个系统协作）与 brain（小助手后台只读记录）。 */
-  collabKind: z.enum(["agent", "system", "brain"]).optional(),
+  collabKind: z.enum(["agent", "system"]).optional(),
   title: z.string().optional(),
   leadProfileId: agentProfileIdSchema.optional(),
   parentCrewChatId: chatId.optional(),

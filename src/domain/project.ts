@@ -2,12 +2,11 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import type { CreateProjectInput, Project, UpdateProjectInput } from "../contracts/project";
 import { db, sqlite } from "../db";
-import { agentProfile, diagnosticEvent, project, projectMember } from "../db/schema";
+import { diagnosticEvent, project, projectMember } from "../db/schema";
 import { assertProjectAccess, ProjectAccessError, readRunScope } from "./access";
 import { publishProjectChange } from "./change-feed";
 import { ensureProjectCrew } from "./chat";
-import { onProjectLeadChanged } from "./lead-state";
-import { deliverPendingCollab } from "./collab";
+import { insertProjectAssistantProfile } from "./project-assistant";
 
 /**
  * 一次 Agent run 的执行身份。它是从 run 行与它引用的 instance 读出的，不由调用方传入：
@@ -69,12 +68,14 @@ export function createProject(
 ): Project {
   return sqlite.transaction(() => {
     const at = new Date(Math.floor(now.getTime() / 1000) * 1000);
+    const projectId = newId(ID_PREFIXES.project);
+    const assistantProfileId = insertProjectAssistantProfile(ctx.userId, projectId, at);
     const created: Project = {
-      id: newId(ID_PREFIXES.project),
+      id: projectId,
       name: input.name,
       kind: input.kind ?? "coding",
       agentPrompt: input.agentPrompt ?? null,
-      leadProfileId: null,
+      leadProfileId: assistantProfileId,
       ...(input.description === undefined ? {} : { description: input.description }),
       createdAt: at.toISOString(),
       updatedAt: at.toISOString(),
@@ -86,10 +87,20 @@ export function createProject(
         kind: created.kind,
         agentPrompt: created.agentPrompt,
         description: created.description ?? null,
+        leadProfileId: assistantProfileId,
         createdBy: ctx.userId,
         createdAt: at,
         updatedAt: at,
       })
+      .run();
+    db.insert(projectMember)
+      .values({
+        projectId,
+        agentProfileId: assistantProfileId,
+        addedBy: ctx.userId,
+        addedAt: at,
+      })
+      .onConflictDoNothing()
       .run();
     hooks.afterProjectInsert?.(created);
     // Crew 与 Project 一起出生（饥渴创建，不在读路径上补写）；同一事务保证不会出现
@@ -155,79 +166,6 @@ export function updateProject(
     publishProjectChange(id);
     return toProject(row);
   })();
-}
-
-/**
- * 在有效普通 worker 成员之间改任 Project Lead；不能清空。首位普通 worker 在加入成员
- * 的同一事务自动任命，历史数据由迁移回填。保存即生效：系统协作与未接受的投递重新
- * 按当前任命解析，历史事件与 run 不改写。
- */
-export function setProjectLead(
-  projectId: string,
-  leadProfileId: string,
-  ctx: ProjectContext,
-  now: Date = new Date(),
-): Project {
-  getProject(projectId, ctx);
-  if (ctx.agent) throw new ProjectError("forbidden", "Agent 执行身份不能任命 Project Lead");
-  return sqlite
-    .transaction(() => {
-      const at = new Date(Math.floor(now.getTime() / 1000) * 1000);
-      const current = db
-        .select()
-        .from(project)
-        .where(and(eq(project.id, projectId), eq(project.createdBy, ctx.userId)))
-        .get();
-      if (!current) throw new ProjectError("not_found", "Project 不存在");
-      if (typeof leadProfileId !== "string" || !leadProfileId.trim())
-        throw new ProjectError("conflict", "Project Lead 不能清空；只能改任为其他合格成员");
-      const profile = db
-        .select()
-        .from(agentProfile)
-        .where(eq(agentProfile.id, leadProfileId))
-        .get();
-      if (!profile || profile.purpose !== "worker")
-        throw new ProjectError("conflict", "Project Lead 必须是现有的工作 Agent");
-      const member = db
-        .select()
-        .from(projectMember)
-        .where(
-          and(
-            eq(projectMember.projectId, projectId),
-            eq(projectMember.agentProfileId, leadProfileId),
-          ),
-        )
-        .get();
-      if (!member) throw new ProjectError("conflict", "目标 Agent 还不是本 Project 成员");
-      if (current.leadProfileId === leadProfileId) return toProject(current);
-      const row = db
-        .update(project)
-        .set({ leadProfileId, updatedAt: at })
-        .where(and(eq(project.id, projectId), eq(project.createdBy, ctx.userId)))
-        .returning()
-        .get();
-      if (!row) throw new ProjectError("not_found", "Project 不存在");
-      db.insert(diagnosticEvent)
-        .values({
-          id: newId(ID_PREFIXES.diagnostic),
-          at,
-          level: "info",
-          event: "project.lead_changed",
-          requestId: ctx.requestId,
-          projectId,
-          message: "Project Lead 已更新",
-          data: JSON.stringify({
-            previousLeadProfileId: current.leadProfileId,
-            leadProfileId,
-          }),
-        })
-        .run();
-      onProjectLeadChanged(projectId, at);
-      deliverPendingCollab(projectId, at);
-      publishProjectChange(projectId);
-      return toProject(row);
-    })
-    .immediate();
 }
 
 /** 调用者只能列出自己创建的 Project，最新创建的排在前面。 */
