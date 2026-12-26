@@ -251,7 +251,8 @@ for (const rejection of [
   "budget",
 ] as const) {
   test(`real Worker preserves bounded reports and execution identity after ${rejection}`, async (context) => {
-    if (process.platform !== "darwin") context.skip("real macOS Worker required");
+    if (process.platform !== "darwin" && process.platform !== "linux")
+      context.skip("real Worker requires macOS or Linux");
     const f = fixture();
     const directory = await mkdtemp(join(tmpdir(), "p4b-report-http-"));
     const counter = join(directory, "counter");

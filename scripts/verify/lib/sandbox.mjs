@@ -328,6 +328,13 @@ export async function runSandbox(args) {
     environment.SPROUT_VERIFY_RUN_DIR = runDirectory;
     const privateData = join(root, ".verify/private");
     mkdirSync(privateData, { recursive: true });
+    const hostBrowserCache =
+      environment.PLAYWRIGHT_BROWSERS_PATH ??
+      (process.platform === "linux"
+        ? join(process.env.XDG_CACHE_HOME ?? join(homedir(), ".cache"), "ms-playwright")
+        : process.platform === "darwin"
+          ? join(homedir(), "Library/Caches/ms-playwright")
+          : null);
     Object.assign(environment, {
       DATABASE_URL: join(privateData, "sprout.sqlite"),
       SPROUT_PI_DATA_DIR: join(privateData, "pi"),
@@ -336,6 +343,8 @@ export async function runSandbox(args) {
       npm_config_cache: join(privateData, "npm-cache"),
       SPROUT_VERIFY_FULL_SUITE: gate === "b-tooling" ? "1" : "0",
     });
+    if (hostBrowserCache && existsSync(hostBrowserCache))
+      environment.PLAYWRIGHT_BROWSERS_PATH = hostBrowserCache;
     const originalAgent = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent");
     const agent = join(privateData, "agent");
     mkdirSync(join(agent, "bin"), { recursive: true });

@@ -32,9 +32,9 @@
 
 ### 操作系统范围
 
-- 一期支持并验收 macOS Worker，包括 shell、路径、进程和长命令行为。
-- 二期明确补齐 Windows Worker，验证对应的平台行为，最终支持 macOS 与 Windows。
-- macOS 与 Linux 尽量复用适用的 Unix 实现；Linux 验收范围未定，不自动纳入一期或二期。
+- 一期支持并验收 macOS 与 Linux Worker，包括 shell、路径、进程和长命令行为。
+- 二期明确补齐 Windows Worker，验证对应的平台行为，最终支持 macOS、Linux 与 Windows。
+- macOS 与 Linux 复用同一套 POSIX 实现；平台差异（例如 shell 与进程行为）按真实宿主机分别验证，不用一方结果外推另一方。
 
 ### Agent profile 与分身
 

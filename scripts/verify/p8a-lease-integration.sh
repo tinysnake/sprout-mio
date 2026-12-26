@@ -10,12 +10,12 @@ if [[ "$SPROUT_VERIFY_CHAT_MODE" == model-fixture && -n "${SPROUT_PI_RUNNER-}" ]
   echo 'model-fixture requires the real Pi runner; remove SPROUT_PI_RUNNER' >&2
   exit 2
 fi
-node scripts/verify/lib/host-macos-worker.mjs p8a-lease-integration || exit $?
+node scripts/verify/lib/host-posix-worker.mjs p8a-lease-integration || exit $?
 # 这条门禁需要宿主已安装的托管 Pi SDK（bin/pi 或 install/releases 任一形态）。先决条件不在时
 # 打印 SKIP 并退出 77，runner 会记为 skipped：不计失败，也不产生通过结论。
 node scripts/verify/lib/host-pi-sdk.mjs p8a-lease-integration || exit $?
 # I-P8a 集成线：挂靠 / 撤销挂靠的真实 Agent 工具链路；领取按 CR3 只剩拒绝一侧。
-# 生产 HTTP 服务 -> 真人消息 -> 真实 Pi runner -> sprout_lease_* 工具 -> 真实 macOS Worker。
+# 生产 HTTP 服务 -> 真人消息 -> 真实 Pi runner -> sprout_lease_* 工具 -> 真实 POSIX Worker。
 # 没有人类入口：三条命令都只由分身发起，人类只有可见性与强制收回。
 # 私有 SQLite、凭据、会话与命令正文都留在 mktemp 里。
 source "$(dirname "$0")/lib/ensure-worker-artifact.sh"

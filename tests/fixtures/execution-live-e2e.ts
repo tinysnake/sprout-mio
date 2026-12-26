@@ -1,4 +1,4 @@
-// I-P4c 真实端到端：真实 macOS Worker、真实服务、真实 SQLite、真实 agent 工具面。
+// I-P4c 真实端到端：真实 POSIX Worker、真实服务、真实 SQLite、真实 agent 工具面。
 // 工具调用走 production 的 registerRemoteTools + createRemoteClient（与 Pi host 同一接线），
 // 断线/重启/取消都作用在真实子进程上。命令正文、日志正文、cookie、token 都不进证据文件。
 import assert from "node:assert/strict";
@@ -28,7 +28,7 @@ import { cleanupAhFixture } from "../../scripts/verify/lib/ah-cleanup.mjs";
 const selected = process.argv.slice(2);
 const group = selected.length ? selectAhGroups(selected)[0] : null;
 const includes = (name: string) => group === null || group === name;
-assert.equal(process.platform, "darwin", "real macOS Worker required");
+assert(process.platform === "darwin" || process.platform === "linux", "real POSIX Worker required");
 assert(
   existsSync(".output/server/index.mjs") && existsSync("dist/worker/main.js"),
   "run the matching scripts/verify shell entry to prepare current app and Worker artifacts",
@@ -425,7 +425,7 @@ try {
     .run(projectId, userId);
   const actor = seedRemoteActor(sqlite, userId, projectId, bootId, false);
   const now = () => ({ ...actor, now: new Date(), requestId: newId(ID_PREFIXES.request) });
-  const machine = createMachine({ name: "Execution live macOS" }, now());
+  const machine = createMachine({ name: "Execution live POSIX" }, now());
   machineId = machine.detail.machine.id;
   saveProjectMachineBinding(
     { projectId, machineId, description: "live", expectedRevision: null },
@@ -483,7 +483,7 @@ try {
     )?.seq ?? 0;
   let worker = launch(["dist/worker/main.js", "run", "--state-dir", state], "worker.log");
   await until(() => connectionSeq() >= 1, "Worker heartbeat");
-  pass("worker", "real macOS Worker enrolled and streaming into the production service");
+  pass("worker", "real POSIX Worker enrolled and streaming into the production service");
 
   if (includes("execution")) {
     // —— 场景 1/2/3（同一长命令）：执行 ID ↔ 真实进程、同 requestId 去重、日志游标。 ——

@@ -112,7 +112,7 @@ export const capabilitySnapshotSchema = z.strictObject({
     })
     .nullable()
     .optional(),
-  platform: z.enum(["darwin", "win32"]),
+  platform: z.enum(["darwin", "linux", "win32"]),
   arch: z.enum(["arm64", "x64"]),
   workerVersion: z.string().min(1).max(80),
   // 旧 Worker 不报执行环境；缺省表示未知，不是「等于桌面」。

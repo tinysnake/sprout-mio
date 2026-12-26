@@ -20,7 +20,7 @@ Sprout Mio 是 Sprout 的简化重制版，大量代码和设计可以直接参�
 | --- | --- | --- |
 | 租约交接与资源协调 | 申请、跨 run 持有、释放、直接原子交接、人类强制收回；遇到占用由 Crew lead 或 Human 通过对话协调 | Crew / Crew + 指定 Agent 挂靠与领取、挂靠超时提醒、申请遇阻等待与 Agent 自决、挂靠超时后的 lead 协调与 Human 升级 |
 | Agent 成员移除 | 有活动 runs、持有租约、担任 Crew lead 或其 DM 尚有 assigned Tasks 时，先手动停止、释放或交接、改任 lead、重新分配任务，再移除 | 强制移除及自动善后：中止 runs、撤权、默认责任接续、DM 任务退回与租约释放 |
-| Worker 操作系统 | 支持并验收 macOS Worker | 补齐 Windows Worker，最终支持 macOS 与 Windows |
+| Worker 操作系统 | 支持并验收 macOS 与 Linux Worker | 补齐 Windows Worker，最终支持 macOS、Linux 与 Windows |
 
 Info Hub 的多视角聚合、快照与变更提示，以及宿主侧仓库入口保持一期范围，不采用进一步裁剪。
 
@@ -68,7 +68,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 
 | 环节 | 一期职责 | 一期不承担的职责 |
 | --- | --- | --- |
-| Machines | Worker 稳定连接；macOS 平台验收；shell、文件、进程操作；长命令持续执行、日志与结果查询、重连接续及请求去重；宿主 MCP 入口与 stdio/streamableHttp MCP server 的工具调用；Project × Machine 内分身独占、跨 run 持有、直接原子交接；人类强制收回 | 挂靠与领取、系统自动资源协调、Windows Worker（二期）；Machine 上安装 harness、自动能力匹配、租约动作自动清理进程、图形桌面工具 |
+| Machines | Worker 稳定连接；macOS 与 Linux 平台验收；shell、文件、进程操作；长命令持续执行、日志与结果查询、重连接续及请求去重；宿主 MCP 入口与 stdio/streamableHttp MCP server 的工具调用；Project × Machine 内分身独占、跨 run 持有、直接原子交接；人类强制收回 | 挂靠与领取、系统自动资源协调、Windows Worker（二期）；Machine 上安装 harness、自动能力匹配、租约动作自动清理进程、图形桌面工具 |
 | Project profiles | Agent 信息与上下文隔离；Agent 与 Machine 成员名单；受前置清理约束的 Agent 移除；一个主工作目录、最多一个仓库；宿主侧仓库访问；每台 Machine 的目录绑定；Git 配置与约定 | Agent 强制移除与自动善后（二期）；项目级 Agent 权限等级、多仓库配置体系、集中 Git 凭据、专门 Git 操作界面 |
 | Agent profiles | 人设与默认执行配置；profile × Chat 的持续分身；配置下一轮更新；Pi 配置与模型认证继承；简单的运行、待机与出错状态 | 多 harness 同时接入、原有工具自动转向远端、跨分身共享租约、成本统计 |
 | 沟通渠道 | Project 内 DM 与唯一 Crew；话题与委派子会话从所属会话右栏进入；Human 消息、任务和自动化只到 lead；Crew 内成员显式加入；运行中接收消息 | 系统自动租约协调（二期）；固定轮数限制、项目外共享对话、Agent 自行变更 Crew 成员或 lead、Agent 级联唤醒；Group/公共频道与对话接续（已移除） |
@@ -98,7 +98,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 
 ## 一期开发闭环
 
-1. 人类准备 profiles、Git 与工作约定，连接 macOS Machine，并加入 Project。
+1. 人类准备 profiles、Git 与工作约定，连接 macOS 或 Linux Machine，并加入 Project。
 2. 添加 Agents；Project 已创建唯一的 Crew，首位加入 Project 的 Agent 成为 lead，后续成员显式加入 Crew。
 3. 分配 Task，可选“立即开始”；消息只交给 lead，lead 通过 Crew 对话、checklist 和委派子对话分工，成员通过委派子对话回报。委派可以继续嵌套委派。
 4. 分身自行选择机器并申请租约，根据配置复用目录或 clone；使用 Machine 本地 Git 认证。机器忙时返回占用，由 lead、持有者或 Human 通过对话协调，不启动专门的系统自动资源协调流程。
@@ -114,7 +114,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 - **申请遇阻等待与自决**：申请遇阻时不做自动协调、不向持有者发任何请求，只做一次阻塞式等待——等多久由申请方 Agent 自己指定（建议 5 分钟，上限 1 小时），期间不抢占也不释放；到点仍拿不到就以“失败 + 原因”直接返回，由它自己决定下一步。不提供按 Project 配置的等待参数。
 - **挂靠超时处理**：提醒 Human；通知或唤醒 lead 协调，无法处理时升级给 Human。超时不自动释放。
 - **Agent 强制移除及自动善后**：中止本项目 runs、撤权，Crew 继续由项目小助理负责，Tasks 留在原对话，DM 未完成 Tasks 退回 proposed；确认旧操作权撤销后释放租约，无法确认时保留待处理占用。历史、施工记录、文件和进程不随之删除，其他 Projects 不受影响。
-- **Windows Worker**：一期支持 macOS，二期补齐 Windows，并验证 Windows 路径、shell、进程和长命令能力。
+- **Windows Worker**：一期支持 macOS 与 Linux，二期补齐 Windows，并验证 Windows 路径、shell、进程和长命令能力。
 
 ## 未来方向：保留想法，时间未定
 
@@ -123,7 +123,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 - 图形桌面操作工具。
 - 其他 harness 接入。
 
-这些方向不承诺在二期交付。是否增加固定开发 workflow 仍未决定；Linux 的验收范围也未确定，不因 Unix 实现复用而自动成为一期或二期目标。
+这些方向不承诺在二期交付。是否增加固定开发 workflow 仍未决定；其他 Unix 平台不因 POSIX 实现复用而自动成为一期或二期目标。
 
 ## 原源码复用与 issues 定位
 
@@ -141,7 +141,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 | #266：Working group glance | Info Hub 多视角与必要上下文仍属一期；二期再接入挂靠、超时待处理与自动善后信息 |
 | #226、#272：OAR 与多 engine | 一期仅 Pi；其他 harness 属时间未定的未来方向，OAR 复用是技术选择 |
 | #274、#277、#280、#281：工具路径与策略 | 在本地与远端工具并存的边界下重判，不先完成旧隔离路线 |
-| #282：Windows OAR 验收 | macOS Worker 一期验收，Windows Worker 二期验收；Windows harness/OAR 执行不属于这两期 Worker 目标 |
+| #282：Windows OAR 验收 | macOS 与 Linux Worker 一期验收，Windows Worker 二期验收；Windows harness/OAR 执行不属于这两期 Worker 目标 |
 | #256：host-run sandbox | 不作为一期前置，未承诺二期 |
 | #254、#279、#284：测试、端口与模型成本 | 保留按需测试、冲突处理及真实模型调用经验；成本统计属未来方向，不要求先修完旧套件 |
 | #275：开发控制循环 | 开发流程改进，不作为产品闭环前置 |

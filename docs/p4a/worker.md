@@ -1,6 +1,6 @@
-# 安装并运行 macOS Worker
+# 安装并运行 macOS 与 Linux Worker
 
-本指南适用于 macOS arm64 或 x64。当前交付实测环境为 macOS arm64、Node v26.11.1。其他 Node 版本尚未验证。安装不创建 LaunchAgent。
+本指南适用于 macOS 与 Linux arm64 或 x64。当前交付实测环境为 macOS arm64、Linux x64、Node v26.11.1。其他架构与 Node 版本尚未验证。安装不创建 LaunchAgent。
 
 1. 在源码 checkout 安装依赖并构建。
 
@@ -48,7 +48,7 @@
 
 默认仅 localhost、127.0.0.1 和 ::1 允许 HTTP。非 loopback HTTP 需在 `init` 时用 `--allow-http <完整 origin>` 逐 origin 显式授权，含端口精确匹配，不放行同网段其他地址；授权写入身份文件，`run` 时重新校验。HTTPS 无需开关。Worker 仍拒绝 redirect 与 TLS 校验绕过，`--allow-http` 不关闭 TLS 验证。
 
-固定 shell 探测使用 /bin/zsh、/bin/bash 与 /bin/sh。$SHELL 为其他绝对路径时保留 unknown 与 unsupported 事实，不执行该程序。探测不载入用户 profile，执行版本查询和固定自检，单次子进程限时三秒、输出上限 4 KiB。目录探测只使用 stat、realpath 与访问权限检查，不创建目录或试写文件。
+shell 探测使用 $SHELL（绝对路径）以及 /bin/zsh、/bin/bash、/bin/sh，并按可执行文件名识别 zsh、bash 与 sh；其他文件名保留 unknown 与 unsupported 事实，不执行该程序。探测不载入用户 profile，先执行固定自检，再尽力读取版本（例如 dash 不支持 --version 时版本留空），单次子进程限时三秒、输出上限 4 KiB。目录探测只使用 stat、realpath 与访问权限检查，不创建目录或试写文件。
 
 工作目录是 Machine 的默认操作位置。它不表示 host 分析目录，也不是 OS 安全边界。P4a 只交付连接与观察。远端 shell 工具、租约、任务与对话接续尚未交付。
 

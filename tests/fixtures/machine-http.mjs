@@ -280,7 +280,7 @@ try {
   assert(cookie);
   assert.equal((await rpc("createMachineFn", { name: "anon" }, "")).error.code, "unauthorized");
   assert.equal((await rpc("createMachineFn", { name: " " })).error.code, "validation_failed");
-  const created = await rpc("createMachineFn", { name: "Real macOS" });
+  const created = await rpc("createMachineFn", { name: "Real POSIX" });
   assert(created.ok);
   const machineId = created.data.detail.machine.id;
   const ticketFile = join(evidenceDir, "ticket");
@@ -339,7 +339,7 @@ try {
   // 能力快照只反映 Worker 实际注册且当前可用的远端操作，不硬编码期望数组。
   const { shells, remoteOperations } = detail.data.capability.snapshot;
   const shellAvailable = shells.some((s) => s.probe.kind === "success");
-  assert(shellAvailable, "real macOS Worker reports at least one successful shell probe");
+  assert(shellAvailable, "real POSIX Worker reports at least one successful shell probe");
   assert.equal(new Set(remoteOperations).size, remoteOperations.length, "no duplicate capability");
   assert(remoteOperations.includes("file_read"));
   assert(remoteOperations.includes("file_write"));
@@ -394,7 +394,7 @@ try {
   assert.equal(bound.data.bindings[0].observation.fact.result.kind, "accessible");
   assert.equal(bound.data.bindings[0].observation.fact.revision, 2);
   assert(bound.data.bindings[0].observation.fact.result.realPath.endsWith(`/${projectId}`));
-  pass("real macOS shell and directory facts through authenticated HTTP", {
+  pass("real POSIX shell and directory facts through authenticated HTTP", {
     machineId,
     projectId,
     generation: initial.generation,

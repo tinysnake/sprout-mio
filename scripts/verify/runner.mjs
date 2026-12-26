@@ -2,7 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { NATIVE_GATE_WEIGHTS } from "./lib/native-lanes.mjs";
 import { HOST_PI_SDK_EXIT } from "./lib/host-pi-sdk.mjs";
-import { hostMacosWorkerUnsupported } from "./lib/host-macos-worker.mjs";
+import { hostPosixWorkerUnsupported } from "./lib/host-posix-worker.mjs";
 import { reportSignalFailure, signalProcessGroup } from "./lib/process-signals.mjs";
 import { greenFullRunOn, spendEntry } from "./lib/spend.mjs";
 import {
@@ -357,7 +357,7 @@ async function runPooledBatch(scripts, runDirectory, maxParallel = null) {
   const pooledScripts = [];
   for (const script of scripts) {
     if (interrupted.signal !== null) return outcomes;
-    if (hostMacosWorkerUnsupported(script.id)) {
+    if (hostPosixWorkerUnsupported(script.id)) {
       outcomes.push(await runScript(script, runDirectory));
     } else pooledScripts.push(script);
   }
@@ -560,7 +560,7 @@ async function main() {
         `SKIP this HEAD already has a full run with 0 failures and 0 skipped (${previous.at}, ${formatDuration(previous.durationMs)})`,
       );
       console.log(
-        `     ${head ? head.slice(0, 12) : "unknown HEAD"} — set SPROUT_VERIFY_REPEAT=1 to run it again, or use \`pnpm verify:local\` for the local host Pi SDK and macOS Worker gates.`,
+        `     ${head ? head.slice(0, 12) : "unknown HEAD"} — set SPROUT_VERIFY_REPEAT=1 to run it again, or use \`pnpm verify:local\` for the local host Pi SDK and POSIX Worker gates.`,
       );
       return 0;
     }

@@ -13,6 +13,10 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  hostPosixWorkerUnsupported,
+  posixWorkerSkipLines,
+} from "../scripts/verify/lib/host-posix-worker.mjs";
 import { RETIRED_GATES, SUITE_PLAN, fitsResources } from "../scripts/verify/lib/suite-plan.mjs";
 import {
   LOADED_BYPASS_ENV,
@@ -31,7 +35,7 @@ function makeFixture() {
   temporaryRoots.push(root);
   mkdirSync(join(root, "scripts", "verify", "lib"), { recursive: true });
   for (const name of [
-    "host-macos-worker.mjs",
+    "host-posix-worker.mjs",
     "host-pi-sdk.mjs",
     "machine.mjs",
     "native-lanes.mjs",
@@ -97,6 +101,13 @@ if (existsSync('fail-preparation') && readFileSync('fail-preparation', 'utf8') =
   };
 }
 
+function stubUnsupportedWorkerGuard(fixture: ReturnType<typeof makeFixture>) {
+  writeFileSync(
+    join(fixture.root, "scripts/verify/lib/host-posix-worker.mjs"),
+    `export function hostPosixWorkerUnsupported(gate) { return gate === "t-machine-worker"; }\nif (process.argv[1]?.endsWith("host-posix-worker.mjs")) process.exit(77);\n`,
+  );
+}
+
 // 夹具里的 runner 行为不该随本机负载变成 BLOCKED：默认绕过负载判定，要验证该判定时显式覆盖。
 function machineGuardEnvironment(environment: Record<string, string>) {
   return {
@@ -133,6 +144,19 @@ function isAlive(pid: number) {
 
 afterEach(() => {
   for (const root of temporaryRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+describe("POSIX Worker gate guard", () => {
+  it("runs on macOS and Linux and skips only non-POSIX hosts for listed gates", () => {
+    for (const platform of ["darwin", "linux"] as const) {
+      expect(hostPosixWorkerUnsupported("t-machine-worker", platform)).toBe(false);
+    }
+    expect(hostPosixWorkerUnsupported("t-machine-worker", "win32")).toBe(true);
+    expect(hostPosixWorkerUnsupported("e-project", "win32")).toBe(false);
+    expect(posixWorkerSkipLines("t-machine-worker", "win32").join("\n")).toContain(
+      "需要真实 POSIX Worker",
+    );
+  });
 });
 
 describe("verify runner", () => {
@@ -294,79 +318,75 @@ process.exit(result.status ?? 1);
     expect(report.outcomes[0].exitCode).toBe(77);
   });
 
-  it.skipIf(process.platform === "darwin")(
-    "非 macOS 上直接运行 macOS Worker 门禁的前缀，不准备产物也不进入 sandbox",
-    () => {
-      const fixture = makeFixture();
-      fixture.writeScript(
-        "t-machine-worker",
-        "echo preamble >> marker.log\nnode scripts/verify/lib/host-macos-worker.mjs t-machine-worker || exit $?\necho after-guard >> marker.log\n",
-      );
-      writeFileSync(
-        join(fixture.root, "scripts/verify/sandbox.mjs"),
-        "import { writeFileSync } from 'node:fs';\nwriteFileSync('sandbox.invoked', '');\nprocess.exit(99);\n",
-      );
-      writeFileSync(join(fixture.root, "fail-preparation"), "install");
+  it("非 POSIX 平台上直接运行 POSIX Worker 门禁的前缀，不准备产物也不进入 sandbox", () => {
+    const fixture = makeFixture();
+    stubUnsupportedWorkerGuard(fixture);
+    fixture.writeScript(
+      "t-machine-worker",
+      "echo preamble >> marker.log\nnode scripts/verify/lib/host-posix-worker.mjs t-machine-worker || exit $?\necho after-guard >> marker.log\n",
+    );
+    writeFileSync(
+      join(fixture.root, "scripts/verify/sandbox.mjs"),
+      "import { writeFileSync } from 'node:fs';\nwriteFileSync('sandbox.invoked', '');\nprocess.exit(99);\n",
+    );
+    writeFileSync(join(fixture.root, "fail-preparation"), "install");
 
-      const result = fixture.run(["--only=t-machine-worker"]);
+    const result = fixture.run(["--only=t-machine-worker"]);
 
-      expect(result.status, result.stderr).toBe(0);
-      expect(markerLines(fixture.root)).toEqual(["preamble"]);
-      expect(existsSync(join(fixture.root, "preparation.log"))).toBe(false);
-      expect(existsSync(join(fixture.root, "sandbox.invoked"))).toBe(false);
+    expect(result.status, result.stderr).toBe(0);
+    expect(markerLines(fixture.root)).toEqual(["preamble"]);
+    expect(existsSync(join(fixture.root, "preparation.log"))).toBe(false);
+    expect(existsSync(join(fixture.root, "sandbox.invoked"))).toBe(false);
+    const report = JSON.parse(
+      readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
+    );
+    expect(report.preparation).toEqual([]);
+    expect(report.outcomes).toHaveLength(1);
+    expect(report.outcomes[0]).toMatchObject({
+      id: "t-machine-worker",
+      status: "skipped",
+      exitCode: 77,
+    });
+  });
+
+  it("准备阶段被中断时保留已完成的 POSIX Worker 跳过结果", async () => {
+    const fixture = makeFixture();
+    stubUnsupportedWorkerGuard(fixture);
+    fixture.writeScript(
+      "t-machine-worker",
+      "node scripts/verify/lib/host-posix-worker.mjs t-machine-worker || exit $?\n",
+    );
+    fixture.writeScript("e-project", "echo should-not-run >> marker.log\n");
+    writeFileSync(
+      join(fixture.root, "scripts/verify/prepare.mjs"),
+      "import { writeFileSync } from 'node:fs';\nwriteFileSync('prep.started', '');\nprocess.on('SIGTERM', () => process.exit(0));\nsetInterval(() => {}, 1000);\n",
+    );
+    const child = spawn(
+      process.execPath,
+      ["scripts/verify/runner.mjs", "--only=t-machine-worker,e-project"],
+      { cwd: fixture.root, stdio: "ignore", env: machineGuardEnvironment({}) },
+    );
+    const completed = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    try {
+      await waitFor(() => existsSync(join(fixture.root, "prep.started")));
+      child.kill("SIGTERM");
+      expect(await completed).toBe(143);
       const report = JSON.parse(
         readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
       );
-      expect(report.preparation).toEqual([]);
-      expect(report.outcomes).toHaveLength(1);
-      expect(report.outcomes[0]).toMatchObject({
-        id: "t-machine-worker",
-        status: "skipped",
-        exitCode: 77,
-      });
-    },
-  );
-
-  it.skipIf(process.platform === "darwin")(
-    "准备阶段被中断时保留已完成的 macOS 跳过结果",
-    async () => {
-      const fixture = makeFixture();
-      fixture.writeScript(
-        "t-machine-worker",
-        "node scripts/verify/lib/host-macos-worker.mjs t-machine-worker || exit $?\n",
-      );
-      fixture.writeScript("e-project", "echo should-not-run >> marker.log\n");
-      writeFileSync(
-        join(fixture.root, "scripts/verify/prepare.mjs"),
-        "import { writeFileSync } from 'node:fs';\nwriteFileSync('prep.started', '');\nprocess.on('SIGTERM', () => process.exit(0));\nsetInterval(() => {}, 1000);\n",
-      );
-      const child = spawn(
-        process.execPath,
-        ["scripts/verify/runner.mjs", "--only=t-machine-worker,e-project"],
-        { cwd: fixture.root, stdio: "ignore", env: machineGuardEnvironment({}) },
-      );
-      const completed = new Promise<number | null>((resolve) => child.once("exit", resolve));
-      try {
-        await waitFor(() => existsSync(join(fixture.root, "prep.started")));
-        child.kill("SIGTERM");
-        expect(await completed).toBe(143);
-        const report = JSON.parse(
-          readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
-        );
-        expect(report.interrupted).toEqual({ signal: "SIGTERM", exitCode: 143 });
-        expect(
-          report.outcomes.map((entry: { id: string; status: string; exitCode: number }) => [
-            entry.id,
-            entry.status,
-            entry.exitCode,
-          ]),
-        ).toEqual([["t-machine-worker", "skipped", 77]]);
-      } finally {
-        child.kill("SIGTERM");
-        await completed;
-      }
-    },
-  );
+      expect(report.interrupted).toEqual({ signal: "SIGTERM", exitCode: 143 });
+      expect(
+        report.outcomes.map((entry: { id: string; status: string; exitCode: number }) => [
+          entry.id,
+          entry.status,
+          entry.exitCode,
+        ]),
+      ).toEqual([["t-machine-worker", "skipped", 77]]);
+    } finally {
+      child.kill("SIGTERM");
+      await completed;
+    }
+  });
 
   it("报告记录运行机器的核数、内存与负载，供判红时区分假红", () => {
     const fixture = makeFixture();

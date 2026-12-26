@@ -1,4 +1,4 @@
-// I-P4d live handoff (no model): real production service, real macOS Worker,
+// I-P4d live handoff (no model): real production service, real POSIX Worker,
 // real SQLite, real Agent HTTP boundary. It proves that handoff / grant
 // revocation / Project removal do not kill an in-flight command and that the
 // new holder can read the same execution and the log frames produced before
@@ -25,7 +25,7 @@ import type { ExecutionLogReadView } from "../../src/contracts/remote";
 import type { AppResult } from "../../src/contracts/result";
 import { remoteEnvironmentId } from "../../src/contracts/environment";
 
-assert.equal(process.platform, "darwin", "real macOS Worker required");
+assert(process.platform === "darwin" || process.platform === "linux", "real POSIX Worker required");
 assert(
   existsSync(".output/server/index.mjs") && existsSync("dist/worker/main.js"),
   "run scripts/verify/ap-p4d-handoff-worker.sh to prepare current app and Worker artifacts",
@@ -194,7 +194,7 @@ try {
   const actorA = seedRemoteActor(sqlite, account.user.id, projectId, bootId, false);
   const actorB = seedRemoteActor(sqlite, account.user.id, projectId, bootId, false);
   const now = () => ({ ...actorA, now: new Date(), requestId: newId(ID_PREFIXES.request) });
-  const machine = createMachine({ name: "P4d handoff macOS" }, now());
+  const machine = createMachine({ name: "P4d handoff POSIX" }, now());
   const machineId = machine.detail.machine.id;
   const key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
   saveProjectMachineBinding(
@@ -264,7 +264,7 @@ try {
         .get(machineId) as { seq: number } | undefined
     )?.seq ?? 0;
   await until(() => workerSeq() >= 1, "Worker heartbeat");
-  pass("real macOS Worker enrolled, online and heartbeating");
+  pass("real POSIX Worker enrolled, online and heartbeating");
 
   const lease = () => good<{ lease: LeaseView }>("lease_get", key);
   await good("lease_mutate", {

@@ -361,7 +361,7 @@ try {
   await page.getByTestId("machine-detail-connection").getByText("在线", { exact: true }).waitFor();
   assert.equal(await page.getByTestId("machine-ticket-value").count(), 0);
   const activePresentation = await assertDetailPresentation(page, "active");
-  pass("independently copied macOS Worker connects and refresh reads active identity", {
+  pass("independently copied POSIX Worker connects and refresh reads active identity", {
     activePresentation,
     node: process.version,
     platform: process.platform,
@@ -743,7 +743,7 @@ try {
       rootRetryUsesCurrentRevision: true,
       rootChangeShowsOldObservations: true,
       refreshedPathsMatchSQLite: true,
-      realMacOSWorker: process.platform === "darwin",
+      realHostWorker: process.platform === "darwin" || process.platform === "linux",
     },
   );
   await openDetail(projectB);
