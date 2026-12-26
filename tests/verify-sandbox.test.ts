@@ -187,6 +187,23 @@ rmSync('node_modules', {recursive:true, force:true});
   },
 );
 
+test("Linux sandbox reuses host Playwright browser binaries while keeping XDG cache private", () => {
+  if (process.platform !== "linux") return;
+  const f = fixture();
+  const hostCache = realpathSync(mkdtempSync(join(tmpdir(), "sandbox-host-cache-")));
+  roots.push(hostCache);
+  const browsers = join(hostCache, "ms-playwright");
+  mkdirSync(browsers);
+  f.environment.XDG_CACHE_HOME = hostCache;
+  f.gate(`${imports}
+assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, ${JSON.stringify(browsers)});
+assert(process.env.XDG_CACHE_HOME.startsWith(process.cwd() + '/'));
+`);
+  const result = f.invoke();
+  expect(result.status, result.stdout + result.stderr).toBe(0);
+  f.clean();
+});
+
 test("real preparation owns a live private context, reuses its receipts and can delete its installation", () => {
   const f = fixture();
   f.put(

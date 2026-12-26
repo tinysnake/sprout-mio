@@ -77,7 +77,7 @@ export function MachineCreateDialog({
         <DialogHeader>
           <DialogTitle>新建 Machine</DialogTitle>
           <DialogDescription>
-            先登记身份，再按一次性票据在 macOS 上启动 Worker。名称必填，最多 80 字。
+            先登记身份，再按一次性票据在 macOS 或 Linux 上启动 Worker。名称必填，最多 80 字。
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={handleSubmit} aria-busy={pending} className="flex flex-col gap-4">

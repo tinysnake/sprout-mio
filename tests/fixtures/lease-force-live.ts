@@ -20,7 +20,7 @@ import type { LeaseMutationView, LeaseView } from "../../src/contracts/lease";
 import type { AppResult } from "../../src/contracts/result";
 import { remoteEnvironmentId } from "../../src/contracts/environment";
 
-assert.equal(process.platform, "darwin", "real macOS Worker required");
+assert(process.platform === "darwin" || process.platform === "linux", "real POSIX Worker required");
 assert(
   existsSync(".output/server/index.mjs") && existsSync("dist/worker/main.js"),
   "build app and Worker first",
@@ -190,7 +190,7 @@ try {
     .run(otherProject, otherAccount.user.id);
   const otherActor = seedRemoteActor(sqlite, otherAccount.user.id, otherProject, bootId, false);
   const now = () => ({ ...actor, now: new Date(), requestId: newId(ID_PREFIXES.request) });
-  const machine = createMachine({ name: "Live macOS remote" }, now());
+  const machine = createMachine({ name: "Live POSIX remote" }, now());
   const machineId = machine.detail.machine.id,
     key = { projectId, environmentId: remoteEnvironmentId(projectId, machineId) };
   saveProjectMachineBinding(

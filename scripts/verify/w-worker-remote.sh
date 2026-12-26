@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-node scripts/verify/lib/host-macos-worker.mjs w-worker-remote || exit $?
+node scripts/verify/lib/host-posix-worker.mjs w-worker-remote || exit $?
 source "$(dirname "${BASH_SOURCE[0]}")/lib/ensure-worker-artifact.sh"
 node scripts/verify/prepare.mjs server
 ensure_worker_artifact

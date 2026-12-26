@@ -60,5 +60,6 @@ Y 脚本自己启动 dev server，默认端口 3099，可用 `SPROUT_LEASE_SCENE
 - 等待期间在现场只应看到 `lease_get`：一旦出现写入类远端调用，说明等待路径被接错了。
 - 截图与日志里保留必要状态，配对票据和 worker 凭据按脚本的脱敏规则处理。
 - `p8d-windows-*` 通过 ssh 进入的机器落在 Session 0：`interactive_desktop` 的实机判定、桌面用户环境与两种会话的差异行为在这类机器上不可验。要按实际 Session 写明，并把桌面项记为未验证，不能用 Session 0 的结果冒充桌面结果。
-- Windows 上 runner 被杀会让命令随之结束（实测 `commandAliveAfterRunnerKill=false`）：磁盘上没有 `result.json`，恢复只能是 `child-exited-without-result`，重启后不得重跑。macOS 上命令会活下来（同项为 `true`），两边行为不同，不能互相外推。
+- Windows 上 runner 被杀会让命令随之结束（实测 `commandAliveAfterRunnerKill=false`）：磁盘上没有 `result.json`，恢复只能是 `child-exited-without-result`，重启后不得重跑。macOS 与 Linux 的 POSIX runner 使用同一套分离进程组语义，两平台实测 `commandAliveAfterRunnerKill=true`；Windows 与 POSIX 行为不同，不能互相外推。
+- 真实 POSIX Worker 门禁在 macOS 与 Linux 上实际执行，非 POSIX 平台才打印 `SKIP` 并以 77 退出；macOS 与 Linux 的验收分别记录，不用一方的结果代替另一方。
 - 产品按能力快照里第一个探测成功的 shell 执行 shell 操作，命令本身不带 shell 字段。要单独验某一种 shell，必须给它一份只含该 shell 的能力快照，否则「三种 shell 都验过」是假证据。

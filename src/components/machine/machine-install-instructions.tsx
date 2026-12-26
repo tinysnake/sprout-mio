@@ -86,8 +86,8 @@ export function MachineInstallInstructions({
               重启后仍有效。HTTP 以明文传输，请只对你确认的目标授权。
             </p>
             <p className="text-xs leading-6 text-muted-foreground">
-              安装命令是示例，执行 init 成功后才完成配置。已实测 macOS arm64、Node v26.11.1；x64
-              与其他 Node 版本尚未实测。 长期身份保存在本机私有目录。Worker
+              安装命令是示例，执行 init 成功后才完成配置。已实测 macOS arm64、Linux x64、Node
+              v26.11.1；其他架构与 Node 版本尚未实测。 长期身份保存在本机私有目录。Worker
               只检查目录，不创建或试写目录。
             </p>
           </DialogContent>

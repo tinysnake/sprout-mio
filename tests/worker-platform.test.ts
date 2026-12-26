@@ -87,9 +87,28 @@ describe("平台能力契约", () => {
     expect(parsed.executionEnvironment).toBeUndefined();
   });
 
+  it("Linux 快照能表达 POSIX shell 与不适用的执行环境", () => {
+    const parsed = capabilitySnapshotSchema.parse({
+      ...base,
+      platform: "linux",
+      shells: [
+        {
+          path: "/bin/bash",
+          kind: "bash",
+          version: "GNU bash 5.3",
+          checkedAt: "2026-12-26T00:00:00.000Z",
+          probe: { kind: "success" },
+        },
+      ],
+      executionEnvironment: { sessionId: null, sessionKind: "not_applicable" },
+    });
+    expect(parsed.platform).toBe("linux");
+    expect(parsed.executionEnvironment?.sessionKind).toBe("not_applicable");
+  });
+
   it("不认识的平台与会话种类不会被静默接受", () => {
     expect(
-      capabilitySnapshotSchema.safeParse({ ...base, platform: "linux", shells: [] }).success,
+      capabilitySnapshotSchema.safeParse({ ...base, platform: "freebsd", shells: [] }).success,
     ).toBe(false);
     expect(
       capabilitySnapshotSchema.safeParse({

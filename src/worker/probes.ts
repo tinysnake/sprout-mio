@@ -82,13 +82,8 @@ function shellFailure(
   return "failed";
 }
 function posixShellKind(path: string): ShellFact["kind"] {
-  return path === "/bin/zsh"
-    ? "zsh"
-    : path === "/bin/bash"
-      ? "bash"
-      : path === "/bin/sh"
-        ? "sh"
-        : "unknown";
+  const name = path.split("/").pop();
+  return name === "zsh" ? "zsh" : name === "bash" ? "bash" : name === "sh" ? "sh" : "unknown";
 }
 /** 可执行文件名决定身份：pwsh 是 PowerShell 7，powershell 是 Windows PowerShell。 */
 function windowsShellKind(path: string): ShellFact["kind"] {
@@ -106,7 +101,7 @@ async function shell(path: string, kind: ShellFact["kind"], checkedAt: string): 
   if (kind === "unknown") return { ...fact, probe: { kind: "failure", reason: "unsupported" } };
   try {
     const env = probeEnvironment();
-    let version: string;
+    let version: string | null;
     if (kind === "pwsh" || kind === "powershell") {
       version = await execute(
         path,
@@ -131,13 +126,22 @@ async function shell(path: string, kind: ShellFact["kind"], checkedAt: string): 
         throw new Error("Self check failed");
     } else {
       const flags = kind === "zsh" ? ["-f"] : kind === "bash" ? ["--noprofile", "--norc"] : [];
-      version = await execute(path, [...flags, "--version"], env);
       if (
         (await execute(path, [...flags, "-c", "printf sprout-shell-ok"], env)) !== "sprout-shell-ok"
       )
         throw new Error("Self check failed");
+      try {
+        version = await execute(path, [...flags, "--version"], env);
+      } catch {
+        // POSIX sh 不要求 --version（例如 dash）：自检已证明 shell 可用，版本如实留空。
+        version = null;
+      }
     }
-    return { ...fact, version: version.slice(0, 4096), probe: { kind: "success" } };
+    return {
+      ...fact,
+      version: version ? version.slice(0, 4096) : null,
+      probe: { kind: "success" },
+    };
   } catch (error) {
     return { ...fact, probe: { kind: "failure", reason: shellFailure(error) } };
   }
@@ -202,13 +206,14 @@ async function executionEnvironment(shells: ShellFact[]): Promise<ExecutionEnvir
   return { sessionId: null, sessionKind: "unknown" };
 }
 export async function probeCapability(checkedAt: string): Promise<CapabilitySnapshot> {
+  const platform = process.platform;
   if (
-    (process.platform !== "darwin" && process.platform !== "win32") ||
+    (platform !== "darwin" && platform !== "linux" && platform !== "win32") ||
     (process.arch !== "arm64" && process.arch !== "x64")
   )
-    throw new Error("Worker requires macOS or Windows on arm64 or x64");
+    throw new Error("Worker requires macOS, Linux, or Windows on arm64 or x64");
   const shells =
-    process.platform === "win32"
+    platform === "win32"
       ? await Promise.all(
           windowsShellCandidates().map(({ path, kind }) => shell(path, kind, checkedAt)),
         )
@@ -224,7 +229,7 @@ export async function probeCapability(checkedAt: string): Promise<CapabilitySnap
         );
   return {
     mcpRelay: { version: 1, transports: ["stdio", "streamableHttp"], maxMessageBytes: 131072 },
-    platform: process.platform === "win32" ? "win32" : "darwin",
+    platform,
     arch: process.arch,
     workerVersion: APP_VERSION,
     machineBrowse: true,

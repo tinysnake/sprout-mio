@@ -536,7 +536,7 @@ function MachineRootForm({
       <Field
         label="Root 工作目录"
         htmlFor="machine-root-directory"
-        hint="macOS 绝对路径。留空保存可清除 root，之后不探测任何 Project 路径。"
+        hint="绝对路径。留空保存可清除 root，之后不探测任何 Project 路径。"
         error={fieldErrors.directory}
       >
         <Input
