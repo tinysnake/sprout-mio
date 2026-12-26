@@ -31,6 +31,7 @@ function makeFixture() {
   temporaryRoots.push(root);
   mkdirSync(join(root, "scripts", "verify", "lib"), { recursive: true });
   for (const name of [
+    "host-macos-worker.mjs",
     "host-pi-sdk.mjs",
     "machine.mjs",
     "native-lanes.mjs",
@@ -144,7 +145,7 @@ process.exit(result.status ?? 1);
       "b-tooling",
       "echo b:start >> marker.log\nwhile [ ! -f release-b ]; do sleep 0.05; done\necho b:end >> marker.log",
     );
-    fixture.writeScript("ah-execution-live-e2e", "echo ah >> marker.log");
+    fixture.writeScript("al-execution-exit-custody", "echo al >> marker.log");
     fixture.writeScript("e-project", "echo e >> marker.log");
     const child = spawn("node", ["scripts/verify/runner.mjs"], {
       cwd: fixture.root,
@@ -161,7 +162,7 @@ process.exit(result.status ?? 1);
       expect(await completed, stderr).toBe(0);
     }
     expect(markerLines(fixture.root).slice(0, 2)).toEqual(["b:start", "b:end"]);
-    expect(markerLines(fixture.root).slice(2).sort()).toEqual(["ah", "e"]);
+    expect(markerLines(fixture.root).slice(2).sort()).toEqual(["al", "e"]);
   });
 
   it("requires an explicit selection before a manual live gate can run", () => {
@@ -288,6 +289,80 @@ process.exit(result.status ?? 1);
     expect(report.outcomes[0].exitCode).toBe(77);
   });
 
+  it.skipIf(process.platform === "darwin")(
+    "非 macOS 上直接运行 macOS Worker 门禁的前缀，不准备产物也不进入 sandbox",
+    () => {
+      const fixture = makeFixture();
+      fixture.writeScript(
+        "t-machine-worker",
+        "echo preamble >> marker.log\nnode scripts/verify/lib/host-macos-worker.mjs t-machine-worker || exit $?\necho after-guard >> marker.log\n",
+      );
+      writeFileSync(
+        join(fixture.root, "scripts/verify/sandbox.mjs"),
+        "import { writeFileSync } from 'node:fs';\nwriteFileSync('sandbox.invoked', '');\nprocess.exit(99);\n",
+      );
+      writeFileSync(join(fixture.root, "fail-preparation"), "install");
+
+      const result = fixture.run(["--only=t-machine-worker"]);
+
+      expect(result.status, result.stderr).toBe(0);
+      expect(markerLines(fixture.root)).toEqual(["preamble"]);
+      expect(existsSync(join(fixture.root, "preparation.log"))).toBe(false);
+      expect(existsSync(join(fixture.root, "sandbox.invoked"))).toBe(false);
+      const report = JSON.parse(
+        readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
+      );
+      expect(report.preparation).toEqual([]);
+      expect(report.outcomes).toHaveLength(1);
+      expect(report.outcomes[0]).toMatchObject({
+        id: "t-machine-worker",
+        status: "skipped",
+        exitCode: 77,
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "darwin")(
+    "准备阶段被中断时保留已完成的 macOS 跳过结果",
+    async () => {
+      const fixture = makeFixture();
+      fixture.writeScript(
+        "t-machine-worker",
+        "node scripts/verify/lib/host-macos-worker.mjs t-machine-worker || exit $?\n",
+      );
+      fixture.writeScript("e-project", "echo should-not-run >> marker.log\n");
+      writeFileSync(
+        join(fixture.root, "scripts/verify/prepare.mjs"),
+        "import { writeFileSync } from 'node:fs';\nwriteFileSync('prep.started', '');\nprocess.on('SIGTERM', () => process.exit(0));\nsetInterval(() => {}, 1000);\n",
+      );
+      const child = spawn(
+        process.execPath,
+        ["scripts/verify/runner.mjs", "--only=t-machine-worker,e-project"],
+        { cwd: fixture.root, stdio: "ignore", env: machineGuardEnvironment({}) },
+      );
+      const completed = new Promise<number | null>((resolve) => child.once("exit", resolve));
+      try {
+        await waitFor(() => existsSync(join(fixture.root, "prep.started")));
+        child.kill("SIGTERM");
+        expect(await completed).toBe(143);
+        const report = JSON.parse(
+          readFileSync(join(fixture.singleRunDirectory(), "report.json"), "utf8"),
+        );
+        expect(report.interrupted).toEqual({ signal: "SIGTERM", exitCode: 143 });
+        expect(
+          report.outcomes.map((entry: { id: string; status: string; exitCode: number }) => [
+            entry.id,
+            entry.status,
+            entry.exitCode,
+          ]),
+        ).toEqual([["t-machine-worker", "skipped", 77]]);
+      } finally {
+        child.kill("SIGTERM");
+        await completed;
+      }
+    },
+  );
+
   it("报告记录运行机器的核数、内存与负载，供判红时区分假红", () => {
     const fixture = makeFixture();
     fixture.writeScript("a-pass", 'echo "ok"\n');
@@ -361,17 +436,17 @@ process.exit(result.status ?? 1);
 
   it("prepares selected consumers and preserves runnable gates after preparation failure", () => {
     const fixture = makeFixture();
-    for (const id of ["v-mcp-contracts", "u-machine-ui", "w-worker-remote", "z-later"])
+    for (const id of ["v-mcp-contracts", "e-project", "h-project-agents", "z-later"])
       fixture.writeScript(id, `echo ${id} >> marker.log\n`);
-    const result = fixture.run(["--only=u-machine-ui,w-worker-remote"]);
+    const result = fixture.run(["--only=e-project,h-project-agents"]);
     expect(result.status).toBe(0);
-    expect(markerLines(fixture.root).sort()).toEqual(["u-machine-ui", "w-worker-remote"]);
+    expect(markerLines(fixture.root).sort()).toEqual(["e-project", "h-project-agents"]);
     expect(readFileSync(join(fixture.root, "preparation.log"), "utf8")).toBe(
-      "install:0\nserver:0\nworker:0\n",
+      "install:0\nserver:0\n",
     );
     rmSync(join(fixture.root, "marker.log"));
     writeFileSync(join(fixture.root, "fail-preparation"), "server");
-    const failed = fixture.run(["--only=v-mcp-contracts,u-machine-ui,w-worker-remote,z-later"]);
+    const failed = fixture.run(["--only=v-mcp-contracts,e-project,h-project-agents,z-later"]);
     expect(failed.status).toBe(1);
     expect(markerLines(fixture.root)).toEqual(["v-mcp-contracts", "z-later"]);
     const reports = readdirSync(join(fixture.root, ".verify/runs")).map((id) =>
@@ -388,12 +463,12 @@ process.exit(result.status ?? 1);
       ),
     ).toEqual({
       "v-mcp-contracts": 0,
-      "u-machine-ui": null,
-      "w-worker-remote": null,
+      "e-project": null,
+      "h-project-agents": null,
       "z-later": 0,
     });
     const failedConsumer = report.outcomes.find(
-      (entry: { id: string }) => entry.id === "u-machine-ui",
+      (entry: { id: string }) => entry.id === "e-project",
     );
     expect(readFileSync(failedConsumer.logPath, "utf8")).toContain("exit=19");
   });
@@ -500,7 +575,7 @@ import { writeFileSync } from 'node:fs';
 const id = process.argv[2];
 process.on('SIGTERM', () => {
   writeFileSync(id + '.forwarded', '');
-  if (id === 'ah') setTimeout(() => { writeFileSync(id + '.cleaned', ''); process.exit(0); }, 250);
+  if (id === 'e') setTimeout(() => { writeFileSync(id + '.cleaned', ''); process.exit(0); }, 250);
 });
 process.on('SIGINT', () => {});
 writeFileSync(id + '.nested.pid', String(process.pid));
@@ -520,7 +595,7 @@ process.on('SIGINT', () => {});
 nested.on('exit', () => process.exit(0));
 `,
     );
-    for (const id of ["ah-execution-live-e2e", "u-machine-ui"])
+    for (const id of ["e-project", "h-project-agents"])
       fixture.writeScript(id, `exec node launcher.mjs ${id.split("-")[0]}\n`);
     fixture.writeScript("z-later", "echo z-later >> marker.log\n");
     const child = spawn(process.execPath, ["scripts/verify/runner.mjs"], {
@@ -536,20 +611,20 @@ nested.on('exit', () => process.exit(0));
     const pid = (id: string) => Number(readFileSync(join(fixture.root, id + ".pid"), "utf8"));
     try {
       await waitFor(() =>
-        ["ah", "u"].every((id) => existsSync(join(fixture.root, id + ".nested.pid"))),
+        ["e", "h"].every((id) => existsSync(join(fixture.root, id + ".nested.pid"))),
       );
       const started = Date.now();
       child.kill("SIGTERM");
       await waitFor(() =>
-        ["ah", "u"].every((id) => existsSync(join(fixture.root, id + ".forwarded"))),
+        ["e", "h"].every((id) => existsSync(join(fixture.root, id + ".forwarded"))),
       );
       child.kill("SIGINT");
-      await waitFor(() => existsSync(join(fixture.root, "ah.cleaned")));
-      expect(isAlive(pid("u.nested"))).toBe(true);
+      await waitFor(() => existsSync(join(fixture.root, "e.cleaned")));
+      expect(isAlive(pid("h.nested"))).toBe(true);
       expect(await completed, errors).toBe(143);
       expect(Date.now() - started).toBeLessThan(14_000);
       expect(markerLines(fixture.root)).toEqual([]);
-      for (const id of ["ah.launcher", "ah.nested", "u.launcher", "u.nested"]) {
+      for (const id of ["e.launcher", "e.nested", "h.launcher", "h.nested"]) {
         await waitFor(() => !isAlive(pid(id)));
       }
       const report = JSON.parse(
@@ -557,8 +632,8 @@ nested.on('exit', () => process.exit(0));
       );
       expect(report.interrupted).toEqual({ signal: "SIGTERM", exitCode: 143 });
       expect(report.outcomes.map((entry: { id: string }) => entry.id)).toEqual([
-        "ah-execution-live-e2e",
-        "u-machine-ui",
+        "e-project",
+        "h-project-agents",
       ]);
       expect(report.failed).toBe(2);
       expect(report.outcomes[0]).toMatchObject({ status: "failed", exitCode: 0, signal: null });

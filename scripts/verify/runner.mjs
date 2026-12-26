@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { NATIVE_GATE_WEIGHTS } from "./lib/native-lanes.mjs";
 import { HOST_PI_SDK_EXIT } from "./lib/host-pi-sdk.mjs";
+import { hostMacosWorkerUnsupported } from "./lib/host-macos-worker.mjs";
 import { reportSignalFailure, signalProcessGroup } from "./lib/process-signals.mjs";
 import { greenFullRunOn, spendEntry } from "./lib/spend.mjs";
 import {
@@ -352,13 +353,22 @@ async function runPooledBatch(scripts, runDirectory, maxParallel = null) {
   console.log(
     `Resource batch gates=${scripts.map((script) => script.id).join(",")} capacity=${JSON.stringify(SUITE_CAPACITY)}${maxParallel === null ? "" : ` maxParallel=${maxParallel}`}`,
   );
-  const required = new Set(scripts.flatMap((script) => SUITE_PLAN[script.id].preparation));
+  const outcomes = [];
+  const pooledScripts = [];
+  for (const script of scripts) {
+    if (interrupted.signal !== null) return outcomes;
+    if (hostMacosWorkerUnsupported(script.id)) {
+      outcomes.push(await runScript(script, runDirectory));
+    } else pooledScripts.push(script);
+  }
+  if (interrupted.signal !== null) return outcomes;
+  const required = new Set(pooledScripts.flatMap((script) => SUITE_PLAN[script.id].preparation));
   let preparationFailure = null;
   const prepared = new Set();
   for (const kind of ["install", "server", "worker", "extension"].filter((kind) =>
     required.has(kind),
   )) {
-    if (interrupted.signal !== null) return [];
+    if (interrupted.signal !== null) return outcomes;
     const file = join(verifyDirectory, "prepare.mjs");
     const attempt = preparationOutcomes.filter((outcome) => outcome.kind === kind).length + 1;
     const preparation = await runScript(
@@ -375,17 +385,16 @@ async function runPooledBatch(scripts, runDirectory, maxParallel = null) {
       },
     );
     preparationOutcomes.push({ ...preparation, kind });
-    if (interrupted.signal !== null) return [];
+    if (interrupted.signal !== null) return outcomes;
     if (preparation.status !== "passed") {
       preparationFailure = preparation;
       break;
     }
     prepared.add(kind);
   }
-  const outcomes = [];
   const pending = [];
   const queuedAt = performance.now();
-  for (const script of scripts) {
+  for (const script of pooledScripts) {
     if (
       preparationFailure &&
       SUITE_PLAN[script.id].preparation.some((kind) => !prepared.has(kind))
@@ -548,10 +557,10 @@ async function main() {
     const previous = previousFullRun(head);
     if (previous && process.env.SPROUT_VERIFY_REPEAT !== "1") {
       console.log(
-        `SKIP this HEAD already has a full run with 0 failures (${previous.at}, ${formatDuration(previous.durationMs)})`,
+        `SKIP this HEAD already has a full run with 0 failures and 0 skipped (${previous.at}, ${formatDuration(previous.durationMs)})`,
       );
       console.log(
-        `     ${head ? head.slice(0, 12) : "unknown HEAD"} — set SPROUT_VERIFY_REPEAT=1 to run it again, or use \`pnpm verify:local\` for the macOS share.`,
+        `     ${head ? head.slice(0, 12) : "unknown HEAD"} — set SPROUT_VERIFY_REPEAT=1 to run it again, or use \`pnpm verify:local\` for the local host Pi SDK and macOS Worker gates.`,
       );
       return 0;
     }

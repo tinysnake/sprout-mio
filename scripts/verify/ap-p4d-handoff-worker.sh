@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+node scripts/verify/lib/host-macos-worker.mjs ap-p4d-handoff-worker || exit $?
 # I-P4d 真实 Worker 交接门禁（不依赖真实模型）：
 # 真实生产服务 + 真实 macOS Worker + 真实 SQLite + 真实 Agent HTTP 边界。
 # 覆盖：交接后新 holder 读到同一执行与既有日志、跨交接周期写文件连续、

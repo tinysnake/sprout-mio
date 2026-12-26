@@ -99,7 +99,16 @@ require_db() {
 
 sqlite_scalar() { sqlite3 "$1" "$2"; }
 
-credential_hash() { printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1; }
+# Linux 用 sha256sum，macOS 用 shasum，两者都没有时退回 Node crypto。
+credential_hash() {
+  if command -v sha256sum >/dev/null 2>&1; then
+    printf '%s' "$1" | sha256sum | cut -d' ' -f1
+  elif command -v shasum >/dev/null 2>&1; then
+    printf '%s' "$1" | shasum -a 256 | cut -d' ' -f1
+  else
+    printf '%s' "$1" | node -e 'const {createHash}=require("node:crypto");process.stdout.write(createHash("sha256").update(require("node:fs").readFileSync(0)).digest("hex"))'
+  fi
+}
 
 assert_port_free() {
   local port="$1"
