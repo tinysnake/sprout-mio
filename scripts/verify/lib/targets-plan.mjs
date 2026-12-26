@@ -60,7 +60,7 @@ export const LOCAL_GATES = Object.freeze({
   "chat-skills":
     "真实已安装 Pi SDK 的 scoped skills catalog、SQLite span、prompt/steer 投递与故障边界",
   "a-base": "真实已安装 Pi CLI；其他 A 检查由 CI 执行",
-  "b-tooling": "macOS/Pi 专属测试文件；其他 B 检查由 CI 执行",
+  "b-tooling": "已安装 Pi SDK/CLI 测试文件与真实 macOS Worker 用例；其他 B 检查由 CI 执行",
   "ah-execution-live-e2e": "真实 macOS Worker 生命周期",
   "t-machine-worker": "真实 macOS 环境及 shell 探测",
   "ap-p4d-handoff-worker": "真实 macOS Worker、生产服务与 Agent HTTP 边界",
@@ -70,9 +70,9 @@ export const LOCAL_GATES = Object.freeze({
   "x-remote-tools": "真实已安装 Pi SDK 的 remote tools",
   "x2-mcp-extension": "真实 Pi McpClient/DefaultResourceLoader 与 Worker dispatcher 转发",
   "x3-mcp-extension-surface": "真实 Pi extension 运行环境",
-  "z-lease-integration": "真实 Pi runner/model/tool 链路",
+  "z-lease-integration": "真实 macOS Worker、已安装 Pi SDK 的 runner/model/tool 链路",
   "p8a-lease-integration": "真实 macOS Worker、已安装 Pi SDK 与生产 HTTP 的挂靠/撤销链路",
-  "z3-mcp-acceptance": "内嵌真实 Pi MCP 验收及历史证据校验",
+  "z3-mcp-acceptance": "内嵌真实 Pi MCP 验收及历史证据校验（含 y2 真实 macOS Worker）",
   "deploy-rehearse": "本机端口与 pnpm 构建：首次部署、升级、回滚演练",
 });
 

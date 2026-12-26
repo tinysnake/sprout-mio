@@ -86,8 +86,8 @@ const wire = {
 enrollWorker({ ...wire, ticket: machine.ticket }, workerContext);
 const worker = openWorker({ ...wire, attemptId: randomUUID() }, workerContext).session;
 const capability = {
-  platform: process.platform as "darwin",
-  arch: process.arch as "arm64",
+  platform: "darwin" as const,
+  arch: "arm64" as const,
   workerVersion: "integration-source",
   shells: [],
   remoteOperations: ["file_read" as const],

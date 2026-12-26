@@ -119,7 +119,7 @@ get_200() {
 }
 
 if [ "${SPROUT_VERIFY_TARGET-all}" = local ]; then
-  run 'macOS and installed-Pi tests' test node scripts/verify/test-target.mjs local
+  run 'installed-Pi and macOS Worker tests' test node scripts/verify/test-target.mjs local
   pass 'b-tooling local tests passed; portable B checks belong to GitHub Actions'
   exit 0
 fi
