@@ -220,12 +220,7 @@ export function executeRun(
             now: now(),
           }),
         );
-        const sessionFile =
-          wakePlan.decision === "switch_session"
-            ? undefined
-            : wakePlan.reason === "old_file_missing"
-              ? undefined
-              : previousFile;
+        const sessionFile = wakePlan.decision === "switch_session" ? undefined : previousFile;
         const wakeUsageLink = wakePlan.summaryId
           ? {
               summaryId: wakePlan.summaryId,

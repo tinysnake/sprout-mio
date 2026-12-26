@@ -914,7 +914,7 @@ export function transitionAgentRun(
         cancelUnsentSessionSummaries(
           { instanceId: updated.instanceId, side: updated.side },
           "run_active",
-          Date.now(),
+          (endedAt ?? new Date()).getTime(),
         );
       }
       diagnostic(

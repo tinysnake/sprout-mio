@@ -108,7 +108,7 @@ export function registerNewSessionGeneration(input: {
   startedAt?: number;
   now?: number;
 }): LineageRow {
-  const now = input.now ?? input.startedAt ?? Date.now();
+  const now = input.now ?? input.startedAt ?? new Date().getTime();
   return sqlite.transaction(() => {
     const existing = db
       .select()
@@ -873,7 +873,7 @@ export function finalizeSessionSummary(
 }
 
 /** runtime 恢复：已落 dispatched 的请求可能已经发出，不重试，保守按原答复时间算缓存。 */
-export function recoverSessionContinuity(now = Date.now()): number {
+export function recoverSessionContinuity(now = new Date().getTime()): number {
   const result = sqlite.transaction(() => {
     const rows = db
       .select()
@@ -1178,7 +1178,7 @@ export function planRunWakeSession(input: {
   if (window.sessionId !== previousSessionId) return reuse("session_mismatch");
   const valid = latestValidSessionSummary(input.instanceId, input.side, previousSessionId);
   const latest = latestSessionSummaryRecord(input.instanceId, input.side, previousSessionId);
-  const associatedSummaryId = valid?.id ?? latest?.id ?? null;
+  const associatedSummaryId = latest?.id ?? valid?.id ?? null;
   if (input.now < window.cacheValidUntil) {
     const currentFile = input.previousSessionFile ?? null;
     if (!currentFile || !existsSync(currentFile))
