@@ -18,6 +18,7 @@ import type { RemoteToolGrant } from "../../contracts/remote";
 import { agentSideSchema, type AgentSide } from "../../contracts/agent-execution";
 import { chatSideContextSchema, type ChatSideContext } from "../../contracts/chat-side";
 import { piRequestUsageReportListSchema } from "../../contracts/pi-request-usage";
+import { sessionHandoffSchema, type SessionHandoff } from "../../contracts/session-continuity";
 
 export type OpenSession = {
   type: "open";
@@ -46,6 +47,8 @@ export type OpenSession = {
   projectLead?: boolean;
   /** Server-computed chat-side context; absent for working-side runs. */
   chatSide?: ChatSideContext;
+  /** 仅切换新 session 时传入的交接材料；普通续聊缺省。 */
+  handoff?: SessionHandoff;
   remote: RemoteToolGrant;
 };
 export type PiHostCommand =
@@ -121,6 +124,7 @@ const snapshotSchema = z.object({
   projectExtensions: z.array(z.string()).optional(),
   projectLead: z.boolean().optional(),
   chatSide: chatSideContextSchema.optional(),
+  handoff: sessionHandoffSchema.optional(),
   profile: z.object({
     purpose: z.enum(["worker", "assistant"]).optional(),
     id: z.string(),

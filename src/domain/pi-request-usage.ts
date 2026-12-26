@@ -1,10 +1,12 @@
-import { and, eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import {
   piRequestUsageReportSchema,
   type PiRequestUsageReport,
 } from "../contracts/pi-request-usage";
+import type { WakeUsageLink } from "../contracts/session-continuity";
 import { db, sqlite } from "../db";
 import { agentRun, piRequestUsage } from "../db/schema";
+import { linkFirstBusinessRequest } from "./session-continuity";
 
 export class PiRequestUsageError extends Error {
   constructor(
@@ -25,6 +27,7 @@ export function recordPiRequestUsage(
   runId: string,
   reports: readonly PiRequestUsageReport[],
   now = new Date(),
+  wakeLink?: WakeUsageLink,
 ): number {
   if (reports.length === 0) return 0;
   if (!runId) throw new PiRequestUsageError("run_not_found", "缺少 run 身份");
@@ -81,6 +84,28 @@ export function recordPiRequestUsage(
         .onConflictDoNothing()
         .run();
       inserted += result.changes;
+    }
+    if (wakeLink?.summaryId) {
+      const first = db
+        .select({
+          runId: piRequestUsage.runId,
+          turnIndex: piRequestUsage.turnIndex,
+          requestIndex: piRequestUsage.requestIndex,
+        })
+        .from(piRequestUsage)
+        .where(eq(piRequestUsage.runId, run.id))
+        .orderBy(asc(piRequestUsage.turnIndex), asc(piRequestUsage.requestIndex))
+        .get();
+      if (first)
+        linkFirstBusinessRequest({
+          summaryId: wakeLink.summaryId,
+          wakeAt: wakeLink.wakeAt,
+          switchDecision: wakeLink.switchDecision,
+          runId: first.runId,
+          turnIndex: first.turnIndex,
+          requestIndex: first.requestIndex,
+          now: now.getTime(),
+        });
     }
     return inserted;
   })();
