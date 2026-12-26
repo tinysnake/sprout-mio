@@ -49,6 +49,7 @@ import {
   ProjectMemberRemovalBlockedError,
 } from "./agent";
 import { appendHumanRunInput } from "./agent-run";
+import { cancelUnsentSessionSummaries } from "./session-continuity";
 import {
   publicThreadAnchor,
   visibleMessageCondition,
@@ -1112,6 +1113,9 @@ export function sendMessage(
             .run();
         }
         const saved = toMessage(row, spans, skills, ctx, rewritten.spans, records);
+        // 用户回来优先回答并沿用原 session：取消尚未发出的闲置摘要计划。
+        if (input.senderKind === "human")
+          cancelUnsentSessionSummaries({ chatId }, "human_input", row.createdAt.getTime());
         // Agent 之间的消息不再级联唤醒：Worker 的输入来自 lead 的显式委派，不是群里的点名。
         if (input.senderKind === "human" && options.wake !== false) appendHumanRunInput(saved, ctx);
         captureFeishuMessage(row.id, row.createdAt);

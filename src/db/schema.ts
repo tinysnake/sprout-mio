@@ -11,6 +11,7 @@ import {
   index,
   integer,
   primaryKey,
+  real,
   sqliteTable,
   sqliteView,
   text,
@@ -43,6 +44,10 @@ import { RUN_RESOURCE_NOTICE_KINDS } from "../contracts/notice";
 import type { RunResourceNoticePayload } from "../contracts/notice";
 import type { McpConfig } from "../contracts/mcp";
 import type { WorkerExchangeResponse } from "../contracts/worker";
+import {
+  SESSION_SUMMARY_SCHEDULE_STATES,
+  SESSION_SUMMARY_STATUSES,
+} from "../contracts/session-continuity";
 
 export * from "./auth-schema";
 
@@ -1605,6 +1610,119 @@ export const turnContext = sqliteTable(
     check(
       "turn_context_delivery_check",
       sql`(${t.deliveryState} = 'prepared' and ${t.submittedAt} is null and ${t.failureCode} is null) or (${t.deliveryState} = 'submitted' and ${t.submittedAt} >= ${t.capturedAt} and ${t.failureCode} is null) or (${t.deliveryState} = 'failed' and ${t.submittedAt} is null and ${t.failureCode} is not null)`,
+    ),
+  ],
+);
+
+export const piRequestUsage = sqliteTable(
+  "pi_request_usage",
+  {
+    runId: text("run_id")
+      .notNull()
+      .references(() => agentRun.id),
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => agentInstance.id),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull(),
+    sessionId: text("session_id").notNull(),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    chatId: text("chat_id").notNull(),
+    turnIndex: integer("turn_index").notNull(),
+    requestIndex: integer("request_index").notNull(),
+    assistantMessageId: text("assistant_message_id"),
+    provider: text("provider").notNull(),
+    model: text("model").notNull(),
+    requestedAt: integer("requested_at", { mode: "timestamp_ms" }),
+    stopReason: text("stop_reason"),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    totalTokens: integer("total_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    costInput: real("cost_input"),
+    costOutput: real("cost_output"),
+    costCacheRead: real("cost_cache_read"),
+    costCacheWrite: real("cost_cache_write"),
+    costTotal: real("cost_total"),
+    costTotalFromProvider: integer("cost_total_from_provider", { mode: "boolean" }),
+    costSource: text("cost_source", {
+      enum: ["provider", "catalog", "unknown"],
+    }).notNull(),
+    recordedAt: integer("recorded_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.runId, table.turnIndex, table.requestIndex] }),
+    index("pi_request_usage_instance_recorded_idx").on(table.instanceId, table.recordedAt),
+    index("pi_request_usage_chat_recorded_idx").on(table.chatId, table.recordedAt),
+    index("pi_request_usage_session_idx").on(table.sessionId),
+    check("pi_request_usage_side_check", sql`"side" in ('working', 'chat')`),
+    check(
+      "pi_request_usage_indices_check",
+      sql`typeof(${table.turnIndex}) = 'integer' and ${table.turnIndex} >= 1 and typeof(${table.requestIndex}) = 'integer' and ${table.requestIndex} >= 1`,
+    ),
+    check(
+      "pi_request_usage_text_check",
+      sql`length(trim(${table.sessionId})) > 0 and length(trim(${table.provider})) > 0 and length(trim(${table.model})) > 0`,
+    ),
+    check(
+      "pi_request_usage_tokens_check",
+      sql`((
+        ${table.inputTokens} is null and ${table.outputTokens} is null and ${table.cacheReadTokens} is null
+        and ${table.cacheWriteTokens} is null and ${table.totalTokens} is null and ${table.reasoningTokens} is null
+      ) or (
+        typeof(${table.inputTokens}) = 'integer' and ${table.inputTokens} >= 0
+        and typeof(${table.outputTokens}) = 'integer' and ${table.outputTokens} >= 0
+        and typeof(${table.cacheReadTokens}) = 'integer' and ${table.cacheReadTokens} >= 0
+        and typeof(${table.cacheWriteTokens}) = 'integer' and ${table.cacheWriteTokens} >= 0
+        and typeof(${table.totalTokens}) = 'integer' and ${table.totalTokens} >= 0
+        and (${table.reasoningTokens} is null or (typeof(${table.reasoningTokens}) = 'integer' and ${table.reasoningTokens} >= 0))
+      ))`,
+    ),
+    check(
+      "pi_request_usage_cost_components_check",
+      sql`((
+        ${table.costInput} is null and ${table.costOutput} is null and ${table.costCacheRead} is null and ${table.costCacheWrite} is null
+      ) or (
+        typeof(${table.costInput}) in ('real', 'integer') and ${table.costInput} >= 0
+        and typeof(${table.costOutput}) in ('real', 'integer') and ${table.costOutput} >= 0
+        and typeof(${table.costCacheRead}) in ('real', 'integer') and ${table.costCacheRead} >= 0
+        and typeof(${table.costCacheWrite}) in ('real', 'integer') and ${table.costCacheWrite} >= 0
+      ))`,
+    ),
+    check(
+      "pi_request_usage_cost_source_check",
+      sql`(
+        (${table.costSource} = 'unknown'
+          and ${table.costInput} is null and ${table.costOutput} is null and ${table.costCacheRead} is null
+          and ${table.costCacheWrite} is null and ${table.costTotal} is null and ${table.costTotalFromProvider} is null)
+        or (${table.costSource} = 'provider'
+          and ${table.costTotalFromProvider} is not null and ${table.costTotalFromProvider} = 1
+          and ${table.costTotal} is not null
+          and typeof(${table.costTotal}) in ('real', 'integer') and ${table.costTotal} >= 0)
+        or (${table.costSource} = 'catalog'
+          and ${table.costTotalFromProvider} is not null and ${table.costTotalFromProvider} = 0
+          and ${table.costTotal} is not null
+          and typeof(${table.costTotal}) in ('real', 'integer') and ${table.costTotal} >= 0
+          and ${table.costInput} is not null and ${table.costOutput} is not null
+          and ${table.costCacheRead} is not null and ${table.costCacheWrite} is not null)
+      )`,
+    ),
+    check(
+      "pi_request_usage_cost_flag_check",
+      sql`${table.costTotalFromProvider} is null or ${table.costTotalFromProvider} in (0, 1)`,
+    ),
+    check(
+      "pi_request_usage_assistant_message_check",
+      sql`${table.assistantMessageId} is null or length(trim(${table.assistantMessageId})) > 0`,
+    ),
+    check(
+      "pi_request_usage_requested_at_check",
+      sql`${table.requestedAt} is null or (typeof(${table.requestedAt}) = 'integer' and ${table.requestedAt} >= 0)`,
     ),
   ],
 );
@@ -4371,5 +4489,358 @@ export const approvalDelivery = sqliteTable(
       sql`typeof(${table.revision}) = 'integer' and ${table.revision} >= 0`,
     ),
     check("approval_delivery_attempts_check", sql`${table.attempts} >= 0`),
+  ],
+);
+
+export const agentSessionGeneration = sqliteTable(
+  "agent_session_generation",
+  {
+    id: text("id").primaryKey(),
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => agentInstance.id),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    sessionId: text("session_id").notNull(),
+    generation: integer("generation").notNull(),
+    previousSessionId: text("previous_session_id"),
+    sessionFile: text("session_file"),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    lastReplyEndedAt: integer("last_reply_ended_at", { mode: "timestamp_ms" }),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    uniqueIndex("agent_session_generation_session_unique").on(
+      table.instanceId,
+      table.side,
+      table.sessionId,
+    ),
+    uniqueIndex("agent_session_generation_number_unique").on(
+      table.instanceId,
+      table.side,
+      table.generation,
+    ),
+    index("agent_session_generation_recent_idx").on(table.instanceId, table.side, table.generation),
+    check("agent_session_generation_side_check", sql`"side" in ('working', 'chat')`),
+    check(
+      "agent_session_generation_text_check",
+      sql`length(trim(${table.sessionId})) > 0
+        and (${table.previousSessionId} is null or (length(trim(${table.previousSessionId})) > 0 and ${table.previousSessionId} <> ${table.sessionId}))
+        and (${table.sessionFile} is null or length(trim(${table.sessionFile})) > 0)`,
+    ),
+    check(
+      "agent_session_generation_number_check",
+      sql`typeof(${table.generation}) = 'integer' and ${table.generation} >= 1`,
+    ),
+    check(
+      "agent_session_generation_time_check",
+      sql`typeof(${table.startedAt}) = 'integer'
+        and (${table.lastReplyEndedAt} is null or (typeof(${table.lastReplyEndedAt}) = 'integer' and ${table.lastReplyEndedAt} >= ${table.startedAt}))
+        and typeof(${table.createdAt}) = 'integer' and typeof(${table.updatedAt}) = 'integer'`,
+    ),
+  ],
+);
+
+export const sessionSummary = sqliteTable(
+  "session_summary",
+  {
+    id: text("id").primaryKey(),
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => agentInstance.id),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    sessionId: text("session_id").notNull(),
+    replyRunId: text("reply_run_id")
+      .notNull()
+      .references(() => agentRun.id),
+    generation: integer("generation").notNull(),
+    previousSessionId: text("previous_session_id"),
+    provider: text("provider"),
+    model: text("model"),
+    status: text("status", { enum: SESSION_SUMMARY_STATUSES }).notNull(),
+    replyEndedAt: integer("reply_ended_at", { mode: "timestamp_ms" }).notNull(),
+    dispatchedAt: integer("dispatched_at", { mode: "timestamp_ms" }).notNull(),
+    requestedAt: integer("requested_at", { mode: "timestamp_ms" }),
+    originalInputTokens: integer("original_input_tokens").notNull(),
+    expectedReusableTokens: integer("expected_reusable_tokens").notNull(),
+    requestInputTokens: integer("request_input_tokens"),
+    outputTokens: integer("output_tokens"),
+    cacheReadTokens: integer("cache_read_tokens"),
+    cacheWriteTokens: integer("cache_write_tokens"),
+    totalTokens: integer("total_tokens"),
+    reasoningTokens: integer("reasoning_tokens"),
+    costInput: real("cost_input"),
+    costOutput: real("cost_output"),
+    costCacheRead: real("cost_cache_read"),
+    costCacheWrite: real("cost_cache_write"),
+    costTotal: real("cost_total"),
+    costTotalFromProvider: integer("cost_total_from_provider", { mode: "boolean" }),
+    costSource: text("cost_source", { enum: ["provider", "catalog", "unknown"] })
+      .notNull()
+      .default("unknown"),
+    reusableAnomaly: integer("reusable_anomaly", { mode: "boolean" }),
+    coverageEntryId: text("coverage_entry_id"),
+    coverageLine: integer("coverage_line"),
+    coverageAt: integer("coverage_at", { mode: "timestamp_ms" }),
+    detailedSummary: text("detailed_summary"),
+    briefSummary: text("brief_summary"),
+    detailedTokens: integer("detailed_tokens"),
+    briefTokens: integer("brief_tokens"),
+    relationPreviousSessionId: text("relation_previous_session_id"),
+    relationScore: integer("relation_score"),
+    errorCode: text("error_code"),
+    errorMessage: text("error_message"),
+    wakeAt: integer("wake_at", { mode: "timestamp_ms" }),
+    switchDecision: text("switch_decision"),
+    firstBusinessRunId: text("first_business_run_id"),
+    firstBusinessTurnIndex: integer("first_business_turn_index"),
+    firstBusinessRequestIndex: integer("first_business_request_index"),
+    createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    index("session_summary_instance_reply_idx").on(table.instanceId, table.replyEndedAt),
+    index("session_summary_session_status_idx").on(table.sessionId, table.status),
+    index("session_summary_reply_run_idx").on(table.replyRunId),
+    foreignKey({
+      columns: [
+        table.firstBusinessRunId,
+        table.firstBusinessTurnIndex,
+        table.firstBusinessRequestIndex,
+      ],
+      foreignColumns: [piRequestUsage.runId, piRequestUsage.turnIndex, piRequestUsage.requestIndex],
+    }),
+    check("session_summary_side_check", sql`"side" in ('working', 'chat')`),
+    check(
+      "session_summary_status_check",
+      sql`${table.status} in ('dispatched', 'completed', 'failed')`,
+    ),
+    check(
+      "session_summary_text_check",
+      sql`length(trim(${table.sessionId})) > 0
+        and (${table.provider} is null or length(trim(${table.provider})) > 0)
+        and (${table.model} is null or length(trim(${table.model})) > 0)
+        and (${table.previousSessionId} is null or length(trim(${table.previousSessionId})) > 0)
+        and (${table.switchDecision} is null or length(trim(${table.switchDecision})) > 0)`,
+    ),
+    check(
+      "session_summary_generation_check",
+      sql`typeof(${table.generation}) = 'integer' and ${table.generation} >= 1`,
+    ),
+    check(
+      "session_summary_time_check",
+      sql`typeof(${table.replyEndedAt}) = 'integer'
+        and typeof(${table.dispatchedAt}) = 'integer' and ${table.dispatchedAt} >= ${table.replyEndedAt}
+        and (${table.requestedAt} is null or (typeof(${table.requestedAt}) = 'integer' and ${table.requestedAt} >= ${table.dispatchedAt}))
+        and typeof(${table.createdAt}) = 'integer' and typeof(${table.updatedAt}) = 'integer'`,
+    ),
+    check(
+      "session_summary_token_budget_check",
+      sql`typeof(${table.originalInputTokens}) = 'integer' and ${table.originalInputTokens} >= 0
+        and typeof(${table.expectedReusableTokens}) = 'integer' and ${table.expectedReusableTokens} >= 0
+        and ${table.expectedReusableTokens} <= ${table.originalInputTokens}`,
+    ),
+    check(
+      "session_summary_request_tokens_check",
+      sql`((
+        ${table.requestInputTokens} is null and ${table.outputTokens} is null
+        and ${table.cacheReadTokens} is null and ${table.cacheWriteTokens} is null
+        and ${table.totalTokens} is null and ${table.reasoningTokens} is null
+      ) or (
+        typeof(${table.requestInputTokens}) = 'integer' and ${table.requestInputTokens} >= 0
+        and typeof(${table.outputTokens}) = 'integer' and ${table.outputTokens} >= 0
+        and typeof(${table.cacheReadTokens}) = 'integer' and ${table.cacheReadTokens} >= 0
+        and typeof(${table.cacheWriteTokens}) = 'integer' and ${table.cacheWriteTokens} >= 0
+        and typeof(${table.totalTokens}) = 'integer' and ${table.totalTokens} >= 0
+        and (${table.reasoningTokens} is null or (typeof(${table.reasoningTokens}) = 'integer' and ${table.reasoningTokens} >= 0))
+      ))`,
+    ),
+    check(
+      "session_summary_cost_components_check",
+      sql`((
+        ${table.costInput} is null and ${table.costOutput} is null
+        and ${table.costCacheRead} is null and ${table.costCacheWrite} is null
+      ) or (
+        typeof(${table.costInput}) in ('real', 'integer') and ${table.costInput} >= 0
+        and typeof(${table.costOutput}) in ('real', 'integer') and ${table.costOutput} >= 0
+        and typeof(${table.costCacheRead}) in ('real', 'integer') and ${table.costCacheRead} >= 0
+        and typeof(${table.costCacheWrite}) in ('real', 'integer') and ${table.costCacheWrite} >= 0
+      ))`,
+    ),
+    check(
+      "session_summary_cost_source_check",
+      sql`(
+        (${table.costSource} = 'unknown'
+          and ${table.costInput} is null and ${table.costOutput} is null
+          and ${table.costCacheRead} is null and ${table.costCacheWrite} is null
+          and ${table.costTotal} is null and ${table.costTotalFromProvider} is null)
+        or (${table.costSource} = 'provider'
+          and ${table.costTotalFromProvider} is not null and ${table.costTotalFromProvider} = 1
+          and ${table.costTotal} is not null
+          and typeof(${table.costTotal}) in ('real', 'integer') and ${table.costTotal} >= 0)
+        or (${table.costSource} = 'catalog'
+          and ${table.costTotalFromProvider} is not null and ${table.costTotalFromProvider} = 0
+          and ${table.costTotal} is not null
+          and typeof(${table.costTotal}) in ('real', 'integer') and ${table.costTotal} >= 0
+          and ${table.costInput} is not null and ${table.costOutput} is not null
+          and ${table.costCacheRead} is not null and ${table.costCacheWrite} is not null)
+      )`,
+    ),
+    check(
+      "session_summary_cost_flag_check",
+      sql`${table.costTotalFromProvider} is null or ${table.costTotalFromProvider} in (0, 1)`,
+    ),
+    check(
+      "session_summary_anomaly_check",
+      sql`${table.reusableAnomaly} is null or ${table.reusableAnomaly} in (0, 1)`,
+    ),
+    check(
+      "session_summary_coverage_check",
+      sql`(
+        (${table.coverageEntryId} is null and ${table.coverageLine} is null and ${table.coverageAt} is null)
+        or (${table.coverageEntryId} is not null and length(trim(${table.coverageEntryId})) > 0
+          and (${table.coverageLine} is null or (typeof(${table.coverageLine}) = 'integer' and ${table.coverageLine} > 0))
+          and (${table.coverageAt} is null or (typeof(${table.coverageAt}) = 'integer' and ${table.coverageAt} >= 0)))
+      )`,
+    ),
+    check(
+      "session_summary_content_check",
+      sql`(
+        (${table.status} = 'completed'
+          and ${table.detailedSummary} is not null and length(trim(${table.detailedSummary})) > 0
+          and ${table.briefSummary} is not null and length(trim(${table.briefSummary})) > 0
+          and typeof(${table.detailedTokens}) = 'integer' and ${table.detailedTokens} between 1 and 3000
+          and typeof(${table.briefTokens}) = 'integer' and ${table.briefTokens} between 1 and 1000
+          and ${table.coverageEntryId} is not null
+          and (
+            (${table.previousSessionId} is null and ${table.relationPreviousSessionId} is null and ${table.relationScore} is null)
+            or (${table.previousSessionId} is not null
+              and ${table.relationPreviousSessionId} = ${table.previousSessionId}
+              and ${table.relationScore} is not null
+              and typeof(${table.relationScore}) = 'integer'
+              and ${table.relationScore} between 0 and 100)
+          )
+          and ${table.errorCode} is null and ${table.errorMessage} is null)
+        or (${table.status} <> 'completed'
+          and ${table.detailedSummary} is null and ${table.briefSummary} is null
+          and ${table.detailedTokens} is null and ${table.briefTokens} is null
+          and ${table.relationPreviousSessionId} is null and ${table.relationScore} is null)
+      )`,
+    ),
+    check(
+      "session_summary_error_check",
+      sql`(
+        (${table.status} = 'failed'
+          and ${table.errorCode} is not null and length(trim(${table.errorCode})) > 0
+          and ${table.errorMessage} is not null and length(trim(${table.errorMessage})) > 0)
+        or (${table.status} <> 'failed' and ${table.errorCode} is null and ${table.errorMessage} is null)
+      )`,
+    ),
+    check(
+      "session_summary_first_business_check",
+      sql`(
+        (${table.firstBusinessRunId} is null and ${table.firstBusinessTurnIndex} is null and ${table.firstBusinessRequestIndex} is null)
+        or (${table.firstBusinessRunId} is not null
+          and typeof(${table.firstBusinessTurnIndex}) = 'integer' and ${table.firstBusinessTurnIndex} >= 1
+          and typeof(${table.firstBusinessRequestIndex}) = 'integer' and ${table.firstBusinessRequestIndex} >= 1)
+      )`,
+    ),
+  ],
+);
+
+export const sessionSummarySchedule = sqliteTable(
+  "session_summary_schedule",
+  {
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => agentInstance.id),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    sessionId: text("session_id").notNull(),
+    replyRunId: text("reply_run_id")
+      .notNull()
+      .references(() => agentRun.id),
+    replyEndedAt: integer("reply_ended_at", { mode: "timestamp_ms" }).notNull(),
+    dueAt: integer("due_at", { mode: "timestamp_ms" }).notNull(),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
+    cacheValidUntil: integer("cache_valid_until", { mode: "timestamp_ms" }).notNull(),
+    state: text("state", { enum: SESSION_SUMMARY_SCHEDULE_STATES }).notNull(),
+    inputTokens: integer("input_tokens"),
+    reason: text("reason"),
+    summaryId: text("summary_id").references(() => sessionSummary.id),
+    dispatchedAt: integer("dispatched_at", { mode: "timestamp_ms" }),
+    nextAttemptAt: integer("next_attempt_at", { mode: "timestamp_ms" }),
+    unsentFailures: integer("unsent_failures").notNull().default(0),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.instanceId, table.side] }),
+    index("session_summary_schedule_state_due_idx").on(table.state, table.nextAttemptAt),
+    index("session_summary_schedule_chat_idx").on(table.chatId),
+    check("session_summary_schedule_side_check", sql`"side" in ('working', 'chat')`),
+    check(
+      "session_summary_schedule_state_check",
+      sql`${table.state} in ('scheduled', 'dispatched', 'completed', 'failed', 'skipped', 'canceled')`,
+    ),
+    check(
+      "session_summary_schedule_text_check",
+      sql`length(trim(${table.sessionId})) > 0
+        and (${table.reason} is null or length(trim(${table.reason})) > 0)
+        and (${table.inputTokens} is null or (typeof(${table.inputTokens}) = 'integer' and ${table.inputTokens} >= 0))`,
+    ),
+    check(
+      "session_summary_schedule_window_check",
+      sql`typeof(${table.replyEndedAt}) = 'integer'
+        and typeof(${table.dueAt}) = 'integer' and ${table.dueAt} = ${table.replyEndedAt} + 1500000
+        and typeof(${table.expiresAt}) = 'integer' and ${table.expiresAt} = ${table.replyEndedAt} + 1680000
+        and typeof(${table.cacheValidUntil}) = 'integer' and ${table.cacheValidUntil} >= ${table.replyEndedAt}`,
+    ),
+    check(
+      "session_summary_schedule_attempt_check",
+      sql`typeof(${table.unsentFailures}) = 'integer' and ${table.unsentFailures} >= 0
+        and (${table.nextAttemptAt} is null or (typeof(${table.nextAttemptAt}) = 'integer' and ${table.nextAttemptAt} >= ${table.dueAt}))
+        and (${table.dispatchedAt} is null or (typeof(${table.dispatchedAt}) = 'integer' and ${table.dispatchedAt} >= ${table.replyEndedAt}))`,
+    ),
+    check(
+      "session_summary_schedule_state_fields_check",
+      sql`(
+        (${table.state} = 'scheduled'
+          and ${table.inputTokens} is not null and ${table.inputTokens} >= 100000
+          and ${table.nextAttemptAt} is not null
+          and ${table.summaryId} is null and ${table.dispatchedAt} is null)
+        or (${table.state} = 'dispatched'
+          and ${table.summaryId} is not null and ${table.dispatchedAt} is not null
+          and ${table.nextAttemptAt} is null)
+        or (${table.state} in ('completed', 'failed')
+          and ${table.summaryId} is not null and ${table.dispatchedAt} is not null
+          and ${table.nextAttemptAt} is null)
+        or (${table.state} in ('skipped', 'canceled')
+          and ${table.summaryId} is null and ${table.dispatchedAt} is null
+          and ${table.nextAttemptAt} is null)
+      )`,
+    ),
   ],
 );

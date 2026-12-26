@@ -14,6 +14,7 @@ import {
   remoteToolInputSchemas,
 } from "../contracts/remote";
 import type { RemoteAgentRequest } from "../contracts/remote";
+import { RETROSPECT_TOOL_DESCRIPTION } from "../contracts/retrospect";
 import { waitForLease } from "../domain/lease-wait";
 import { waitForExecution } from "../domain/execution-wait";
 import {
@@ -37,6 +38,7 @@ const logReadToolInputSchema = remoteToolInputSchemas.sprout_remote_execution_lo
 type ToolName = keyof typeof remoteToolInputSchemas;
 
 const descriptions: Record<ToolName, string> = {
+  sprout_retrospect: RETROSPECT_TOOL_DESCRIPTION,
   sprout_collab_create:
     "与目标 Agent（DM 入口）或 Crew（当前 Lead 入口）发起一段两端协作。target 为 {kind:'agent',agentProfileId} 或 {kind:'crew',chatId}。默认只记录消息，显式 wake=true 才唤醒目标；接收方的回复会回到本入口的当前负责人。不能与自己协作。",
   sprout_collab_send:
@@ -110,7 +112,13 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
   let call: unknown;
   let blockMs: number | undefined;
   let environmentId: string | undefined;
-  if (name === "sprout_remote_execution_cancel") {
+  if (name === "sprout_retrospect") {
+    const input = remoteToolInputSchemas.sprout_retrospect.parse(parameters) as Record<
+      string,
+      unknown
+    >;
+    call = { type: "retrospect", input: { ...input, projectId } };
+  } else if (name === "sprout_remote_execution_cancel") {
     const input = cancelToolInputSchema.parse(parameters) as Record<string, unknown>;
     if (typeof input.environmentId === "string") environmentId = input.environmentId;
     call = { type: "execution_cancel", input: { ...input, projectId } };

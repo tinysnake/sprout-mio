@@ -331,7 +331,8 @@ describe("Agent gateway side and Human authority matrix", () => {
           !type.startsWith("assistant_") &&
           type !== "observe" &&
           type !== "watch" &&
-          type !== "dispatch",
+          type !== "dispatch" &&
+          type !== "retrospect",
       );
     expect(Object.keys(forbidden).sort()).toEqual(actualCalls.sort());
     for (const [type, input] of Object.entries(forbidden)) {

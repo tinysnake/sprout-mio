@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { AgentRunStatus } from "./agent-run";
+import { retrospectCallInputSchema, RETROSPECT_TOOL_DESCRIPTION } from "./retrospect";
 
 export const assistantInputContextSchema = z.strictObject({
   runId: z.string(),
@@ -87,6 +88,11 @@ export const watchInputSchema = z
 export type WatchInput = z.infer<typeof watchInputSchema>;
 
 export const ASSISTANT_TOOL_SPEC = {
+  sprout_retrospect: {
+    call: "retrospect",
+    description: RETROSPECT_TOOL_DESCRIPTION,
+    input: retrospectCallInputSchema,
+  },
   sprout_observe: {
     call: "observe",
     description:

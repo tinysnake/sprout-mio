@@ -1,4 +1,5 @@
 import type { ProjectContext, Situation } from "../contracts/prompt";
+import { RETROSPECT_PROMPT_GUIDE } from "../contracts/retrospect";
 
 /**
  * 角色感知的 system prompt composer。处境由 `resolveRunSituation` 在 open 边界认定，
@@ -71,6 +72,7 @@ worker ${situation.delegationId ?? "（未命名）"}；lead「${leadName}」。
     );
   }
   sections.push("更多工具用tool_search找");
+  sections.push(RETROSPECT_PROMPT_GUIDE);
   const description = facts.profile?.description?.trim();
   if (description) sections.push(`## 工作描述\n${description.slice(0, 500)}`);
   const kind = facts.projectContext?.kind;

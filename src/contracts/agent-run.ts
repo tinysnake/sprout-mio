@@ -6,6 +6,9 @@ import type { FieldErrors } from "./project";
 import type { RunRepoSnapshot } from "./repository";
 import type { ProjectContext, Situation } from "./prompt";
 import type { AppResult } from "./result";
+import type { InheritedResources } from "./skill";
+import type { ChatSideContext } from "./chat-side";
+import type { SessionHandoff, WakeUsageLink } from "./session-continuity";
 
 export const AGENT_RUN_STATUSES = [
   "queued",
@@ -87,6 +90,15 @@ export type RunConfigSnapshot = {
   /** 与 `profile` 平级，随配置快照落库；旧快照没有，读取侧可选。 */
   situation?: Situation;
   projectContext?: ProjectContext;
+  /** 本轮 open 时的资源与上下文输入；系统生成的摘要请求复用它来保持原请求前缀。 */
+  resourcesInput?: InheritedResources;
+  projectExtensions?: string[];
+  projectLead?: boolean;
+  chatSide?: ChatSideContext;
+  /** 新 session 带入的上一代交接材料；旧快照可缺省。 */
+  handoff?: SessionHandoff;
+  /** 本轮唤醒与摘要记录关联的待写入信息；首次业务请求用量落库时幂等补齐。 */
+  wakeUsageLink?: WakeUsageLink;
   profile: {
     purpose?: "worker" | "assistant";
     id: string;

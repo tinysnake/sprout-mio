@@ -16,7 +16,9 @@ import {
 } from "../../contracts/prompt";
 import type { RemoteToolGrant } from "../../contracts/remote";
 import { agentSideSchema, type AgentSide } from "../../contracts/agent-execution";
-import type { ChatSideContext } from "../../contracts/chat-side";
+import { chatSideContextSchema, type ChatSideContext } from "../../contracts/chat-side";
+import { piRequestUsageReportListSchema } from "../../contracts/pi-request-usage";
+import { sessionHandoffSchema, type SessionHandoff } from "../../contracts/session-continuity";
 
 export type OpenSession = {
   type: "open";
@@ -45,6 +47,8 @@ export type OpenSession = {
   projectLead?: boolean;
   /** Server-computed chat-side context; absent for working-side runs. */
   chatSide?: ChatSideContext;
+  /** 仅切换新 session 时传入的交接材料；普通续聊缺省。 */
+  handoff?: SessionHandoff;
   remote: RemoteToolGrant;
 };
 export type PiHostCommand =
@@ -63,6 +67,12 @@ export type PiHostCommand =
       messageId: string;
       text: string;
       assistantContext?: AssistantInputContext;
+    }
+  | {
+      type: "summarize";
+      id: string;
+      instruction: string;
+      maxOutputTokens: number;
     }
   | { type: "abort" | "close"; id: string };
 
@@ -99,6 +109,22 @@ const snapshotSchema = z.object({
   cwd: z.string().min(1),
   sdkVersion: z.string().min(1),
   side: agentSideSchema.optional(),
+  // 摘要请求复用最后一次请求前缀所需的重开输入；旧快照没有时读取侧回退当前 profile。
+  resourcesInput: z
+    .union([
+      z.object({ kind: z.literal("disabled") }),
+      z.object({
+        kind: z.literal("enabled"),
+        skillRevision: z.string(),
+        skillPaths: z.array(z.string()),
+        promptPaths: z.array(z.string()),
+      }),
+    ])
+    .optional(),
+  projectExtensions: z.array(z.string()).optional(),
+  projectLead: z.boolean().optional(),
+  chatSide: chatSideContextSchema.optional(),
+  handoff: sessionHandoffSchema.optional(),
   profile: z.object({
     purpose: z.enum(["worker", "assistant"]).optional(),
     id: z.string(),
@@ -152,10 +178,34 @@ export const piHostEvent = z.discriminatedUnion("type", [
     reason: z.string().min(1).max(500),
   }),
   z.object({
+    type: z.literal("request_usage"),
+    id: z.string(),
+    reports: piRequestUsageReportListSchema,
+  }),
+  z.object({ type: z.literal("summary_requested"), id: z.string() }),
+  z.object({
+    type: z.literal("summary_result"),
+    id: z.string(),
+    ok: z.boolean(),
+    text: z.string().optional(),
+    reports: piRequestUsageReportListSchema.optional(),
+    coverage: z
+      .object({
+        entryId: z.string().min(1).nullable(),
+        at: z.number().int().nonnegative().nullable(),
+        line: z.number().int().positive().nullable().optional(),
+      })
+      .optional(),
+    errorCode: z.string().max(100).optional(),
+    errorMessage: z.string().max(500).optional(),
+  }),
+  z.object({
     type: z.literal("settled"),
     id: z.string(),
     text: z.string(),
     stopReason: z.string(),
+    /** 本轮全部实际模型请求用量；runner 关停前补发，宿主按请求序号去重落库。 */
+    usage: piRequestUsageReportListSchema.optional(),
   }),
   z.object({ type: z.literal("input_queued"), id: z.string(), messageId: z.string() }),
   z.object({ type: z.literal("input_consumed"), id: z.string(), messageId: z.string() }),
@@ -166,7 +216,9 @@ export const piHostEvent = z.discriminatedUnion("type", [
     message: z.string().max(500),
     stopReason: z.string().optional(),
     text: z.string().optional(),
+    usage: piRequestUsageReportListSchema.optional(),
   }),
 ]);
 export type PiHostEvent = z.infer<typeof piHostEvent>;
 export type PiHostProgress = Extract<PiHostEvent, { type: "progress" }>;
+export type PiHostSummaryResult = Extract<PiHostEvent, { type: "summary_result" }>;

@@ -55,15 +55,22 @@ import { machineRuntimeContext } from "../runtime";
 import { PiHostFailure, ensurePiSessionDirectory } from "./process";
 import type { PiSessionProcess } from "./process";
 import { clearRunActivity, readRunReplyText, recordRunActivity } from "./run-activity";
+import { recordPiRequestUsage } from "../../domain/pi-request-usage";
 import { resolveSideRuntime } from "./side-runtime";
 import { AGENT_SIDE, resolveSideModel } from "../../contracts/agent-execution";
 import { chatDisplayTitle } from "../../contracts/chat";
 import type { Situation } from "../../contracts/prompt";
 import type { ChatSideContext } from "../../contracts/chat-side";
 import { getChat } from "../../domain/chat";
-import { db } from "../../db";
+import { db, sqlite } from "../../db";
 import { agentProfile, chatEffectiveMember, delegation, project } from "../../db/schema";
 import { piInstanceWorkspacePath } from "../../lib/pi-instance-path";
+import {
+  applySessionSwitch,
+  isOrdinaryHumanWakeMessage,
+  planRunWakeSession,
+} from "../../domain/session-continuity";
+import type { RunConfigSnapshot } from "../../contracts/agent-run";
 
 export type Work = ReturnType<typeof queuedRunWork>[number];
 export type PiHostSignals = { readonly isStopping: () => boolean };
@@ -200,7 +207,27 @@ export function executeRun(
           },
           catch: (error) => error,
         });
-        const sessionFile = yield* Effect.sync(() => previousSessionFile(run.id, ctx));
+        const previousFile = yield* Effect.sync(() => previousSessionFile(run.id, ctx));
+        const wakePlan = yield* Effect.sync(() =>
+          planRunWakeSession({
+            runId: run.id,
+            instanceId: run.instanceId,
+            side: run.side,
+            chatId: run.chatId,
+            projectId: run.projectId,
+            humanWake: isOrdinaryHumanWakeMessage(input.message),
+            previousSessionFile: previousFile,
+            now: now(),
+          }),
+        );
+        const sessionFile = wakePlan.decision === "switch_session" ? undefined : previousFile;
+        const wakeUsageLink = wakePlan.summaryId
+          ? {
+              summaryId: wakePlan.summaryId,
+              wakeAt: wakePlan.wakeAt,
+              switchDecision: wakePlan.decision,
+            }
+          : undefined;
         const runtime = yield* Effect.tryPromise({
           try: machineRuntimeContext,
           catch: (error) => error,
@@ -263,7 +290,7 @@ export function executeRun(
               purpose: profile.purpose,
               id: run.id,
               instanceId: run.instanceId,
-              sessionId: run.sessionId,
+              sessionId: wakePlan.sessionId!,
               sessionFile,
               sessionDirectory,
               cwd,
@@ -273,6 +300,7 @@ export function executeRun(
               extensionPath: resolve("pi/sprout-extension.ts"),
               ...sideRuntime,
               ...(chatSide ? { chatSide } : {}),
+              ...(wakePlan.handoff ? { handoff: wakePlan.handoff } : {}),
               remote,
               situation: resolveRunSituation(run.id, ctx, profile),
               projectContext: { kind: assertProjectAccess(ctx, run.projectId).kind },
@@ -298,13 +326,32 @@ export function executeRun(
         });
         if (signals.isStopping()) return;
         yield* Effect.sync(() => {
-          const basis = prepared ? recordRunRepoBasis(run.id, prepared, ctx) : undefined;
-          transitionAgentRun(
-            run.id,
-            "running",
-            { configSnapshot: basis ? { ...snapshot, repo: basis } : snapshot },
-            ctx,
-          );
+          if (wakePlan.decision === "switch_session" && !snapshot.sessionFile)
+            throw new PiHostFailure("session_file_missing", "新 Pi session 未持久化文件");
+          let basis: ReturnType<typeof recordRunRepoBasis> | undefined;
+          let committedSnapshot: RunConfigSnapshot;
+          sqlite.transaction(() => {
+            basis = prepared ? recordRunRepoBasis(run.id, prepared, ctx) : undefined;
+            if (wakePlan.decision === "switch_session")
+              applySessionSwitch({
+                runId: run.id,
+                instanceId: run.instanceId,
+                side: run.side,
+                chatId: run.chatId,
+                projectId: run.projectId,
+                previousSessionId: wakePlan.previousSessionId,
+                newSessionId: wakePlan.sessionId!,
+                newSessionFile: snapshot.sessionFile!,
+                startedAt: wakePlan.wakeAt,
+                now: wakePlan.wakeAt,
+              });
+            committedSnapshot = {
+              ...snapshot,
+              ...(basis ? { repo: basis } : {}),
+              ...(wakeUsageLink ? { wakeUsageLink } : {}),
+            };
+            transitionAgentRun(run.id, "running", { configSnapshot: committedSnapshot }, ctx);
+          })();
           process.onDelivered = (messageId, assistantContextHash) => {
             if (signals.isStopping()) return;
             try {
@@ -324,6 +371,10 @@ export function executeRun(
             else recordRunInputDeliveryFailure(run.id, messageId, reason, ctx);
           };
           process.onProgress = (event) => recordRunActivity(run.id, event, now());
+          // 用量随请求产生，停止/关停途中到达的也要落库；去重由 (run, turn, request) 主键保证。
+          process.onRequestUsage = (reports) => {
+            recordPiRequestUsage(run.id, reports, new Date(now()), wakeUsageLink);
+          };
         });
         // Session/repository preparation can outlive Task responsibility. Select again at
         // the synchronous send boundary; admit persists the attempt before stdin.write.
@@ -665,5 +716,11 @@ export function executeRun(
     );
     yield* close.pipe(Effect.catch(() => Effect.void));
     yield* outcome;
-  });
+  }).pipe(
+    Effect.ensuring(
+      Effect.sync(() => {
+        process.onRequestUsage = undefined;
+      }),
+    ),
+  );
 }

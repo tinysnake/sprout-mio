@@ -11,12 +11,17 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const input = createInterface({ input: process.stdin });
 const line = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
 let session;
+let summaryRuntime = null;
+let summaryAbortController = null;
 let opening = false;
 let prompting = false;
 let closing = false;
 let openId = "unknown";
 let turnContextPromptInputSchema;
 let assistantInputContextSchema;
+let buildPiRequestUsageReport;
+let usageTurnCounter = 0;
+let activeTurnUsage = null;
 let chatSideMode = false;
 let infoHubHintSchema;
 let observeExposureCounts = new Map();
@@ -38,7 +43,7 @@ working-side 回传会作为一条内部输入到达，它不是 Human 消息，
 const HTML_ARTIFACT_GUIDE = `
 消息里的 HTML 代码块在沙箱渲染成页面，用于交付图表、原型和报告。页面无应用样式与网络：不引用外部图片/字体/CDN，图片用 data URI，脚本内联。颜色用主题变量（深色自动换值，写死颜色在深色失真）：--background、--foreground、--muted、--muted-foreground、--border、--border-soft、--card、--card-foreground、--primary、--primary-foreground、--secondary、--accent、--accent-foreground、--destructive、--status-success、--status-warning、--status-failed、--chart-1~--chart-5、--radius、--font-body、--font-display、--font-sans、--font-mono。高度随内容自适应回填；不要给 html/body 设 100vh 或固定高度。整份文档或片段均可，片段会自动补外壳。`;
 
-function failure(id, code, message, stopReason, text) {
+function failure(id, code, message, stopReason, text, usage) {
   line({
     type: "failure",
     id,
@@ -46,6 +51,82 @@ function failure(id, code, message, stopReason, text) {
     message,
     ...(stopReason ? { stopReason } : {}),
     ...(text ? { text } : {}),
+    ...(usage?.length ? { usage } : {}),
+  });
+}
+
+function resolveUsageAssistantMessageId(message) {
+  try {
+    const entries = session?.sessionManager?.getBranch?.() ?? [];
+    for (let index = entries.length - 1; index >= 0; index -= 1) {
+      const entry = entries[index];
+      if (entry.type === "message" && entry.message === message) return entry.id;
+    }
+  } catch {}
+  return typeof message?.responseId === "string" && message.responseId.trim()
+    ? message.responseId.trim()
+    : null;
+}
+
+/** 只有带真实非零价格档位的模型目录才算有价；全零占位不等同于已知价格 0。 */
+function usageCatalogPriced() {
+  const cost = session?.model?.cost;
+  if (!cost || typeof cost !== "object") return false;
+  const priced = (row) =>
+    Boolean(row) &&
+    typeof row === "object" &&
+    [row.input, row.output, row.cacheRead, row.cacheWrite].every(
+      (value) => typeof value === "number" && Number.isFinite(value) && value >= 0,
+    ) &&
+    [row.input, row.output, row.cacheRead, row.cacheWrite].some((value) => value > 0);
+  if (priced(cost)) return true;
+  return Array.isArray(cost.tiers) && cost.tiers.some((tier) => priced(tier));
+}
+
+function usageReportFor(record) {
+  const message = record.message;
+  const provider =
+    typeof message?.provider === "string" && message.provider.trim()
+      ? message.provider
+      : (session?.model?.provider ?? "unknown");
+  const modelId =
+    typeof message?.model === "string" && message.model.trim()
+      ? message.model
+      : (session?.model?.id ?? "unknown");
+  return buildPiRequestUsageReport({
+    turnIndex: record.turnIndex,
+    requestIndex: record.requestIndex,
+    assistantMessageId: resolveUsageAssistantMessageId(message),
+    provider,
+    model: modelId,
+    requestedAt: typeof message?.timestamp === "number" ? message.timestamp : null,
+    stopReason: typeof message?.stopReason === "string" ? message.stopReason : null,
+    usage: message?.usage,
+    catalogPriced: usageCatalogPriced(),
+  });
+}
+
+function usageReportsOf(turn) {
+  return turn ? turn.records.map(usageReportFor) : [];
+}
+
+/** 每个实际 assistant 消息对应一次 provider 请求；多工具步各记一次，不重复计算。 */
+function captureAssistantUsage(message) {
+  const turn = activeTurnUsage;
+  if (!turn || !buildPiRequestUsageReport) return;
+  if (turn.seen.has(message)) return;
+  turn.seen.add(message);
+  const record = {
+    turnIndex: turn.turnIndex,
+    requestIndex: turn.nextRequestIndex++,
+    message,
+  };
+  turn.records.push(record);
+  // message_end 先于 Pi 会话落盘；延后一个微任务以拿到持久条目的 assistantMessageId。
+  queueMicrotask(() => {
+    try {
+      line({ type: "request_usage", id: openId, reports: [usageReportFor(record)] });
+    } catch {}
   });
 }
 
@@ -131,6 +212,11 @@ async function open(config) {
   ({ turnContextPromptInputSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/turn-context.ts"),
   ));
+  ({ buildPiRequestUsageReport } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/pi-request-usage.ts"),
+  ));
+  usageTurnCounter = 0;
+  activeTurnUsage = null;
   ({ infoHubHintSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/info-hub-hint.ts"),
   ));
@@ -173,6 +259,9 @@ async function open(config) {
   const { chatSideContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/chat-side.ts"),
   );
+  const { SESSION_HANDOFF_ENTRY_TYPE, sessionHandoffSchema } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/session-continuity.ts"),
+  );
   const { composeChatSidePrompt, CHAT_SIDE_PROMPT_ENTRY_TYPE } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-prompt.ts"),
   );
@@ -186,13 +275,19 @@ async function open(config) {
   );
   const chatSide =
     config.chatSide === undefined ? undefined : chatSideContextSchema.parse(config.chatSide);
+  const requestedHandoff =
+    config.handoff === undefined ? undefined : sessionHandoffSchema.parse(config.handoff);
   const chatSideToolNames = [
     "sprout_status",
     "sprout_observe",
+    "sprout_retrospect",
     ...(chatSide?.assistantDm ? ["sprout_watch", "sprout_dispatch"] : []),
   ];
   const { composeSystemPrompt, projectLeadSection } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/agent-prompt.ts"),
+  );
+  const { RETROSPECT_PROMPT_GUIDE } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/retrospect.ts"),
   );
   // worker 侧是 JS，TS 的 import 不提供运行时校验；未知字段会被 zod 剥掉，
   // 所以 situation 的形状只能由 src/contracts/prompt.ts 这一份 schema 说了算。
@@ -229,27 +324,50 @@ async function open(config) {
     config.sessionFile ??
     sdk.SessionManager.findById(config.cwd, config.sessionId, config.sessionDirectory);
   let storedChatSidePrompt;
-  if (isChatSide && preliminarySessionFile && existsSync(preliminarySessionFile)) {
+  let storedHandoff;
+  if (preliminarySessionFile && existsSync(preliminarySessionFile)) {
     for (const raw of readFileSync(preliminarySessionFile, "utf8").split("\n")) {
       if (!raw.trim()) continue;
       try {
         const entry = JSON.parse(raw);
         if (
+          isChatSide &&
           entry.type === "custom" &&
           entry.customType === CHAT_SIDE_PROMPT_ENTRY_TYPE &&
           entry.data?.version === 1 &&
           typeof entry.data.prompt === "string"
         ) {
           storedChatSidePrompt = entry.data.prompt;
-          break;
+        }
+        if (entry.type === "custom" && entry.customType === SESSION_HANDOFF_ENTRY_TYPE) {
+          const parsed = sessionHandoffSchema.safeParse(entry.data);
+          if (parsed.success) storedHandoff = parsed.data;
         }
       } catch {
-        // Ignore unreadable legacy lines when recovering the fixed prompt.
+        // Ignore unreadable legacy lines when recovering persisted prompt/handoff entries.
       }
     }
   }
+  const effectiveHandoff = requestedHandoff ?? storedHandoff;
+  const handoffPrompt = effectiveHandoff?.promptText?.trim();
   const chatSidePrompt =
     isChatSide && chatSide ? (storedChatSidePrompt ?? composeChatSidePrompt(chatSide)) : undefined;
+  const baseSystemPrompt =
+    situation?.kind === "crew_lead" || situation?.kind === "delegation_worker"
+      ? composeSystemPrompt({
+          situation,
+          projectContext,
+          profile: config.profile,
+          persona: config.profile.persona,
+          htmlGuide: HTML_ARTIFACT_GUIDE,
+        }) +
+        (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
+        (config.projectLead ? `\n\n${projectLeadSection()}` : "")
+      : isChatSide && chatSidePrompt
+        ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
+        : isChatSide
+          ? `${config.profile.persona}${ASSISTANT_GUIDE}\n\n${RETROSPECT_PROMPT_GUIDE}`
+          : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}\n\n${RETROSPECT_PROMPT_GUIDE}`;
   const loaderOptions = {
     cwd: config.cwd,
     agentDir: controlledDir,
@@ -381,22 +499,7 @@ async function open(config) {
             },
           },
         ],
-    systemPrompt:
-      situation?.kind === "crew_lead" || situation?.kind === "delegation_worker"
-        ? composeSystemPrompt({
-            situation,
-            projectContext,
-            profile: config.profile,
-            persona: config.profile.persona,
-            htmlGuide: HTML_ARTIFACT_GUIDE,
-          }) +
-          (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
-          (config.projectLead ? `\n\n${projectLeadSection()}` : "")
-        : isChatSide && chatSidePrompt
-          ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
-          : isChatSide
-            ? `${config.profile.persona}${ASSISTANT_GUIDE}`
-            : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}`,
+    systemPrompt: handoffPrompt ? `${baseSystemPrompt}\n\n${handoffPrompt}` : baseSystemPrompt,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
@@ -441,6 +544,12 @@ async function open(config) {
           prompt: chatSidePrompt,
         });
     }
+  }
+  if (requestedHandoff) {
+    const persistedHandoff = manager
+      .getEntries()
+      .some((entry) => entry.type === "custom" && entry.customType === SESSION_HANDOFF_ENTRY_TYPE);
+    if (!persistedHandoff) manager.appendCustomEntry(SESSION_HANDOFF_ENTRY_TYPE, requestedHandoff);
   }
   const createSession = () =>
     sdk.createAgentSession({
@@ -495,6 +604,7 @@ async function open(config) {
       sessionManager: manager,
     });
   ({ session } = await createSession());
+  summaryRuntime = { runtime, model, thinking, convertToLlm: sdk.convertToLlm };
   const subscribeSession = () =>
     session.subscribe((event) => {
       if (event.type === "message_update" && event.assistantMessageEvent?.type === "text_delta") {
@@ -539,6 +649,8 @@ async function open(config) {
               }
             : {}),
         });
+      } else if (event.type === "message_end" && event.message?.role === "assistant") {
+        captureAssistantUsage(event.message);
       }
     });
   subscribeSession();
@@ -656,6 +768,11 @@ async function open(config) {
       sdkVersion: pkg.version,
       side,
       purpose: config.purpose ?? "worker",
+      resourcesInput: config.resources,
+      ...(config.projectExtensions ? { projectExtensions: config.projectExtensions } : {}),
+      ...(config.projectLead !== undefined ? { projectLead: config.projectLead } : {}),
+      ...(config.chatSide ? { chatSide: config.chatSide } : {}),
+      ...(effectiveHandoff ? { handoff: effectiveHandoff } : {}),
       ...(situation ? { situation } : {}),
       ...(projectContext ? { projectContext } : {}),
       profile: config.profile,
@@ -665,6 +782,13 @@ async function open(config) {
 
 async function prompt(command) {
   prompting = true;
+  const turn = {
+    turnIndex: ++usageTurnCounter,
+    nextRequestIndex: 1,
+    records: [],
+    seen: new WeakSet(),
+  };
+  activeTurnUsage = turn;
   const start = session.messages.length;
   const assistantMessages = () =>
     session.messages.slice(start).filter((entry) => entry.role === "assistant");
@@ -699,6 +823,7 @@ async function prompt(command) {
         "Pi 模型未正常完成本轮",
         failed.stopReason,
         text,
+        usageReportsOf(turn),
       );
       return;
     }
@@ -710,11 +835,19 @@ async function prompt(command) {
         "Pi 没有返回正常停止原因",
         last?.stopReason ?? "missing",
         text,
+        usageReportsOf(turn),
       );
       return;
     }
     if (!text) {
-      failure(command.id, "invalid_reply", "Pi 回复为空", last.stopReason);
+      failure(
+        command.id,
+        "invalid_reply",
+        "Pi 回复为空",
+        last.stopReason,
+        undefined,
+        usageReportsOf(turn),
+      );
       return;
     }
     line({
@@ -722,11 +855,182 @@ async function prompt(command) {
       id: command.id,
       text,
       stopReason: last.stopReason,
+      usage: usageReportsOf(turn),
     });
   } catch {
-    failure(command.id, "prompt_failed", "Pi prompt 调用失败", undefined, replyText());
+    failure(
+      command.id,
+      "prompt_failed",
+      "Pi prompt 调用失败",
+      undefined,
+      replyText(),
+      usageReportsOf(turn),
+    );
   } finally {
     prompting = false;
+    if (activeTurnUsage === turn) activeTurnUsage = null;
+  }
+}
+
+function summaryCoverage() {
+  if (!session) return { entryId: null, at: null };
+  const projection = session.sessionManager.buildSessionProjection();
+  const lastEntry = [...projection.entries]
+    .reverse()
+    .find((entry) => entry.messages.length > 0)?.sourceEntry;
+  if (!lastEntry) return { entryId: null, at: null };
+  const parsed = Date.parse(lastEntry.timestamp);
+  let recordLine = null;
+  const file = session.sessionFile ?? session.sessionManager.getSessionFile?.();
+  if (file && existsSync(file)) {
+    try {
+      const lines = readFileSync(file, "utf8").split("\n");
+      for (let index = 0; index < lines.length; index += 1) {
+        const raw = lines[index];
+        if (!raw.trim()) continue;
+        try {
+          if (JSON.parse(raw)?.id === lastEntry.id) {
+            recordLine = index + 1;
+            break;
+          }
+        } catch {}
+      }
+    } catch {}
+  }
+  return {
+    entryId: lastEntry.id,
+    at: Number.isFinite(parsed) ? parsed : null,
+    ...(recordLine !== null ? { line: recordLine } : {}),
+  };
+}
+
+async function summarize(command) {
+  if (
+    !session ||
+    !summaryRuntime ||
+    prompting ||
+    closing ||
+    typeof command.instruction !== "string" ||
+    !Number.isFinite(command.maxOutputTokens) ||
+    command.maxOutputTokens <= 0
+  ) {
+    line({
+      type: "summary_result",
+      id: command.id,
+      ok: false,
+      errorCode: "summary_unavailable",
+      errorMessage: "Pi 会话当前无法生成摘要",
+    });
+    return;
+  }
+  const controller = new AbortController();
+  summaryAbortController = controller;
+  line({ type: "summary_requested", id: command.id });
+  const requestedAt = Date.now();
+  let coverage;
+  try {
+    coverage = summaryCoverage();
+    const agent = session.agent;
+    const snapshot = agent?.createContextSnapshot
+      ? agent.createContextSnapshot()
+      : {
+          messages: agent?.state?.messages?.slice?.() ?? session.messages ?? [],
+          tools: agent?.state?.tools?.slice?.() ?? [],
+        };
+    let messages = snapshot.messages;
+    if (typeof agent?.transformContext === "function")
+      messages = await agent.transformContext(messages, controller.signal);
+    const convert = agent?.convertToLlm ?? summaryRuntime.convertToLlm;
+    const llmMessages = convert ? await convert(messages) : messages;
+    const context = {
+      messages: [
+        ...llmMessages,
+        {
+          role: "user",
+          content: [{ type: "text", text: command.instruction }],
+          timestamp: Date.now(),
+        },
+      ],
+    };
+    const response = await summaryRuntime.runtime.completeSimple(summaryRuntime.model, context, {
+      sessionId: session.sessionManager.getSessionId(),
+      reasoning: summaryRuntime.thinking === "off" ? undefined : summaryRuntime.thinking,
+      maxTokens: command.maxOutputTokens,
+      signal: controller.signal,
+    });
+    const responseText = (response.content ?? [])
+      .filter((block) => block.type === "text")
+      .map((block) => block.text)
+      .join("")
+      .trim();
+    const attemptedToolCall = (response.content ?? []).some((block) => block.type === "toolCall");
+    let reports;
+    try {
+      reports = [
+        buildPiRequestUsageReport({
+          turnIndex: 1,
+          requestIndex: 1,
+          assistantMessageId: null,
+          provider:
+            typeof response.provider === "string" && response.provider.trim()
+              ? response.provider
+              : (summaryRuntime.model?.provider ?? "unknown"),
+          model:
+            typeof response.model === "string" && response.model.trim()
+              ? response.model
+              : (summaryRuntime.model?.id ?? "unknown"),
+          requestedAt,
+          stopReason: typeof response.stopReason === "string" ? response.stopReason : null,
+          usage: response.usage,
+          catalogPriced: usageCatalogPriced(),
+        }),
+      ];
+    } catch {}
+    if (attemptedToolCall) {
+      line({
+        type: "summary_result",
+        id: command.id,
+        ok: false,
+        text: responseText,
+        ...(reports ? { reports } : {}),
+        coverage,
+        errorCode: "summary_tool_call",
+        errorMessage: "摘要请求发起了工具调用，按本轮摘要失败处理",
+      });
+      return;
+    }
+    if (response.stopReason !== "stop") {
+      line({
+        type: "summary_result",
+        id: command.id,
+        ok: false,
+        text: responseText,
+        ...(reports ? { reports } : {}),
+        coverage,
+        errorCode: "summary_invalid_stop_reason",
+        errorMessage: `摘要模型未正常停止（${response.stopReason ?? "missing"}）`,
+      });
+      return;
+    }
+    line({
+      type: "summary_result",
+      id: command.id,
+      ok: true,
+      text: responseText,
+      ...(reports ? { reports } : {}),
+      coverage,
+    });
+  } catch {
+    line({
+      type: "summary_result",
+      id: command.id,
+      ok: false,
+      ...(coverage ? { coverage } : {}),
+      errorCode: "summary_request_failed",
+      errorMessage: "Pi 摘要请求失败",
+    });
+  } finally {
+    if (summaryAbortController === controller) summaryAbortController = null;
   }
 }
 
@@ -775,12 +1079,29 @@ async function deliverSteer(command) {
 async function close() {
   if (closing) return;
   closing = true;
-  try {
-    await session?.abort();
-  } finally {
+  const finish = () => {
     session?.dispose();
     input.close();
     process.exit(0);
+  };
+  try {
+    summaryAbortController?.abort();
+    await session?.abort();
+  } finally {
+    // 关停时把当前轮已产生的用量连同之前排队的所有帧一起等 stdout 冲刷后再退出，
+    // 避免管道缓冲被 process.exit 截断；无待发帧时写一个空行（宿主忽略空行）作为冲刷屏障。
+    const payload = activeTurnUsage?.records.length
+      ? `${JSON.stringify({
+          type: "request_usage",
+          id: openId,
+          reports: usageReportsOf(activeTurnUsage),
+        })}\n`
+      : "\n";
+    try {
+      process.stdout.write(payload, finish);
+    } catch {
+      finish();
+    }
   }
 }
 
@@ -838,6 +1159,8 @@ input.on("line", (raw) => {
     }
   } else if (command.type === "prompt" && session && !prompting && !closing) {
     void prompt(command);
+  } else if (command.type === "summarize" && session && !closing) {
+    void summarize(command);
   } else if (command.type === "steer" && session && !closing) {
     void deliverSteer(command);
   } else if (command.type === "abort") {

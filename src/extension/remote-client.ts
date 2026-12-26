@@ -13,6 +13,7 @@ import {
   leaseViewSchema,
 } from "../contracts/lease";
 import { infoHubViewSchema } from "../contracts/info-hub-query";
+import { retrospectResponseSchema, type RetrospectResponse } from "../contracts/retrospect";
 import {
   approvalAwaitResponseSchema,
   approvalCancelResponseSchema,
@@ -69,6 +70,7 @@ type RemoteData =
   | WatchResponse
   | z.infer<typeof assistantDispatchResponseSchema>
   | z.infer<typeof infoHubViewSchema>
+  | RetrospectResponse
   | z.infer<typeof approvalCreateResponseSchema>
   | z.infer<typeof approvalAwaitResponseSchema>
   | z.infer<typeof approvalGetResponseSchema>
@@ -143,6 +145,15 @@ function readResponse(
         reason: "invalid_response",
       }
     );
+  if (call.type === "retrospect") {
+    const parsed = retrospectResponseSchema.safeParse(envelope.data.data);
+    return parsed.success && parsed.data.sessionId === call.input.sessionId
+      ? {
+          outcome: "response",
+          result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },
+        }
+      : { outcome: "unknown", reason: "invalid_response" };
+  }
   const taskResponse = readTaskChatResponse(envelope.data, request);
   if (taskResponse) return taskResponse;
   if (

@@ -40,6 +40,7 @@ import { getChat, ensureInstance, readCrewLeadId, sendMessage } from "./chat";
 import { cancelInvalidAutomationInputs } from "./automation-input";
 import { cancelInvalidTaskStartInputs } from "./task-input";
 import { signalSchedulerChange } from "./scheduler-signal";
+import { cancelUnsentSessionSummaries, recordMainReplyCompleted } from "./session-continuity";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
 import {
   clearRunActivity,
@@ -909,6 +910,13 @@ export function transitionAgentRun(
         .returning()
         .get();
       if (!updated) throw new AgentRunError("conflict", "Run 状态已变更");
+      if (status === "running") {
+        cancelUnsentSessionSummaries(
+          { instanceId: updated.instanceId, side: updated.side },
+          "run_active",
+          (endedAt ?? new Date()).getTime(),
+        );
+      }
       diagnostic(
         updated,
         `agent_run.${status}`,
@@ -927,6 +935,18 @@ export function transitionAgentRun(
             .set({ lastActivityAt: endedAt })
             .where(eq(chatThread.chatId, row.chatId))
             .run();
+          if (status === "completed" && !updated.originRunId) {
+            recordMainReplyCompleted({
+              runId: updated.id,
+              instanceId: updated.instanceId,
+              side: updated.side,
+              chatId: updated.chatId,
+              projectId: updated.projectId,
+              sessionId: updated.sessionId,
+              sessionFile: updated.configSnapshot?.sessionFile ?? null,
+              replyEndedAt: endedAt.getTime(),
+            });
+          }
         }
       }
       return toRun(updated);

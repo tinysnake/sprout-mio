@@ -1,4 +1,5 @@
 import type { ChatSideContext } from "../contracts/chat-side";
+import { RETROSPECT_PROMPT_GUIDE } from "../contracts/retrospect";
 
 export const CHAT_SIDE_PROMPT_ENTRY_TYPE = "sprout_chat_side_prompt";
 
@@ -38,5 +39,7 @@ Agent
         `\n- 关注目标必须明确到具体的一个人或一个 Chat。用户只说“关注/盯着发布相关的事”这类范围描述、没有指明具体目标时，先用一句话追问要关注哪个对话或哪个人，不要自行对多个 Chat、主会话或全体成员开启关注。` +
         `\n- 用户的话“把那个发布的事/那件事处理一下”缺少具体对象或动作时，先澄清，不要自行挑一个任务或假设意图后 dispatch。`
       : ""
-  }`;
+  }
+
+${RETROSPECT_PROMPT_GUIDE}`;
 }

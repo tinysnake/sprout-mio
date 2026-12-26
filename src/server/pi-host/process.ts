@@ -12,7 +12,8 @@ import type {
   TurnContextSubmissionReceipt,
 } from "../../contracts/turn-context";
 import type { InfoHubHint } from "../../contracts/info-hub-hint";
-import { piHostEvent } from "./protocol";
+import type { PiRequestUsageReport } from "../../contracts/pi-request-usage";
+import { piHostEvent, type PiHostSummaryResult } from "./protocol";
 
 // 关闭请求发出后到强杀之间的宽限。宿主整体关机必须在 9 秒内给出结论，
 // 所以这个预算不能放大：真挂住的 runner 由这里强制结束并报错。
@@ -58,6 +59,8 @@ export class PiSessionProcess {
   onConsumed: ((messageId: string) => void) | undefined;
   onRejected: ((messageId: string, reason: string) => void) | undefined;
   onProgress: ((event: PiHostProgress) => void) | undefined;
+  onRequestUsage: ((reports: PiRequestUsageReport[]) => void) | undefined;
+  onSummaryRequested: (() => void) | undefined;
 
   constructor(
     readonly id: string,
@@ -82,7 +85,8 @@ export class PiSessionProcess {
         this.fail(new PiHostFailure("runner_spawn_failed", "Pi runner 无法启动"));
         done({ code: 1, signal: null });
       });
-      this.child.once("exit", (code, signal) => {
+      // 等 stdio 关闭后再收尾，避免退出瞬间最后一条 stdout 帧（用量/结算）被截丢。
+      this.child.once("close", (code, signal) => {
         this.dispose();
         if (!this.exiting || code !== 0 || signal)
           this.fail(new PiHostFailure("runner_crashed", "Pi runner 异常退出"));
@@ -156,6 +160,30 @@ export class PiSessionProcess {
           // 忽略并继续接收后续事件。
         }
         continue;
+      }
+      if (event.type === "request_usage") {
+        try {
+          this.onRequestUsage?.(event.reports);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 请求用量保存失败"));
+        }
+        continue;
+      }
+      if (event.type === "summary_requested") {
+        try {
+          this.onSummaryRequested?.();
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 摘要请求状态保存失败"));
+        }
+        continue;
+      }
+      if ((event.type === "settled" || event.type === "failure") && event.usage?.length) {
+        // settle/failure 帧带全量用量：在唤醒或失败前同步落库，与逐请求用量按主键去重。
+        try {
+          this.onRequestUsage?.(event.usage);
+        } catch (error) {
+          this.fail(error instanceof Error ? error : new Error("Pi 请求用量保存失败"));
+        }
       }
       if (event.type === "failure") {
         this.fail(new PiHostFailure(event.code, event.message, event.stopReason, event.text));
@@ -280,6 +308,27 @@ export class PiSessionProcess {
         event.type === "settled" ? event.stopReason : undefined,
       );
     return { text: event.text, stopReason: event.stopReason };
+  }
+
+  async summarize(input: {
+    instruction: string;
+    maxOutputTokens: number;
+  }): Promise<PiHostSummaryResult> {
+    const result = this.wait("summary_result");
+    try {
+      this.send({
+        type: "summarize",
+        id: this.id,
+        instruction: input.instruction,
+        maxOutputTokens: input.maxOutputTokens,
+      });
+    } catch (error) {
+      this.fail(error instanceof Error ? error : new Error("Pi runner 通信失败"));
+    }
+    const event = await result;
+    if (event.type !== "summary_result")
+      throw new PiHostFailure("runner_protocol_error", "Pi runner 摘要响应类型错误");
+    return event;
   }
 
   infoHubHint(hint: InfoHubHint): void {
