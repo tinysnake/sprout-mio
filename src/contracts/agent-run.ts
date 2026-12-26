@@ -8,6 +8,7 @@ import type { ProjectContext, Situation } from "./prompt";
 import type { AppResult } from "./result";
 import type { InheritedResources } from "./skill";
 import type { ChatSideContext } from "./chat-side";
+import type { SessionHandoff, WakeUsageLink } from "./session-continuity";
 
 export const AGENT_RUN_STATUSES = [
   "queued",
@@ -94,6 +95,10 @@ export type RunConfigSnapshot = {
   projectExtensions?: string[];
   projectLead?: boolean;
   chatSide?: ChatSideContext;
+  /** 新 session 带入的上一代交接材料；旧快照可缺省。 */
+  handoff?: SessionHandoff;
+  /** 本轮唤醒与摘要记录关联的待写入信息；首次业务请求用量落库时幂等补齐。 */
+  wakeUsageLink?: WakeUsageLink;
   profile: {
     purpose?: "worker" | "assistant";
     id: string;

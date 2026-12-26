@@ -1,4 +1,6 @@
-import { and, asc, desc, eq, inArray, lte, sql } from "drizzle-orm";
+import { readFileSync, existsSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { and, asc, desc, eq, inArray, isNull, lte, ne, sql } from "drizzle-orm";
 import {
   piRequestUsageReportSchema,
   type PiRequestUsageReport,
@@ -12,8 +14,10 @@ import {
   SESSION_SUMMARY_MIN_IDLE_MS,
   SESSION_SUMMARY_UNSENT_RETRY_MAX_MS,
   SESSION_SUMMARY_WINDOW_END_MS,
+  type SessionHandoff,
   type SessionSummaryCoverage,
   type SessionSummaryRunnerInput,
+  type SessionSwitchDecision,
   type SessionSummaryRunnerOutcome,
   type SessionSummaryScheduleState,
 } from "../contracts/session-continuity";
@@ -27,6 +31,11 @@ import {
   sessionSummarySchedule,
 } from "../db/schema";
 import { signalSchedulerChange } from "./scheduler-signal";
+import {
+  buildSessionHandoff,
+  type SessionHandoffGenerationInput,
+  type SessionHandoffSummaryInput,
+} from "./session-handoff";
 import {
   SessionSummaryContentError,
   buildSessionSummaryInstruction,
@@ -996,7 +1005,7 @@ export function deleteSessionContinuity(sessionId: string): number {
   return result;
 }
 
-/** U4 预留的清晰关联：把首次业务请求绑定到对应摘要记录。 */
+/** 首次业务请求绑定时严格只写一次；重复帧、重放或已关联过都不覆盖。 */
 export function linkFirstBusinessRequest(input: {
   summaryId: string;
   wakeAt: number;
@@ -1006,7 +1015,7 @@ export function linkFirstBusinessRequest(input: {
   requestIndex: number;
   now?: number;
 }): boolean {
-  const now = input.now ?? Date.now();
+  const now = input.now ?? input.wakeAt;
   const changed = db
     .update(sessionSummary)
     .set({
@@ -1017,7 +1026,265 @@ export function linkFirstBusinessRequest(input: {
       firstBusinessRequestIndex: input.requestIndex,
       updatedAt: new Date(now),
     })
-    .where(eq(sessionSummary.id, input.summaryId))
+    .where(
+      and(
+        eq(sessionSummary.id, input.summaryId),
+        isNull(sessionSummary.wakeAt),
+        isNull(sessionSummary.switchDecision),
+        isNull(sessionSummary.firstBusinessRunId),
+        isNull(sessionSummary.firstBusinessTurnIndex),
+        isNull(sessionSummary.firstBusinessRequestIndex),
+      ),
+    )
     .run().changes;
   return changed > 0;
+}
+
+/** 普通 Human 新输入才会触发闲置 session 唤醒决策；任务、委派、自动化与内部输入不算。 */
+export function isOrdinaryHumanWakeMessage(input: {
+  senderKind: string;
+  assistantEventId?: string | null;
+  assistantProposalId?: string | null;
+  automationTriggerId?: string | null;
+  taskId?: string | null;
+  taskRecordKind?: string | null;
+  delegationPromptForChatId?: string | null;
+  systemEventId?: string | null;
+}): boolean {
+  return (
+    input.senderKind === "human" &&
+    !input.assistantEventId &&
+    !input.assistantProposalId &&
+    !input.automationTriggerId &&
+    !input.taskId &&
+    !input.taskRecordKind &&
+    !input.delegationPromptForChatId &&
+    !input.systemEventId
+  );
+}
+
+function latestSessionSummaryRecord(
+  instanceId: string,
+  side: AgentSide,
+  sessionId: string,
+): UsageRow | undefined {
+  return db
+    .select()
+    .from(sessionSummary)
+    .where(
+      and(
+        eq(sessionSummary.instanceId, instanceId),
+        eq(sessionSummary.side, side),
+        eq(sessionSummary.sessionId, sessionId),
+      ),
+    )
+    .orderBy(
+      desc(sessionSummary.replyEndedAt),
+      desc(sessionSummary.createdAt),
+      desc(sessionSummary.id),
+    )
+    .get();
+}
+
+function handoffSummaryInput(row: UsageRow): SessionHandoffSummaryInput {
+  return {
+    id: row.id,
+    status: row.status,
+    sessionId: row.sessionId,
+    reviewedGeneration: row.generation,
+    detailedSummary: row.detailedSummary,
+    briefSummary: row.briefSummary,
+    detailedTokens: row.detailedTokens,
+    briefTokens: row.briefTokens,
+    coverageEntryId: row.coverageEntryId,
+    coverageLine: row.coverageLine,
+    coverageAt: row.coverageAt?.getTime() ?? null,
+    previousSessionId: row.previousSessionId,
+    relationPreviousSessionId: row.relationPreviousSessionId,
+    relationScore: row.relationScore,
+    replyEndedAt: row.replyEndedAt.getTime(),
+  };
+}
+
+export type WakeSessionPlan = {
+  decision: SessionSwitchDecision;
+  reason: string;
+  runId: string;
+  previousSessionId: string;
+  /** 本次 run 实际使用的 sessionId；switch_session 时为新 session。 */
+  sessionId: string | null;
+  handoff: SessionHandoff | null;
+  /** 用于回写关联的摘要记录；没有可关联摘要时为 null。 */
+  summaryId: string | null;
+  wakeAt: number;
+};
+
+/**
+ * 在新 Human 输入唤醒且没有其他活跃 run 时做 session 交接决策。
+ * 失效缓存或任何材料不完整/不确定都返回 fallback_original，让原 session 用完整历史回答；
+ * 不改数据库，切换由 applySessionSwitch 在 runner 成功打开新 session 后落库。
+ */
+export function planRunWakeSession(input: {
+  runId: string;
+  instanceId: string;
+  side: AgentSide;
+  chatId: string;
+  projectId: string;
+  humanWake: boolean;
+  previousSessionFile?: string | null;
+  now: number;
+  newSessionId?: string;
+}): WakeSessionPlan {
+  const run = db.select().from(agentRun).where(eq(agentRun.id, input.runId)).get();
+  if (!run) throw new Error("Run 身份不存在，无法决定 session 交接");
+  const previousSessionId = run.sessionId;
+  const reuse = (reason: string, summaryId: string | null = null): WakeSessionPlan => ({
+    decision: "reuse_session",
+    reason,
+    runId: run.id,
+    previousSessionId,
+    sessionId: previousSessionId,
+    handoff: null,
+    summaryId,
+    wakeAt: input.now,
+  });
+  const fallback = (reason: string, summaryId: string | null): WakeSessionPlan => ({
+    decision: "fallback_original",
+    reason,
+    runId: run.id,
+    previousSessionId,
+    sessionId: previousSessionId,
+    handoff: null,
+    summaryId,
+    wakeAt: input.now,
+  });
+  if (!input.humanWake) return reuse("not_human_wake");
+  const otherActive = db
+    .select({ id: agentRun.id })
+    .from(agentRun)
+    .where(
+      and(
+        eq(agentRun.instanceId, input.instanceId),
+        eq(agentRun.side, input.side),
+        inArray(agentRun.status, [...ACTIVE_RUN_STATUSES]),
+        ne(agentRun.id, run.id),
+      ),
+    )
+    .get();
+  if (otherActive) return reuse("active_run_present");
+
+  const window = sessionCacheWindow(input.instanceId, input.side);
+  if (!window) return reuse("no_cache_window");
+  if (window.sessionId !== previousSessionId) return reuse("session_mismatch");
+  const valid = latestValidSessionSummary(input.instanceId, input.side, previousSessionId);
+  const latest = latestSessionSummaryRecord(input.instanceId, input.side, previousSessionId);
+  const associatedSummaryId = valid?.id ?? latest?.id ?? null;
+  if (input.now < window.cacheValidUntil) {
+    const currentFile = input.previousSessionFile ?? null;
+    if (!currentFile || !existsSync(currentFile))
+      return fallback("old_file_missing", associatedSummaryId);
+    return reuse("cache_valid", associatedSummaryId);
+  }
+
+  if (!valid)
+    return fallback(
+      latest?.status === "failed" ? "summary_failed" : "summary_unavailable",
+      latest?.id ?? null,
+    );
+
+  const recent = recentSessionGenerations(input.instanceId, input.side, 3);
+  if (recent.length === 0 || recent[0]!.sessionId !== previousSessionId)
+    return fallback("generation_missing", valid.id);
+  const generations: SessionHandoffGenerationInput[] = [];
+  for (let index = 0; index < recent.length; index += 1) {
+    const generation = recent[index]!;
+    const summary =
+      index === 0
+        ? valid
+        : latestValidSessionSummary(input.instanceId, input.side, generation.sessionId);
+    generations.push({
+      generation: generation.generation,
+      sessionId: generation.sessionId,
+      startedAt: generation.startedAt?.getTime() ?? null,
+      replyEndedAt: generation.lastReplyEndedAt?.getTime() ?? null,
+      summary: summary ? handoffSummaryInput(summary) : null,
+    });
+  }
+  const file = input.previousSessionFile ?? null;
+  if (!file || !existsSync(file)) return fallback("old_file_missing", valid.id);
+  let oldSessionContent: string;
+  try {
+    oldSessionContent = readFileSync(file, "utf8");
+  } catch {
+    return fallback("old_file_missing", valid.id);
+  }
+  const built = buildSessionHandoff({
+    previousSessionId,
+    summaryId: valid.id,
+    oldSessionContent,
+    generations,
+    now: input.now,
+  });
+  if (!built.ok) return fallback(built.reason, valid.id);
+  const newSessionId = input.newSessionId ?? `ses_${randomUUID()}`;
+  if (newSessionId === previousSessionId) return fallback("new_session_id_conflict", valid.id);
+  return {
+    decision: "switch_session",
+    reason: "cache_expired_handoff_ready",
+    runId: run.id,
+    previousSessionId,
+    sessionId: newSessionId,
+    handoff: built.handoff,
+    summaryId: valid.id,
+    wakeAt: input.now,
+  };
+}
+
+/** runner 成功打开新 session 后，把切换结果与代际关系原子落库；旧 session 文件不动。 */
+export function applySessionSwitch(input: {
+  runId: string;
+  instanceId: string;
+  side: AgentSide;
+  chatId: string;
+  projectId: string;
+  previousSessionId: string;
+  newSessionId: string;
+  newSessionFile: string;
+  startedAt: number;
+  now: number;
+}): void {
+  if (!input.newSessionId || input.newSessionId === input.previousSessionId)
+    throw new Error("新 session 身份无效");
+  if (!input.newSessionFile) throw new Error("新 session 文件路径缺失");
+  sqlite.transaction(() => {
+    const run = db.select().from(agentRun).where(eq(agentRun.id, input.runId)).get();
+    if (!run) throw new Error("Run 身份不存在，无法登记 session 切换");
+    if (run.status !== "queued") throw new Error("只有排队中的 run 可以执行 session 切换");
+    if (run.sessionId !== input.previousSessionId) throw new Error("Run 的旧 session 已变更");
+    const updated = db
+      .update(agentRun)
+      .set({ sessionId: input.newSessionId })
+      .where(
+        and(
+          eq(agentRun.id, input.runId),
+          eq(agentRun.sessionId, input.previousSessionId),
+          eq(agentRun.status, "queued"),
+        ),
+      )
+      .returning({ id: agentRun.id })
+      .get();
+    if (!updated) throw new Error("Run 的 session 切换发生并发冲突");
+    registerNewSessionGeneration({
+      instanceId: input.instanceId,
+      side: input.side,
+      chatId: input.chatId,
+      projectId: input.projectId,
+      sessionId: input.newSessionId,
+      sessionFile: input.newSessionFile,
+      previousSessionId: input.previousSessionId,
+      startedAt: input.startedAt,
+      now: input.now,
+    });
+  })();
+  signalSchedulerChange();
 }

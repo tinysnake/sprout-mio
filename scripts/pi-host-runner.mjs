@@ -259,6 +259,9 @@ async function open(config) {
   const { chatSideContextSchema } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/chat-side.ts"),
   );
+  const { SESSION_HANDOFF_ENTRY_TYPE, sessionHandoffSchema } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/session-continuity.ts"),
+  );
   const { composeChatSidePrompt, CHAT_SIDE_PROMPT_ENTRY_TYPE } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-prompt.ts"),
   );
@@ -272,6 +275,8 @@ async function open(config) {
   );
   const chatSide =
     config.chatSide === undefined ? undefined : chatSideContextSchema.parse(config.chatSide);
+  const requestedHandoff =
+    config.handoff === undefined ? undefined : sessionHandoffSchema.parse(config.handoff);
   const chatSideToolNames = [
     "sprout_status",
     "sprout_observe",
@@ -319,27 +324,50 @@ async function open(config) {
     config.sessionFile ??
     sdk.SessionManager.findById(config.cwd, config.sessionId, config.sessionDirectory);
   let storedChatSidePrompt;
-  if (isChatSide && preliminarySessionFile && existsSync(preliminarySessionFile)) {
+  let storedHandoff;
+  if (preliminarySessionFile && existsSync(preliminarySessionFile)) {
     for (const raw of readFileSync(preliminarySessionFile, "utf8").split("\n")) {
       if (!raw.trim()) continue;
       try {
         const entry = JSON.parse(raw);
         if (
+          isChatSide &&
           entry.type === "custom" &&
           entry.customType === CHAT_SIDE_PROMPT_ENTRY_TYPE &&
           entry.data?.version === 1 &&
           typeof entry.data.prompt === "string"
         ) {
           storedChatSidePrompt = entry.data.prompt;
-          break;
+        }
+        if (entry.type === "custom" && entry.customType === SESSION_HANDOFF_ENTRY_TYPE) {
+          const parsed = sessionHandoffSchema.safeParse(entry.data);
+          if (parsed.success) storedHandoff = parsed.data;
         }
       } catch {
-        // Ignore unreadable legacy lines when recovering the fixed prompt.
+        // Ignore unreadable legacy lines when recovering persisted prompt/handoff entries.
       }
     }
   }
+  const effectiveHandoff = requestedHandoff ?? storedHandoff;
+  const handoffPrompt = effectiveHandoff?.promptText?.trim();
   const chatSidePrompt =
     isChatSide && chatSide ? (storedChatSidePrompt ?? composeChatSidePrompt(chatSide)) : undefined;
+  const baseSystemPrompt =
+    situation?.kind === "crew_lead" || situation?.kind === "delegation_worker"
+      ? composeSystemPrompt({
+          situation,
+          projectContext,
+          profile: config.profile,
+          persona: config.profile.persona,
+          htmlGuide: HTML_ARTIFACT_GUIDE,
+        }) +
+        (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
+        (config.projectLead ? `\n\n${projectLeadSection()}` : "")
+      : isChatSide && chatSidePrompt
+        ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
+        : isChatSide
+          ? `${config.profile.persona}${ASSISTANT_GUIDE}\n\n${RETROSPECT_PROMPT_GUIDE}`
+          : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}\n\n${RETROSPECT_PROMPT_GUIDE}`;
   const loaderOptions = {
     cwd: config.cwd,
     agentDir: controlledDir,
@@ -471,22 +499,7 @@ async function open(config) {
             },
           },
         ],
-    systemPrompt:
-      situation?.kind === "crew_lead" || situation?.kind === "delegation_worker"
-        ? composeSystemPrompt({
-            situation,
-            projectContext,
-            profile: config.profile,
-            persona: config.profile.persona,
-            htmlGuide: HTML_ARTIFACT_GUIDE,
-          }) +
-          (situation.kind === "delegation_worker" ? "" : APPROVAL_CARD_GUIDE) +
-          (config.projectLead ? `\n\n${projectLeadSection()}` : "")
-        : isChatSide && chatSidePrompt
-          ? `${chatSidePrompt}${chatSide?.assistantDm ? ASSISTANT_GUIDE : ""}`
-          : isChatSide
-            ? `${config.profile.persona}${ASSISTANT_GUIDE}\n\n${RETROSPECT_PROMPT_GUIDE}`
-            : `${config.profile.persona}${HTML_ARTIFACT_GUIDE}${APPROVAL_CARD_GUIDE}${config.projectLead ? `\n\n${projectLeadSection()}` : ""}\n\n${RETROSPECT_PROMPT_GUIDE}`,
+    systemPrompt: handoffPrompt ? `${baseSystemPrompt}\n\n${handoffPrompt}` : baseSystemPrompt,
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();
@@ -531,6 +544,12 @@ async function open(config) {
           prompt: chatSidePrompt,
         });
     }
+  }
+  if (requestedHandoff) {
+    const persistedHandoff = manager
+      .getEntries()
+      .some((entry) => entry.type === "custom" && entry.customType === SESSION_HANDOFF_ENTRY_TYPE);
+    if (!persistedHandoff) manager.appendCustomEntry(SESSION_HANDOFF_ENTRY_TYPE, requestedHandoff);
   }
   const createSession = () =>
     sdk.createAgentSession({
@@ -753,6 +772,7 @@ async function open(config) {
       ...(config.projectExtensions ? { projectExtensions: config.projectExtensions } : {}),
       ...(config.projectLead !== undefined ? { projectLead: config.projectLead } : {}),
       ...(config.chatSide ? { chatSide: config.chatSide } : {}),
+      ...(effectiveHandoff ? { handoff: effectiveHandoff } : {}),
       ...(situation ? { situation } : {}),
       ...(projectContext ? { projectContext } : {}),
       profile: config.profile,

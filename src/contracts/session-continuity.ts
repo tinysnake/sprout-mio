@@ -1,3 +1,4 @@
+import { z } from "zod";
 import type { PiRequestUsageReport } from "./pi-request-usage";
 
 /** 主模型答复交回后，闲置多久可以发出摘要请求。 */
@@ -64,3 +65,98 @@ export type SessionSummaryRunnerOutcome = {
   errorCode?: string;
   errorMessage?: string;
 };
+
+/** 最近一轮原文（摘要已覆盖）与摘要后增量共用 8K tokens 预算。 */
+export const SESSION_HANDOFF_RECENT_AND_INCREMENT_MAX_TOKENS = 8_000;
+/** 新 session 持久化交接材料的 custom entry 类型；不进入消息表。 */
+export const SESSION_HANDOFF_ENTRY_TYPE = "sprout_session_handoff";
+
+export const SESSION_SWITCH_DECISIONS = [
+  "reuse_session",
+  "switch_session",
+  "fallback_original",
+] as const;
+export type SessionSwitchDecision = (typeof SESSION_SWITCH_DECISIONS)[number];
+
+export type WakeUsageLink = {
+  summaryId: string;
+  wakeAt: number;
+  switchDecision: SessionSwitchDecision;
+};
+
+const sessionHandoffCoverageSchema = z.object({
+  entryId: z.string().min(1),
+  at: z.number().int().nonnegative().nullable(),
+  line: z.number().int().positive().nullable(),
+});
+
+const sessionHandoffGenerationSchema = z.object({
+  generation: z.number().int().positive(),
+  sessionId: z.string().min(1),
+  startedAt: z.number().int().nonnegative().nullable(),
+  replyEndedAt: z.number().int().nonnegative().nullable(),
+  summaryId: z.string().min(1),
+  summaryKind: z.enum(["detailed", "brief"]),
+  summary: z.string().min(1),
+  summaryTokens: z.number().int().nonnegative(),
+  coverage: sessionHandoffCoverageSchema,
+  relationPreviousSessionId: z.string().min(1).nullable(),
+  relationScore: z.number().int().min(0).max(100).nullable(),
+});
+
+const sessionHandoffRecentMessageSchema = z.object({
+  entryId: z.string().min(1),
+  line: z.number().int().positive(),
+  role: z.enum(["user", "assistant"]),
+  timestamp: z.number().int().nonnegative().nullable(),
+  text: z.string(),
+});
+
+const sessionHandoffIncrementEntrySchema = z.object({
+  entryId: z.string().min(1),
+  line: z.number().int().positive(),
+  role: z.string().min(1),
+  timestamp: z.number().int().nonnegative().nullable(),
+  text: z.string(),
+});
+
+export const sessionHandoffSchema = z.object({
+  version: z.literal(1),
+  previousSessionId: z.string().min(1),
+  summaryId: z.string().min(1),
+  createdAt: z.number().int().nonnegative(),
+  coverage: sessionHandoffCoverageSchema,
+  generations: z.array(sessionHandoffGenerationSchema).min(1).max(3),
+  recentRound: z.object({
+    messages: z.array(sessionHandoffRecentMessageSchema).min(1),
+    text: z.string().min(1),
+    tokens: z.number().int().nonnegative(),
+    originalTokens: z.number().int().nonnegative(),
+    truncated: z.boolean(),
+  }),
+  increment: z.object({
+    entries: z.array(sessionHandoffIncrementEntrySchema),
+    text: z.string(),
+    tokens: z.number().int().nonnegative(),
+    fromLine: z.number().int().positive().nullable(),
+    toLine: z.number().int().positive().nullable(),
+  }),
+  recentAndIncrementTokens: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(SESSION_HANDOFF_RECENT_AND_INCREMENT_MAX_TOKENS),
+  summaryTokens: z.number().int().nonnegative(),
+  totalTokens: z.number().int().nonnegative(),
+  promptText: z.string().min(1),
+});
+export type SessionHandoff = z.infer<typeof sessionHandoffSchema>;
+export type SessionHandoffGeneration = z.infer<typeof sessionHandoffGenerationSchema>;
+export type SessionHandoffRecentMessage = z.infer<typeof sessionHandoffRecentMessageSchema>;
+export type SessionHandoffIncrementEntry = z.infer<typeof sessionHandoffIncrementEntrySchema>;
+
+export const wakeUsageLinkSchema = z.object({
+  summaryId: z.string().min(1),
+  wakeAt: z.number().int().nonnegative(),
+  switchDecision: z.enum(SESSION_SWITCH_DECISIONS),
+});
