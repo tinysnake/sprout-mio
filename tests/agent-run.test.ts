@@ -251,14 +251,14 @@ describe("Agent run 持久不变量", () => {
 
   it("对话页 run 视角去掉整段配置快照，只把 sessionFile 提到顶层", () => {
     scenario(`
-      const { auth } = await import('./src/lib/auth.ts');
+      const { createTestAccount } = await import('./tests/fixtures/accounts.ts');
       const boundary = await import('./src/server/functions/agent-run.ts');
       const projects = await import('./src/server/functions/project.ts');
       const agentFns = await import('./src/server/functions/agent.ts');
       const chatFns = await import('./src/server/functions/chat.ts');
-      const signed = await auth.api.signUpEmail({ body: { email: 'state-'+Date.now()+'@example.test', password: 'test-pass-p3-d-info-hub', name: 'state-owner' }, returnHeaders: true });
-      const headers = new Headers({ cookie: signed.headers.get('set-cookie').split(';')[0] });
-      const owner = { userId: signed.response.user.id, requestId: 'req_state_owner' };
+      const signed = await createTestAccount('state-owner', { email: 'state-'+Date.now()+'@example.test', name: 'state-owner' });
+      const headers = signed.headers;
+      const owner = { userId: signed.userId, requestId: 'req_state_owner' };
       const stateProject = (await projects.createProjectBoundary({ name: 'State Project' }, headers, 'req_st1')).data;
       const stateProfile = (await agentFns.createAgentProfileBoundary({ name: 'State Agent', persona: 'persona-token', harness: 'pi', model: 'test/model', effort: 'off' }, headers, 'req_st2')).data;
       await agentFns.addProjectMemberBoundary({ projectId: stateProject.id, agentProfileId: stateProfile.id }, headers, 'req_st3');

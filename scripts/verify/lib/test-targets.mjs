@@ -63,6 +63,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/http-drain.test.ts",
     "tests/id-rekey.test.ts",
     "tests/info-hub-runs.test.ts",
+    "tests/instance-setup.test.ts",
     "tests/lease-contracts.test.ts",
     "tests/lease-grant.test.ts",
     "tests/machine-contracts.test.ts",

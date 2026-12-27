@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -11,6 +11,7 @@ import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readF
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import net from 'node:net'
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/q-info-hub-runs')
 // 以前有验收轮在这里留下指向别处的符号链接：证据和协议桩都会被写到不受本门禁控制的目录。
@@ -204,18 +205,10 @@ try {
   server = launch(process.execPath, ['.output/server/index.mjs'], 'server.log')
   await health(server)
   db = new Database(databaseUrl)
-  const signup = await fetch(`${base}/api/auth/sign-up/email`, {
-    method: 'POST', headers: { Origin: base, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Info Hub runs verification', email: `q-${randomUUID()}@example.test`, password: randomBytes(24).toString('base64url') }), signal: AbortSignal.timeout(20000),
-  })
-  assert.equal(signup.status, 200)
-  cookie = signup.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
-  const signupB = await fetch(`${base}/api/auth/sign-up/email`, {
-    method: 'POST', headers: { Origin: base, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Info Hub runs outsider', email: `q-b-${randomUUID()}@example.test`, password: randomBytes(24).toString('base64url') }), signal: AbortSignal.timeout(20000),
-  })
-  assert.equal(signupB.status, 200)
-  const cookieB = signupB.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
+  const account = await seedTestAccount(environment, 'q-info-hub-runs', { name: 'Info Hub runs verification', email: `q-${randomUUID()}@example.test` })
+  cookie = account.cookie
+  const accountB = await seedTestAccount(environment, 'q-info-hub-runs-b', { name: 'Info Hub runs outsider', email: `q-b-${randomUUID()}@example.test` })
+  const cookieB = accountB.cookie
   ids = serverFnIds()
   for (const required of ['getProjectInfoHubFn', 'getChatInfoFn', 'readTurnContextFn'])
     assert(ids[required], `built server function ${required} missing`)

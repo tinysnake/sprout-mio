@@ -1,6 +1,7 @@
 // 真实 Chromium 走完 Project 的分发、创建、刷新、历史导航、Settings 事实、错误态与登出重定向，每步打印 PASS/FAIL。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import { ensureAdminSession, loginWithCredentials, resolveAuthCredentials } from "./auth-flow.mjs";
 import {
   createProject,
   currentProjectName,
@@ -31,8 +32,8 @@ async function check(name, fn) {
       (result) =>
         !result.passed &&
         [
-          "register_sets_session",
-          "register_and_create_project",
+          "admin_session_ready",
+          "admin_session_creates_project",
           "create_project_switches_to_new_chats",
         ].includes(result.name),
     )
@@ -77,8 +78,13 @@ page.on("console", (message) => {
 page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
 const stamp = Date.now();
-const email = `project-flow-${stamp}@example.test`;
-const password = "test-pass-project-flow";
+const auth = resolveAuthCredentials({
+  email: `project-flow-${stamp}@example.test`,
+  password: "test-pass-project-flow",
+  name: "Project 验收",
+});
+const email = auth.email;
+const password = auth.password;
 const projectName = `验收样例 ${stamp}`;
 const projectDescription = "浏览器验收创建的分层样例";
 const detailPath = () => new URL(page.url()).pathname;
@@ -86,26 +92,17 @@ const seededName = "我的项目";
 let project = {};
 
 async function login() {
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', password);
-  await page.click('button[type="submit"]');
+  await loginWithCredentials(page, { email, password }, { base: BASE, navigate: false });
 }
 
-await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-await page.waitForSelector('input[name="email"]', { timeout: 20000 });
-
-await check("register_sets_session", async () => {
-  await page.getByTestId("register-tab").click();
-  await page.fill('input[name="name"]', "Project 验收");
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', password);
-  await page.click('button[type="submit"]');
-  // 注册播种「我的项目」，所以 `/` → `/projects` → 该 Project 的 Chats 三级分发后必然直达对话列表。
+await check("admin_session_ready", async () => {
+  await ensureAdminSession(page, { ...auth, base: BASE });
+  // fixture 播种「我的项目」，所以 `/` → `/projects` → 该 Project 的 Chats 三级分发后必然直达对话列表。
   const seeded = await waitForChats(page);
   record(
-    "register_sets_session",
+    "admin_session_ready",
     seeded.chatsPath === detailPath(),
-    `注册后分发到 ${detailPath()}`,
+    `管理员会话分发到 ${detailPath()}`,
   );
 });
 

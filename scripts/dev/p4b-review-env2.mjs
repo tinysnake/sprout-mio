@@ -41,6 +41,7 @@ import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import Database from "better-sqlite3";
+import { seedTestAccount } from "../../tests/fixtures/seed-account.mjs";
 
 const requireStart = createRequire(import.meta.resolve("@tanstack/react-start"));
 const requireClient = createRequire(
@@ -300,19 +301,13 @@ async function prepare() {
   db = new Database(databasePath, { readonly: true });
   const ids = serverFunctionIds(join(repo, ".output/server"));
   const email = `p4b-review3-${randomUUID()}@example.test`;
-  const password = randomBytes(18).toString("base64url");
-  const signUp = await fetch(`${origin}/api/auth/sign-up/email`, {
-    method: "POST",
-    headers: { "content-type": "application/json", origin },
-    body: JSON.stringify({ name: "P4b Human", email, password }),
-    signal: AbortSignal.any([shutdown.signal, AbortSignal.timeout(15_000)]),
+  const password = randomBytes(18).toString("hex");
+  const seeded = seedTestAccount(env, "p4b-review3", {
+    name: "P4b Human",
+    email,
+    password,
   });
-  if (!signUp.ok) throw new Error(`Registration failed (HTTP ${signUp.status})`);
-  const cookie = signUp.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0])
-    .join("; ");
-  if (!cookie) throw new Error("Registration returned no session");
+  const cookie = seeded.cookie;
   async function call(name, data) {
     const id = ids.get(name);
     if (!id) throw new Error(`Missing built server function: ${name}; rebuild with pnpm build`);

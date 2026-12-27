@@ -61,6 +61,7 @@ export async function eventsResponse(
     });
 
   const { subscribeChanges } = await import("../domain/change-feed");
+  const sessionId = session.data.sessionId;
   const encoder = new TextEncoder();
   let close = () => {};
 
@@ -104,11 +105,22 @@ export async function eventsResponse(
         send: (event) =>
           write(`id: ${event.id}\nevent: change\ndata: ${JSON.stringify(event)}\n\n`),
       });
-      // 20s 心跳让代理与客户端都能区分「没有变化」和「连接已死」。
-      heartbeat = setInterval(
-        () => write(`event: ping\ndata: {"at":${now()}}\n\n`),
-        CHANGE_STREAM.heartbeatMs,
-      );
+      // 20s 心跳让代理与客户端都能区分「没有变化」和「连接已死」，同时复查会话是否被重置撤销。
+      const pulse = async () => {
+        try {
+          const { sqlite } = await import("../db");
+          const active = sqlite
+            .prepare("SELECT 1 FROM session WHERE id = ? AND expires_at > ?")
+            .get(sessionId, now());
+          if (!active) release();
+          else write(`event: ping\ndata: {"at":${now()}}\n\n`);
+        } catch {
+          release();
+        }
+      };
+      heartbeat = setInterval(() => {
+        void pulse();
+      }, CHANGE_STREAM.heartbeatMs);
       heartbeat.unref?.();
       write(`retry: 3000\nevent: ready\ndata: ${JSON.stringify({ topics })}\n\n`);
       request.signal.addEventListener("abort", release, { once: true });

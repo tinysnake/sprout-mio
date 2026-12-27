@@ -87,7 +87,7 @@ try {
   browser = await chromium.launch()
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
   await page.goto(`${base}/login`)
-  await page.getByTestId('register-tab').waitFor()
+  await page.locator('input[name="confirmPassword"]').waitFor()
   await new Promise((resolve, reject) => {
     let canceled = false
     const request = httpRequest(`${base}/api/health`, {
@@ -104,12 +104,12 @@ try {
   })
   await assertNoOverlay('after canceled POST body')
   pass('canceled_post_does_not_broadcast_overlay')
-  await page.getByTestId('register-tab').click()
   const email = `p5b-ui-${Date.now()}@example.test`
-  await page.locator('input[name="name"]').fill('P5b 页面验收')
-  await page.locator('input[name="email"]').fill(email)
-  await page.locator('input[name="password"]').fill(`${randomBytes(24).toString('base64url')}aA1!`)
-  await page.locator('button[type="submit"]').click()
+  await page.locator('#name').fill('P5b 页面验收')
+  await page.locator('#email').fill(email)
+  await page.locator('#password').fill(`${randomBytes(24).toString('base64url')}aA1!`)
+  await page.locator('##confirmPassword').fill(await page.locator('#password').inputValue())
+  await page.getByTestId('setup-submit').click()
   const { createProject, waitForChats } = await import('./scripts/browser/ui-navigation.mjs')
   await waitForChats(page)
   const project = await createProject(page, { name: `Task UI ${Date.now()}`, description: '真实 Task 页面门禁' })

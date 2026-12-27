@@ -1,6 +1,7 @@
 // 真实 Chromium 走完 P2 的 Project 配置、Agent profile 与成员管理，每步打印 PASS/FAIL。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import {
   createProject,
   currentProjectName,
@@ -28,8 +29,8 @@ async function check(name, fn) {
       (result) =>
         !result.passed &&
         [
-          "register_sets_session",
-          "register_and_create_project",
+          "admin_session_ready",
+          "admin_session_creates_project",
           "create_project_switches_to_new_chats",
         ].includes(result.name),
     )
@@ -70,24 +71,19 @@ const defaultBranch = "develop";
 const pathOf = () => new URL(page.url()).pathname;
 let project = {};
 
-await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-await page.waitForSelector('input[name="email"]', { timeout: 20000 });
+const auth = resolveAuthCredentials({ email, password, name: "P2-H 验收" });
 
-await check("register_and_create_project", async () => {
-  await page.getByTestId("register-tab").click();
-  await page.fill('input[name="name"]', "P2-H 验收");
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', password);
-  await page.click('button[type="submit"]');
+await check("admin_session_creates_project", async () => {
+  await ensureAdminSession(page, { ...auth, base: BASE });
   await waitForChats(page);
   project = await createProject(page, {
     name: projectName,
     description: "P2 Project 配置与 Agent 成员验收",
   });
   record(
-    "register_and_create_project",
+    "admin_session_creates_project",
     pathOf() === `${project.path}/chats`,
-    `注册登录并创建 ${projectName}，落到 ${pathOf()}`,
+    `管理员会话创建 ${projectName}，落到 ${pathOf()}`,
   );
 });
 

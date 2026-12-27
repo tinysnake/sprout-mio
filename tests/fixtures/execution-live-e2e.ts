@@ -334,22 +334,14 @@ async function withActiveRun<T>(runId: string, action: () => Promise<T>): Promis
 }
 
 async function signup(label: string) {
-  const response = await fetch(base + "/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { origin: base, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: `${label}-${randomUUID()}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-      name: label,
-    }),
+  const { createTestAccount } = await import("./accounts");
+  const account = await createTestAccount(label, {
+    email: `${label}-${randomUUID()}@example.test`,
+    name: label,
   });
-  assert.equal(response.status, 200, `${label} signup`);
-  const account = (await response.json()) as { user: { id: string } };
-  const cookies = response.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0]!)
-    .join("; ");
-  return { userId: account.user.id, cookie: cookies };
+  const cookie = account.headers.get("cookie");
+  assert(cookie, `${label} session cookie`);
+  return { userId: account.userId, cookie };
 }
 
 const markerOf = () => `marker-${randomUUID()}`;

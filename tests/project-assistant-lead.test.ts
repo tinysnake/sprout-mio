@@ -101,7 +101,7 @@ describe("Project 小助理 Lead 领域约束", () => {
     expect(memberIds(second.id)).toEqual([second.leadProfileId]);
   });
 
-  it("注册默认 Project 时默认 Agent 即固定小助理，并同时成为初始 Crew lead", async () => {
+  it("账号 bootstrap 默认 Project 时默认 Agent 即固定小助理，并同时成为初始 Crew lead", async () => {
     const bootstrap = await import("../src/domain/bootstrap");
     sqlite
       .prepare(

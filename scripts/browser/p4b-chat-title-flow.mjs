@@ -3,6 +3,12 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
+import {
+  applySessionCookie,
+  ensureAdminSession,
+  resolveAuthCredentials,
+  seedTestAccount,
+} from "./auth-flow.mjs";
 import { createProject, waitForChats } from "./ui-navigation.mjs";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
@@ -32,20 +38,6 @@ async function check(name, run) {
   } catch (error) {
     record(name, false, `threw ${error.message}`);
   }
-}
-
-async function register(page, tag) {
-  const stamp = Date.now();
-  const email = `${tag}-${stamp}@example.test`;
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('input[name="email"]', { timeout: 20000 });
-  await page.getByTestId("register-tab").click();
-  await page.fill('input[name="name"]', tag);
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', `${randomBytes(24).toString("base64url")}aA1!`);
-  await page.click('button[type="submit"]');
-  await waitForChats(page);
-  return email;
 }
 
 /** 读列表与详情里的人类可读文案，并同时收集裸 id 用于反证。 */
@@ -86,7 +78,13 @@ let agentId = "";
 let chatPath = "";
 let chatId = "";
 
-await register(page, "i-chat-title");
+const primaryAuth = resolveAuthCredentials({
+  email: `i-chat-title-${Date.now()}@example.test`,
+  password: `${randomBytes(24).toString("base64url")}aA1!`,
+  name: "i-chat-title",
+});
+await ensureAdminSession(page, { ...primaryAuth, base: BASE });
+await waitForChats(page);
 
 await check("create_project_and_agent_member", async () => {
   const project = await createProject(page, {
@@ -310,7 +308,13 @@ await check("second_human_cannot_see_or_rename_the_chat", async () => {
   const other = await browser.newContext();
   const otherPage = await other.newPage();
   try {
-    const email = await register(otherPage, "i-chat-title-other");
+    const otherAuth = seedTestAccount("i-chat-title-other", {
+      email: `i-chat-title-other-${Date.now()}@example.test`,
+      password: `${randomBytes(24).toString("base64url")}aA1!`,
+      name: "i-chat-title-other",
+    });
+    await applySessionCookie(other, otherAuth.cookie, BASE);
+    const email = otherAuth.email;
     await otherPage.goto(`${BASE}${chatPath}`, { waitUntil: "domcontentloaded" });
     // 他人的 Project 在父级 loader 就被拒，子级 chat loader 不会被调用；
     // 两个错误测试位任一出现都说明越权被挡住。

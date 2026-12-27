@@ -5,6 +5,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 
 const BASE = process.env.BASE_URL;
 const DATABASE_URL = process.env.DATABASE_URL;
@@ -44,18 +45,17 @@ page.on("pageerror", (error) => pageErrors.push(String(error)));
 const shot = (name) => page.screenshot({ path: resolve(EVIDENCE, `${name}.png`), fullPage: false });
 
 const stamp = Date.now();
-const email = `pl-ui-${stamp}@example.test`;
-const password = `${randomBytes(20).toString("base64url")}!aA1`;
+const auth = resolveAuthCredentials({
+  email: `pl-ui-${stamp}@example.test`,
+  password: `${randomBytes(20).toString("base64url")}!aA1`,
+  name: "Project Lead 验收",
+});
+const email = auth.email;
 let projectId;
 const fixtures = {};
 
 try {
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("register-tab").click();
-  await page.locator('input[name="name"]').fill("Project Lead 验收");
-  await page.locator('input[name="email"]').fill(email);
-  await page.locator('input[name="password"]').fill(password);
-  await page.locator('button[type="submit"]').click();
+  await ensureAdminSession(page, { ...auth, base: BASE });
   await nav.waitForChats(page);
   const project = await nav.createProject(page, { name: `Project Lead 验收 ${stamp}` });
   projectId = project.id;

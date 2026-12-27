@@ -91,6 +91,19 @@ function pass(name: string) {
   console.log(`PASS ${name}`);
 }
 let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
+function cookiesFor(cookie: string) {
+  return cookie.split("; ").map((part) => {
+    const index = part.indexOf("=");
+    assert(index > 0, "valid session cookie");
+    return {
+      name: part.slice(0, index),
+      value: part.slice(index + 1),
+      url: base,
+      httpOnly: true,
+      sameSite: "Lax" as const,
+    };
+  });
+}
 let server: ReturnType<typeof spawn> | undefined;
 let ownedProcessPid: number | undefined;
 /** 第三层 runner 是进程组组长：命令的 pid 不再是组长，按它自己的 pgid 找组。 */
@@ -134,28 +147,27 @@ try {
       return false;
     }
   }, "production health");
-  browser = await chromium.launch();
-  const context = await browser.newContext();
-  const signup = await context.request.post(base + "/api/auth/sign-up/email", {
-    headers: { origin: base },
-    data: {
-      email: `remote-${randomUUID()}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-      name: "Remote verifier",
-    },
-  });
-  assert.equal(signup.status(), 200, "new account signup");
-  const account = await signup.json();
-  const page = await context.newPage();
-  await page.goto(base);
-  assert.equal(page.url().startsWith(base), true);
-  pass("real production service, Chromium, isolated SQLite and new account");
   Object.assign(process.env, {
     DATABASE_URL: env.DATABASE_URL,
     APP_ORIGIN: base,
     SPROUT_PI_ENABLED: "false",
     BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
   });
+  browser = await chromium.launch();
+  const context = await browser.newContext();
+  const { createTestAccount } = await import("./accounts");
+  const seeded = await createTestAccount("lease-verifier", {
+    email: `remote-${randomUUID()}@example.test`,
+    name: "Remote verifier",
+  });
+  const seededCookie = seeded.headers.get("cookie");
+  assert(seededCookie, "fixture account returned no session cookie");
+  await context.addCookies(cookiesFor(seededCookie));
+  const account = { user: { id: seeded.userId } };
+  const page = await context.newPage();
+  await page.goto(base);
+  assert.equal(page.url().startsWith(base), true);
+  pass("real production service, Chromium, isolated SQLite and new account");
   const { sqlite } = await import("../../src/db");
   const { createMachine, saveProjectMachineBinding } = await import("../../src/domain/machine");
   const { seedRemoteActor } = await import("./remote-actors");
@@ -174,16 +186,14 @@ try {
   const actorB = seedRemoteActor(sqlite, account.user.id, projectB, bootId, false);
   const nonHolder = seedRemoteActor(sqlite, account.user.id, projectId, bootId, false);
   const otherContext = await browser.newContext();
-  const otherSignup = await otherContext.request.post(base + "/api/auth/sign-up/email", {
-    headers: { origin: base },
-    data: {
-      email: `other-${randomUUID()}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-      name: "Other remote verifier",
-    },
+  const otherSeeded = await createTestAccount("lease-other", {
+    email: `other-${randomUUID()}@example.test`,
+    name: "Other remote verifier",
   });
-  assert.equal(otherSignup.status(), 200);
-  const otherAccount = await otherSignup.json(),
+  const otherCookieHeader = otherSeeded.headers.get("cookie");
+  assert(otherCookieHeader, "fixture account returned no session cookie");
+  await otherContext.addCookies(cookiesFor(otherCookieHeader));
+  const otherAccount = { user: { id: otherSeeded.userId } },
     otherProject = newId(ID_PREFIXES.project);
   sqlite
     .prepare("INSERT INTO project(id,name,created_by) VALUES (?,'Other owner',?)")

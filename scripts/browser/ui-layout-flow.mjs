@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { chromium } from "playwright";
+import { applySessionCookie, seedTestAccount } from "./auth-flow.mjs";
 
 const base = process.env.BASE_URL ?? "http://localhost:3154";
 const directory = resolve(process.env.UI_LAYOUT_DIRECTORY ?? ".verify/ui-layout");
@@ -81,6 +81,12 @@ try {
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
+  const primaryAuth = seedTestAccount("ui-layout", {
+    email: `ui-layout-${Date.now()}@example.test`,
+    name: "UI 迁移验收",
+    password: "SproutUiLayoutAdmin-2026!",
+  });
+  await applySessionCookie(context, primaryAuth.cookie, base);
   await check("mobile_login_targets_and_heading_font", async () => {
     const anonymous = await browser.newContext({ viewport: { width: 390, height: 844 } });
     try {
@@ -90,10 +96,11 @@ try {
         if (message.type() === "error") errors.push(message.text());
       });
       await login.goto(base + "/login", { waitUntil: "networkidle" });
-      for (const id of ["login-tab", "register-tab", "auth-submit"]) {
-        const box = await login.getByTestId(id).boundingBox();
-        assert(box && box.width >= 43 && box.height >= 43, id + " has a 44px mobile touch target");
-      }
+      const submitBox = await login.getByTestId("auth-submit").boundingBox();
+      assert(
+        submitBox && submitBox.width >= 43 && submitBox.height >= 43,
+        "auth-submit has a 44px mobile touch target",
+      );
       const font = await login.locator("h1").evaluate(async (heading) => {
         await document.fonts.ready;
         return getComputedStyle(heading).fontFamily;
@@ -105,15 +112,6 @@ try {
       await anonymous.close();
     }
   });
-  const signup = await context.request.post(`${base}/api/auth/sign-up/email`, {
-    headers: { Origin: base },
-    data: {
-      name: "UI 迁移验收",
-      email: `ui-layout-${randomBytes(8).toString("hex")}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-    },
-  });
-  assert.equal(signup.status(), 200, await signup.text());
   const [projects, profiles] = await Promise.all([
     call(context, "listProjectsFn"),
     call(context, "listAgentProfilesFn"),
@@ -614,15 +612,12 @@ try {
   await check("zero_project_onboarding_creates_and_enters_chats", async () => {
     const zeroContext = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     try {
-      const signup = await zeroContext.request.post(`${base}/api/auth/sign-up/email`, {
-        headers: { Origin: base },
-        data: {
-          name: "零 Project 验收",
-          email: `ui-zero-${randomBytes(8).toString("hex")}@example.test`,
-          password: randomBytes(24).toString("base64url"),
-        },
+      const zeroAuth = seedTestAccount("ui-zero", {
+        email: `ui-zero-${Date.now()}@example.test`,
+        name: "零 Project 验收",
+        password: "SproutUiLayoutZero-2026!",
       });
-      assert.equal(signup.status(), 200, await signup.text());
+      await applySessionCookie(zeroContext, zeroAuth.cookie, base);
       const owned = await call(zeroContext, "listProjectsFn");
       assert.equal(owned.length, 1);
       assert(

@@ -160,24 +160,19 @@ try {
       return false;
     }
   }, "production health");
-  const signup = await fetch(base + "/api/auth/sign-up/email", {
-    method: "POST",
-    headers: { origin: base, "content-type": "application/json" },
-    body: JSON.stringify({
-      email: `handoff-${randomUUID()}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-      name: "Handoff verifier",
-    }),
-  });
-  assert.equal(signup.status, 200, "new account signup");
-  const account = (await signup.json()) as { user: { id: string } };
-  pass("real production service, isolated SQLite and new account");
-
   Object.assign(process.env, {
     DATABASE_URL: env.DATABASE_URL,
     APP_ORIGIN: base,
+    BETTER_AUTH_SECRET: env.BETTER_AUTH_SECRET,
     SPROUT_PI_ENABLED: "false",
   });
+  const { createTestAccount } = await import("./accounts");
+  const seeded = await createTestAccount("handoff-verifier", {
+    email: `handoff-${randomUUID()}@example.test`,
+    name: "Handoff verifier",
+  });
+  const account = { user: { id: seeded.userId } };
+  pass("real production service, isolated SQLite and new account");
   const { sqlite } = await import("../../src/db");
   const { createMachine, saveProjectMachineBinding } = await import("../../src/domain/machine");
   const { seedRemoteActor } = await import("./remote-actors");

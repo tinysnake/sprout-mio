@@ -24,6 +24,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import net from 'node:net'
+import { seedTestAccount } from './tests/fixtures/seed-account.mjs'
 
 const live = process.env.SPROUT_VERIFY_PI_MODE === 'live'
 const directory = resolve(live ? '.verify/live-pi-dm-turn' : '.verify/n-pi-session')
@@ -212,13 +213,12 @@ try {
     server = launch(process.execPath, ['.output/server/index.mjs'], 'server-first.log')
     const firstHealth = await health(server)
     db = new Database(databaseUrl)
-    const signup = await fetch(`${base}/api/auth/sign-up/email`, {
-      method:'POST', headers:{Origin:base,'content-type':'application/json'},
-      body:JSON.stringify({name:'Pi DM verification',email:`pi-${randomUUID()}@example.test`,password:randomBytes(24).toString('base64url')}), signal:AbortSignal.timeout(20000),
+    const seeded = seedTestAccount(environment, 'pi-dm', {
+      name: 'Pi DM verification',
+      email: `pi-${randomUUID()}@example.test`,
     })
-    assert.equal(signup.status,200)
-    cookie=signup.headers.getSetCookie().find(value=>value.includes('session_token=')).split(';')[0]
-    userId=(await signup.json()).user.id
+    cookie=seeded.cookie
+    userId=seeded.userId
     ids=serverFnIds()
     projectId=(await call('createProjectFn',{name:'Pi verification'})).id
     profileId=(await call('createAgentProfileFn',{name:'Pi verification agent',persona:'Reply concisely. Remember chat facts. Do not use tools unless requested.',model,effort:'off'})).id

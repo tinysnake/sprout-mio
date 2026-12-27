@@ -4,6 +4,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import { waitForChats } from "./ui-navigation.mjs";
 
 const BASE = process.env.BASE_URL;
@@ -27,12 +28,12 @@ async function check(name, action) {
   console.log(`PASS ${name}`);
 }
 try {
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("register-tab").click();
-  await page.locator('input[name="name"]').fill("Crew rail gate");
-  await page.locator('input[name="email"]').fill(`crew-rail-${Date.now()}@example.test`);
-  await page.locator('input[name="password"]').fill(`${randomBytes(18).toString("hex")}aA1!`);
-  await page.locator('button[type="submit"]').click();
+  const auth = resolveAuthCredentials({
+    email: `crew-rail-${Date.now()}@example.test`,
+    password: `${randomBytes(18).toString("hex")}aA1!`,
+    name: "Crew rail gate",
+  });
+  await ensureAdminSession(page, { ...auth, base: BASE });
   const project = await waitForChats(page);
   const seeded = spawnSync(
     process.execPath,

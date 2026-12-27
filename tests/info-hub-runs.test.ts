@@ -46,6 +46,7 @@ beforeAll(() => {
       const { migrateDatabase } = await import("./src/db/migrate.ts");
       migrateDatabase();
       const { auth } = await import("./src/lib/auth.ts");
+      const { createTestAccount } = await import("./tests/fixtures/accounts.ts");
       const projects = await import("./src/server/functions/project.ts");
       const agents = await import("./src/server/functions/agent.ts");
       const chats = await import("./src/server/functions/chat.ts");
@@ -55,13 +56,7 @@ beforeAll(() => {
       const { transitionAgentRun } = await import("./src/domain/agent-run.ts");
       const { sqlite } = await import("./src/db/index.ts");
       const code = (result) => result.ok ? "ok" : result.error.code;
-      const signUp = async (tag) => {
-        const result = await auth.api.signUpEmail({
-          body: { email: tag + "-" + Date.now() + "@example.test", password: "test-pass-p3-d-info-hub", name: tag },
-          returnHeaders: true,
-        });
-        return { headers: new Headers({ cookie: result.headers.get("set-cookie").split(";")[0] }), userId: result.response.user.id };
-      };
+      const signUp = (tag) => createTestAccount(tag);
       const userA = await signUp("runs-a");
       const userB = await signUp("runs-b");
       const project = await projects.createProjectBoundary({ name: "P3-D run 视角 Project" }, userA.headers, "req_q1");

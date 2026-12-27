@@ -55,6 +55,7 @@ beforeAll(() => {
       const { migrateDatabase } = await import("./src/db/migrate.ts");
       migrateDatabase();
       const { auth } = await import("./src/lib/auth.ts");
+      const { createTestAccount } = await import("./tests/fixtures/accounts.ts");
       const boundary = await import("./src/server/functions/project.ts");
       const { createProject } = await import("./src/domain/project.ts");
       const { createProjectInput } = await import("./src/contracts/project.ts");
@@ -64,11 +65,8 @@ beforeAll(() => {
         events: sqlite.prepare("SELECT count(*) AS count FROM diagnostic_event").get().count,
         lastEvent: sqlite.prepare("SELECT project_id, request_id FROM diagnostic_event ORDER BY rowid DESC LIMIT 1").get(),
       });
-      const signUp = await auth.api.signUpEmail({
-        body: { email: "project-" + Date.now() + "@example.test", password: "test-pass-e-project", name: "Project verifier" },
-        returnHeaders: true,
-      });
-      const headers = new Headers({ cookie: signUp.headers.get("set-cookie").split(";")[0] });
+      const signUp = await createTestAccount("project", { email: "project-" + Date.now() + "@example.test", name: "Project verifier", password: "test-pass-e-project" });
+      const headers = signUp.headers;
       const seededProjects = counts().projects;
       const seededEvents = counts().events;
       const created = await boundary.createProjectBoundary({ name: "验收样例", description: "分层样例" }, headers, "req_a");
@@ -77,7 +75,7 @@ beforeAll(() => {
       const before = counts();
       let hookFailed = false;
       try {
-        createProject({ name: "回滚样例" }, { userId: signUp.response.user.id, requestId: "req_c" }, {
+        createProject({ name: "回滚样例" }, { userId: signUp.userId, requestId: "req_c" }, {
           afterProjectInsert: () => { throw new Error("强制失败"); },
         });
       } catch { hookFailed = true; }
@@ -137,7 +135,7 @@ beforeAll(() => {
 describe("Project 创建与查询", () => {
   it("创建成功后 Project 行与 project.created 诊断行指向同一个 project_id", () => {
     expect(evidence.created.ok).toBe(true);
-    // 注册已经播种一个默认 Project 和一条诊断，这里在其之上累加。
+    // fixture 已经播种一个默认 Project 和一条诊断，这里在其之上累加。
     expect(evidence.createdRows.projects).toBe(evidence.seededProjects + 1);
     expect(evidence.createdRows.events).toBe(evidence.seededEvents + 1);
     expect(evidence.createdRows.lastEvent.project_id).toBe(evidence.created.data.id);
@@ -180,7 +178,7 @@ describe("Project 创建与查询", () => {
     expect(evidence.crossUpdate.error.code).toBe("unauthorized");
   });
 
-  it("注册播种的默认 Project 与默认 Agent", () => {
+  it("初始化播种的默认 Project 与默认 Agent", () => {
     expect(evidence.seededProjects).toBe(1);
     expect(evidence.seededEvents).toBe(1);
   });

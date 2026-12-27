@@ -1,28 +1,32 @@
 #!/usr/bin/env bash
-# 直接改实例里的账号密码：不依赖发信服务，忘记密码时用它。
+# 为管理员生成一次性重置链接：只把令牌摘要写进数据库，明文链接只打印一次。
 set -euo pipefail
+set +x
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 instance="${1:-}"
-email="${2:-}"
-[[ -n "$instance" && -n "$email" ]] || fail "用法：reset-password.sh <instance> <email>"
+[[ -n "$instance" ]] || fail "用法：reset-password.sh <instance>"
 require_instance "$instance"
+require_cmd node
 app="$(instance_dir "$instance")/app"
 require_db "$instance" >/dev/null
-[[ -d "$app/node_modules/better-auth" ]] || fail "实例 $instance 还没部署代码：$app"
+load_env "$instance"
+[[ -d "$app/node_modules/tsx" ]] || fail "实例 $instance 还没部署代码：$app"
+[[ -n "${APP_ORIGIN:-}" ]] || fail "实例 $instance 的 env 缺少 APP_ORIGIN"
 
-password="${SPROUT_NEW_PASSWORD:-}"
-if [[ -z "$password" ]]; then
-  [[ -t 0 ]] || fail "非交互环境下请设置 SPROUT_NEW_PASSWORD"
-  read -rsp "新密码（至少 8 位）：" password
-  printf '\n'
-  read -rsp "再输一次：" confirm
-  printf '\n'
-  [[ "$password" == "$confirm" ]] || fail "两次输入不一致"
-fi
-[[ ${#password} -ge 8 ]] || fail "密码至少 8 位"
-
-tmp="$(mktemp "$app/.reset-password.XXXXXX.mjs")"
-trap 'rm -f "$tmp"' EXIT
-cp "$REPO_ROOT/scripts/deploy/password.mjs" "$tmp"
-node "$tmp" "$(db_path "$instance")" "$email" "$password"
+url="$(
+  cd "$app"
+  node --import tsx --input-type=module -e '
+    try {
+      const { issueAdminPasswordReset } = await import("./src/domain/instance-setup.ts");
+      const issued = issueAdminPasswordReset();
+      const origin = process.env.APP_ORIGIN.replace(/\/+$/, "");
+      process.stdout.write(origin + "/reset-password#token=" + issued.token);
+    } catch (error) {
+      console.error(error instanceof Error ? error.message : String(error));
+      process.exit(1);
+    }
+  '
+)"
+say "PASS 一次性重置链接（15 分钟内有效，只显示一次）："
+say "$url"

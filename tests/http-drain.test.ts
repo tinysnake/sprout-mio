@@ -4,7 +4,7 @@ import { HttpDrain, type NodeRequest } from "../src/server/http-drain";
 
 function transport() {
   const response = new EventEmitter();
-  const request = new Request("http://localhost/api/auth/sign-up/email") as NodeRequest;
+  const request = new Request("http://localhost/api/auth/sign-in/email") as NodeRequest;
   // Model the two independent notifications from the Node adapter.
   Object.assign(request, { runtime: { node: { req: {}, res: response } } });
   return { request, response };

@@ -19,7 +19,7 @@ import net from "node:net";
 import { tmpdir } from "node:os";
 import { remoteEnvironmentId } from "../../../src/domain/environment";
 import { dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { inspectDatabase } from "./snapshot";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../../..");
@@ -37,6 +37,7 @@ const expectedLatestTag = readdirSync(join(root, "drizzle"))
   .at(-1)!;
 const password = "snapshot-password-9f4c";
 const authSecret = randomBytes(32).toString("base64url");
+const restoredPassword = "RestoredPass12345!";
 const checks: string[] = [];
 const children: ReturnType<typeof spawn>[] = [];
 
@@ -185,10 +186,10 @@ async function httpJson(
   };
 }
 
-async function signIn(base: string, email: string) {
+async function signIn(base: string, email: string, passwordValue = password) {
   const response = await httpJson(`${base}/api/auth/sign-in/email`, {
     method: "POST",
-    body: { email, password },
+    body: { email, password: passwordValue },
     origin: base,
   });
   assert.equal(response.status, 200, response.text);
@@ -775,12 +776,43 @@ try {
 
     // 6. 恢复后的库能接受新的真实写入；随后重启保留恢复边界与 boot 事实。
     const newEmail = `restored-new-${Date.now()}@sprout.test`;
-    const signup = await httpJson(`${restoredServer.base}/api/auth/sign-up/email`, {
+    const seedScript = `
+      const { createTestAccount } = await import(process.env.SPROUT_SEED_ACCOUNTS_MODULE);
+      const account = await createTestAccount("p7-restored", JSON.parse(process.env.SPROUT_SEED_ACCOUNT));
+      process.stdout.write(JSON.stringify({ userId: account.userId }) + "\\n");
+    `;
+    const seededOutput = execFileSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "--eval", seedScript],
+      {
+        cwd: root,
+        env: {
+          ...process.env,
+          DATABASE_URL: restoredDatabase,
+          APP_ORIGIN: restoredServer.base,
+          BETTER_AUTH_SECRET: authSecret,
+          SPROUT_PI_ENABLED: "false",
+          SPROUT_SEED_ACCOUNTS_MODULE: pathToFileURL(join(root, "tests/fixtures/accounts.ts")).href,
+          SPROUT_SEED_ACCOUNT: JSON.stringify({
+            email: newEmail,
+            name: "Restored New Human",
+            password: restoredPassword,
+          }),
+        },
+        encoding: "utf8",
+        timeout: 300_000,
+      },
+    );
+    assert(seededOutput.trim().length > 0, seededOutput);
+    const updatedName = "Restored Updated Human";
+    const newCookie = await signIn(restoredServer.base, newEmail, restoredPassword);
+    const updated = await httpJson(`${restoredServer.base}/api/auth/update-user`, {
       method: "POST",
-      body: { email: newEmail, password, name: "Restored New Human" },
+      cookie: newCookie,
       origin: restoredServer.base,
+      body: { name: updatedName },
     });
-    assert.equal(signup.status, 200, signup.text);
+    assert.equal(updated.status, 200, updated.text);
     const afterWrite = new Database(restoredDatabase, { readonly: true });
     try {
       assert.equal(
@@ -790,6 +822,14 @@ try {
             .get(newEmail) as { count: number }
         ).count,
         1,
+      );
+      assert.equal(
+        (
+          afterWrite.prepare("SELECT name FROM user WHERE email = ?").get(newEmail) as {
+            name: string;
+          }
+        ).name,
+        updatedName,
       );
       assert.equal(
         (
@@ -856,6 +896,14 @@ try {
             .get(seeded.executionId) as { state: string }
         ).state,
         "succeeded",
+      );
+      assert.equal(
+        (
+          afterRestart.prepare("SELECT name FROM user WHERE email = ?").get(newEmail) as {
+            name: string;
+          }
+        ).name,
+        updatedName,
       );
     } finally {
       afterRestart.close();

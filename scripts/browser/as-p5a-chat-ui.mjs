@@ -1,9 +1,10 @@
-// DM + Crew 正式页面：真实注册、成员治理、标题、消息持久化与窄屏。
+// DM + Crew 正式页面：管理员会话、成员治理、标题、消息持久化与窄屏。
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { mkdirSync, writeFileSync } from "node:fs";
 import Database from "better-sqlite3";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import { createProject, waitForChats, waitForRailChat } from "./ui-navigation.mjs";
 
 const BASE = process.env.BASE_URL;
@@ -30,14 +31,15 @@ let crewPath;
 let dmPath;
 try {
   const stamp = Date.now();
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("register-tab").click();
-  await page.locator('input[name="name"]').fill("Crew UI Human");
-  await page.locator('input[name="email"]').fill(`crew-ui-${stamp}@example.test`);
-  await page.locator('input[name="password"]').fill(randomBytes(24).toString("base64url"));
-  await page.locator('button[type="submit"]').click();
+  const auth = resolveAuthCredentials({
+    email: `crew-ui-${stamp}@example.test`,
+    password: randomBytes(24).toString("hex"),
+    name: "Crew UI Human",
+  });
+  await ensureAdminSession(page, { ...auth, base: BASE });
   await waitForChats(page);
-  record("browser_session_registered", true);
+  const humanName =
+    database.prepare("select name from user where email = ?").get(auth.email)?.name ?? "";
   const project = await createProject(page, {
     name: `Crew UI ${stamp}`,
     description: "DM + Crew gate",
@@ -80,7 +82,8 @@ try {
     .get(project.id);
   record(
     "crew_human_owner",
-    (await page.getByTestId("chat-owner-name").textContent()).includes("Human"),
+    humanName.length > 0 &&
+      (await page.getByTestId("chat-owner-name").textContent()).includes(humanName),
   );
   record(
     "crew_initial_lead",

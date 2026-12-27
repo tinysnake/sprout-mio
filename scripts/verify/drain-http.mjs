@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
@@ -87,22 +87,53 @@ async function scenario(name, signal, timeout, ci) {
       "production health not ready",
       15000,
     );
+    const email = `${name}-seed@example.test`;
+    const password = randomBytes(24).toString("hex");
+    const seedScript =
+      'import { seedTestAccount } from "./scripts/verify/lib/test-account.mjs";' +
+      "const account = await seedTestAccount(process.env, process.env.SEED_TAG, {" +
+      " name: process.env.SEED_NAME, email: process.env.SEED_EMAIL, password: process.env.SEED_PASSWORD });" +
+      "process.stdout.write(JSON.stringify({ cookie: account.cookie, userId: account.userId }));";
+    const seeded = spawnSync(
+      process.execPath,
+      ["--import", "tsx", "--input-type=module", "-e", seedScript],
+      {
+        env: {
+          ...env,
+          SEED_TAG: `drain-${name}`,
+          SEED_NAME: `Drain ${name}`,
+          SEED_EMAIL: email,
+          SEED_PASSWORD: password,
+        },
+        encoding: "utf8",
+      },
+    );
+    assert.equal(seeded.status, 0, `fixture seed failed: ${seeded.stderr}`);
+    assert(JSON.parse(seeded.stdout).cookie, "fixture seed returned session cookie");
     database = new Database(databaseUrl);
     const boot = () =>
       database
         .prepare("SELECT phase, stopped_at FROM runtime_boot WHERE id = ?")
         .get(health.bootId);
-    const email = `${name}@example.test`;
-    const body = JSON.stringify({ email, password: randomBytes(24).toString("base64url"), name });
+    assert.equal(
+      database
+        .prepare(
+          "SELECT count(*) AS count FROM session WHERE user_id = (SELECT id FROM user WHERE email = ?)",
+        )
+        .get(email).count,
+      1,
+      "fixture seeded one session",
+    );
+    const body = JSON.stringify({ email, password });
     const slow = await connect();
     slow.write(
-      `POST /api/auth/sign-up/email HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n` +
+      `POST /api/auth/sign-in/email HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: ${origin}\r\nContent-Type: application/json\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n` +
         body.slice(0, 1),
     );
     // A connection with partial headers predates close(), but its request only
     // enters the application after the signal. No verify-only production hook.
     const late = await connect();
-    late.write(`POST /api/auth/sign-up/email HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
+    late.write(`POST /api/auth/sign-in/email HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\n`);
     await delay(150);
     const started = Date.now();
     child.kill(signal);
@@ -122,7 +153,6 @@ async function scenario(name, signal, timeout, ci) {
     const rejectedBody = JSON.stringify({
       email: "rejected@example.test",
       password: "LongPassword123456!",
-      name: "Rejected",
     });
     late.write(
       `Content-Type: application/json\r\nContent-Length: ${Buffer.byteLength(rejectedBody)}\r\nConnection: close\r\n\r\n${rejectedBody}`,
@@ -134,6 +164,14 @@ async function scenario(name, signal, timeout, ci) {
     assert.equal(
       database
         .prepare("SELECT count(*) AS count FROM user WHERE email = 'rejected@example.test'")
+        .get().count,
+      0,
+    );
+    assert.equal(
+      database
+        .prepare(
+          "SELECT count(*) AS count FROM session WHERE user_id = (SELECT id FROM user WHERE email = 'rejected@example.test')",
+        )
         .get().count,
       0,
     );
@@ -150,18 +188,24 @@ async function scenario(name, signal, timeout, ci) {
       signal,
     });
     if (!timeout) {
-      // Hold the real auth upload through drain; then allow parsing, scrypt,
+      // Hold the real auth sign-in upload through drain; then allow parsing, scrypt,
       // inserts and the response to complete normally.
       await delay(350);
       assert.deepEqual(boot(), { phase: "stopping", stopped_at: null });
       slow.write(body.slice(1));
-      await until(() => /^HTTP\/1.1 200\b/.test(slow.output), "in-flight signup was interrupted");
+      await until(() => /^HTTP\/1.1 200\b/.test(slow.output), "in-flight sign-in was interrupted");
       await slow.completion;
-      writeFileSync(join(directory, `${name}-signup.http`), slow.output);
+      writeFileSync(join(directory, `${name}-signin.http`), slow.output);
       assert.match(slow.output, /^HTTP\/1.1 200 /);
+      assert.match(slow.output, /set-cookie: .*session_token=/i);
       assert.equal(
-        database.prepare("SELECT count(*) AS count FROM user WHERE email = ?").get(email).count,
-        1,
+        database
+          .prepare(
+            "SELECT count(*) AS count FROM session WHERE user_id = (SELECT id FROM user WHERE email = ?)",
+          )
+          .get(email).count,
+        2,
+        "in-flight sign-in created exactly one additional session",
       );
     }
     // The product drains for 8s and only then shuts down; the outer observation
@@ -208,7 +252,7 @@ async function scenario(name, signal, timeout, ci) {
         ),
       );
       assert(!output.includes("[diagnostics] 写入失败"));
-      pass(`${name}: in-flight signup completes before stopped and exit 0`, {
+      pass(`${name}: in-flight sign-in completes before stopped and exit 0`, {
         ...result,
         durationMs,
         boot: boot(),

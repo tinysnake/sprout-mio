@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy='*'
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -11,6 +11,7 @@ import { networkInterfaces } from 'node:os'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import net from 'node:net'
+import { seedTestAccount, writeCurlCookieJar } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/h-project-agents')
 mkdirSync(directory, { recursive: true })
@@ -167,14 +168,11 @@ try {
   pass('server function ids present', { required })
 
   const origin = `Origin: ${base}`
-  const password = randomBytes(24).toString('base64url')
-  const signup = await curl(`${base}/api/auth/sign-up/email`, 'signup', {
-    cookie: true,
-    header: [origin],
-    body: JSON.stringify({ email: `h-project-agents-${Date.now()}@example.test`, password, name: 'P2-H verifier' }),
-  })
-  assert.equal(signup.status, 200, signup.text)
-  pass('curl 注册并保存会话 cookie（带 Origin）', { status: signup.status, cookies: 'cookies.txt' })
+  const password = randomBytes(24).toString('hex')
+  const email = `h-project-agents-${Date.now()}@example.test`
+  const admin = await seedTestAccount(environment, 'h-project-agents', { name: 'P2-H verifier', email, password })
+  writeCurlCookieJar(join(directory, 'cookies.txt'), admin.cookie, host)
+  pass('fixture seed 管理员并保存会话 cookie', { cookies: 'cookies.txt' })
 
   const createArgs = {
     cookie: true,
@@ -243,7 +241,7 @@ try {
 
   assert(statSync(databaseUrl).size > 0, '真实 SQLite 文件必须存在')
   if (process.env.SPROUT_SKIP_BROWSER !== '1') {
-    const browser = await bounded(launch(process.execPath, ['scripts/browser/h-project-agents-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base }), 300000)
+    const browser = await bounded(launch(process.execPath, ['scripts/browser/h-project-agents-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: email, SPROUT_TEST_PASSWORD: password }), 300000)
     assert.equal(browser.code, 0, `浏览器流程失败；见 browser.log:\n${readFileSync(join(directory, 'browser.log'), 'utf8')}`)
     pass('真实 Chromium 流程', { log: 'browser.log', screenshots: `${process.env.SPROUT_UI_EVIDENCE_DIR ?? '.verify/h-project-agents/evidence'}/p2-h-*.png` })
   } else {

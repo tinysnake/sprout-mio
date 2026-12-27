@@ -10,12 +10,18 @@ import { ApprovalCapsuleDock } from "../components/approvals/approval-capsule";
 import { ToastHost } from "../components/ui/toast";
 import { authenticate, getProtectedSession } from "../server/session";
 import { createProjectFn, listProjectsFn } from "../server/functions/project";
+import { getInstanceEntryGateFn } from "../server/functions/instance-setup";
 import { clearOfflineReads } from "../lib/pwa";
 import { pauseChangeStream } from "../lib/change-stream";
 
 export const Route = createFileRoute("/_authed")({
   beforeLoad: async ({ location }) => {
     if (import.meta.env.SSR) return { human: null };
+    const gate = await getInstanceEntryGateFn();
+    if (gate.setup === "open") {
+      const next = safeReturnTarget(location.href);
+      throw redirect(next === "/" ? { to: "/setup" } : { to: "/setup", search: { next } });
+    }
     const result = await getProtectedSession();
     if (!result.ok) {
       if (result.error.code === "unauthorized") {

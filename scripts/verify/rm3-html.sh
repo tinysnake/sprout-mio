@@ -125,13 +125,13 @@ try {
   }
   assert(ready, 'server must serve /login')
 
-  await test('register-tab').waitFor()
-  await test('register-tab').click()
+  await page.locator('input[name="confirmPassword"]').waitFor()
   const email = `rm3-html-${Date.now()}@example.test`
-  await page.locator('input[name="name"]').fill('RM3 HTML 验收')
-  await page.locator('input[name="email"]').fill(email)
-  await page.locator('input[name="password"]').fill(`${randomBytes(24).toString('base64url')}aA1!`)
-  await page.locator('button[type="submit"]').click()
+  await page.locator('#name').fill('RM3 HTML 验收')
+  await page.locator('#email').fill(email)
+  await page.locator('#password').fill(`${randomBytes(24).toString('base64url')}aA1!`)
+  await page.locator('##confirmPassword').fill(await page.locator('#password').inputValue())
+  await page.getByTestId('setup-submit').click()
 
   const { createProject, waitForChats } = await import('./scripts/browser/ui-navigation.mjs')
   await waitForChats(page)

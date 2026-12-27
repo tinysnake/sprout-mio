@@ -6,6 +6,7 @@ import { spawn } from "node:child_process";
 import net from "node:net";
 import { setTimeout as delay } from "node:timers/promises";
 import { chromium } from "playwright";
+import { ensureAdminSession, loginWithCredentials, resolveAuthCredentials } from "./auth-flow.mjs";
 
 export const mode = process.argv[2];
 const directory = resolve(`.verify/p7-client-${mode}-${Date.now()}`);
@@ -43,16 +44,18 @@ async function ready(base, child) {
   throw new Error(`server health timeout: ${directory}`);
 }
 async function login(page, email, password) {
-  await page.locator('input[name="email"]').fill(email);
-  await page.locator('input[name="password"]').fill(password);
-  await page.locator('button[type="submit"]').click();
-  await page.waitForURL((url) => url.pathname !== "/login", { timeout: 30000 });
+  await loginWithCredentials(page, { email, password }, { navigate: false });
 }
 export async function runProduction(check) {
   const value = await port();
   const base = `http://localhost:${value}`;
-  const email = `p7-${randomUUID()}@example.test`;
-  const password = randomBytes(18).toString("base64url");
+  const auth = resolveAuthCredentials({
+    email: `p7-${randomUUID()}@example.test`,
+    password: randomBytes(18).toString("base64url"),
+    name: "P7 Client Human",
+  });
+  const email = auth.email;
+  const password = auth.password;
   const env = {
     ...process.env,
     DATABASE_URL: join(directory, "client.sqlite"),
@@ -86,10 +89,7 @@ export async function runProduction(check) {
     await context.tracing.start({ snapshots: true, screenshots: true });
     const page = await context.newPage();
     page.setDefaultTimeout(15000);
-    await page.goto(`${base}/login?next=%2Fmanagement`, { waitUntil: "domcontentloaded" });
-    await page.getByTestId("register-tab").click();
-    await page.locator('input[name="name"]').fill("P7 Client Human");
-    await login(page, email, password);
+    await ensureAdminSession(page, { ...auth, base, next: "/management" });
     await page.getByTestId("management-page").waitFor();
     assert.equal(new URL(page.url()).pathname, "/management");
     pass("register_restores_management");
@@ -127,11 +127,11 @@ export async function runProduction(check) {
     });
     failed = false;
   } finally {
-    await traceContext?.tracing.stop({
-      ...(failed
+    await traceContext?.tracing.stop(
+      failed
         ? { path: join(process.env.SPROUT_VERIFY_RUN_DIR ?? directory, "p7-client.trace.zip") }
-        : {}),
-    });
+        : {},
+    );
     await browser?.close();
     if (server.exitCode === null) server.kill("SIGTERM");
     const stopped = await Promise.race([server.done, delay(10000).then(() => null)]);

@@ -13,6 +13,8 @@ import { Route as IndexRouteImport } from './routes/index'
 import { Route as AuthedRouteImport } from './routes/_authed'
 import { Route as DevLoginRouteImport } from './routes/dev-login'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as ResetPasswordRouteImport } from './routes/reset-password'
+import { Route as SetupRouteImport } from './routes/setup'
 import { Route as AuthedMachinesRouteImport } from './routes/_authed/machines'
 import { Route as AuthedManagementRouteImport } from './routes/_authed/management'
 import { Route as AuthedProjectsRouteImport } from './routes/_authed/projects'
@@ -78,6 +80,16 @@ const DevLoginRoute = DevLoginRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ResetPasswordRoute = ResetPasswordRouteImport.update({
+  id: '/reset-password',
+  path: '/reset-password',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const SetupRoute = SetupRouteImport.update({
+  id: '/setup',
+  path: '/setup',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedMachinesRoute = AuthedMachinesRouteImport.update({
@@ -344,6 +356,8 @@ export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/dev-login': typeof DevLoginRoute
   '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/setup': typeof SetupRoute
   '/machines': typeof AuthedMachinesRouteWithChildren
   '/management': typeof AuthedManagementRoute
   '/projects': typeof AuthedProjectsRouteWithChildren
@@ -396,6 +410,8 @@ export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/dev-login': typeof DevLoginRoute
   '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/setup': typeof SetupRoute
   '/management': typeof AuthedManagementRoute
   '/api/attachments': typeof ApiAttachmentsRouteWithChildren
   '/api/diagnostics': typeof ApiDiagnosticsRoute
@@ -442,6 +458,8 @@ export interface FileRoutesById {
   '/_authed': typeof AuthedRouteWithChildren
   '/dev-login': typeof DevLoginRoute
   '/login': typeof LoginRoute
+  '/reset-password': typeof ResetPasswordRoute
+  '/setup': typeof SetupRoute
   '/_authed/machines': typeof AuthedMachinesRouteWithChildren
   '/_authed/management': typeof AuthedManagementRoute
   '/_authed/projects': typeof AuthedProjectsRouteWithChildren
@@ -496,6 +514,8 @@ export interface FileRouteTypes {
     | '/'
     | '/dev-login'
     | '/login'
+    | '/reset-password'
+    | '/setup'
     | '/machines'
     | '/management'
     | '/projects'
@@ -548,6 +568,8 @@ export interface FileRouteTypes {
     | '/'
     | '/dev-login'
     | '/login'
+    | '/reset-password'
+    | '/setup'
     | '/management'
     | '/api/attachments'
     | '/api/diagnostics'
@@ -593,6 +615,8 @@ export interface FileRouteTypes {
     | '/_authed'
     | '/dev-login'
     | '/login'
+    | '/reset-password'
+    | '/setup'
     | '/_authed/machines'
     | '/_authed/management'
     | '/_authed/projects'
@@ -647,6 +671,8 @@ export interface RootRouteChildren {
   AuthedRoute: typeof AuthedRouteWithChildren
   DevLoginRoute: typeof DevLoginRoute
   LoginRoute: typeof LoginRoute
+  ResetPasswordRoute: typeof ResetPasswordRoute
+  SetupRoute: typeof SetupRoute
   ApiAttachmentsRoute: typeof ApiAttachmentsRouteWithChildren
   ApiDiagnosticsRoute: typeof ApiDiagnosticsRoute
   ApiEventsRoute: typeof ApiEventsRoute
@@ -692,6 +718,20 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/reset-password': {
+      id: '/reset-password'
+      path: '/reset-password'
+      fullPath: '/reset-password'
+      preLoaderRoute: typeof ResetPasswordRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/setup': {
+      id: '/setup'
+      path: '/setup'
+      fullPath: '/setup'
+      preLoaderRoute: typeof SetupRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/machines': {
@@ -1235,6 +1275,8 @@ const rootRouteChildren: RootRouteChildren = {
   AuthedRoute: AuthedRouteWithChildren,
   DevLoginRoute: DevLoginRoute,
   LoginRoute: LoginRoute,
+  ResetPasswordRoute: ResetPasswordRoute,
+  SetupRoute: SetupRoute,
   ApiAttachmentsRoute: ApiAttachmentsRouteWithChildren,
   ApiDiagnosticsRoute: ApiDiagnosticsRoute,
   ApiEventsRoute: ApiEventsRoute,

@@ -10,7 +10,7 @@ import type { ChatActor } from "../../../src/domain/chat-actor";
 import { createProject } from "../../../src/domain/project";
 import { createTask } from "../../../src/domain/task";
 import { createMachine, saveProjectMachineBinding } from "../../../src/domain/machine";
-import { auth } from "../../../src/lib/auth";
+import { initializeAdministrator } from "../../../src/domain/instance-setup";
 import { remoteEnvironmentId } from "../../../src/domain/environment";
 import { acquireLease } from "../../../src/server/lease";
 import { requestExecution } from "../../../src/server/remote";
@@ -21,8 +21,11 @@ const email = process.env.SEED_EMAIL ?? "snapshot@sprout.test";
 const password = process.env.SEED_PASSWORD ?? "snapshot-password-9f4c";
 migrateDatabase();
 
-const signedUp = await auth.api.signUpEmail({ body: { email, password, name: "Snapshot Human" } });
-const userId = signedUp.user.id;
+const initialized = await initializeAdministrator(
+  { email, password, name: "Snapshot Human" },
+  newId(ID_PREFIXES.request),
+);
+const userId = initialized.userId;
 const ctx = { userId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "快照项目" }, ctx);
 const agent = createAgentProfile({ name: "快照 Agent", persona: "", harness: "pi" }, ctx);

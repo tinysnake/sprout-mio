@@ -3,9 +3,11 @@ import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { fail, ok, toAppError } from "../contracts/result";
 import type { AppResult } from "../contracts/result";
+import { withCredentialLock } from "../lib/credential-lock";
 import { getRequestContext } from "./request-context";
 
 export type SessionInfo = {
+  sessionId: string;
   userId: string;
   email: string;
   name: string;
@@ -18,6 +20,7 @@ export const readSession = createServerOnlyFn(
     const result = await auth.api.getSession({ headers });
     if (!result) return null;
     return {
+      sessionId: result.session.id,
       userId: result.user.id,
       email: result.user.email,
       name: result.user.name,
@@ -59,11 +62,6 @@ const credentials = {
   password: z.string().min(8).max(128),
 };
 const authInput = z.discriminatedUnion("action", [
-  z.object({
-    action: z.literal("register"),
-    ...credentials,
-    name: z.string().trim().min(1).max(80),
-  }),
   z.object({ action: z.literal("login"), ...credentials }),
   z.object({ action: z.literal("logout") }),
 ]);
@@ -101,12 +99,10 @@ export const authenticate = createServerFn({ method: "POST" })
     const { APIError } = await import("better-auth/api");
     try {
       switch (input.action) {
-        case "register": {
-          const result = await auth.api.signUpEmail({ body: input, headers });
-          return ok({ userId: result.user.id }, requestId);
-        }
         case "login": {
-          const result = await auth.api.signInEmail({ body: input, headers });
+          const result = await withCredentialLock(() =>
+            auth.api.signInEmail({ body: input, headers }),
+          );
           return ok({ userId: result.user.id }, requestId);
         }
         case "logout":
@@ -120,7 +116,7 @@ export const authenticate = createServerFn({ method: "POST" })
           case 422:
             return fail({
               code: "validation_failed",
-              message: "输入无效或无法使用该邮箱注册",
+              message: "输入无效",
               requestId,
             });
           case 401:
@@ -128,7 +124,7 @@ export const authenticate = createServerFn({ method: "POST" })
           case 403:
             return fail({ code: "forbidden", message: "请求来源不受信任", requestId });
           case 409:
-            return fail({ code: "conflict", message: "无法使用该邮箱注册", requestId });
+            return fail({ code: "conflict", message: "登录失败，请重试", requestId });
         }
       }
       return fail(toAppError(error, requestId));

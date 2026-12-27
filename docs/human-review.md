@@ -48,7 +48,7 @@ node scripts/human-review/cli.mjs http://192.168.1.10:3000/login
 
 - 只在 dev server 生效。构建期 `import.meta.env.DEV` 为真才开放，生产构建（`pnpm build` / `pnpm start` 的产物）与验收库的 `/dev-login` 一律 404。
 - 默认开启，可用 `DEV_LOGIN_ENABLED=false` 关掉（例如把 dev server 暴露在不信任的网络里）。
-- 账号由 `DEV_LOGIN_EMAIL`（默认 `dev@sprout.test`）、`DEV_LOGIN_NAME`（默认「开发评审」）、`DEV_LOGIN_PASSWORD`（默认 `sprout-dev-login`）决定。首次访问自动建号，并沿用注册钩子播种默认 Project 与 Agent；已有账号只把密码对齐到配置值。想换身份就改邮箱，不要复用人类自己注册的邮箱。
+- 账号由 `DEV_LOGIN_EMAIL`（默认 `dev@sprout.test`）、`DEV_LOGIN_NAME`（默认「开发评审」）、`DEV_LOGIN_PASSWORD`（默认 `sprout-dev-login`）决定。空库首次访问会走管理员初始化并播种默认 Project 与 Agent；实例已初始化时只把配置邮箱对应的已有账号密码对齐到配置值，不会创建第二个账号。想换身份就换一个独立测试库，不要复用人类自己注册的邮箱。
 - 目标页面用 `?to=` 指定，只接受站内绝对路径（`/projects`、`/projects/prj_…/chats`），其他一律回到 `/`。
 - 登录页在 dev server 上多出一个「用开发账号直接进入」的入口，点击等同打开 `/dev-login?to=/`；生产构建不渲染它。
 - 会话是正常的 better-auth session，登出、`getSession`、限流与身份判定都走原有路径，没有旁路鉴权。

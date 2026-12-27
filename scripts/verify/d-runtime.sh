@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -11,6 +11,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, 
 import { join, resolve } from 'node:path'
 import net from 'node:net'
 import Database from 'better-sqlite3'
+import { seedTestAccount, writeCurlCookieJar } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/d-runtime')
 mkdirSync(directory, { recursive: true })
@@ -231,8 +232,11 @@ try {
   assert.equal(anonymous.body.requestId, anonymous.body.error.requestId)
   assert(anonymous.headers.includes(anonymous.body.requestId))
   pass('diagnostics session required', { status: anonymous.status, code: anonymous.body.error.code })
-  const signup = await curl(`${base}/api/auth/sign-up/email`, 'signup', { cookie: true, body: { email: 'runtime@example.test', password: randomBytes(24).toString('base64url'), name: 'Runtime verifier' } })
-  assert.equal(signup.status, 200, signup.text)
+  const devEmail = 'dev@sprout.test'
+  const devPassword = 'sprout-dev-login'
+  const admin = await seedTestAccount(environment, 'runtime-dev-human', { name: '开发评审', email: devEmail, password: devPassword })
+  writeCurlCookieJar(join(directory, 'cookies.txt'), admin.cookie)
+  pass('fixture seed 开发账号并保存会话', { userId: admin.userId })
   const events = await curl(`${base}/api/diagnostics?requestId=${first.body.requestId}&limit=1`, 'diagnostics-filtered', { cookie: true })
   assert.equal(events.status, 200)
   assert.equal(events.body.ok, true)
@@ -278,6 +282,8 @@ try {
   assert.equal((await stop(restarted)).code, 0)
   assert.equal(boot(resumed.body.bootId).phase, 'stopped')
   pass('recovery and direct production exit code', { abandoned: boot('boot_abandoned'), recoveryEvents: interruptions.length, current: boot(resumed.body.bootId), code: 0 })
+  database.prepare('DELETE FROM session').run()
+  writeFileSync(join(directory, 'cookies.txt'), '')
   const devBase = `http://localhost:${devPort}`
   const dev = launch('pnpm', ['exec', 'vp', 'dev', '--port', String(devPort)], 'dev.log', { ...environment, APP_ORIGIN: devBase, PORT: String(devPort), NITRO_PORT: String(devPort), NODE_ENV: 'development' })
   const devFirst = await health(dev, devBase, 'dev-health-before')
@@ -296,7 +302,7 @@ try {
     assert.equal(devLedger.prepare('SELECT count(*) AS count FROM project WHERE created_by = ?').get(userId).count, 1)
     assert.equal(devLedger.prepare('SELECT count(*) AS count FROM session WHERE user_id = ?').get(userId).count, 1)
   } finally { devLedger.close() }
-  pass('dev server exposes /dev-login and seeds one demo Human, Project and session', { head: devLogin.status, get: devLoginGet.status })
+  pass('dev server exposes /dev-login and signs in one demo Human, Project and session', { head: devLogin.status, get: devLoginGet.status })
   const before = modules('dev.log')
   assert(before.length > 0, 'dev runtime module evidence')
   const initial = before.at(-1)

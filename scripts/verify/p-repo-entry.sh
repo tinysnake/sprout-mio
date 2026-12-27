@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
@@ -11,6 +11,7 @@ import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, re
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import net from 'node:net'
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/p-repo-entry')
 const databaseUrl = join(directory, 'repo.sqlite')
@@ -210,13 +211,9 @@ try {
   server = launch(process.execPath, ['.output/server/index.mjs'], 'server.log')
   await health(server)
   db = new Database(databaseUrl)
-  const signup = await fetch(`${base}/api/auth/sign-up/email`, {
-    method: 'POST', headers: { Origin: base, 'content-type': 'application/json' },
-    body: JSON.stringify({ name: 'Repo verification', email: `repo-${randomUUID()}@example.test`, password: randomBytes(24).toString('base64url') }), signal: AbortSignal.timeout(20000),
-  })
-  assert.equal(signup.status, 200)
-  cookie = signup.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
-  userId = (await signup.json()).user.id
+  const account = await seedTestAccount(environment, 'repo-verification', { name: 'Repo verification', email: `repo-${randomUUID()}@example.test` })
+  cookie = account.cookie
+  userId = account.userId
   ids = serverFnIds()
 
   const managed = seedRemote('p3c-managed', { 'NOTES.md': marker, 'src/app.ts': 'export const APP = 1;' })

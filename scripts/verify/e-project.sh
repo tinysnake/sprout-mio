@@ -3,13 +3,14 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import net from 'node:net'
+import { seedTestAccount, writeCurlCookieJar } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/e-project')
 mkdirSync(directory, { recursive: true })
@@ -158,13 +159,11 @@ try {
   assert(ids.createProjectFn && ids.listProjectsFn && ids.getProjectFn, `缺少 server function id: ${JSON.stringify(ids)}`)
   const origin = `Origin: ${base}`
 
-  const password = randomBytes(24).toString('base64url')
-  const signup = await curl(`${base}/api/auth/sign-up/email`, 'signup', {
-    cookie: true,
-    body: JSON.stringify({ email: 'project-verifier@example.test', password, name: 'Project verifier' }),
-  })
-  assert.equal(signup.status, 200, signup.text)
-  pass('curl 注册并保存会话 cookie（带 Origin）', { status: signup.status, cookies: 'cookies.txt' })
+  const password = randomBytes(24).toString('hex')
+  const email = 'project-verifier@example.test'
+  const admin = await seedTestAccount(environment, 'project-verifier', { name: 'Project verifier', email, password })
+  writeCurlCookieJar(join(directory, 'cookies.txt'), admin.cookie)
+  pass('fixture seed 管理员并保存会话 cookie', { cookies: 'cookies.txt' })
   const unfiltered = await curl(`${base}/api/diagnostics`, 'diagnostics-unfiltered', { cookie: true })
   assert.equal(unfiltered.status, 400, unfiltered.text)
   assert.equal(unfiltered.body.error.code, 'validation_failed')
@@ -222,7 +221,7 @@ try {
 
   assert(statSync(join('.verify', 'e-project', 'project.sqlite')).size > 0, '真实 SQLite 文件必须存在')
   if (process.env.SPROUT_SKIP_BROWSER !== '1') {
-    const browser = await bounded(launch(process.execPath, ['scripts/browser/project-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base }), 300000)
+    const browser = await bounded(launch(process.execPath, ['scripts/browser/project-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: email, SPROUT_TEST_PASSWORD: password }), 300000)
     assert.equal(browser.code, 0, `浏览器流程失败；见 browser.log:\n${readFileSync(join(directory, 'browser.log'), 'utf8')}`)
     pass('真实 Chromium 流程', { log: 'browser.log', screenshots: `${process.env.SPROUT_UI_EVIDENCE_DIR ?? '.verify/e-project/evidence'}/*.png` })
   } else {

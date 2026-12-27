@@ -4,6 +4,7 @@ import { mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createRequire } from "node:module";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 
 const BASE = process.env.BASE_URL;
 const EVIDENCE = process.env.SPROUT_UI_EVIDENCE_DIR;
@@ -73,8 +74,12 @@ const watchPage = (p) => {
 watchPage(page);
 const shot = (p, name) => p.screenshot({ path: `${EVIDENCE}/${name}.png`, fullPage: false });
 const stamp = Date.now();
-const email = `approval-ui-${stamp}@example.test`;
-const password = randomBytes(24).toString("base64url");
+const auth = resolveAuthCredentials({
+  email: `approval-ui-${stamp}@example.test`,
+  password: randomBytes(24).toString("base64url"),
+  name: "审批验收 Human",
+});
+const email = auth.email;
 let projectId,
   userId,
   dm,
@@ -84,12 +89,7 @@ let projectId,
   profile;
 
 try {
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await page.getByTestId("register-tab").click();
-  await page.locator('input[name="name"]').fill("审批验收 Human");
-  await page.locator('input[name="email"]').fill(email);
-  await page.locator('input[name="password"]').fill(password);
-  await page.locator('button[type="submit"]').click();
+  await ensureAdminSession(page, { ...auth, base: BASE });
   await nav.waitForChats(page);
   const project = await nav.createProject(page, {
     name: `审批验收 ${stamp}`,

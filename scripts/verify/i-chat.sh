@@ -3,13 +3,14 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import net from 'node:net'
+import { seedTestAccount, writeCurlCookieJar } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/i-chat')
 mkdirSync(directory, { recursive: true })
@@ -187,13 +188,11 @@ try {
 
   // 标题的 HTTP 级反证：未登录调用被拒，登录态的跨 Project 调用被拒且不写库。
   const serverFnHeaders = ['x-tsr-serverfn: true', origin, 'accept: application/x-tss-framed, application/json']
-  const password = randomBytes(24).toString('base64url')
-  const signupA = await curl(`${base}/api/auth/sign-up/email`, 'signup-title-a', {
-    cookie: true,
-    header: [origin],
-    body: JSON.stringify({ email: `i-chat-title-a-${Date.now()}@example.test`, password, name: 'I-Ch 标题 A' }),
-  })
-  assert.equal(signupA.status, 200, signupA.text)
+  const password = randomBytes(24).toString('hex')
+  const emailA = `i-chat-title-a-${Date.now()}@example.test`
+  const adminA = await seedTestAccount(environment, 'i-chat-title-a', { name: 'I-Ch 标题 A', email: emailA, password })
+  writeCurlCookieJar(join(directory, 'cookies.txt'), adminA.cookie)
+  pass('fixture seed 管理员 A 并保存会话 cookie', { userId: adminA.userId, cookies: 'cookies.txt' })
   const projectA = await curl(`${base}/_serverFn/${ids.createProjectFn}`, 'title-project-a', {
     cookie: true,
     header: serverFnHeaders,
@@ -242,14 +241,11 @@ try {
   assert(renameA.text.includes('A 的验收标题'), `重命名必须回传新标题: ${renameA.text.slice(0, 200)}`)
   pass('HTTP 创建者重命名成功并回传新标题', { requestId: renameA.requestId })
 
-  const passwordB = randomBytes(24).toString('base64url')
-  const signupB = await curl(`${base}/api/auth/sign-up/email`, 'signup-title-b', {
-    cookie: true,
-    jar: 'cookies-title-b.txt',
-    header: [origin],
-    body: JSON.stringify({ email: `i-chat-title-b-${Date.now()}@example.test`, password: passwordB, name: 'I-Ch 标题 B' }),
-  })
-  assert.equal(signupB.status, 200, signupB.text)
+  const passwordB = randomBytes(24).toString('hex')
+  const emailB = `i-chat-title-b-${Date.now()}@example.test`
+  const memberB = await seedTestAccount(environment, 'i-chat-title-b', { name: 'I-Ch 标题 B', email: emailB, password: passwordB })
+  writeCurlCookieJar(join(directory, 'cookies-title-b.txt'), memberB.cookie)
+  pass('fixture seed 成员 B 并保存会话 cookie', { userId: memberB.userId, cookies: 'cookies-title-b.txt' })
   const crossTitle = await curl(`${base}/_serverFn/${ids.updateChatTitleFn}`, 'chat-title-cross-user', {
     cookie: true,
     jar: 'cookies-title-b.txt',
@@ -270,12 +266,12 @@ try {
   pass('HTTP 跨用户重命名被拒且库里标题未变', { requestId: crossTitle.requestId, title: 'A 的验收标题' })
 
   assert(statSync(databaseUrl).size > 0, '真实 SQLite 文件必须存在')
-  const browser = await bounded(launch(process.execPath, ['scripts/browser/i-chat-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, CHAT_STATE_FILE: stateFile }), 300000)
+  const browser = await bounded(launch(process.execPath, ['scripts/browser/i-chat-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: emailA, SPROUT_TEST_PASSWORD: password, CHAT_STATE_FILE: stateFile }), 300000)
   assert.equal(browser.code, 0, `浏览器流程失败；见 browser.log:\n${readFileSync(join(directory, 'browser.log'), 'utf8')}`)
   pass('真实 Chromium 流程', { log: 'browser.log', screenshots: `${process.env.SPROUT_UI_EVIDENCE_DIR ?? '.verify/i-chat/evidence'}/p2-i-*.png` })
 
   const titleEvidence = resolve('.verify/i-chat-title/evidence')
-  const titleBrowser = await bounded(launch(process.execPath, ['scripts/browser/p4b-chat-title-flow.mjs'], 'browser-title.log', { ...environment, BASE_URL: base, SPROUT_UI_EVIDENCE_DIR: titleEvidence }), 300000)
+  const titleBrowser = await bounded(launch(process.execPath, ['scripts/browser/p4b-chat-title-flow.mjs'], 'browser-title.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: emailA, SPROUT_TEST_PASSWORD: password, SPROUT_UI_EVIDENCE_DIR: titleEvidence }), 300000)
   assert.equal(titleBrowser.code, 0, `对话标题浏览器流程失败；见 browser-title.log:\n${readFileSync(join(directory, 'browser-title.log'), 'utf8')}`)
   const titleResults = JSON.parse(readFileSync(join(titleEvidence, 'results.json'), 'utf8'))
   assert(titleResults.results.every((entry) => entry.passed), '对话标题断言必须全部通过')
@@ -294,7 +290,7 @@ try {
   assert(rebooted.body.bootId !== firstBootId, '重启后必须是新的 bootId')
   pass('生产进程重启后健康检查通过', { bootId: rebooted.body.bootId })
 
-  const browserAgain = await bounded(launch(process.execPath, ['scripts/browser/i-chat-flow.mjs'], 'browser-restart.log', { ...environment, BASE_URL: base, CHAT_STATE_FILE: stateFile, CHAT_VERIFY: '1' }), 300000)
+  const browserAgain = await bounded(launch(process.execPath, ['scripts/browser/i-chat-flow.mjs'], 'browser-restart.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: emailA, SPROUT_TEST_PASSWORD: password, CHAT_STATE_FILE: stateFile, CHAT_VERIFY: '1' }), 300000)
   assert.equal(browserAgain.code, 0, `重启后会话校验失败；见 browser-restart.log:\n${readFileSync(join(directory, 'browser-restart.log'), 'utf8')}`)
   pass('重启后同一对话仍对应同一分身且消息保留', { log: 'browser-restart.log', state: 'state.json' })
 

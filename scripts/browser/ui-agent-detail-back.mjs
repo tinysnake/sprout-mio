@@ -3,6 +3,7 @@
 // 时返回目标只能是 /agents 列表，不凭空造 chatId。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import { chatInspectorPath, createProject, waitForChats } from "./ui-navigation.mjs";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
@@ -50,15 +51,15 @@ let projectPath = "";
 let chatPath = "";
 let profileId = "";
 
-await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-await page.waitForSelector('input[name="email"]', { timeout: 20000 });
-
 await check("setup_chat_and_profile", async () => {
-  await page.getByTestId("register-tab").click();
-  await page.fill('input[name="name"]', "UI-FB Back");
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', password);
-  await page.click('button[type="submit"]');
+  await ensureAdminSession(page, {
+    ...resolveAuthCredentials({
+      email,
+      password,
+      name: "UI-FB Back",
+    }),
+    base: BASE,
+  });
   await waitForChats(page);
   project = await createProject(page, { name: `UI-FB Back ${stamp}` });
   projectPath = project.path;

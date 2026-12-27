@@ -14,6 +14,7 @@ import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import net from 'node:net'
+import { seedTestAccount } from './tests/fixtures/seed-account.mjs'
 
 const directory = resolve('.verify/live-pi-repo-analysis')
 mkdirSync(directory, { recursive: true })
@@ -173,13 +174,12 @@ try {
     server = launch(process.execPath, ['.output/server/index.mjs'], 'server.log')
     await health(server)
     db = new Database(databaseUrl)
-    const signup = await fetch(`${base}/api/auth/sign-up/email`, {
-      method: 'POST', headers: { Origin: base, 'content-type': 'application/json' },
-      body: JSON.stringify({ name: 'Repo live verification', email: `repo-live-${randomUUID()}@example.test`, password: randomBytes(24).toString('base64url') }), signal: AbortSignal.timeout(20000),
+    const seeded = seedTestAccount(environment, 'repo-live', {
+      name: 'Repo live verification',
+      email: `repo-live-${randomUUID()}@example.test`,
     })
-    assert.equal(signup.status, 200)
-    cookie = signup.headers.getSetCookie().find(value => value.includes('session_token=')).split(';')[0]
-    userId = (await signup.json()).user.id
+    cookie = seeded.cookie
+    userId = seeded.userId
     ids = serverFnIds()
     const source = seedRemote('live-repo', { 'NOTES.md': marker, 'src/main.ts': 'export const MAIN = true;' })
     const remoteHead = git(['--git-dir', source.remote, 'rev-parse', 'refs/heads/main']).trim()
