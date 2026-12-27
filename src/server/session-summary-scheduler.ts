@@ -348,7 +348,7 @@ export function createSessionSummaryScheduler(options: SessionSummarySchedulerOp
     },
     advance,
     whenIdle: async () => {
-      await Promise.all([...running]);
+      await Promise.all(running);
     },
     rearm,
   };

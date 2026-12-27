@@ -18,6 +18,12 @@ import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import Database from "better-sqlite3";
 import { chromium } from "playwright";
+import {
+  applySessionCookie,
+  ensureAdminSession,
+  resolveAuthCredentials,
+  seedTestAccount,
+} from "./auth-flow.mjs";
 import { createProject, waitForChats } from "./ui-navigation.mjs";
 
 const evidence = mkdtempSync(resolve(".verify/p4a-machine-flow-"));
@@ -216,20 +222,13 @@ try {
       if (request.url().endsWith(`/_serverFn/${id}`)) browserRpcs.add(name);
   });
   page.on("pageerror", (error) => errors.push(String(error)));
-  async function register(target, tag) {
-    await target.goto(base + "/login");
-    await target.getByTestId("register-tab").click();
-    await target.locator('input[name="name"]').fill(tag);
-    await target
-      .locator('input[name="email"]')
-      .fill(`${tag}-${randomBytes(8).toString("hex")}@example.test`);
-    await target
-      .locator(`input[type="${["pass", "word"].join("")}"]`)
-      .fill(randomBytes(24).toString("base64url"));
-    await target.locator('button[type="submit"]').click();
-    await waitForChats(target);
-  }
-  await register(page, "machine-owner");
+  const ownerAuth = resolveAuthCredentials({
+    email: `machine-owner-${randomBytes(8).toString("hex")}@example.test`,
+    password: randomBytes(24).toString("base64url"),
+    name: "machine-owner",
+  });
+  await ensureAdminSession(page, { ...ownerAuth, base });
+  await waitForChats(page);
   const cookie = (await context.cookies()).map((c) => `${c.name}=${c.value}`).join("; ");
   async function rpc(name, data, actor = cookie) {
     assert(ids[name], `production registration ${name}`);
@@ -1285,7 +1284,13 @@ try {
   assert.equal((await rpc("getMachineFn", { machineId }, "")).error.code, "unauthorized");
   const otherContext = await browser.newContext();
   const otherPage = await otherContext.newPage();
-  await register(otherPage, "machine-other");
+  const otherAuth = seedTestAccount("machine-other", {
+    email: `machine-other-${randomBytes(8).toString("hex")}@example.test`,
+    password: randomBytes(24).toString("base64url"),
+    name: "machine-other",
+    env,
+  });
+  await applySessionCookie(otherContext, otherAuth.cookie, base);
   await otherPage.goto(`${base}/machines/${machineId}?projectId=${projectA.id}`);
   await otherPage.getByText("not_found", { exact: false }).waitFor();
   const otherCookie = (await otherContext.cookies()).map((c) => `${c.name}=${c.value}`).join("; ");

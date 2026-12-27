@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -11,6 +11,7 @@ import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import net from 'node:net'
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/m-error-mapping')
 mkdirSync(directory, { recursive: true })
@@ -112,19 +113,9 @@ const { fromCrossJSON, toCrossJSON } = clientRequire('seroval')
 
 let ids
 let cookie
-async function signUp() {
-  const email = `m-error-mapping-${randomBytes(8).toString('hex')}@example.test`
-  const password = randomBytes(24).toString('base64url')
-  const response = await fetch(`${base}/api/auth/sign-up/email`, {
-    method: 'POST',
-    headers: { Origin: base, 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password, name: 'P2-I 错误映射验收用户' }),
-    signal: AbortSignal.timeout(20000),
-  })
-  assert.equal(response.status, 200, 'sign-up status')
-  const sessionCookie = response.headers.getSetCookie().find((entry) => entry.includes('session_token='))
-  assert(sessionCookie, 'sign-up session cookie')
-  return sessionCookie.split(';')[0]
+async function seedAccount() {
+  const account = await seedTestAccount(environment, 'm-error-mapping', { name: 'P2-I 错误映射验收用户' })
+  return account.cookie
 }
 async function call(name, input, label, { authenticated = true } = {}) {
   assert(ids[name], `built server function ${name} missing`)
@@ -191,8 +182,8 @@ try {
   pass('server function ids present', { required })
 
   assert(statSync(databaseUrl).size > 0, '真实 SQLite 文件必须存在')
-  cookie = await signUp()
-  pass('curl/fetch 注册并保存会话 cookie', { cookies: 'sign-up session_token' })
+  cookie = await seedAccount()
+  pass('fixture seed 并保存会话 cookie', { cookies: 'session_token' })
 
   const probes = [
     { name: 'getProjectFn', input: { projectId: missing.projectId }, label: 'project-detail-missing', code: 'not_found' },

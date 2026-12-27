@@ -50,6 +50,7 @@ import {
 } from "../contracts/session-continuity";
 
 export * from "./auth-schema";
+export * from "./instance-setup-schema";
 
 export const project = sqliteTable(
   "project",

@@ -12,7 +12,6 @@ import type { RemoteCommand } from "../../src/contracts/remote";
 import { sqlite } from "../../src/db";
 import { migrateDatabase } from "../../src/db/migrate";
 import { createMachine, saveProjectMachineBinding } from "../../src/domain/machine";
-import { auth } from "../../src/lib/auth";
 import { acquireLease, releaseLease } from "../../src/server/lease";
 import {
   cancelExecution,
@@ -28,6 +27,7 @@ import {
 import { runtimeSnapshot, startRuntime } from "../../src/server/runtime";
 import { enrollWorker, exchangeWorker, openWorker } from "../../src/server/worker-gateway";
 import { seedRemoteActor } from "./remote-actors";
+import { createTestAccount } from "./accounts";
 import { remoteEnvironmentId } from "../../src/contracts/environment";
 
 migrateDatabase();
@@ -42,14 +42,7 @@ const req = () => newId(ID_PREFIXES.request);
 const fail = (code: string) => (error: unknown) =>
   error instanceof Error && "code" in error && error.code === code;
 
-const signUp = async (tag: string) => {
-  const result = await auth.api.signUpEmail({
-    body: { email: `${tag}-${Date.now()}@example.test`, password: "fixture-password-1", name: tag },
-    returnHeaders: true,
-  });
-  const cookie = result.headers.get("set-cookie")!.split(";")[0]!;
-  return { headers: new Headers({ cookie }), userId: result.response.user.id };
-};
+const signUp = (tag: string) => createTestAccount(tag);
 const owner = await signUp("cancel-owner");
 const stranger = await signUp("cancel-stranger");
 const noCookie = new Headers();

@@ -21,7 +21,7 @@ node scripts/verify/lib/host-pi-sdk.mjs p8a-lease-integration || exit $?
 source "$(dirname "$0")/lib/ensure-worker-artifact.sh"
 ensure_worker_artifact
 [ -f .output/server/index.mjs ] || node scripts/verify/prepare.mjs server
-node --input-type=module <<'NODE'
+node --import tsx --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { createCrewFixture } from './tests/fixtures/crew-live.mjs';
 import { spawn, spawnSync } from 'node:child_process';
@@ -34,6 +34,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import Sqlite from 'better-sqlite3';
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs';
 import { startModelFixture, leaseTurn } from './scripts/verify/lib/model-fixture.mjs';
 const chatMode = process.env.SPROUT_VERIFY_CHAT_MODE;
 console.log(`CHAT mode=${chatMode} runner=scripts/pi-host-runner.mjs`);
@@ -81,14 +82,11 @@ async function rpc(name, data) {
   return decoded.result ?? decoded;
 }
 async function call(name, data) { const result = await rpc(name, data); if (!result.ok) throw new Error(`${name}: ${result.error.code}`); return result.data; }
-async function signup(name) {
-  const response = await fetch(`${base}/api/auth/sign-up/email`, { method: 'POST', headers: {'content-type': 'application/json', origin: base}, body: JSON.stringify({ name, email: `${randomUUID()}@lease.test`, password: randomBytes(20).toString('hex') }) });
-  assert.equal(response.status, 200);
-  // Pi runner 的授权来自 Cookie 会话；用户 id 只用来把真人加进 Crew。
-  const db = new Sqlite(env.DATABASE_URL, { readonly: true });
-  try { humanId = db.prepare('SELECT id FROM user LIMIT 1').get()?.id; } finally { db.close(); }
-  assert(typeof humanId === 'string' && humanId.length > 0, 'signed-up human id');
-  return response.headers.getSetCookie().map(v => v.split(';')[0]).join('; ');
+async function seedAccount(name) {
+  const account = await seedTestAccount(env, 'p8a-human', { name, email: `${randomUUID()}@lease.test` });
+  humanId = account.userId;
+  assert(typeof humanId === 'string' && humanId.length > 0, 'seeded human id');
+  return account.cookie;
 }
 /** 聊天的 run 状态：只有 latest 的 inputs 能对上本次消息，所以按输入反查。 */
 async function sendAndSettle(chatId, body) {
@@ -196,7 +194,7 @@ try {
   const migration = launch(['--import', 'tsx', 'src/db/migrate.ts'], 'migrate'); assert.equal(await migration.done, 0);
   launch(['.output/server/index.mjs'], 'server');
   await until(async () => { try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; } }, 'service');
-  cookie = await signup('Integration Human');
+  cookie = await seedAccount('Integration Human');
   projectId = (await call('createProjectFn', {name:'Lease escrow integration', description:'Real Machine, Crew and Agent tools'})).id;
   projectB = (await call('createProjectFn', {name:'Independent Project'})).id;
   const persona = 'Use the named Sprout remote and lease tools exactly as requested. Never substitute host tools for remote tools. Report tool errors faithfully and do not retry changed generations.';

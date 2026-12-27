@@ -18,7 +18,7 @@ node scripts/verify/lib/host-pi-sdk.mjs z-lease-integration || exit $?
 # Private SQLite, credentials, session transcripts and operation output stay in mktemp.
 source "$(dirname "$0")/lib/ensure-worker-artifact.sh"
 ensure_worker_artifact
-node --input-type=module <<'NODE'
+node --import tsx --input-type=module <<'NODE'
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 /** 第三层 runner 是进程组组长：命令 pid 自己的 pgid 才是要收的组。 */
@@ -31,6 +31,7 @@ import { join, resolve } from 'node:path';
 import { createRequire } from 'node:module';
 import { chromium } from 'playwright';
 import Sqlite from 'better-sqlite3';
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs';
 import { assertForcedReceiptPersists } from './scripts/browser/p4b-forced-receipt-scene.mjs';
 import { startModelFixture, leaseTurn, leaseBody } from './scripts/verify/lib/model-fixture.mjs';
 const chatMode = process.env.SPROUT_VERIFY_CHAT_MODE;
@@ -89,9 +90,10 @@ async function rpc(name, data, actor = cookie) {
   return decoded.result ?? decoded;
 }
 async function call(name, data) { const result = await rpc(name, data); if (!result.ok) throw new Error(`${name}: ${result.error.code}`); return result.data; }
-async function signup(name) {
-  const response = await fetch(`${base}/api/auth/sign-up/email`, { method: 'POST', headers: {'content-type': 'application/json', origin: base}, body: JSON.stringify({ name, email: `${randomUUID()}@lease.test`, password: randomBytes(20).toString('hex') }) });
-  assert.equal(response.status, 200); return response.headers.getSetCookie().map(v => v.split(';')[0]).join('; ');
+async function seedAccount(name) {
+  const tag = name === 'Integration Human' ? 'z-integration-human' : 'z-other-human';
+  const account = await seedTestAccount(env, tag, { name, email: `${randomUUID()}@lease.test` });
+  return account.cookie;
 }
 async function browserRpc(page, name, data) {
   const result = await page.evaluate(async ({ url, body }) => { const r = await fetch(url, { method: 'POST', headers: {'content-type':'application/json','x-tsr-serverfn':'true'}, body }); return { status:r.status, body:await r.json() }; }, { url:`${base}/_serverFn/${ids[name]}`, body:JSON.stringify(toJSON({data})) });
@@ -129,7 +131,7 @@ try {
   const migration = launch(['--import', 'tsx', 'src/db/migrate.ts'], 'migrate'); assert.equal(await migration.done, 0);
   launch(['.output/server/index.mjs'], 'server');
   await until(async () => { try { return (await fetch(`${base}/api/health`)).ok; } catch { return false; } }, 'service');
-  cookie = await signup('Integration Human');
+  cookie = await seedAccount('Integration Human');
   projectId = (await call('createProjectFn', {name:'Lease integration', description:'Real Machine and Chat'})).id;
   const projectB = (await call('createProjectFn', {name:'Independent Project'})).id;
   const profile = await call('createAgentProfileFn', {name:'Lease operator', persona:'Use the named Sprout remote tools exactly as requested. Never substitute host tools for remote tools. Report tool errors faithfully and do not retry changed generations.', ...profileModel('operator'), effort:'off'});
@@ -317,7 +319,7 @@ try {
   await deniedTool(page,nonHolderChat,acquired.generation,'lease_not_holder',join(root,projectId,'non-holder-must-not-exist'),'nonHolder');
   pass('browser Chat request -> real non-holder grant HTTP rejection and absent sentinel');
   const read = await browserRpc(page,'getExecutionFn',{projectId,machineId,executionId:execution.executionId}); assert.equal(read.ok,true);
-  const otherCookie=await signup('Other Human');
+  const otherCookie=await seedAccount('Other Human');
   for (const [name,input] of [ ['getLeaseFn',{projectId,machineId}], ['listProjectExecutionsFn',{projectId,machineId}], ['getExecutionFn',{projectId,machineId,executionId:execution.executionId}], ['reclaimLeaseFn',{action:'reclaim',projectId,machineId,expectedGeneration:acquired.generation,confirm:true,requestId:`req_${randomUUID().replaceAll("-", "").slice(0, 8)}`}] ]) {
     const unauth=await rpc(name,input,''); assert.equal(unauth.ok,false); assert.equal(unauth.error.code,'unauthorized');
     const stranger=await rpc(name,input,otherCookie); assert.equal(stranger.ok,false); assert.equal(stranger.error.code,'not_found');

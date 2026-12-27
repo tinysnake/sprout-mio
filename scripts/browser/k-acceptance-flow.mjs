@@ -5,6 +5,12 @@ import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { chromium } from "playwright";
 import {
+  applySessionCookie,
+  ensureAdminSession,
+  resolveAuthCredentials,
+  seedTestAccount,
+} from "./auth-flow.mjs";
+import {
   chatInspectorPath,
   createProject,
   openProjectInfoHub,
@@ -218,16 +224,27 @@ async function assertLatestMessageTimeMatchesRendered(page) {
   }
   assert.fail(`会话详情最后消息时间 ${last.fact} 与渲染的最后一条消息 ${last.rendered} 不一致`);
 }
-async function registerProject(page, role) {
-  await goto(page, "/login");
-  await page.getByTestId("register-tab").click();
-  await page.locator('input[name="name"]').fill(`P2-K 用户 ${role}`);
-  await page
-    .locator('input[name="email"]')
-    .fill(`k-${role}-${randomBytes(8).toString("hex")}@example.test`);
-  await page.locator('input[name="password"]').fill(randomBytes(24).toString("base64url"));
-  await page.locator('button[type="submit"]').click();
-  // 注册播种的 Project 让 `/` 分发到它的 Chats；验收对象是随后真实创建的那个 Project。
+async function openAdminProject(page, role) {
+  const auth = resolveAuthCredentials({
+    email: `k-${role}-${randomBytes(8).toString("hex")}@example.test`,
+    password: randomBytes(24).toString("base64url"),
+    name: `P2-K 用户 ${role}`,
+  });
+  await ensureAdminSession(page, { ...auth, base });
+  await waitForChats(page);
+  const name = `P2-K Project ${role}`;
+  const project = await createProject(page, { name, description: `独立验收 ${role}` });
+  await sameText(page, "project-selector", name);
+  return { name, id: project.id, path: project.path };
+}
+async function seedSecondProject(context, page, role) {
+  const seeded = seedTestAccount(`k-${role}`, {
+    email: `k-${role}-${randomBytes(8).toString("hex")}@example.test`,
+    password: randomBytes(24).toString("base64url"),
+    name: `P2-K 用户 ${role}`,
+  });
+  await applySessionCookie(context, seeded.cookie, base);
+  await goto(page, "/");
   await waitForChats(page);
   const name = `P2-K Project ${role}`;
   const project = await createProject(page, { name, description: `独立验收 ${role}` });
@@ -355,8 +372,8 @@ async function before() {
   const contextB = await browser.newContext();
   const page = await newPage(contextA);
   const other = await newPage(contextB);
-  const project = await registerProject(page, "A");
-  const own = await registerProject(other, "B");
+  const project = await openAdminProject(page, "A");
+  const own = await seedSecondProject(contextB, other, "B");
   await check("two_authenticated_contexts_two_projects", page, async () => {
     assert.notEqual(project.id, own.id);
     return { project, own };
@@ -537,7 +554,7 @@ async function before() {
       key: "agents",
       path: "/agents",
       assert: async () => {
-        // 注册已播种一个默认 Agent profile，列表不止一个，按名称定位本次新建的那一个。
+        // fixture 已播种一个默认 Agent profile，列表不止一个，按名称定位本次新建的那一个。
         await page.getByTestId("agent-item-name").getByText(agentName, { exact: true }).waitFor();
         const ids = await test(page, "agent-item").evaluateAll((nodes) =>
           nodes.map((node) => node.dataset.agentProfileId),
@@ -659,7 +676,7 @@ async function before() {
       assert.equal(value.ok, true);
       assert(Array.isArray(value.data));
       if (name === "listProjectsFn")
-        // B 注册时拿到一个默认 Project，所以列表含它自己建的那个和默认项，但不含 A 的。
+        // B 的 fixture 账号拿到一个默认 Project，所以列表含它自己建的那个和默认项，但不含 A 的。
         assert(
           value.data.some((item) => item.id === own.id),
           "B must see its own project",

@@ -495,18 +495,15 @@ describe("CR1 Crew governance regressions", () => {
   });
 
   it("exposes Crew stop through an authenticated and validated server boundary", async () => {
-    const { auth } = await import("../../src/lib/auth");
+    const { createTestAccount } = await import("./accounts");
     const { setCrewModeBoundary } = await import("../../src/server/functions/chat");
-    const signed = await auth.api.signUpEmail({
-      body: {
-        email: `${randomUUID()}@crew.test`,
-        password: "crew-test-password-123",
-        name: "Crew owner",
-      },
-      returnHeaders: true,
+    const signed = await createTestAccount("crew-owner", {
+      email: `${randomUUID()}@crew.test`,
+      name: "Crew owner",
+      bootstrapDefaultProject: false,
     });
-    const ownerCtx = { userId: signed.response.user.id, requestId: randomUUID() };
-    const headers = new Headers({ cookie: signed.headers.get("set-cookie")!.split(";")[0] });
+    const ownerCtx = { userId: signed.userId, requestId: randomUUID() };
+    const headers = signed.headers;
     const project = createProject({ name: "Boundary Crew" }, ownerCtx);
     const row = db.select().from(s.chat).where(eq(s.chat.projectId, project.id)).get()!;
     const input = { chatId: row.id, mode: "stopped", expectedRevision: row.governanceRevision };

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import { createProject, openProjectInfoHub, waitForChats } from "./ui-navigation.mjs";
 
 const base = process.env.BASE_URL ?? "http://localhost:3144";
@@ -22,12 +23,14 @@ try {
   const page = await browser.newPage();
   await page.clock.install();
   await page.route("**/api/events**", (route) => route.abort());
-  await page.goto(`${base}/login`);
-  await page.getByTestId("register-tab").click();
-  await page.locator('input[name="name"]').fill("Hub resume regression");
-  await page.locator('input[name="email"]').fill(`hub-resume-${Date.now()}@example.test`);
-  await page.locator('input[name="password"]').fill("Hub-resume-test-password-42");
-  await page.locator('button[type="submit"]').click();
+  await ensureAdminSession(page, {
+    ...resolveAuthCredentials({
+      email: `hub-resume-${Date.now()}@example.test`,
+      password: "Hub-resume-pass-2026",
+      name: "Hub resume regression",
+    }),
+    base,
+  });
   await waitForChats(page);
   const project = await createProject(page, { name: "Hub resume regression" });
   const isRefresh = (response) => response.url().includes(`/_serverFn/${id}`);

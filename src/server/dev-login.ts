@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { ok } from "../contracts/result";
+import { withCredentialLock } from "../lib/credential-lock";
 import type { DevLoginSettings } from "../lib/config";
 import { getRequestContext } from "./request-context";
 
@@ -43,43 +44,41 @@ export function devLoginTarget(search: string): string {
 /**
  * 让配置里的账号密码成为可登录的凭据，再走正常登录拿到 cookie。
  *
- * 同一次请求里注册会用 better-auth 的既有钩子播种默认 Project，因此新库第一次
- * 打开 `/dev-login` 就能直接进入可用工作空间；账号已存在时只把密码对齐到配置值，
- * 不重建用户或 Project。这些写操作只发生在 dev server 的开发登录里。
+ * 新库第一次打开 `/dev-login` 时通过管理员初始化创建唯一的管理员并播种默认 Project；
+ * 账号已存在时只把密码对齐到配置值，不重建用户或 Project，也不会创建第二个账号。
+ * 这些写操作只发生在 dev server 的开发登录里。
  */
-async function signIn(config: DevLoginSettings): Promise<string[]> {
+async function signIn(config: DevLoginSettings, requestId: string): Promise<string[]> {
   const { auth } = await import("../lib/auth");
   const context = await auth.$context;
   const email = config.DEV_LOGIN_EMAIL;
   const password = config.DEV_LOGIN_PASSWORD;
-  const endpoint = (path: string) =>
-    new Request(`${config.APP_ORIGIN}/api/auth/${path}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", origin: config.APP_ORIGIN },
-    });
+  const { initializeAdministrator, readInstanceSetupState } =
+    await import("../domain/instance-setup");
+  if (readInstanceSetupState().status === "open") {
+    await initializeAdministrator({ email, password, name: config.DEV_LOGIN_NAME }, requestId);
+  }
   const existing = await context.internalAdapter.findUserByEmail(email);
-  if (!existing) {
-    const request = endpoint("sign-up/email");
-    const created = await auth.api.signUpEmail({
-      body: { email, password, name: config.DEV_LOGIN_NAME },
+  if (!existing) throw new Error("实例已初始化，开发登录不再创建其他账号");
+  const request = new Request(`${config.APP_ORIGIN}/api/auth/sign-in/email`, {
+    method: "POST",
+    headers: { "content-type": "application/json", origin: config.APP_ORIGIN },
+  });
+  const session = await withCredentialLock(async () => {
+    const credential = await context.internalAdapter.findCredentialAccount(existing.user.id);
+    const matches =
+      Boolean(credential?.password) &&
+      (await context.password.verify({ hash: credential!.password!, password }));
+    if (!matches) {
+      const hashed = await context.password.hash(password);
+      await context.internalAdapter.updatePassword(existing.user.id, hashed);
+    }
+    return auth.api.signInEmail({
+      body: { email, password },
       headers: request.headers,
       request,
       asResponse: true,
     });
-    if (!created.ok) throw new Error(`开发登录注册失败：${await created.text()}`);
-    return created.headers.getSetCookie();
-  }
-  const credential = await context.internalAdapter.findCredentialAccount(existing.user.id);
-  const matches =
-    Boolean(credential?.password) &&
-    (await context.password.verify({ hash: credential!.password!, password }));
-  if (!matches) await context.internalAdapter.updatePassword(existing.user.id, password);
-  const request = endpoint("sign-in/email");
-  const session = await auth.api.signInEmail({
-    body: { email, password },
-    headers: request.headers,
-    request,
-    asResponse: true,
   });
   if (!session.ok) throw new Error(`开发登录失败：${await session.text()}`);
   return session.headers.getSetCookie();
@@ -93,7 +92,7 @@ export async function devLoginResponse(request: Request, requestId: string): Pro
     "cache-control": "no-store",
   });
   try {
-    for (const cookie of await signIn(config)) headers.append("set-cookie", cookie);
+    for (const cookie of await signIn(config, requestId)) headers.append("set-cookie", cookie);
   } catch (error) {
     await diagnose({
       level: "error",

@@ -142,6 +142,20 @@ function observeRequest(
   });
 }
 
+async function setupNotFoundResponse(request: Request, response: Response): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") return response;
+  if (response.status !== 200) return response;
+  const pathname = new URL(request.url).pathname.replace(/\/+$/, "") || "/";
+  if (pathname !== "/setup") return response;
+  const { readInstanceSetupState } = await import("../domain/instance-setup");
+  if (readInstanceSetupState().status === "open") return response;
+  return new Response(response.body, {
+    status: 404,
+    statusText: "Not Found",
+    headers: response.headers,
+  });
+}
+
 export default definePlugin((app) => {
   if (prerender) return;
   app.hooks.hook("close", () => drainRuntime("nitro.close"));
@@ -165,7 +179,8 @@ export default definePlugin((app) => {
     const startedAt = performance.now();
     const handled = drain.begin(request);
     try {
-      return observeRequest(request, requestId, startedAt, await fetch(request));
+      const response = await setupNotFoundResponse(request, await fetch(request));
+      return observeRequest(request, requestId, startedAt, response);
     } finally {
       handled();
     }

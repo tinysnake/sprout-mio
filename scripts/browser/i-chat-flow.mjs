@@ -2,6 +2,7 @@
 // CHAT_VERIFY=1 时进入第二次会话模式：读取状态文件，用于服务重启后的持久性断言。
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import { createProject, waitForChats } from "./ui-navigation.mjs";
 
 const BASE = process.env.BASE_URL ?? "http://localhost:3000";
@@ -24,8 +25,8 @@ async function check(name, fn) {
       (result) =>
         !result.passed &&
         [
-          "register_sets_session",
-          "register_and_create_project",
+          "admin_session_ready",
+          "admin_session_creates_project",
           "create_project_switches_to_new_chats",
         ].includes(result.name),
     )
@@ -143,8 +144,11 @@ if (process.env.CHAT_VERIFY === "1") {
   page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
   const stamp = Date.now();
-  const email = `i-chat-${stamp}@example.test`;
-  const password = "test-pass-p2-c-chat";
+  const auth = resolveAuthCredentials({
+    email: `i-chat-${stamp}@example.test`,
+    password: "test-pass-p2-c-chat",
+    name: "P2-I 验收",
+  });
   const projectName = `P2-I 验收 ${stamp}`;
   const agentName = `P2-I Agent ${stamp}`;
   const initialPersona = "初始人设：谨慎的对话对象";
@@ -159,22 +163,15 @@ if (process.env.CHAT_VERIFY === "1") {
   let chatPath = "";
   let instanceId = "";
 
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('input[name="email"]', { timeout: 20000 });
-
-  await check("register_and_create_project", async () => {
-    await page.getByTestId("register-tab").click();
-    await page.fill('input[name="name"]', "P2-I 验收");
-    await page.fill('input[name="email"]', email);
-    await page.fill('input[name="password"]', password);
-    await page.click('button[type="submit"]');
+  await check("admin_session_creates_project", async () => {
+    await ensureAdminSession(page, { ...auth, base: BASE });
     await waitForChats(page);
     project = await createProject(page, { name: projectName, description: "P2 Chat/DM 验收" });
     projectPath = project.path;
     record(
-      "register_and_create_project",
+      "admin_session_creates_project",
       pathOf() === `${projectPath}/chats`,
-      `注册登录并创建 ${projectName}，落到 ${pathOf()}`,
+      `管理员会话创建 ${projectName}，落到 ${pathOf()}`,
     );
   });
 

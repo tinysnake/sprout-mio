@@ -18,6 +18,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startModelFixture } from "../../verify/lib/model-fixture.mjs";
 import { createCrewFixture } from "../../../tests/fixtures/crew-live.mjs";
+import { seedTestAccount } from "../../../tests/fixtures/seed-account.mjs";
 import {
   seedFixture,
   fixtureDefinition,
@@ -254,22 +255,10 @@ export async function runTask({
     const ids = Object.fromEntries(
       [...source.matchAll(/id: "([0-9a-f]{64})",\s*\n\s*name: "(\w+)"/g)].map((m) => [m[2], m[1]]),
     );
-    const signup = await fetch(base + "/api/auth/sign-up/email", {
-      method: "POST",
-      headers: { Origin: base, "content-type": "application/json" },
-      body: JSON.stringify({
-        name: "Crew AB",
-        email: `ab-${randomUUID()}@example.test`,
-        password: randomBytes(24).toString("base64url"),
-      }),
-      signal: AbortSignal.timeout(Math.min(20000, remaining())),
+    const { cookie, userId } = seedTestAccount(env, "crew-ab", {
+      name: "Crew AB",
+      email: `ab-${randomUUID()}@example.test`,
     });
-    assert.equal(signup.status, 200, "signup");
-    const cookie = signup.headers
-      .getSetCookie()
-      .find((v) => v.includes("session_token="))
-      .split(";")[0];
-    const userId = (await signup.json()).user.id;
     async function call(name, data) {
       assert(ids[name], `built server function missing ${name}`);
       const response = await fetch(`${base}/_serverFn/${ids[name]}`, {

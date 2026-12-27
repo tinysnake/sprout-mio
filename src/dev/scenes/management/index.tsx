@@ -8,7 +8,7 @@ import { AgentProfileEditor } from "../../../components/agent/agent-profile-edit
 import type { AgentProfileDraft } from "../../../components/agent/agent-profile-editor";
 import { AgentProfileList } from "../../../components/agent/agent-profile-list";
 import { LoginView } from "../../../components/auth/login-view";
-import type { LoginMode, LoginValues } from "../../../components/auth/login-view";
+import type { LoginValues } from "../../../components/auth/login-view";
 import { ProjectMachinesPanel } from "../../../components/info-hub/project-machines-panel";
 import { ProjectAgentsPanel } from "../../../components/info-hub/project-agents-panel";
 import { PageFrame } from "../../../components/layout/page-frame";
@@ -139,7 +139,6 @@ function BackLink({ to, label }: { to: string; label: string }) {
 }
 
 function LoginScene({ embedded }: { embedded: boolean }) {
-  const [mode, setMode] = useState<LoginMode>("login");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [fail, setFail] = useState(false);
@@ -166,18 +165,12 @@ function LoginScene({ embedded }: { embedded: boolean }) {
     <SceneShell embedded={embedded}>
       <LoginView
         embedded={embedded}
-        mode={mode}
-        onModeChange={(next) => {
-          setMode(next);
-          setError(null);
-          setAccepted(null);
-        }}
         pending={pending}
         error={error}
         onSubmit={(values) => void submit(values)}
       />
       <SceneControls
-        title={mode === "login" ? "登录" : "注册"}
+        title="登录"
         fail={fail}
         onFailChange={setFail}
         status={accepted ? `演示：${accepted.email} 通过表单校验，未创建真实会话。` : undefined}

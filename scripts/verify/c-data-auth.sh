@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -11,6 +11,7 @@ import { createRequire } from 'node:module'
 import { mkdirSync, openSync, closeSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { resolve, join } from 'node:path'
 import net from 'node:net'
+import { seedTestAccount, writeCurlCookieJar } from './scripts/verify/lib/test-account.mjs'
 
 const logDir = resolve('.verify/c-data-auth')
 mkdirSync(logDir, { recursive: true })
@@ -193,10 +194,9 @@ try {
 
   const password = randomBytes(24).toString('base64url')
   const email = 'http-human@example.test'
-  const signup = await curl('/api/auth/sign-up/email', 'signup', { cookie: true, body: { email, password, name: 'HTTP Human' } })
-  assert.equal(signup.status, 200, signup.text)
-  assert.match(readFileSync(join(logDir, 'signup.headers'), 'utf8'), /set-cookie: .*session_token=/i)
-  pass('curl signup with Origin', 'HTTP 200; session cookie set')
+  const httpAccount = await seedTestAccount(env, 'http-human', { name: 'HTTP Human', email, password })
+  await writeCurlCookieJar(join(logDir, 'cookies.txt'), httpAccount.cookie)
+  pass('fixture-seeded HTTP human session', `user=${httpAccount.userId}; cookie jar ready`)
   const session = await curl('/api/auth/get-session', 'session', { cookie: true })
   assert.equal(session.status, 200)
   assert.equal(JSON.parse(session.text).user.email, email)
@@ -248,7 +248,7 @@ try {
   assert.equal(serverFnNoOrigin.error.code, 'forbidden')
   assert.equal(result(await curl(protectedPath, 'protected-after-rejected-logout', { cookie: true })).ok, true)
   pass('server function requires Origin', 'HTTP 200 forbidden; rejected logout preserves session')
-  const invalid = result(await curl(authenticatePath, 'invalid-input', { body: await toJSONAsync({ data: { action: 'register', email: 'invalid', password: 'short', name: '' } }) }))
+  const invalid = result(await curl(authenticatePath, 'invalid-input', { body: await toJSONAsync({ data: { action: 'login', email: 'invalid', password: 'short' } }) }))
   assert.equal(invalid.ok, false)
   assert.equal(invalid.error.code, 'validation_failed')
   assert(!JSON.stringify(invalid).includes('short'))
@@ -270,11 +270,10 @@ try {
     await tab.getByTestId('session-email').waitFor({ state: 'detached' })
     return shown
   }
+  await seedTestAccount(env, 'browser-human', { name: 'Browser Human', email: 'browser-human@example.test', password })
   await tab.goto(base)
   await tab.waitForURL(`${base}/login`)
   await tab.getByTestId('auth-screen').waitFor()
-  await tab.getByTestId('register-tab').click()
-  await tab.getByLabel('姓名', { exact: true }).fill('Browser Human')
   await tab.getByLabel('邮箱', { exact: true }).fill('browser-human@example.test')
   await tab.getByLabel('密码', { exact: true }).fill(password)
   await tab.getByTestId('auth-submit').click()
@@ -286,7 +285,7 @@ try {
   await chats()
   assert.equal(await identity(), 'browser-human@example.test')
   await tab.screenshot({ path: join(logDir, 'authenticated.png') })
-  pass('Chromium register and protected reload', 'authenticated.png')
+  pass('Chromium seeded login and protected reload', 'authenticated.png')
   await tab.getByTestId('account-menu').click()
   await tab.getByTestId('sign-out').click()
   await tab.waitForURL(`${base}/login`)
@@ -319,7 +318,7 @@ try {
     assert.equal(db.prepare("SELECT count(*) AS count FROM chat WHERE kind = 'crew'").get().count, 2);
     console.log('users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=2'); db.close();
   `], 'default-project.log')
-  pass('registration creates one default Project, Agent and crew per Human', 'users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=2')
+  pass('seeded accounts bootstrap one default Project, Agent and crew per Human', 'users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=2')
   stop(server)
   await server.completion
   children.delete(server)

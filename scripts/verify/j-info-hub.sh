@@ -3,13 +3,14 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { closeSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import net from 'node:net'
+import { seedTestAccount, writeCurlCookieJar } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/j-info-hub')
 mkdirSync(directory, { recursive: true })
@@ -178,25 +179,28 @@ try {
   assert(anonymousChat.text.includes('unauthorized'), '未登录调用 getChatInfoFn 必须返回 unauthorized 载荷')
   pass('未登录调用两个 Info Hub boundary 返回 unauthorized', { hub: anonymousHub.requestId, chat: anonymousChat.requestId })
 
+  const emailA = `j-info-hub-a-${Date.now()}@example.test`
+  const passwordA = randomBytes(24).toString('hex')
+  const adminA = await seedTestAccount(environment, 'j-info-hub-a', { name: 'P2-J 验收用户 A', email: emailA, password: passwordA })
+  writeCurlCookieJar(join(directory, 'cookies.txt'), adminA.cookie)
+  pass('fixture seed 管理员 A 并保存会话 cookie', { userId: adminA.userId, cookies: 'cookies.txt' })
   assert(statSync(databaseUrl).size > 0, '真实 SQLite 文件必须存在')
-  const browser = await bounded(launch(process.execPath, ['scripts/browser/j-info-hub-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, INFO_HUB_STATE_FILE: stateFile }), 300000)
+  const browser = await bounded(launch(process.execPath, ['scripts/browser/j-info-hub-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, INFO_HUB_STATE_FILE: stateFile, SPROUT_TEST_EMAIL: emailA, SPROUT_TEST_PASSWORD: passwordA }), 300000)
   assert.equal(browser.code, 0, `浏览器流程失败；见 browser.log:\n${readFileSync(join(directory, 'browser.log'), 'utf8')}`)
   pass('真实 Chromium 流程', { log: 'browser.log', screenshots: `${process.env.SPROUT_UI_EVIDENCE_DIR ?? '.verify/j-info-hub/evidence'}/p2-j-*.png` })
 
-  const resumeBrowser = await bounded(launch(process.execPath, ['scripts/browser/info-hub-resume-flow.mjs'], 'resume-browser.log', { ...environment, BASE_URL: base }), 60000)
+  const resumeBrowser = await bounded(launch(process.execPath, ['scripts/browser/info-hub-resume-flow.mjs'], 'resume-browser.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: emailA, SPROUT_TEST_PASSWORD: passwordA }), 60000)
   assert.equal(resumeBrowser.code, 0, `恢复事件浏览器流程失败；见 resume-browser.log:\n${readFileSync(join(directory, 'resume-browser.log'), 'utf8')}`)
   pass('Info Hub resume 去重后继续轮询', { log: 'resume-browser.log' })
 
   const state = JSON.parse(readFileSync(stateFile, 'utf8'))
   assert.match(state.projectId, /^prj_/, '状态文件必须记录 projectId')
   assert.match(state.chatId, /^cnv_/, '状态文件必须记录 chatId')
-  const password = randomBytes(24).toString('base64url')
-  const signupB = await curl(`${base}/api/auth/sign-up/email`, 'signup-b', {
-    jar: 'cookies-b.txt',
-    header: [origin],
-    body: JSON.stringify({ email: `j-info-hub-b-${Date.now()}@example.test`, password, name: 'P2-J 验收用户 B' }),
-  })
-  assert.equal(signupB.status, 200, signupB.text)
+  const passwordB = randomBytes(24).toString('hex')
+  const emailB = `j-info-hub-b-${Date.now()}@example.test`
+  const memberB = await seedTestAccount(environment, 'j-info-hub-b', { name: 'P2-J 验收用户 B', email: emailB, password: passwordB })
+  writeCurlCookieJar(join(directory, 'cookies-b.txt'), memberB.cookie)
+  pass('fixture seed 成员 B 并保存会话 cookie', { userId: memberB.userId, cookies: 'cookies-b.txt' })
   const callB = { jar: 'cookies-b.txt', header: serverFnHeaders }
   const hubB = await curl(`${base}/_serverFn/${ids.getProjectInfoHubFn}`, 'info-hub-cross-hub', {
     ...callB,

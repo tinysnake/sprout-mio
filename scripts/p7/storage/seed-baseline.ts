@@ -1,15 +1,18 @@
-// F8a 数据集：真实注册会话、一个额外 Project 和 212 条诊断行，供本地 HTTP 分页读取测量。
+// F8a 数据集：fixture 账号会话、一个额外 Project 和 212 条诊断行，供本地 HTTP 分页读取测量。
 import { ID_PREFIXES, newId } from "../../../src/contracts/ids";
 import { sqlite } from "../../../src/db";
 import { migrateDatabase } from "../../../src/db/migrate";
 import { createProject } from "../../../src/domain/project";
-import { auth } from "../../../src/lib/auth";
+import { initializeAdministrator } from "../../../src/domain/instance-setup";
 
 const email = process.env.SEED_EMAIL ?? "baseline@sprout.test";
 const password = process.env.SEED_PASSWORD ?? "snapshot-password-9f4c";
 migrateDatabase();
-const signedUp = await auth.api.signUpEmail({ body: { email, password, name: "Baseline Human" } });
-const ctx = { userId: signedUp.user.id, requestId: newId(ID_PREFIXES.request) };
+const initialized = await initializeAdministrator(
+  { email, password, name: "Baseline Human" },
+  newId(ID_PREFIXES.request),
+);
+const ctx = { userId: initialized.userId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "基线项目" }, ctx);
 const listRequestId = newId(ID_PREFIXES.request);
 const insert = sqlite.prepare(
@@ -41,7 +44,7 @@ console.log(
     JSON.stringify({
       email,
       password,
-      userId: signedUp.user.id,
+      userId: initialized.userId,
       projectId: project.id,
       listRequestId,
     }),

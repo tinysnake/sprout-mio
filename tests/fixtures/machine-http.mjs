@@ -19,6 +19,7 @@ import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import Database from "better-sqlite3";
 import { chromium } from "playwright";
+import { seedTestAccount } from "./seed-account.mjs";
 
 const startRequire = createRequire(import.meta.resolve("@tanstack/react-start"));
 const clientRequire = createRequire(
@@ -263,21 +264,11 @@ try {
   sqlite = new Database(database);
   fnIds = ids();
   assert(fnIds.createMachineFn, "Machine RPC must be emitted in production");
-  const signup = await json(
-    "/api/auth/sign-up/email",
-    {
-      email: `machine-${randomUUID()}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-      name: "Machine verifier",
-    },
-    { origin: base },
-  );
-  assert.equal(signup.response.status, 200, "real HTTP signup");
-  cookie = signup.response.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
-  assert(cookie);
+  const verifier = seedTestAccount(env, "machine-verifier", {
+    email: `machine-${randomUUID()}@example.test`,
+    name: "Machine verifier",
+  });
+  cookie = verifier.cookie;
   assert.equal((await rpc("createMachineFn", { name: "anon" }, "")).error.code, "unauthorized");
   assert.equal((await rpc("createMachineFn", { name: " " })).error.code, "validation_failed");
   const created = await rpc("createMachineFn", { name: "Real POSIX" });
@@ -476,19 +467,11 @@ try {
       .prepare("SELECT high_water FROM machine_connection_counter WHERE machine_id=?")
       .get(machineId).high_water,
   });
-  const signupOther = await json(
-    "/api/auth/sign-up/email",
-    {
-      email: `other-${randomUUID()}@example.test`,
-      password: randomBytes(24).toString("base64url"),
-      name: "Other",
-    },
-    { origin: base },
-  );
-  const otherCookie = signupOther.response.headers
-    .getSetCookie()
-    .map((c) => c.split(";")[0])
-    .join("; ");
+  const other = seedTestAccount(env, "machine-other", {
+    email: `other-${randomUUID()}@example.test`,
+    name: "Other",
+  });
+  const otherCookie = other.cookie;
   assert.equal((await rpc("getMachineFn", { machineId }, otherCookie)).error.code, "not_found");
   const rootWrite = { machineId, directory: artifactDir, expectedRevision: 2 };
   assert.equal(

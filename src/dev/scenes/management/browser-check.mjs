@@ -72,23 +72,21 @@ await check("login_light_desktop", async () => {
   await context.close();
 });
 
-await check("login_register_mode_and_error", async () => {
+await check("login_validation_error", async () => {
   const { context, page } = await open({ scene: "login", width: 390, height: 844 });
-  await test(page, "register-tab").click();
-  await page.locator("#name").waitFor();
-  await page.locator("#name").fill("林澈");
+  await page.locator("#email").waitFor();
   await page.locator("#email").fill("lin@example.com");
   await page.locator("#password").fill("SproutMio2026");
-  await shot(page, "light-390-login-register");
+  await shot(page, "light-390-login");
   await test(page, "scene-fail").check();
   await test(page, "auth-submit").click();
   await test(page, "auth-error").waitFor({ timeout: 5000 });
   const text = await test(page, "auth-error").innerText();
   await shot(page, "light-390-login-error");
   record(
-    "login_register_mode_and_error",
+    "login_validation_error",
     /邮箱或密码不正确/.test(text) && /req_/.test(text),
-    "注册模式渲染姓名输入，失败展示错误与 requestId",
+    "登录失败展示错误与 requestId",
   );
   await context.close();
 });

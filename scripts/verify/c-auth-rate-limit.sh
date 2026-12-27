@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -12,6 +12,7 @@ import { mkdirSync, openSync, closeSync, readFileSync, readdirSync, rmSync, writ
 import { resolve, join } from 'node:path'
 import net from 'node:net'
 import Database from 'better-sqlite3'
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/c-auth-rate-limit')
 mkdirSync(directory, { recursive: true })
@@ -107,7 +108,7 @@ try {
   }
   const email = 'normal@example.test'
   const password = randomBytes(24).toString('base64url')
-  assert.equal((await request('/api/auth/sign-up/email', { email, password, name: 'Rate limit verifier' })).status, 200)
+  await seedTestAccount(env, 'normal', { name: 'Rate limit verifier', email, password })
   assert.equal((await authenticate({ action: 'login', email, password })).ok, true)
   pass('normal password login through server function', 'HTTP 200 ok=true')
   const wrongPassword = 'incorrect-password-for-rate-limit'
@@ -123,9 +124,9 @@ try {
   }, `198.51.100.${index + 10}`)))
   assert.equal(concurrent.filter((result) => result.error?.code === 'unauthorized').length, 2)
   assert.equal(concurrent.filter((result) => result.error?.code === 'too_many_requests').length, 2)
-  const register = await authenticate({ action: 'register', email: target, password, name: 'Blocked registration' })
-  assert.equal(register.error?.code, 'too_many_requests')
-  pass('concurrent attempts and action switching', 'exactly 2 dispatched, 2 limited; register shares exhausted account budget')
+  const switchedLogin = await authenticate({ action: 'login', email: target, password }, '198.51.100.2')
+  assert.equal(switchedLogin.error?.code, 'too_many_requests')
+  pass('concurrent attempts and account budget', 'exactly 2 dispatched, 2 limited; subsequent login shares exhausted account budget')
   const httpIp = '198.51.100.30'
   assert.equal((await request('/api/auth/sign-in/email', { email, password }, httpIp)).status, 200)
   assert.equal((await request('/api/auth/sign-in/email', { email, password: wrongPassword }, httpIp)).status, 401)
@@ -136,19 +137,19 @@ try {
   pass('explicit Better Auth HTTP policy', 'same IP: normal login 200, failed login 401, next request 429; different IP: 401 with independent budget')
   database = new Database(databaseUrl)
   const diagnostics = database.prepare("SELECT level, request_id, message, data FROM diagnostic_event WHERE event = 'auth.rate_limited'").all()
-  const rejected = [limited, ...concurrent.filter((result) => result.error?.code === 'too_many_requests'), register]
+  const rejected = [limited, ...concurrent.filter((result) => result.error?.code === 'too_many_requests'), switchedLogin]
   assert.equal(diagnostics.length, rejected.length)
   for (const result of rejected) {
     const row = diagnostics.find((row) => row.request_id === result.requestId)
     assert(row, 'safe diagnostic correlated to rejection')
     assert.equal(row.level, 'warn')
     assert.equal(row.message, '尝试过于频繁，请稍后再试')
-    assert.deepEqual(JSON.parse(row.data), { action: result === register ? 'register' : 'login' })
+    assert.deepEqual(JSON.parse(row.data), { action: 'login' })
   }
   const safe = JSON.stringify({ rejected, diagnostics })
   for (const secret of [email, target, password, wrongPassword, '198.51.100.']) assert(!safe.includes(secret))
   assert.equal(database.prepare('SELECT count(*) AS count FROM user').get().count, 1)
-  pass('safe rejection and diagnostics', `${diagnostics.length} warn events; action only; no credentials, raw IP or account key; rejected register created no user`)
+  pass('safe rejection and diagnostics', `${diagnostics.length} warn events; action only; no credentials, raw IP or account key`)
   kill(server)
   await bounded(server, 10000)
   const restarted = launch(process.execPath, ['.output/server/index.mjs'], 'global-budget-server.log', {

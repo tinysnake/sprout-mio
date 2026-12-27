@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { chromium } from "playwright";
+import { ensureAdminSession, resolveAuthCredentials } from "./auth-flow.mjs";
 import {
   chatInspectorPath,
   createProject,
@@ -28,8 +29,8 @@ async function check(name, fn) {
       (result) =>
         !result.passed &&
         [
-          "register_sets_session",
-          "register_and_create_project",
+          "admin_session_ready",
+          "admin_session_creates_project",
           "create_project_switches_to_new_chats",
         ].includes(result.name),
     )
@@ -65,8 +66,11 @@ page.on("console", (message) => {
 page.on("pageerror", (error) => consoleErrors.push(String(error)));
 
 const stamp = Date.now();
-const email = `j-info-hub-${stamp}@example.test`;
-const password = "test-pass-p2-d-info-hub";
+const auth = resolveAuthCredentials({
+  email: `j-info-hub-${stamp}@example.test`,
+  password: "test-pass-p2-d-info-hub",
+  name: "P2-J 验收",
+});
 const projectName = `P2-J 验收 ${stamp}`;
 const joinedName = `P2-J Agent ${stamp}`;
 const outsiderName = `P2-J Outsider ${stamp}`;
@@ -86,7 +90,7 @@ async function createProfile(name, persona) {
   await page.fill('[data-testid="agent-name-input"]', name);
   await page.fill('[data-testid="agent-persona-input"]', persona);
   await page.click('[data-testid="agent-submit"]');
-  // 注册已播种一个默认 profile，等本次新建的出现在列表里。
+  // fixture 已播种一个默认 profile，等本次新建的出现在列表里。
   await page.waitForFunction(
     (target) =>
       [...document.querySelectorAll('[data-testid="agent-item-name"]')].some(
@@ -103,22 +107,15 @@ async function createProfile(name, persona) {
   return id;
 }
 
-await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-await page.waitForSelector('input[name="email"]', { timeout: 20000 });
-
-await check("register_and_create_project", async () => {
-  await page.getByTestId("register-tab").click();
-  await page.fill('input[name="name"]', "P2-J 验收");
-  await page.fill('input[name="email"]', email);
-  await page.fill('input[name="password"]', password);
-  await page.click('button[type="submit"]');
+await check("admin_session_creates_project", async () => {
+  await ensureAdminSession(page, { ...auth, base: BASE });
   await waitForChats(page);
   project = await createProject(page, { name: projectName, description: "P2 Info Hub 验收" });
   projectPath = project.path;
   record(
-    "register_and_create_project",
+    "admin_session_creates_project",
     pathOf() === `${projectPath}/chats`,
-    `注册登录并创建 ${projectName}，落到 ${pathOf()}`,
+    `管理员会话创建 ${projectName}，落到 ${pathOf()}`,
   );
 });
 
@@ -136,7 +133,7 @@ await check("create_two_profiles_join_one", async () => {
   await page.waitForSelector('[data-testid="add-member-select"]', { timeout: 20000 });
   await page.selectOption('[data-testid="add-member-select"]', { label: joinedName });
   await page.click('[data-testid="add-member-submit"]');
-  // 注册播种的默认 Agent 已是成员，等本次加入的那个出现即可。
+  // fixture 播种的默认 Agent 已是成员，等本次加入的那个出现即可。
   await page.waitForFunction(
     (name) =>
       [...document.querySelectorAll('[data-testid="member-item-name"]')].some(

@@ -1,14 +1,22 @@
 // 真实接入核对：在真实 dev server + 真实 SQLite 上走登录、Agent、Members、Settings。
 // 运行：先起 dev server（真实数据库），再
 //   APP_URL=http://localhost:3061 node src/dev/scenes/management/real-flow-check.mjs
+// 已初始化的 dev server 请同时设置 SPROUT_TEST_EMAIL / SPROUT_TEST_PASSWORD。
 import { mkdirSync } from "node:fs";
 import { chromium } from "playwright";
+import {
+  ensureAdminSession,
+  resolveAuthCredentials,
+} from "../../../../scripts/browser/auth-flow.mjs";
 
 const BASE = process.env.APP_URL ?? "http://localhost:3061";
 const EVIDENCE = process.env.APP_EVIDENCE ?? "/tmp/ui-migrate-management/real/";
 const stamp = Date.now().toString(36);
-const email = `u3-${stamp}@example.com`;
-const password = "SproutMio2026";
+const adminAuth = resolveAuthCredentials({
+  email: `u3-${stamp}@example.com`,
+  password: "SproutMio2026",
+  name: "UI 迁移验收",
+});
 const results = [];
 
 function record(name, passed, detail) {
@@ -42,16 +50,10 @@ const shot = async (name) => {
 };
 
 let projectId = "";
-await check("register_and_land_on_project", async () => {
-  await page.goto(`${BASE}/login`, { waitUntil: "domcontentloaded" });
-  await test("auth-title").waitFor();
-  await test("register-tab").click();
-  await page.locator("#name").fill("UI 迁移验收");
-  await page.locator("#email").fill(email);
-  await page.locator("#password").fill(password);
-  await shot("01-login-register");
-  await test("auth-submit").click();
-  // 注册会播种一个 Project，因此 /projects 直接分发到它的 Chats；只等最终地址，
+await check("auth_and_land_on_project", async () => {
+  await ensureAdminSession(page, { ...adminAuth, base: BASE });
+  await shot("01-auth");
+  // 首次 setup 会播种一个 Project，因此 /projects 直接分发到它的 Chats；只等最终地址，
   // 不等中间的 /projects，否则会在分发完成前取不到 projectId。
   await page.waitForURL((url) => /^\/projects\/[^/]+\/chats/.test(url.pathname), {
     timeout: 20000,
@@ -66,11 +68,11 @@ await check("register_and_land_on_project", async () => {
     return fromPath ?? localStorage.getItem("sprout:last-project") ?? "";
   });
   if (!projectId) throw new Error(`无法确定 Project：${page.url()}`);
-  await shot("02-registered-project-chats");
+  await shot("02-auth-project-chats");
   record(
-    "register_and_land_on_project",
+    "auth_and_land_on_project",
     projectId.startsWith("prj_"),
-    `注册后落到 ${new URL(page.url()).pathname}`,
+    `登录或初始化后落到 ${new URL(page.url()).pathname}`,
   );
 });
 

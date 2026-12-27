@@ -177,15 +177,15 @@ try {
         expression: `Object.defineProperty(document, "visibilityState", { configurable: true, value: "${value}" }); document.dispatchEvent(new Event("visibilitychange"))`,
       });
 
-    // 真实注册 → 建 Project → 建 Agent → 加入 → 起 DM。
+    // 首次 /setup 初始化管理员 → 建 Project → 建 Agent → 加入 → 起 DM。
     const stamp = Date.now();
     await page.goto(`${base}/login`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector('input[name="email"]', { timeout: 30000 });
-    await page.getByTestId("register-tab").click();
-    await page.fill('input[name="name"]', "P6b 接线验收");
-    await page.fill('input[name="email"]', `p6b-wiring-${stamp}@example.test`);
-    await page.fill('input[name="password"]', randomBytes(18).toString("base64url"));
-    await page.click('button[type="submit"]');
+    await page.waitForSelector('input[name="confirmPassword"]', { timeout: 30000 });
+    await page.fill("#name", "P6b 接线验收");
+    await page.fill("#email", `p6b-wiring-${stamp}@example.test`);
+    await page.fill("#password", randomBytes(18).toString("hex"));
+    await page.fill("##confirmPassword", await page.inputValue("#password"));
+    await page.click('[data-testid="setup-submit"]');
     await page.waitForURL((url) => /^\/projects\/prj_[0-9a-f]{8,16}\/chats$/.test(url.pathname), {
       timeout: 30000,
     });

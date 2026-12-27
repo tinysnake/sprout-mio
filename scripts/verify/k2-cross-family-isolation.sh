@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 export no_proxy=localhost,127.0.0.1
 export NO_PROXY="$no_proxy"
-node --input-type=module <<'JS'
+node --import tsx --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
@@ -12,6 +12,7 @@ import { createRequire } from 'node:module'
 import net from 'node:net'
 import { join, resolve } from 'node:path'
 import Database from 'better-sqlite3'
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/k2-cross-family-isolation')
 mkdirSync(directory, { recursive: true })
@@ -92,27 +93,19 @@ const clientRequire = createRequire(startRequire.resolve('@tanstack/start-client
 const { fromCrossJSON, toCrossJSON } = clientRequire('seroval')
 
 let ids
-async function signUp(label) {
+async function seedAccount(label) {
   const email = `k2-${label}-${randomBytes(8).toString('hex')}@example.test`
-  const password = randomBytes(24).toString('base64url')
-  const response = await fetch(`${base}/api/auth/sign-up/email`, {
-    method: 'POST',
-    headers: { Origin: base, 'content-type': 'application/json' },
-    body: JSON.stringify({ email, password, name: `K2 ${label.toUpperCase()} 用户` }),
-    signal: AbortSignal.timeout(20000),
-  })
-  assert.equal(response.status, 200, `sign-up ${label} status`)
-  const sessionCookie = response.headers.getSetCookie().find((entry) => entry.includes('session_token='))
-  assert(sessionCookie, `sign-up ${label} session cookie`)
-  const cookie = sessionCookie.split(';')[0]
+  const name = `K2 ${label.toUpperCase()} 用户`
+  const account = await seedTestAccount(environment, `k2-${label}`, { name, email })
   const session = await fetch(`${base}/api/auth/get-session`, {
-    headers: { Origin: base, Cookie: cookie },
+    headers: { Origin: base, Cookie: account.cookie },
     signal: AbortSignal.timeout(20000),
   })
   assert.equal(session.status, 200, `get-session ${label} status`)
   const body = await session.json()
   assert.equal(body.user.email, email, `get-session ${label} email`)
-  return { cookie, user: { id: body.user.id, name: body.user.name, email: body.user.email } }
+  assert.equal(body.user.id, account.userId, `get-session ${label} id`)
+  return { cookie: account.cookie, user: { id: body.user.id, name: body.user.name, email: body.user.email } }
 }
 async function call(jar, name, input, label, method = 'POST') {
   assert(ids[name], `built server function ${name} missing`)
@@ -174,8 +167,8 @@ try {
   assert.match(ready.bootId, /^boot_/)
   record('production_server_ready', true, { bootId: ready.bootId })
 
-  const A = await signUp('a')
-  const B = await signUp('b')
+  const A = await seedAccount('a')
+  const B = await seedAccount('b')
   record('two_real_accounts_two_sessions', true, { A: A.user.id, B: B.user.id })
 
   const aName = `K2-A Project ${randomBytes(4).toString('hex')}`
@@ -340,7 +333,7 @@ try {
   await check('enum_listProjects_returns_only_B', async () => {
     const { value, body } = await call(B, 'listProjectsFn', {}, 'enum-listProjects', 'GET')
     assert.equal(value.ok, true)
-    // B 注册时拿到一个默认 Project，所以列表含它自己建的那个和默认项，但不含 A 的。
+    // B 的 fixture 账号拿到一个默认 Project，所以列表含它自己建的那个和默认项，但不含 A 的。
     const ids = value.data.map((entry) => entry.id)
     assert(ids.includes(bProject.data.id), 'B must see its own project')
     assert(!ids.includes(aProject.data.id), 'B must not see A project')

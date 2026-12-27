@@ -132,7 +132,7 @@ Machine 是远端 Worker，注册与连接是两件事：
 | `scripts/deploy/verify.sh <instance>` | 校验实例后置状态 |
 | `scripts/deploy/selftest.sh` | 在临时运行根目录里把上面整条链路跑一遍 |
 | `scripts/deploy/rehearse.sh` | 用本地裸远端演练首次部署、升级、回滚三条路径 |
-| `scripts/deploy/reset-password.sh <实例> <邮箱>` | 直接改某个账号的密码，不依赖发信服务 |
+| `scripts/deploy/reset-password.sh <实例>` | 为管理员生成 15 分钟有效的一次性密码重置链接，不依赖发信服务 |
 | `scripts/deploy/launchd.sh install\|uninstall\|status [实例]` | 用 launchd 托管实例：开机自启、崩溃重起 |
 | `scripts/deploy/serve.sh <实例>` | 前台跑实例，供 launchd 调用 |
 | `scripts/worker/package.sh <输出目录>` | 从构建产物里取出两个文件并校验只依赖 node 内置模块 |
@@ -251,15 +251,22 @@ prod 升级之后 Worker 要单独跟一次：`worker.sh prepare prod <新 tag>`
 
 ## 账号
 
-实例不预置账号。第一次打开 `/login` 切到「注册」，填名字、邮箱、密码，这个账号就是 Human（Project 创建者）。注册接口在部署后是开着的，谁走到这个地址谁都能注册；实例只在局域网内时这是可接受的，对外暴露前要先加限制。
+实例不开放公开注册。第一次打开任意页面会跳转到 `/setup`，由第一位访问者创建管理员账号；提交成功后初始化入口立即关闭，之后再访问 `/setup` 返回 404。后端数据库层会拒绝第二次初始化，不依赖前端跳转。全新实例在完成管理员初始化前不要直接暴露到公网，否则首位访问者可能抢先占据管理员账号。
 
-忘记密码不发邮件，用脚本改：
+从旧版升级时，旧库只有一个账号会直接成为管理员；如果旧库已有多个账号，迁移不会猜测管理员，会清空旧密码并撤销全部旧会话，同时保留关闭状态，即使账号被清空也不会重新开放初始化入口。此时先由运维确认账号，再明确指定管理员并重置密码：
 
 ```bash
-bash scripts/deploy/reset-password.sh prod you@example.com
+bash scripts/deploy/select-admin.sh prod <管理员邮箱>
+bash scripts/deploy/reset-password.sh prod
 ```
 
-它借实例自己那份 `better-auth` 算哈希，直接写 `account.password`，所以和登录接口用的是同一套算法。
+当前只支持这一个管理员账号。忘记密码不发邮件，由宿主机生成一次性重置链接：
+
+```bash
+bash scripts/deploy/reset-password.sh prod
+```
+
+命令只打印一次 `APP_ORIGIN/reset-password#token=...`，链接 15 分钟内有效，再次运行会让旧链接失效。打开链接设置新密码后，管理员的所有已登录会话会退出，需要用新密码重新登录；初始化入口不会重新打开。管理员记录被删除时只能从备份恢复。
 
 ## 反向代理与 PWA
 

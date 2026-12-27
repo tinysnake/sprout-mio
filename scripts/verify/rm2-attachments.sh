@@ -26,6 +26,7 @@ import { join, resolve } from 'node:path'
 import net from 'node:net'
 import { deflateSync } from 'node:zlib'
 import { chromium } from 'playwright'
+import { seedTestAccount } from './scripts/verify/lib/test-account.mjs'
 
 const directory = resolve('.verify/rm2-attachments')
 const evidence = join(directory, 'evidence')
@@ -326,13 +327,13 @@ try {
   })
   const origin = `${base}/login`
   await page.goto(origin)
-  await test('register-tab').waitFor()
-  await test('register-tab').click()
+  await page.locator('input[name="confirmPassword"]').waitFor()
   const email = `rm2-attach-${Date.now()}@example.test`
-  await page.locator('input[name="name"]').fill('RM2 附件验收')
-  await page.locator('input[name="email"]').fill(email)
-  await page.locator('input[name="password"]').fill(`${randomBytes(24).toString('base64url')}aA1!`)
-  await page.locator('button[type="submit"]').click()
+  await page.locator('#name').fill('RM2 附件验收')
+  await page.locator('#email').fill(email)
+  await page.locator('#password').fill(`${randomBytes(24).toString('base64url')}aA1!`)
+  await page.locator('##confirmPassword').fill(await page.locator('#password').inputValue())
+  await page.getByTestId('setup-submit').click()
   const { createProject, waitForChats } = await import('./scripts/browser/ui-navigation.mjs')
   await waitForChats(page)
   const project = await createProject(page, { name: `RM2 附件 ${Date.now()}`, description: '真实附件与引用门禁' })
@@ -723,12 +724,14 @@ try {
 
     const stranger = await browser.newContext({ viewport: { width: 1280, height: 900 } })
     const other = await stranger.newPage()
+    const strangerEmail = `rm2-stranger-${Date.now()}@example.test`
+    const strangerPassword = `${randomBytes(24).toString('hex')}aA1!`
+    await seedTestAccount(process.env, 'rm2-stranger', { name: 'RM2 路人', email: strangerEmail, password: strangerPassword })
     await other.goto(`${base}/login`)
-    await other.getByTestId('register-tab').click()
-    await other.locator('input[name="name"]').fill('RM2 路人')
-    await other.locator('input[name="email"]').fill(`rm2-stranger-${Date.now()}@example.test`)
-    await other.locator('input[name="password"]').fill(`${randomBytes(24).toString('base64url')}aA1!`)
-    await other.locator('button[type="submit"]').click()
+    await other.getByTestId('auth-screen').waitFor()
+    await other.locator('#email').fill(strangerEmail)
+    await other.locator('#password').fill(strangerPassword)
+    await other.getByTestId('auth-submit').click()
     await other.getByTestId('chat-list-content').waitFor()
     const cross = await stranger.request.get(`${base}/api/attachments/${target.id}`)
     assert.ok([403, 404].includes(cross.status()), `跨 Project 读取应被拒：${cross.status()}`)

@@ -809,7 +809,7 @@ describe("项目小助理负责人与协作", () => {
     expect(failedRunIds.every((id) => !!id)).toBe(true);
   });
 
-  it("注册 bootstrap 直接插入默认小助理成员并设为固定 Project Lead", async () => {
+  it("账号 bootstrap 直接插入默认小助理成员并设为固定 Project Lead", async () => {
     const { createDefaultProjectForHuman } = await import("../src/domain/bootstrap");
     sqlite
       .prepare(

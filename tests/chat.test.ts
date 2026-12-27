@@ -109,19 +109,14 @@ beforeAll(() => {
       const { migrateDatabase } = await import("./src/db/migrate.ts");
       migrateDatabase();
       const { auth } = await import("./src/lib/auth.ts");
+      const { createTestAccount } = await import("./tests/fixtures/accounts.ts");
       const projects = await import("./src/server/functions/project.ts");
       const agents = await import("./src/server/functions/agent.ts");
       const chats = await import("./src/server/functions/chat.ts");
       const domain = await import("./src/domain/chat.ts");
       const code = (result) => result.ok ? "ok" : result.error.code;
       const fields = (result) => Object.keys(result.fieldErrors ?? {}).sort();
-      const signUp = async (tag) => {
-        const result = await auth.api.signUpEmail({
-          body: { email: tag + "-" + Date.now() + "@example.test", password: "test-pass-p2-c-chat", name: tag },
-          returnHeaders: true,
-        });
-        return { headers: new Headers({ cookie: result.headers.get("set-cookie").split(";")[0] }), userId: result.response.user.id };
-      };
+      const signUp = (tag) => createTestAccount(tag);
       const userA = await signUp("chat-a");
       const userB = await signUp("chat-b");
       const project = await projects.createProjectBoundary({ name: "A 的对话 Project" }, userA.headers, "req_c1");
