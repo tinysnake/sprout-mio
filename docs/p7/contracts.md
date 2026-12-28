@@ -89,7 +89,7 @@ P6a 交付的 `ChatContinuationData`（`src/server/functions/chat-continuation.t
 - 项目设置的「Pi 模型」标签页只读写当前 Project profile 的 `auth.json` 与 `models.json`；所有读写、登录会话、验证与删除服务端函数都先做 Project 授权，跨用户或非成员请求按既有错误边界拒绝。宿主 `agentDir` 仍只提供 Pi SDK/version，宿主 `auth.json`、`models.json`、环境变量回退语义不在本单元变更范围。
 - 登录/退出由宿主侧 runtime 与交互桥完成。`AuthPrompt`/`AuthEvent` 经白名单清洗后传给浏览器：提示不含敏感默认值，事件不含 token/密钥原文；状态只展示凭据类型、账号（若可用）与掩码。服务端不把原始密钥写入响应或日志。取消、超时、所有者变化或完成都会中止并释放 login runtime，后续读取/回答返回冲突或不可见。
 - 浏览器重定向回调固定为 `/api/pi-auth/callback`，由会话登记的回调与 `state` 校验；可捕获时接管回调并把成功/失败安全送回登录对话框，提供 `manual_code` 回退用于无法回调或设备码场景。缺少/错误会话参数的 GET 请求返回无脚本的安全 HTML 错误页，不泄露内部状态。
-- 自定义 provider 配置映射到 Pi SDK 的 `models.json` `providers`（OpenAI-compatible `openai-completions`），API key 存当前 Project `auth.json`。列表、编辑、删除与预置 provider 冲突/重复模型/URL/缺失认证校验都在服务端执行；模型目录与测试服务按项目 profile 发现自定义模型，不返回密钥原文。
+- 自定义 provider 配置映射到 Pi SDK 的 `models.json` `providers`，API 类型支持 `openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`；API key 存当前 Project `auth.json`。列表、编辑、删除与预置 provider 冲突/重复模型/URL/缺失认证校验都在服务端执行；模型获取服务按所选协议调用模型列表接口（OpenAI Responses/Chat 兼容 `GET /models`、Anthropic `/v1/models` 分页、Gemini `/models` 分页），限超时/大小/数量并清理错误，不写入配置文件、不返回密钥原文，且编辑时复用已存 key 只允许自定义 provider ID。模型目录与测试服务按项目 profile 发现自定义模型。
 - 本单元不提供全局 Pi 配置导入界面（Phase 4），也不改变 Phase 1 的 profile 隔离、宿主环境变量凭据回退语义与既有技能/资源继承边界。
 
 ## sprout_status 的事实

@@ -1,7 +1,9 @@
 import {
   piProviderValidationSchema,
   projectPiStateSchema,
+  type FetchProjectPiModelsData,
   type PiCustomProvider,
+  type PiFetchedModel,
   type PiProvider,
   type PiProviderValidation,
   type ProjectPiState,
@@ -20,6 +22,7 @@ import {
   withoutCustomProvider,
   writeProjectPiModelsConfig,
 } from "../../domain/project-pi";
+import { discoverProviderModels } from "./provider-models";
 import type { PiBaseRuntime, PiCredentialLike, PiCredentialStore } from "./provider-runtime";
 import {
   createProjectPiRuntime,
@@ -216,6 +219,34 @@ function credentialHasApiKey(credential: PiCredentialLike | undefined): boolean 
     typeof credential.key === "string" &&
     credential.key.length > 0
   );
+}
+
+export async function fetchProjectPiCustomProviderModels(
+  input: FetchProjectPiModelsData,
+  ctx: ProjectContext,
+): Promise<PiFetchedModel[]> {
+  getProjectProfile(input.projectId, ctx);
+  let apiKey = input.apiKey?.trim();
+  if (!apiKey && input.providerId) {
+    const reserved = await reservedProviderIds();
+    const inspect = inspectProjectPiModelsConfig(input.projectId, ctx);
+    const customProvider = listStoredCustomProviders(inspect.providers, reserved).some(
+      (provider) => provider.id === input.providerId,
+    );
+    if (!customProvider) {
+      throw new ProjectPiError(
+        "validation_failed",
+        "自定义 Provider 不存在，无法使用已保存的 API Key。",
+      );
+    }
+    const credentials = await openProjectPiCredentialStore(input.projectId, { writable: false });
+    const stored = await readCredential(credentials, input.providerId);
+    if (credentialHasApiKey(stored) && typeof stored?.key === "string") apiKey = stored.key;
+  }
+  if (!apiKey) {
+    throw new ProjectPiError("validation_failed", "请先填写 API Key 再获取模型。");
+  }
+  return discoverProviderModels({ api: input.api, baseUrl: input.baseUrl, apiKey });
 }
 
 export async function saveProjectPiCustomProvider(

@@ -110,7 +110,8 @@ Project 设置 `/projects/$projectId/settings?tab=models` 的「Pi 模型」面�
 - 登录交互桥在宿主侧运行 Pi runtime，消费 `AuthPrompt`（`text`、`secret`、`select`、`manual_code`）与 `AuthEvent`（`info`、`auth_url`、`device_code`、`progress`）。API key provider 走 `api_key` 登录提示；OAuth 流程显示链接、设备码与进度，并支持取消。浏览器仅拿到清除了 `id` 等敏感上下文的提示与事件；凭据只展示类型、账号与掩码，原始 key/token 不进入响应或日志。
 - OAuth 浏览器回调走 `/api/pi-auth/callback`：会话校验 `state`，loopback/redirect 可捕获时由 `AuthInteraction.catchRedirect` 接管并安全回到当前登录对话框；浏览器无法完成回调或 provider 只提供手工码时使用 `manual_code` 提示粘贴授权码或完整回调 URL。登录会话绑定用户与 Project，失去所有权、取消或超时后不可读取或回答；结束时中止并释放 runtime。
 - OAuth 全链路由本地假 OAuth 服务验证：测试内起 loopback token 端点并注册假 OAuth provider，用真实 SDK runtime 与 Project profile 完成 `authorization_code` 交换、`/api/pi-auth/callback` 回调桥、`auth.json` 落盘（权限 600）、过期后 `refresh_token` 轮换写回与退出登录；覆盖在 `tests/project-pi.test.ts`「本地假 OAuth 服务」用例，宿主 `auth.json` 逐字节不变。真实第三方 OAuth 服务（GitHub Copilot、OpenAI 等）仍未验证。
-- 自定义 provider 只保存在当前 Project profile：`models.json` 写入 Pi SDK 支持的 `providers` 配置（`openai-completions` API、名称、Base URL、模型 ID、上下文/输出上限、reasoning 等），API key 写入同一 profile 的 `auth.json`。编辑保留未改动的密钥，删除只清理该 Project 配置；保留内置 provider ID，校验 URL、重复模型与缺少认证。模型目录、Agent 模型测试与 runner 继续读取同一 profile，无需额外缓存。Phase 3 不提供全局 Pi 配置导入（Phase 4）。
+- 自定义 provider 只保存在当前 Project profile：`models.json` 写入 Pi SDK 支持的 `providers` 配置（API 类型支持 `openai-completions`、`openai-responses`、`anthropic-messages`、`google-generative-ai`，以及名称、Base URL、模型 ID、上下文/输出上限、reasoning 等），API key 写入同一 profile 的 `auth.json`。编辑保留未改动的密钥，删除只清理该 Project 配置；保留内置 provider ID，校验 URL、重复模型与缺少认证。
+- 自定义 provider 对话框可按当前 API 类型调用模型服务的模型列表接口（OpenAI/Responses `GET /models`、Anthropic `GET /v1/models` 分页、Gemini `GET /models` 分页，密钥按协议放在请求头），带超时、无重定向、响应大小与数量上限及错误脱敏；获取结果只用于表单选择，不写 `models.json`/`auth.json`。编辑时 Key 留空可复用当前 Project 自定义 Provider 已存 Key，仅允许自定义 provider ID。模型获取后进入搜索、全选/取消全选与逐模型参数编辑；内置 Provider 账户列表同样支持按名称/ID 做子序列 fuzzy 筛选。已有模型参数在重新获取时保留，列表超过上限或模型 ID 非法时拒绝。模型目录、Agent 模型测试与 runner 继续读取同一 profile，无需额外缓存。Phase 3 不提供全局 Pi 配置导入（Phase 4）。
 
 ## 宿主开关与给 p3-b 的接口
 
@@ -152,7 +153,7 @@ n 脚本验证懒启动、每条 human 消息恰一行输入、第二个活跃 r
 
 n 脚本还反证拒绝关闭的 runner 会被强杀，宿主在自身截止内退出 1，run 保持 interrupted，boot 保持 stopping，下一次启动恢复 boot。它不会靠 9 秒总截止杀死宿主来冒充优雅关闭。
 
-n 脚本与 live 脚本共享 HTTP 驱动，n 只通过固定的 `--protocol-stub` 参数调用。输出逐条标注 `HERMETIC` 或 `LIVE`，evidence 也记录 mode。live 默认不接受 runner 替换。缺少宿主 Pi 凭据时输出 SKIPPED 并非零退出。为了 Phase 1 可以运行真实模型验证，live 脚本在创建 Project 后会临时把宿主运行配置复制进该 Project profile；这是 live 验证前置而不是产品回退。Phase 3 提供的是本项目 provider 登录/认证管理与第三方 OpenAI-compatible provider 配置界面，不提供全局 Pi 配置导入；全局导入属于 Phase 4。
+n 脚本与 live 脚本共享 HTTP 驱动，n 只通过固定的 `--protocol-stub` 参数调用。输出逐条标注 `HERMETIC` 或 `LIVE`，evidence 也记录 mode。live 默认不接受 runner 替换。缺少宿主 Pi 凭据时输出 SKIPPED 并非零退出。为了 Phase 1 可以运行真实模型验证，live 脚本在创建 Project 后会临时把宿主运行配置复制进该 Project profile；这是 live 验证前置而不是产品回退。Phase 3 提供的是本项目 provider 登录/认证管理与第三方多协议 provider 配置界面（支持自动发现模型），不提供全局 Pi 配置导入；全局导入属于 Phase 4。
 
 已通过的真实样本使用显式 `deepseek/deepseek-flash`。三轮回复均为 `MIO_7f33234ac926e2e69b22665d`，停止原因均为 stop，状态均为 completed。live 逐轮读取真实 session transcript，核对 assistant 的 provider、model 与 stopReason 和该轮快照一致。session 为 `ins_c1eff278-ce7c-4572-8cc9-a3122124481a`。同一个文件为 `.verify/live-pi-dm-turn/pi-data/ins_c1eff278-ce7c-4572-8cc9-a3122124481a/sessions/2026-10-18T02-54-20-807Z_ins_c1eff278-ce7c-4572-8cc9-a3122124481a.jsonl`。宿主 boot 从 `boot_a11e52fb-9406-4c93-b6a8-c89edcb3b72d` 变为 `boot_d3602259-f36f-416c-9b81-58033ad4bf88`，session 文件保持一致。每次重跑随机口令、ID 与时间戳都会变化，应以最新 evidence 为准。
 

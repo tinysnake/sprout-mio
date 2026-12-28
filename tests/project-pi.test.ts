@@ -82,12 +82,14 @@ const {
   readProjectPiModelsConfig,
 } = await import("../src/domain/project-pi");
 const { projectPiProfileDirectory } = await import("../src/lib/pi-instance-path");
-const { saveProjectPiCustomProviderInput, projectPiStateSchema } =
+const { fuzzySubsequenceMatch } = await import("../src/lib/fuzzy-match");
+const { fetchProjectPiModelsInput, saveProjectPiCustomProviderInput, projectPiStateSchema } =
   await import("../src/contracts/project-pi");
 const { PiLoginManager, handlePiAuthCallback, PI_AUTH_CALLBACK_PATH } =
   await import("../src/server/pi-host/provider-login");
 const { createProjectPiRuntime } = await import("../src/server/pi-host/provider-runtime");
 const {
+  fetchProjectPiCustomProviderModels,
   listProjectPiState,
   logoutProjectPiProvider,
   removeProjectPiCustomProvider,
@@ -558,7 +560,7 @@ describe("Project profile Provider 登录与隔离", () => {
     expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
   });
 
-  it("自定义 OpenAI-compatible Provider 配置往返、运行时发现、编辑与删除", async () => {
+  it("自定义 Provider 配置往返、运行时发现、编辑与删除", async () => {
     const customProject = createProject({ name: "Custom Provider Project" }, ctx);
     const profileDir = projectPiProfileDirectory(customProject.id);
     mkdirSync(profileDir, { recursive: true });
@@ -568,6 +570,7 @@ describe("Project profile Provider 登录与隔离", () => {
         projectId: customProject.id,
         id: "team-gateway",
         name: "Team Gateway",
+        api: "anthropic-messages",
         baseUrl: "https://gateway.example.com/v1",
         apiKey,
         models: [
@@ -589,6 +592,7 @@ describe("Project profile Provider 登录与隔离", () => {
     expect(savedCustom).toMatchObject({
       id: "team-gateway",
       name: "Team Gateway",
+      api: "anthropic-messages",
       baseUrl: "https://gateway.example.com/v1",
       hasApiKey: true,
       configured: true,
@@ -604,7 +608,7 @@ describe("Project profile Provider 登录与隔离", () => {
     expect(modelsConfig.providers["team-gateway"]).toMatchObject({
       name: "Team Gateway",
       baseUrl: "https://gateway.example.com/v1",
-      api: "openai-completions",
+      api: "anthropic-messages",
     });
     const rawModels = modelsConfig.providers["team-gateway"]!.models as Record<string, unknown>[];
     expect(rawModels.map((model) => model.id)).toEqual(["gw-model-a", "gw-model-b"]);
@@ -648,6 +652,7 @@ describe("Project profile Provider 登录与隔离", () => {
         previousProviderId: "team-gateway",
         id: "team-gateway",
         name: "Team Gateway Edited",
+        api: "openai-responses",
         baseUrl: "https://gateway.example.com/v2",
         models: [{ id: "gw-model-c", contextWindow: 128000 }],
       },
@@ -658,11 +663,15 @@ describe("Project profile Provider 登录与隔离", () => {
     expect(edited.customProviders.find((provider) => provider.id === "team-gateway")).toMatchObject(
       {
         name: "Team Gateway Edited",
+        api: "openai-responses",
         baseUrl: "https://gateway.example.com/v2",
         hasApiKey: true,
         models: [{ id: "gw-model-c", contextWindow: 128000 }],
       },
     );
+    expect(
+      JSON.parse(readFileSync(join(profileDir, "models.json"), "utf8")).providers["team-gateway"],
+    ).toMatchObject({ api: "openai-responses" });
     expect(JSON.parse(readFileSync(join(profileDir, "auth.json"), "utf8"))["team-gateway"]).toEqual(
       {
         type: "api_key",
@@ -677,6 +686,7 @@ describe("Project profile Provider 登录与隔离", () => {
             projectId: customProject.id,
             id: "team-gateway",
             name: "Duplicate",
+            api: "openai-completions",
             baseUrl: "https://gateway.example.com/v1",
             apiKey: "another-secret-value",
             models: [{ id: "dupe" }],
@@ -698,6 +708,7 @@ describe("Project profile Provider 登录与隔离", () => {
             projectId: customProject.id,
             id: "openai",
             name: "Reserved",
+            api: "openai-completions",
             baseUrl: "https://gateway.example.com/v1",
             apiKey: "another-secret-value",
             models: [{ id: "reserved" }],
@@ -719,6 +730,7 @@ describe("Project profile Provider 登录与隔离", () => {
             projectId: customProject.id,
             id: "new-gateway",
             name: "New Gateway",
+            api: "openai-completions",
             baseUrl: "https://gateway.example.com/v1",
             models: [{ id: "new-model" }],
           },
@@ -752,16 +764,240 @@ describe("Project profile Provider 登录与隔离", () => {
     expect(readFileSync(join(hostDir, "models.json"), "utf8")).toBe(hostModelsText);
   });
 
+  it("自定义 Provider 可自动发现模型且不修改 Project 配置与凭据", async () => {
+    const fetchProject = createProject({ name: "Model Discovery Project" }, ctx);
+    const profileDir = projectPiProfileDirectory(fetchProject.id);
+    mkdirSync(profileDir, { recursive: true });
+    const discoveryKey = "{{SECRET_9m4p7w2x}}";
+    const requests: { path: string; headers: Record<string, string | string[] | undefined> }[] = [];
+    const discoveryServer = createServer((request, response) => {
+      const url = request.url ?? "";
+      requests.push({ path: url, headers: request.headers });
+      response.setHeader("content-type", "application/json");
+      if (url.startsWith("/openai/v1/models")) {
+        if (request.headers.authorization !== `Bearer ${discoveryKey}`) {
+          response.writeHead(401).end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        response.end(JSON.stringify({ data: [{ id: "gpt-a" }, { id: "gpt-b" }] }));
+        return;
+      }
+      if (url.startsWith("/anthropic/v1/models")) {
+        if (
+          request.headers["x-api-key"] !== discoveryKey ||
+          request.headers["anthropic-version"] !== "2023-06-01"
+        ) {
+          response.writeHead(401).end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        if (url.includes("after_id=claude-a")) {
+          response.end(
+            JSON.stringify({
+              data: [{ id: "claude-b", display_name: "Claude B" }],
+              has_more: false,
+            }),
+          );
+          return;
+        }
+        response.end(
+          JSON.stringify({
+            data: [{ id: "claude-a", display_name: "Claude A" }],
+            has_more: true,
+            last_id: "claude-a",
+          }),
+        );
+        return;
+      }
+      if (url.startsWith("/google/v1beta/models")) {
+        if (request.headers["x-goog-api-key"] !== discoveryKey) {
+          response.writeHead(401).end(JSON.stringify({ error: "unauthorized" }));
+          return;
+        }
+        if (url.includes("pageToken=next-page")) {
+          response.end(
+            JSON.stringify({ models: [{ name: "models/gemini-b", displayName: "Gemini B" }] }),
+          );
+          return;
+        }
+        response.end(
+          JSON.stringify({
+            models: [{ name: "models/gemini-a", displayName: "Gemini A" }],
+            nextPageToken: "next-page",
+          }),
+        );
+        return;
+      }
+      if (url.startsWith("/bad/v1/models")) {
+        response.writeHead(401).end(JSON.stringify({ error: "unauthorized" }));
+        return;
+      }
+      response.writeHead(404).end(JSON.stringify({ error: "not found" }));
+    });
+    await new Promise<void>((resolve) => discoveryServer.listen(0, "127.0.0.1", resolve));
+    try {
+      const address = discoveryServer.address();
+      if (!address || typeof address === "string") throw new Error("expected server port");
+      const origin = `http://127.0.0.1:${address.port}`;
+      const saved = await saveProjectPiCustomProvider(
+        {
+          projectId: fetchProject.id,
+          id: "anthropic-gateway",
+          name: "Anthropic Gateway",
+          api: "anthropic-messages",
+          baseUrl: `${origin}/anthropic`,
+          apiKey: discoveryKey,
+          models: [{ id: "claude-a", name: "Claude A", contextWindow: 200000 }],
+        },
+        ctx,
+      );
+      expect(saved.state).toBe("ready");
+      const modelsBefore = readFileSync(join(profileDir, "models.json"), "utf8");
+      const authBefore = readFileSync(join(profileDir, "auth.json"), "utf8");
+
+      const anthropicModels = await fetchProjectPiCustomProviderModels(
+        {
+          projectId: fetchProject.id,
+          providerId: "anthropic-gateway",
+          api: "anthropic-messages",
+          baseUrl: `${origin}/anthropic`,
+        },
+        ctx,
+      );
+      expect(anthropicModels).toEqual([
+        { id: "claude-a", name: "Claude A" },
+        { id: "claude-b", name: "Claude B" },
+      ]);
+      expect(requests.filter((item) => item.path.startsWith("/anthropic")).length).toBe(2);
+      expect(requests[0]?.headers["x-api-key"]).toBe(discoveryKey);
+
+      const openaiModels = await fetchProjectPiCustomProviderModels(
+        {
+          projectId: fetchProject.id,
+          api: "openai-responses",
+          baseUrl: `${origin}/openai/v1`,
+          apiKey: discoveryKey,
+        },
+        ctx,
+      );
+      expect(openaiModels).toEqual([{ id: "gpt-a" }, { id: "gpt-b" }]);
+      expect(
+        requests.some(
+          (item) =>
+            item.path === "/openai/v1/models" &&
+            item.headers.authorization === `Bearer ${discoveryKey}`,
+        ),
+      ).toBe(true);
+
+      const googleModels = await fetchProjectPiCustomProviderModels(
+        {
+          projectId: fetchProject.id,
+          api: "google-generative-ai",
+          baseUrl: `${origin}/google`,
+          apiKey: discoveryKey,
+        },
+        ctx,
+      );
+      expect(googleModels).toEqual([
+        { id: "gemini-a", name: "Gemini A" },
+        { id: "gemini-b", name: "Gemini B" },
+      ]);
+      expect(requests.filter((item) => item.path.startsWith("/google")).length).toBe(2);
+
+      expect(readFileSync(join(profileDir, "models.json"), "utf8")).toBe(modelsBefore);
+      expect(readFileSync(join(profileDir, "auth.json"), "utf8")).toBe(authBefore);
+
+      await expect(
+        fetchProjectPiCustomProviderModels(
+          {
+            projectId: fetchProject.id,
+            api: "openai-completions",
+            baseUrl: `${origin}/bad/v1`,
+            apiKey: discoveryKey,
+          },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "validation_failed" });
+      await expect(
+        fetchProjectPiCustomProviderModels(
+          {
+            projectId: fetchProject.id,
+            api: "openai-responses",
+            baseUrl: `${origin}/openai/v1`,
+          },
+          ctx,
+        ),
+      ).rejects.toMatchObject({ code: "validation_failed" });
+      await expect(
+        fetchProjectPiCustomProviderModels(
+          {
+            projectId: fetchProject.id,
+            providerId: "openai",
+            api: "openai-responses",
+            baseUrl: `${origin}/openai/v1`,
+          },
+          ctx,
+        ),
+      ).rejects.toMatchObject({
+        code: "validation_failed",
+        message: "自定义 Provider 不存在，无法使用已保存的 API Key。",
+      });
+      await expect(
+        fetchProjectPiCustomProviderModels(
+          {
+            projectId: fetchProject.id,
+            api: "openai-responses",
+            baseUrl: `${origin}/openai/v1`,
+            apiKey: discoveryKey,
+          },
+          outsiderCtx,
+        ),
+      ).rejects.toBeInstanceOf(ProjectAccessError);
+    } finally {
+      await new Promise<void>((resolve) => discoveryServer.close(() => resolve()));
+    }
+  });
+
   it("自定义 Provider 输入校验拒绝重复模型、改 ID、非法 URL 与冲突 ID", () => {
     const base = {
       projectId: project.id,
       id: "my-gateway",
       name: "My Gateway",
+      api: "openai-completions" as const,
       baseUrl: "https://gateway.example.com/v1",
       apiKey: "fixture-validation-key-4321",
       models: [{ id: "model-a" }],
     };
     expect(saveProjectPiCustomProviderInput.safeParse(base).success).toBe(true);
+    for (const api of [
+      "openai-completions",
+      "openai-responses",
+      "anthropic-messages",
+      "google-generative-ai",
+    ] as const) {
+      expect(saveProjectPiCustomProviderInput.safeParse({ ...base, api }).success).toBe(true);
+    }
+    expect(
+      saveProjectPiCustomProviderInput.safeParse({ ...base, api: "unknown-api" }).success,
+    ).toBe(false);
+    expect(
+      fetchProjectPiModelsInput.safeParse({
+        projectId: project.id,
+        api: "anthropic-messages",
+        baseUrl: "https://api.anthropic.com",
+        apiKey: "fixture-validation-key-4321",
+      }).success,
+    ).toBe(true);
+    expect(
+      fetchProjectPiModelsInput.safeParse({
+        projectId: project.id,
+        api: "unknown-api",
+        baseUrl: "https://api.anthropic.com",
+      }).success,
+    ).toBe(false);
+    expect(fuzzySubsequenceMatch("opn", "OpenAI")).toBe(true);
+    expect(fuzzySubsequenceMatch("opn", "OpenRouter")).toBe(true);
+    expect(fuzzySubsequenceMatch("opn", "Anthropic")).toBe(false);
+    expect(fuzzySubsequenceMatch("  ", "Anthropic")).toBe(true);
     expect(
       saveProjectPiCustomProviderInput.safeParse({
         ...base,
@@ -803,8 +1039,8 @@ describe("Project profile Provider 登录与隔离", () => {
           openai: { name: "OpenAI override", models: [] },
         },
         reserved,
-      ).map((provider) => provider.id),
-    ).toEqual(["team"]);
+      ).map((provider) => ({ id: provider.id, api: provider.api })),
+    ).toEqual([{ id: "team", api: "openai-completions" }]);
     expect(projectPiStateSchema.safeParse({ state: "unavailable" }).success).toBe(true);
   });
 
@@ -819,6 +1055,7 @@ describe("Project profile Provider 登录与隔离", () => {
           projectId: project.id,
           id: "outsider-provider",
           name: "Outsider",
+          api: "openai-completions",
           baseUrl: "https://outsider.example/v1",
           apiKey: "fixture-outsider-api-key-0001",
           models: [{ id: "outsider-model" }],

@@ -53,7 +53,7 @@
 - 模型目录与模型测试按 Project profile 读取和缓存，并要求 Project 授权。Agent profile 仍是账号级资源；没有 Project 上下文（例如 `/agents` 详情）时保留手动输入模型，目录返回 `unavailable`、测试返回 `available:false`，不调用宿主或 Project 的 SDK 配置。
 - 会话与摘要快照记录当轮 Project profile 目录；读取旧快照缺少该字段时按 `projectId` 回退到当前 Project profile。
 - Phase 3 在 Project 设置「Pi 模型」标签页提供本项目 provider 的登录/退出与认证管理：认证只写入 Project profile 的 `auth.json`，不读取或修改宿主 `auth.json`；支持 API key 与 OAuth 交互提示/事件、浏览器回调捕获及手工授权码回退，并可取消清理会话。浏览器只看到掩码或非敏感元数据，原始密钥与令牌不返回、不记日志。
-- 同一页面支持添加、编辑与删除第三方 OpenAI-compatible provider：配置写入 Project profile 的 `models.json`，API key 写入同一 Project 的 `auth.json`，模型目录、模型测试与 runner 都按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。Phase 3 不做全局 Pi 配置导入界面（属于 Phase 4），也不改变宿主环境变量凭据的回退语义。
+- 同一页面支持添加、编辑与删除第三方自定义 provider：API 类型覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini；配置写入 Project profile 的 `models.json`，API key 写入同一 Project 的 `auth.json`，模型目录、模型测试与 runner 都按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。支持通过各协议模型列表接口自动获取并筛选模型、批量选择与逐模型调整参数，无需逐个手工添加；内置 Provider 账户列表支持名称/ID 子序列 fuzzy 搜索。Phase 3 不做全局 Pi 配置导入界面（属于 Phase 4），也不改变宿主环境变量凭据的回退语义。
 - Project 配置隔离不改变各对话分身的独立身份、历史和租约归属。
 
 ### 本地与远端工具

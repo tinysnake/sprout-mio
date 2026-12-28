@@ -8,11 +8,13 @@ import {
 } from "node:fs";
 import { dirname, join } from "node:path";
 import { projectPiProfileDirectory } from "../lib/pi-instance-path";
-import type {
-  PiCustomProvider,
-  ProjectPiCustomModel,
-  ProjectPiCustomModelData,
-  SaveProjectPiCustomProviderData,
+import {
+  piCustomProviderApiSchema,
+  type PiCustomProvider,
+  type PiCustomProviderApi,
+  type ProjectPiCustomModel,
+  type ProjectPiCustomModelData,
+  type SaveProjectPiCustomProviderData,
 } from "../contracts/project-pi";
 import type { ProjectContext } from "./access";
 import { publishProjectChange } from "./change-feed";
@@ -138,9 +140,15 @@ function displayModel(value: unknown): ProjectPiCustomModel | undefined {
 export type StoredCustomProvider = {
   id: string;
   name: string;
+  api: PiCustomProviderApi;
   baseUrl: string;
   models: ProjectPiCustomModel[];
 };
+
+function storedProviderApi(value: unknown): PiCustomProviderApi {
+  const parsed = piCustomProviderApiSchema.safeParse(value);
+  return parsed.success ? parsed.data : "openai-completions";
+}
 
 /** 从 models.json 中挑出用户自定义 Provider（不在宿主 SDK 内置表中）。 */
 export function listStoredCustomProviders(
@@ -160,7 +168,7 @@ export function listStoredCustomProviders(
           return model ? [model] : [];
         })
       : [];
-    items.push({ id, name, baseUrl, models });
+    items.push({ id, name, api: storedProviderApi(value.api), baseUrl, models });
   }
   return items.sort(
     (left, right) => left.name.localeCompare(right.name) || left.id.localeCompare(right.id),
@@ -209,7 +217,7 @@ export function buildCustomProviderEntry(
     entry: {
       name: input.name,
       baseUrl: input.baseUrl,
-      api: "openai-completions",
+      api: input.api,
       models,
     },
   };
@@ -237,6 +245,7 @@ export function toPiCustomProvider(
   return {
     id: stored.id,
     name: stored.name,
+    api: stored.api,
     baseUrl: stored.baseUrl,
     models: stored.models,
     hasApiKey: status.hasApiKey,
