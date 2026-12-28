@@ -157,6 +157,8 @@ async function open(config) {
     retry: { enabled: false },
     compaction: { enabled: true },
   });
+  // 受控目录是分身自己的 loader/session 根。证据里报的 agentDir 就是这个对象里的值：
+  // 不让「声明的目录」和「喂给 loader 的目录」变成两个可以互相飘的常量。
   const controlledDir = join(config.cwd, ".sprout-pi");
   mkdirSync(controlledDir, { recursive: true, mode: 0o700 });
   const { default: sproutExtension } = await import(pathToFileURL(config.extensionPath).href);
@@ -170,7 +172,7 @@ async function open(config) {
   const { describeToolCall } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/lib/run-activity.ts"),
   );
-  const { resolveWebAccessExtension, hostToolNames } = await jiti.import(
+  const { HOST_CORE_TOOLS } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/host-tools.ts"),
   );
   const { registerCurrentTimeTool, registerSleepTool } = await jiti.import(
@@ -301,9 +303,6 @@ async function open(config) {
   const inheritedPaths = inheritHostResources
     ? { skills: config.resources.skillPaths, prompts: config.resources.promptPaths }
     : { skills: [], prompts: [] };
-  // 受控目录是分身自己的 loader/session 根。证据里报的 agentDir 就是这个对象里的值：
-  // 不让「声明的目录」和「喂给 loader 的目录」变成两个可以互相飘的常量。
-  const webAccessEntry = isChatSide ? undefined : resolveWebAccessExtension(config.agentDir);
   const workingSessionProjectExtensions = !isChatSide ? (config.projectExtensions ?? []) : [];
   const workingFactories = [
     {
@@ -377,11 +376,7 @@ async function open(config) {
     noPromptTemplates: true,
     noThemes: true,
     noContextFiles: true,
-    // pi-web-access 是宿主已安装的显式扩展，不走宿主扩展目录发现；缺席时 web_* 工具名也不进 allowlist。
-    additionalExtensionPaths: [
-      ...(webAccessEntry ? [webAccessEntry] : []),
-      ...workingSessionProjectExtensions,
-    ],
+    additionalExtensionPaths: workingSessionProjectExtensions,
     // 开关只搬 skills 与 prompt templates。extensions / themes / context files 仍然关闭：
     // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
@@ -567,7 +562,7 @@ async function open(config) {
         : [
             "sprout_status",
             ...projectExtensionToolNames,
-            ...hostToolNames(webAccessEntry),
+            ...HOST_CORE_TOOLS,
             "mcp__*",
             ...Object.keys(remoteToolInputSchemas).filter(
               (name) =>
