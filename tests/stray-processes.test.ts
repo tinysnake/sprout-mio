@@ -242,7 +242,7 @@ test("分类与展示用的字段", () => {
   assert.equal(isProjectRuntime("node /x/scripts/hooks/other.mjs"), false);
   assert.equal(classifyKind("node /x/node_modules/vite/bin/vite.js"), "dev-server");
   assert.equal(classifyKind("node /x/.output/server/index.mjs"), "app-server");
-  assert.equal(classifyKind("node /x/scripts/human-review/cli.mjs"), "harness");
+  assert.equal(classifyKind("node /x/scripts/maintenance/stray-processes.mjs"), "harness");
   assert.equal(detectPort("node /x/node_modules/vite/bin/vite.js --port 3121"), 3121);
   assert.equal(detectPort("node /x/node_modules/vite/bin/vite.js"), null);
   assert.equal(formatElapsed(0), "0s");

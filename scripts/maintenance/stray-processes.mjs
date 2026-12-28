@@ -42,7 +42,7 @@ const runtimePatterns = [
   /node_modules\/@playwright\b/,
   /\.output\/server\/index\.mjs\b/,
   /dist\/worker\/main\.js\b/,
-  /scripts\/(?:verify|verify-live|dev|browser|diagnostics|human-review|maintenance)\//,
+  /scripts\/(?:verify|verify-live|dev|browser|diagnostics|maintenance)\//,
   /scripts\/pi-host-runner\.mjs\b/,
   /scripts\/verify\.sh\b/,
   /src\/db\/migrate\.ts\b/,
@@ -103,7 +103,7 @@ export function classifyKind(command) {
   if (/dist\/worker\/main\.js\b/.test(command)) return "worker";
   if (/scripts\/verify\//.test(command)) return "verify";
   if (/scripts\/pi-host-runner\.mjs\b|scripts\/verify\.sh\b/.test(command)) return "harness";
-  if (/scripts\/(?:dev|browser|diagnostics|human-review|maintenance)\//.test(command))
+  if (/scripts\/(?:dev|browser|diagnostics|maintenance)\//.test(command))
     return "harness";
   if (
     /node_modules\/(?:\.bin\/)?(?:playwright|playwright-core)\b|node_modules\/@playwright\b/.test(
