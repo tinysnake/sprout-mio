@@ -103,6 +103,14 @@ P0 已证明普通 extension 可以通过 `additionalExtensionPaths` 加载。�
 
 这只部分回答 P0 的 extension 加载未验证面，确认了 Sprout extension 的加载与生命周期接线。P0 原文中的 codemode、tool_search、MCP 三个内置 extension 本次均未加载，仍未验证，不能把 P0 的该未验证项标为关闭。首跑失败日志为 `/tmp/p3-a-live-red.log`。
 
+## Project Pi 登录与自定义模型配置（Phase 3）
+
+Project 设置 `/projects/$projectId/settings?tab=models` 的「Pi 模型」面板列出预置 provider 与本项目自定义 provider。所有服务端函数先核对当前用户对该 Project 的访问权，再按 Project profile 操作；隔离边界与 Phase 1 相同，宿主 `auth.json`、`models.json` 与环境变量凭据不作为回退来源，也不由本面板修改。
+
+- 登录交互桥在宿主侧运行 Pi runtime，消费 `AuthPrompt`（`text`、`secret`、`select`、`manual_code`）与 `AuthEvent`（`info`、`auth_url`、`device_code`、`progress`）。API key provider 走 `api_key` 登录提示；OAuth 流程显示链接、设备码与进度，并支持取消。浏览器仅拿到清除了 `id` 等敏感上下文的提示与事件；凭据只展示类型、账号与掩码，原始 key/token 不进入响应或日志。
+- OAuth 浏览器回调走 `/api/pi-auth/callback`：会话校验 `state`，loopback/redirect 可捕获时由 `AuthInteraction.catchRedirect` 接管并安全回到当前登录对话框；浏览器无法完成回调或 provider 只提供手工码时使用 `manual_code` 提示粘贴授权码或完整回调 URL。登录会话绑定用户与 Project，失去所有权、取消或超时后不可读取或回答；结束时中止并释放 runtime。
+- 自定义 provider 只保存在当前 Project profile：`models.json` 写入 Pi SDK 支持的 `providers` 配置（`openai-completions` API、名称、Base URL、模型 ID、上下文/输出上限、reasoning 等），API key 写入同一 profile 的 `auth.json`。编辑保留未改动的密钥，删除只清理该 Project 配置；保留内置 provider ID，校验 URL、重复模型与缺少认证。模型目录、Agent 模型测试与 runner 继续读取同一 profile，无需额外缓存。Phase 3 不提供全局 Pi 配置导入（Phase 4）。
+
 ## 宿主开关与给 p3-b 的接口
 
 | 配置                                  | 行为                                                                                 |
@@ -143,7 +151,7 @@ n 脚本验证懒启动、每条 human 消息恰一行输入、第二个活跃 r
 
 n 脚本还反证拒绝关闭的 runner 会被强杀，宿主在自身截止内退出 1，run 保持 interrupted，boot 保持 stopping，下一次启动恢复 boot。它不会靠 9 秒总截止杀死宿主来冒充优雅关闭。
 
-n 脚本与 live 脚本共享 HTTP 驱动，n 只通过固定的 `--protocol-stub` 参数调用。输出逐条标注 `HERMETIC` 或 `LIVE`，evidence 也记录 mode。live 默认不接受 runner 替换。缺少宿主 Pi 凭据时输出 SKIPPED 并非零退出。为了 Phase 1 可以运行真实模型验证，live 脚本在创建 Project 后会临时把宿主运行配置复制进该 Project profile；这是验证前置而不是产品回退，Phase 3 再提供正式的配置导入方式。
+n 脚本与 live 脚本共享 HTTP 驱动，n 只通过固定的 `--protocol-stub` 参数调用。输出逐条标注 `HERMETIC` 或 `LIVE`，evidence 也记录 mode。live 默认不接受 runner 替换。缺少宿主 Pi 凭据时输出 SKIPPED 并非零退出。为了 Phase 1 可以运行真实模型验证，live 脚本在创建 Project 后会临时把宿主运行配置复制进该 Project profile；这是 live 验证前置而不是产品回退。Phase 3 提供的是本项目 provider 登录/认证管理与第三方 OpenAI-compatible provider 配置界面，不提供全局 Pi 配置导入；全局导入属于 Phase 4。
 
 已通过的真实样本使用显式 `deepseek/deepseek-flash`。三轮回复均为 `MIO_7f33234ac926e2e69b22665d`，停止原因均为 stop，状态均为 completed。live 逐轮读取真实 session transcript，核对 assistant 的 provider、model 与 stopReason 和该轮快照一致。session 为 `ins_c1eff278-ce7c-4572-8cc9-a3122124481a`。同一个文件为 `.verify/live-pi-dm-turn/pi-data/ins_c1eff278-ce7c-4572-8cc9-a3122124481a/sessions/2026-10-18T02-54-20-807Z_ins_c1eff278-ce7c-4572-8cc9-a3122124481a.jsonl`。宿主 boot 从 `boot_a11e52fb-9406-4c93-b6a8-c89edcb3b72d` 变为 `boot_d3602259-f36f-416c-9b81-58033ad4bf88`，session 文件保持一致。每次重跑随机口令、ID 与时间戳都会变化，应以最新 evidence 为准。
 

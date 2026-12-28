@@ -32,6 +32,7 @@ import { Route as ApiAttachmentsAttachmentIdRouteImport } from './routes/api/att
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
 import { Route as ApiMachineFileRouteImport } from './routes/api/machine/file'
 import { Route as ApiMachineTreeRouteImport } from './routes/api/machine/tree'
+import { Route as ApiPiAuthCallbackRouteImport } from './routes/api/pi-auth/callback'
 import { Route as ApiRemoteAgentRouteImport } from './routes/api/remote/agent'
 import { Route as ApiWebhooksRuleIdRouteImport } from './routes/api.webhooks.$ruleId'
 import { Route as ApiWorkerCloseRouteImport } from './routes/api/worker/close'
@@ -177,6 +178,11 @@ const ApiMachineFileRoute = ApiMachineFileRouteImport.update({
 const ApiMachineTreeRoute = ApiMachineTreeRouteImport.update({
   id: '/api/machine/tree',
   path: '/api/machine/tree',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiPiAuthCallbackRoute = ApiPiAuthCallbackRouteImport.update({
+  id: '/api/pi-auth/callback',
+  path: '/api/pi-auth/callback',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiRemoteAgentRoute = ApiRemoteAgentRouteImport.update({
@@ -372,6 +378,7 @@ export interface FileRoutesByFullPath {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
+  '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
   '/api/remote/agent': typeof ApiRemoteAgentRoute
   '/api/webhooks/$ruleId': typeof ApiWebhooksRuleIdRoute
   '/api/worker/close': typeof ApiWorkerCloseRoute
@@ -422,6 +429,7 @@ export interface FileRoutesByTo {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
+  '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
   '/api/remote/agent': typeof ApiRemoteAgentRoute
   '/api/webhooks/$ruleId': typeof ApiWebhooksRuleIdRoute
   '/api/worker/close': typeof ApiWorkerCloseRoute
@@ -474,6 +482,7 @@ export interface FileRoutesById {
   '/api/auth/$': typeof ApiAuthSplatRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
+  '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
   '/api/remote/agent': typeof ApiRemoteAgentRoute
   '/api/webhooks/$ruleId': typeof ApiWebhooksRuleIdRoute
   '/api/worker/close': typeof ApiWorkerCloseRoute
@@ -530,6 +539,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/machine/file'
     | '/api/machine/tree'
+    | '/api/pi-auth/callback'
     | '/api/remote/agent'
     | '/api/webhooks/$ruleId'
     | '/api/worker/close'
@@ -580,6 +590,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/machine/file'
     | '/api/machine/tree'
+    | '/api/pi-auth/callback'
     | '/api/remote/agent'
     | '/api/webhooks/$ruleId'
     | '/api/worker/close'
@@ -631,6 +642,7 @@ export interface FileRouteTypes {
     | '/api/auth/$'
     | '/api/machine/file'
     | '/api/machine/tree'
+    | '/api/pi-auth/callback'
     | '/api/remote/agent'
     | '/api/webhooks/$ruleId'
     | '/api/worker/close'
@@ -680,6 +692,7 @@ export interface RootRouteChildren {
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiMachineFileRoute: typeof ApiMachineFileRoute
   ApiMachineTreeRoute: typeof ApiMachineTreeRoute
+  ApiPiAuthCallbackRoute: typeof ApiPiAuthCallbackRoute
   ApiRemoteAgentRoute: typeof ApiRemoteAgentRoute
   ApiWebhooksRuleIdRoute: typeof ApiWebhooksRuleIdRoute
   ApiWorkerCloseRoute: typeof ApiWorkerCloseRoute
@@ -851,6 +864,13 @@ declare module '@tanstack/react-router' {
       path: '/api/machine/tree'
       fullPath: '/api/machine/tree'
       preLoaderRoute: typeof ApiMachineTreeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/pi-auth/callback': {
+      id: '/api/pi-auth/callback'
+      path: '/api/pi-auth/callback'
+      fullPath: '/api/pi-auth/callback'
+      preLoaderRoute: typeof ApiPiAuthCallbackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/remote/agent': {
@@ -1284,6 +1304,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiMachineFileRoute: ApiMachineFileRoute,
   ApiMachineTreeRoute: ApiMachineTreeRoute,
+  ApiPiAuthCallbackRoute: ApiPiAuthCallbackRoute,
   ApiRemoteAgentRoute: ApiRemoteAgentRoute,
   ApiWebhooksRuleIdRoute: ApiWebhooksRuleIdRoute,
   ApiWorkerCloseRoute: ApiWorkerCloseRoute,
@@ -1296,13 +1317,3 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
-
-import type { getRouter } from './router.tsx'
-import type { startInstance } from './start.tsx'
-declare module '@tanstack/react-start' {
-  interface Register {
-    ssr: true
-    router: Awaited<ReturnType<typeof getRouter>>
-    config: Awaited<ReturnType<typeof startInstance.getOptions>>
-  }
-}
