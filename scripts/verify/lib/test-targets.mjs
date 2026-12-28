@@ -118,6 +118,7 @@ export const UNIT_TARGETS = Object.freeze({
   ],
   local: [
     "tests/agent-model.test.ts",
+    "tests/pi-profile-isolation.test.ts",
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
     "tests/session-summary-pi.test.ts",

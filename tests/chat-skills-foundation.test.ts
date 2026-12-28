@@ -1,5 +1,5 @@
 import { afterAll, expect, it } from "vite-plus/test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir, homedir } from "node:os";
 const directory = mkdtempSync(join(tmpdir(), "chat-skills-"));
@@ -122,6 +122,27 @@ it("SDK selection includes global/project/enabled package skills, excludes disab
     expect(fresh.revision).not.toBe(first.revision);
     expect(await readSkillCatalog(scope, "display")).toBe(fresh);
     expect(fresh.skillPaths).toContain(fresh.byName.get("enabled-proof")?.filePath);
+    const projectPromptDir = join(
+      process.env.SPROUT_PI_DATA_DIR!,
+      "projects",
+      project.id,
+      "profile",
+      "prompts",
+    );
+    mkdirSync(projectPromptDir, { recursive: true });
+    writeFileSync(
+      join(projectPromptDir, "project-only.md"),
+      "---\ndescription: project prompt\n---\nPROJECT_PROMPT",
+    );
+    mkdirSync(join(agentDir, "prompts"), { recursive: true });
+    writeFileSync(
+      join(agentDir, "prompts", "host-only.md"),
+      "---\ndescription: host prompt\n---\nHOST_PROMPT",
+    );
+    const inherited = await prepareInheritedResources(project.id, ctx);
+    expect(inherited.kind).toBe("enabled");
+    if (inherited.kind === "enabled")
+      expect(inherited.promptPaths).toEqual([realpathSync(projectPromptDir)]);
     process.env.SPROUT_PI_INHERIT_HOST_RESOURCES = "0";
     expect(resolveSkillScope(project.id, ctx).sourceKey).not.toBe(scope.sourceKey);
     expect(await prepareInheritedResources(project.id, ctx)).toEqual({ kind: "disabled" });

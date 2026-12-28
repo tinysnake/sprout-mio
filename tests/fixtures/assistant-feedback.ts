@@ -103,6 +103,9 @@ try {
     )
     .run(ctx.userId, "Human", "feedback@example.test");
   const project = createProject({ name: "Feedback native assistant" }, ctx);
+  fixture.materializeProfile(
+    join(process.env.SPROUT_PI_DATA_DIR!, "projects", project.id, "profile"),
+  );
   const helper = getAgentProfile(project.leadProfileId!, ctx);
   const worker = createAgentProfile(
     { name: "Amenda", model: fixture.model("chatMentioned"), effort: "off" },

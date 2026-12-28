@@ -25,7 +25,7 @@
 ### 配置更新
 
 - 名称、职位、人设、harness、model 和 effort 都可以修改，修改后已有分身从下一轮运行开始使用新配置。
-- model 和 effort 留空表示沿用宿主 Pi 的默认值，界面以「使用默认」呈现，不引入额外的占位取值。
+- model 和 effort 留空表示沿用 Project Pi profile 的默认值，界面以「使用默认」呈现，不引入额外的占位取值。
 - 正在执行的一轮不受此次修改影响。
 - 配置更新保留各分身的对话历史、身份和已持有租约，不重建分身。
 
@@ -46,10 +46,14 @@
 
 ### Pi 配置与认证来源
 
-- 默认沿用宿主机已有的 Pi skills、extensions 和工具配置，再加载 Sprout extension。
-- 模型认证同样复用宿主 Pi 的现有配置；profile 负责选择 model 和 effort。
-- 第一版不另建 Sprout 专用的默认工具配置或模型凭据管理功能。
-- 配置与认证来源的复用不改变各对话分身的独立身份、历史和租约归属。
+- 宿主全局 Pi agent 目录（`PI_CODING_AGENT_DIR` 或 `~/.pi/agent`）只提供全局安装的 Pi SDK 与版本，以及宿主自身使用；不作为 Project 运行配置来源。
+- 每个 Project 使用独立的 Pi profile 目录（`SPROUT_PI_DATA_DIR/projects/<projectId>/profile`）保存 `settings.json`、`auth.json`、`models.json`、`models-store.json`、`pi-magpie.json`、profile packages/extensions 与 profile prompts；模型认证和模型目录按 Project 隔离，profile 负责选择 model 和 effort。
+- Project extension 与 native magpie provider 只从该 Project profile 的 packages/local 路径解析，例如 profile 内 npm 安装的 `npm:pi-magpie`；不读取宿主全局 packages 或宿主 settings。`SPROUT_PI_PROVIDER_ROOT` 仅可保留为测试/开发 override，不是产品配置方式。
+- 宿主 extensions、themes、context files 不继承，宿主 prompts 也不继承；prompts 只使用 Project profile 的 prompts（若存在）。技能来源隔离、全局技能开关与 zip/npx 安装留到 Phase 2；Phase 1 暂时保留既有宿主 skills source 行为，这是明确的临时兼容项。
+- 模型目录与模型测试按 Project profile 读取和缓存，并要求 Project 授权。Agent profile 仍是账号级资源；没有 Project 上下文（例如 `/agents` 详情）时保留手动输入模型，目录返回 `unavailable`、测试返回 `available:false`，不调用宿主或 Project 的 SDK 配置。
+- 会话与摘要快照记录当轮 Project profile 目录；读取旧快照缺少该字段时按 `projectId` 回退到当前 Project profile。
+- 第一版不另建 Sprout 专用的默认工具配置或 provider 登录/OAuth/全局配置导入界面，这些属于 Phase 3。宿主环境变量凭据的回退语义不在 Phase 1 改动。
+- Project 配置隔离不改变各对话分身的独立身份、历史和租约归属。
 
 ### 本地与远端工具
 

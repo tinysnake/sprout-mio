@@ -281,7 +281,7 @@ export function AgentProfileEditor({
               modelLabel="工作侧模型"
               effortLabel="工作侧思考强度"
               modelPlaceholder="使用默认"
-              modelHint="留空使用宿主 Pi 默认模型"
+              modelHint="留空使用 Project 的 Pi profile 默认模型"
               resetKey={resetKey}
               value={{ model: draft.workingModel, effort: draft.workingEffort }}
               initial={{ model: initial.workingModel, effort: initial.workingEffort }}

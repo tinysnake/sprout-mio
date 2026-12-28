@@ -11,8 +11,7 @@ import {
   prepareSyntheticPiMessage,
   type PreparedPiMessage,
 } from "../message-skills";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import { and, asc, eq } from "drizzle-orm";
 import {
   AgentRunError,
@@ -64,7 +63,11 @@ import type { ChatSideContext } from "../../contracts/chat-side";
 import { getChat } from "../../domain/chat";
 import { db, sqlite } from "../../db";
 import { agentProfile, chatEffectiveMember, delegation, project } from "../../db/schema";
-import { piInstanceWorkspacePath } from "../../lib/pi-instance-path";
+import {
+  hostPiAgentDir,
+  piInstanceWorkspacePath,
+  projectPiProfileDirectory,
+} from "../../lib/pi-instance-path";
 import {
   applySessionSwitch,
   isOrdinaryHumanWakeMessage,
@@ -294,9 +297,8 @@ export function executeRun(
               sessionFile,
               sessionDirectory,
               cwd,
-              agentDir: resolve(
-                globalThis.process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
-              ),
+              agentDir: resolve(hostPiAgentDir()),
+              profileDir: projectPiProfileDirectory(run.projectId),
               extensionPath: resolve("pi/sprout-extension.ts"),
               ...sideRuntime,
               ...(chatSide ? { chatSide } : {}),

@@ -13,6 +13,7 @@ import { getProjectRepoState, projectHostWorkspace } from "../../domain/reposito
 import { getProjectProfile } from "../../domain/project-config";
 import { getChat } from "../../domain/chat";
 import type { ProjectContext } from "../../domain/access";
+import { projectPiProfileDirectory } from "../../lib/pi-instance-path";
 
 const definitionSchema = z.object({
   option: skillOptionSchema,
@@ -28,7 +29,10 @@ const catalogSchema = z.object({
 });
 export type SkillScope = Readonly<{
   projectId: string;
+  /** 宿主 Pi agentDir：Phase 2 之前 skills source 仍沿用宿主目录。 */
   agentDir: string;
+  /** Project Pi profile：prompts 与 runtime 配置只从这里读取。 */
+  profileDir: string;
   resourceCwd: string;
   sourceKey: string;
   enabled: boolean;
@@ -50,14 +54,15 @@ const canonical = (path: string) => (existsSync(path) ? realpathSync(path) : res
 export function resolveSkillScope(projectId: string, ctx: ProjectContext): SkillScope {
   const profile = getProjectProfile(projectId, ctx);
   const agentDir = canonical(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent"));
+  const profileDir = canonical(projectPiProfileDirectory(projectId));
   const resourceCwd = canonical(
     projectHostWorkspace(profile, getProjectRepoState(projectId, ctx).checkout),
   );
   const enabled = !["false", "0"].includes(process.env.SPROUT_PI_INHERIT_HOST_RESOURCES ?? "");
   const sourceKey = createHash("sha256")
-    .update(JSON.stringify({ projectId, agentDir, resourceCwd, enabled, profile }))
+    .update(JSON.stringify({ projectId, agentDir, profileDir, resourceCwd, enabled, profile }))
     .digest("hex");
-  return Object.freeze({ projectId, agentDir, resourceCwd, sourceKey, enabled });
+  return Object.freeze({ projectId, agentDir, profileDir, resourceCwd, sourceKey, enabled });
 }
 
 export async function readSkillCatalog(
@@ -150,6 +155,6 @@ export async function prepareInheritedResources(
     kind: "enabled",
     skillRevision: catalog?.revision ?? "unavailable",
     skillPaths: catalog?.skillPaths ?? [],
-    promptPaths: [join(scope.agentDir, "prompts")].filter(existsSync),
+    promptPaths: [join(scope.profileDir, "prompts")].filter(existsSync),
   };
 }

@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createServer } from "node:http";
 import {
+  chmodSync,
+  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -182,6 +184,14 @@ export async function startModelFixture({
 }) {
   const sdk = installedSdk(sourceAgentDir);
   const agentDir = join(privateDir, "model-fixture-agent");
+  const profileDir = join(privateDir, "model-fixture-profile");
+  const profileFiles = [
+    "models.json",
+    "auth.json",
+    "settings.json",
+    "models-store.json",
+    "pi-magpie.json",
+  ];
   const states = new Map(
     Object.values(fixtureModels).map((model) => [
       model,
@@ -380,6 +390,7 @@ export async function startModelFixture({
   try {
     mkdirSync(join(agentDir, "bin"), { recursive: true, mode: 0o700 });
     symlinkSync(join(sdk, "dist", "cli.js"), join(agentDir, "bin", "pi"), "file");
+    mkdirSync(profileDir, { recursive: true, mode: 0o700 });
     const model = (id) => ({
       id,
       name: id,
@@ -409,15 +420,28 @@ export async function startModelFixture({
       "auth.json": {},
       "settings.json": {},
     }))
-      writeFileSync(join(agentDir, file), JSON.stringify(data), { mode: 0o600 });
+      writeFileSync(join(profileDir, file), JSON.stringify(data), { mode: 0o600 });
   } catch (error) {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
     rmSync(agentDir, { recursive: true, force: true });
+    rmSync(profileDir, { recursive: true, force: true });
     throw error;
   }
   return {
     agentDir,
+    profileDir,
+    materializeProfile(targetDir) {
+      assert(!closed, "fixture must be open");
+      mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+      for (const file of profileFiles) {
+        const source = join(profileDir, file);
+        if (!existsSync(source)) continue;
+        const target = join(targetDir, file);
+        copyFileSync(source, target);
+        chmodSync(target, 0o600);
+      }
+    },
     model: (role) => `${fixtureProvider}/${fixtureModels[role]}`,
     arm(role, turn) {
       assert(!closed && !failure, "fixture must be healthy and open");
@@ -490,6 +514,7 @@ export async function startModelFixture({
       server.closeAllConnections();
       await new Promise((resolve) => server.close(resolve));
       rmSync(agentDir, { recursive: true, force: true });
+      rmSync(profileDir, { recursive: true, force: true });
     },
   };
 }

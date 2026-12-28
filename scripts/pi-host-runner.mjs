@@ -141,6 +141,7 @@ async function open(config) {
     "sessionDirectory",
     "cwd",
     "agentDir",
+    "profileDir",
     "extensionPath",
     "resources",
     "profile",
@@ -150,6 +151,9 @@ async function open(config) {
   if (missing.length > 0) throw new Error(`open 命令缺少字段：${missing.join(", ")}`);
   if (config.resources?.kind !== "enabled" && config.resources?.kind !== "disabled")
     throw new Error(`open 命令的 resources.kind 非法：${JSON.stringify(config.resources)}`);
+  // Project extension pi-magpie 读取自己的配置时不看 Project profileDir；用环境变量把它的
+  // 配置路径钉在本次打开的 Project profile 上，不把宿主 ~/.pi/agent 配置带进来。
+  process.env.PI_MAGPIE_CONFIG = join(config.profileDir, "pi-magpie.json");
   const { root, sdk, runtime, model, thinking } = await createPiModelRuntime(config);
   mkdirSync(config.cwd, { recursive: true, mode: 0o700 });
   mkdirSync(config.sessionDirectory, { recursive: true, mode: 0o700 });
@@ -767,6 +771,7 @@ async function open(config) {
         inheritHostResources,
         agentDir: loaderOptions.agentDir,
         hostAgentDir: config.agentDir,
+        profileDir: config.profileDir,
         skillPaths: inheritedPaths.skills,
         promptPaths: inheritedPaths.prompts,
         skills: resourceLoader

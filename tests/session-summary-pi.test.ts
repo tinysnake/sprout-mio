@@ -92,23 +92,62 @@ const server = createServer(async (request, response) => {
 await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const address = server.address();
 if (!address || typeof address === "string") throw new Error("missing loopback port");
+const port = address.port;
+const projectProfileDir = join(process.env.SPROUT_PI_DATA_DIR!, "projects", projectId, "profile");
+function writeProfileConfig(profileDir: string, modelId = "semantic") {
+  mkdirSync(profileDir, { recursive: true });
+  writeFileSync(
+    join(profileDir, "models.json"),
+    JSON.stringify({
+      providers: {
+        local: {
+          baseUrl: `http://127.0.0.1:${port}/v1`,
+          api: "openai-completions",
+          apiKey: "dummy-key",
+          models: [
+            {
+              id: modelId,
+              name: "Semantic loopback",
+              reasoning: false,
+              input: ["text"],
+              contextWindow: 32000,
+              maxTokens: 2000,
+              cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.5 },
+              compat: { supportsDeveloperRole: false },
+            },
+          ],
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(profileDir, "settings.json"),
+    JSON.stringify({
+      defaultProvider: "local",
+      defaultModel: modelId,
+      defaultThinkingLevel: "off",
+    }),
+  );
+  writeFileSync(join(profileDir, "auth.json"), "{}");
+}
+writeProfileConfig(projectProfileDir);
+// 宿主目录故意放另一套不可用配置与扩展；摘要只能读 Project profile。
 writeFileSync(
   join(agentDir, "models.json"),
   JSON.stringify({
     providers: {
-      local: {
-        baseUrl: `http://127.0.0.1:${address.port}/v1`,
+      "host-leak": {
+        baseUrl: "http://127.0.0.1:1/v1",
         api: "openai-completions",
-        apiKey: "local-no-paid-calls",
         models: [
           {
             id: "semantic",
-            name: "Semantic loopback",
+            name: "Host decoy",
             reasoning: false,
             input: ["text"],
             contextWindow: 32000,
             maxTokens: 2000,
-            cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.5 },
+            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
             compat: { supportsDeveloperRole: false },
           },
         ],
@@ -119,7 +158,7 @@ writeFileSync(
 writeFileSync(
   join(agentDir, "settings.json"),
   JSON.stringify({
-    defaultProvider: "local",
+    defaultProvider: "host-leak",
     defaultModel: "semantic",
     defaultThinkingLevel: "off",
   }),
@@ -128,8 +167,12 @@ writeFileSync(join(agentDir, "auth.json"), "{}");
 mkdirSync(join(agentDir, "extensions"));
 
 let scenarioSeq = 0;
-function seedScenario() {
+function seedScenario(options: { snapshotProfile?: boolean } = {}) {
   scenarioSeq += 1;
+  const snapshotProfileDir = options.snapshotProfile
+    ? join(directory, `snapshot-profile-${scenarioSeq}`)
+    : undefined;
+  if (snapshotProfileDir) writeProfileConfig(snapshotProfileDir, "snapshot-summary");
   const instanceId = `ins_0000000${scenarioSeq}`;
   const chatId = `cnv_0000000${scenarioSeq}`;
   const sessionId = `ses_summary_${scenarioSeq}`;
@@ -212,7 +255,7 @@ function seedScenario() {
     .run(messageId, chatId, profileId, "已经检查完配置。", Math.floor(replyAt / 1000));
   const configSnapshot = {
     provider: "local",
-    model: "semantic",
+    model: snapshotProfileDir ? "snapshot-summary" : "semantic",
     thinking: "off",
     tools: ["sprout_status"],
     extensions: [],
@@ -226,11 +269,28 @@ function seedScenario() {
       name: "Summary Worker",
       persona: "助手",
       harness: "pi",
-      model: "local/semantic",
+      model: snapshotProfileDir ? "local/snapshot-summary" : "local/semantic",
       effort: "off",
       updatedAt: "2026-12-25T00:00:00.000Z",
     },
     resourcesInput: { kind: "disabled" },
+    ...(snapshotProfileDir
+      ? {
+          resources: {
+            inheritHostResources: false,
+            agentDir: join(directory, "controlled"),
+            hostAgentDir: agentDir,
+            profileDir: snapshotProfileDir,
+            skillPaths: [],
+            promptPaths: [],
+            skills: [],
+            prompts: [],
+            themes: [],
+            contextFiles: [],
+            systemPromptChars: 0,
+          },
+        }
+      : {}),
   };
   sqlite
     .prepare(
@@ -358,4 +418,16 @@ it("completes a real Pi text summary with coverage and persisted usage", async (
   const request = requests.at(-1)!;
   expect(Array.isArray(request.tools)).toBe(true);
   expect((request.tools as unknown[]).length).toBeGreaterThan(0);
+}, 60_000);
+
+it("new snapshot 用记录的 profileDir 读取摘要配置；old snapshot 回退当前 Project profile", async () => {
+  const oldScenario = seedScenario();
+  await runSchedulerUntil(oldScenario.replyAt, "text");
+  expect(requests.at(-1)!.model).toBe("semantic");
+  expect(getSessionSummarySchedule(oldScenario.instanceId, "working")?.state).toBe("completed");
+
+  const newScenario = seedScenario({ snapshotProfile: true });
+  await runSchedulerUntil(newScenario.replyAt, "text");
+  expect(requests.at(-1)!.model).toBe("snapshot-summary");
+  expect(getSessionSummarySchedule(newScenario.instanceId, "working")?.state).toBe("completed");
 }, 60_000);

@@ -53,7 +53,7 @@ try {
       statusTurn().expectedUserText,
     ],
     {
-      env: { ...process.env, PI_CODING_AGENT_DIR: fixture.agentDir },
+      env: { ...process.env, PI_CODING_AGENT_DIR: fixture.profileDir },
       stdio: ["ignore", "inherit", "inherit"],
     },
   );

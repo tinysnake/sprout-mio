@@ -83,6 +83,9 @@ try {
     )
     .run(ctx.userId, ctx.userId, `${ctx.userId}@example.test`);
   const project = createProject({ name: "Approval SDK" }, ctx);
+  fixture.materializeProfile(
+    join(process.env.SPROUT_PI_DATA_DIR, "projects", project.id, "profile"),
+  );
   const profile = createAgentProfile(
     { name: "Worker", model: fixture.model("status"), effort: "off" },
     ctx,

@@ -283,6 +283,9 @@ export async function runTask({
       name: `AB ${task.id} ${repeat}`,
       ...(task.projectContext ? { description: task.projectContext } : {}),
     });
+    if (fixture) {
+      fixture.materializeProfile(join(env.SPROUT_PI_DATA_DIR, "projects", project.id, "profile"));
+    }
     await call("updateProjectProfileFn", {
       projectId: project.id,
       gitRemote: "file://" + remote,

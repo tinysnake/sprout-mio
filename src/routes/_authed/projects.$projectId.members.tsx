@@ -51,6 +51,7 @@ function ProjectMembersPage() {
       {members.ok && (
         <ProjectMembers
           key={projectId}
+          projectId={projectId}
           members={members.data}
           profiles={profiles.ok ? profiles.data : []}
           humanName={humanName}

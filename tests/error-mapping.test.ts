@@ -11,6 +11,7 @@ const REACHABLE: Record<string, readonly string[]> = {
   chat: ["ChatError", "ProjectAccessError", "AgentError"],
   infoHub: ["ProjectAccessError", "AgentError"],
   projectConfig: ["ProjectAccessError"],
+  agentModel: ["ProjectAccessError"],
 };
 
 type ProbeSpec = {
@@ -170,6 +171,19 @@ const EXPECTED_PROBES: ProbeSpec[] = [
   },
 
   {
+    key: "agent-model-list-missing-project",
+    boundary: "agentModel",
+    errorClass: "ProjectAccessError",
+    code: "not_found",
+  },
+  {
+    key: "agent-model-test-cross-project",
+    boundary: "agentModel",
+    errorClass: "ProjectAccessError",
+    code: "not_found",
+  },
+
+  {
     key: "session-project-unauthorized",
     boundary: "session",
     errorClass: "Session",
@@ -194,6 +208,10 @@ type ProbeEvidence = {
 type Evidence = {
   probes: ProbeEvidence[];
   errorDiagnostics: { level: string; event: string; requestId: string }[];
+  agentModelNoProject: {
+    catalog: { ok: boolean; data?: unknown };
+    test: { ok: boolean; data?: unknown };
+  };
 };
 
 let evidence: Evidence;
@@ -221,6 +239,7 @@ beforeAll(() => {
       const runtime = await import("./src/server/runtime.ts");
       await runtime.startRuntime();
       const projectConfig = await import("./src/server/functions/project-config.ts");
+      const agentModel = await import("./src/server/functions/agent-model.ts");
       const { sqlite } = await import("./src/db/index.ts");
       const signUp = (tag) => createTestAccount(tag);
       const userA = await signUp("error-map-a");
@@ -289,12 +308,19 @@ beforeAll(() => {
       await probe("project-config-get-cross-project", "projectConfig", "ProjectAccessError", (r) => projectConfig.getProjectProfileBoundary({ projectId: projectB.id }, userA.headers, r));
       await probe("project-config-update-cross-project", "projectConfig", "ProjectAccessError", (r) => projectConfig.updateProjectProfileBoundary({ projectId: projectB.id, defaultBranch: "main" }, userA.headers, r));
 
+      await probe("agent-model-list-missing-project", "agentModel", "ProjectAccessError", (r) => agentModel.listAgentModelsBoundary({ projectId: missing.projectId }, userA.headers, r));
+      await probe("agent-model-test-cross-project", "agentModel", "ProjectAccessError", (r) => agentModel.testAgentModelBoundary({ projectId: projectB.id, model: "fixture/plain" }, userA.headers, r));
+      const agentModelNoProject = {
+        catalog: await agentModel.listAgentModelsBoundary({}, userA.headers, "req_em_np1"),
+        test: await agentModel.testAgentModelBoundary({ model: "fixture/plain" }, userA.headers, "req_em_np2"),
+      };
+
       const anonymous = new Headers();
       await probe("session-project-unauthorized", "session", "Session", (r) => projects.getProjectBoundary({ projectId: missing.projectId }, anonymous, r));
       await probe("session-info-hub-unauthorized", "session", "Session", (r) => infoHub.getChatInfoBoundary({ chatId: missing.chatId }, anonymous, r));
 
       const errorDiagnostics = sqlite.prepare("SELECT level, event, request_id AS requestId FROM diagnostic_event WHERE level = 'error'").all();
-      console.log("EVIDENCE " + JSON.stringify({ probes, errorDiagnostics }));
+      console.log("EVIDENCE " + JSON.stringify({ probes, errorDiagnostics, agentModelNoProject }));
       await runtime.shutdownRuntime("info-hub-test");
       sqlite.close();
     `,
@@ -346,6 +372,20 @@ describe("领域错误码原样透出且永不为 internal", () => {
       expect(probe?.requestId).toMatch(/^req_em_p/);
     });
   }
+});
+
+describe("Agent 模型目录与测试在无 Project 上下文时降级", () => {
+  it("目录返回 unavailable、测试返回 available:false，不触发 SDK 调用或错误诊断", () => {
+    expect(evidence.agentModelNoProject.catalog).toMatchObject({
+      ok: true,
+      data: { state: "unavailable" },
+    });
+    expect(evidence.agentModelNoProject.test).toMatchObject({
+      ok: true,
+      data: { available: false },
+    });
+    expect(evidence.errorDiagnostics).toEqual([]);
+  });
 });
 
 describe("合法业务拒绝不写 error 诊断", () => {
