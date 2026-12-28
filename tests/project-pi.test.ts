@@ -5,10 +5,12 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  statSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
+import { createServer } from "node:http";
 import { join } from "node:path";
 
 const { sdkRoot } = await import(new URL("../scripts/pi-host-skills.mjs", import.meta.url).href);
@@ -840,5 +842,221 @@ describe("Project profile Provider 登录与隔离", () => {
       message: "Provider ID 与内置 Provider 冲突",
       requestId: "req_pi_error",
     });
+  });
+
+  it("本地假 OAuth 服务：真实 SDK 完成登录、回调落盘、过期刷新与退出", async () => {
+    const oauthProject = createProject({ name: "OAuth Provider Project" }, ctx);
+    const profileDir = projectPiProfileDirectory(oauthProject.id);
+    mkdirSync(profileDir, { recursive: true, mode: 0o700 });
+    const authPath = join(profileDir, "auth.json");
+
+    const calls: { grant: string | null; refresh: string | null; code: string | null }[] = [];
+    const tokenServer = createServer(async (request, response) => {
+      let body = "";
+      for await (const chunk of request) body += chunk;
+      const params = new URLSearchParams(body);
+      calls.push({
+        grant: params.get("grant_type"),
+        refresh: params.get("refresh_token"),
+        code: params.get("code"),
+      });
+      if (request.url !== "/token") {
+        response.writeHead(404).end();
+        return;
+      }
+      const grant = params.get("grant_type");
+      if (grant === "authorization_code" && params.get("code") === "local-code") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            access_token: "local-access-one",
+            refresh_token: "local-refresh-one",
+            expires_in: 3600,
+          }),
+        );
+        return;
+      }
+      if (grant === "refresh_token" && params.get("refresh_token") === "local-refresh-one") {
+        response.writeHead(200, { "content-type": "application/json" });
+        response.end(
+          JSON.stringify({
+            access_token: "local-access-two",
+            refresh_token: "local-refresh-two",
+            expires_in: 3600,
+          }),
+        );
+        return;
+      }
+      response.writeHead(400, { "content-type": "application/json" });
+      response.end(JSON.stringify({ error: "invalid_grant" }));
+    });
+    await new Promise<void>((done) => tokenServer.listen(0, "127.0.0.1", done));
+    const address = tokenServer.address();
+    if (address === null || typeof address === "string") throw new Error("expected a TCP port");
+    const tokenUrl = `http://127.0.0.1:${address.port}/token`;
+
+    async function exchange(params: Record<string, string>) {
+      const response = await fetch(tokenUrl, {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams(params).toString(),
+      });
+      const token = (await response.json()) as {
+        access_token: string;
+        refresh_token: string;
+        expires_in: number;
+      };
+      return { ok: response.ok, token };
+    }
+
+    // 假 OAuth provider 只做协议与落盘：授权页本身不联网，token 端点由本测试托管。
+    const createRuntime = async () => {
+      const base = await createPiModelBaseRuntime({
+        agentDir: hostDir,
+        profileDir,
+        authMode: "writable",
+      });
+      base.runtime.registerNativeProvider({
+        id: "local-oauth",
+        name: "Local OAuth",
+        getModels: () => [{ id: "demo-model", provider: "local-oauth" }],
+        getAllModels: () => [{ id: "demo-model", provider: "local-oauth" }],
+        auth: {
+          oauth: {
+            name: "Local OAuth",
+            loginLabel: "Sign in with Local OAuth",
+            login: async (interaction: {
+              signal: AbortSignal;
+              notify(event: unknown): void;
+              catchRedirect(
+                request: unknown,
+              ): Promise<{ wait(): Promise<string> } | undefined> | undefined;
+            }) => {
+              interaction.notify({
+                type: "auth_url",
+                url: `http://127.0.0.1:${address.port}/authorize?state=local-state`,
+                instructions: "在本地假授权页确认",
+              });
+              const redirect = await interaction.catchRedirect({
+                accepts: { type: "loopback", path: PI_AUTH_CALLBACK_PATH },
+                state: "local-state",
+                signal: interaction.signal,
+              });
+              if (!redirect) throw new Error("缺少浏览器回调桥");
+              const callback = new URL(await redirect.wait());
+              const { ok, token } = await exchange({
+                grant_type: "authorization_code",
+                code: callback.searchParams.get("code") ?? "",
+              });
+              if (!ok) throw new Error("授权码交换被拒绝");
+              return {
+                type: "oauth",
+                refresh: token.refresh_token,
+                access: token.access_token,
+                expires: Date.now() + token.expires_in * 1000,
+              };
+            },
+            refresh: async (credential: { refresh?: string }) => {
+              const { ok, token } = await exchange({
+                grant_type: "refresh_token",
+                refresh_token: credential.refresh ?? "",
+              });
+              if (!ok) throw new Error("refresh_token 交换被拒绝");
+              return {
+                type: "oauth",
+                refresh: token.refresh_token,
+                access: token.access_token,
+                expires: Date.now() + token.expires_in * 1000,
+              };
+            },
+            toAuth: async (credential: { access?: string }) => ({ apiKey: credential.access }),
+          },
+        },
+      });
+      return base;
+    };
+
+    let loginRuntime: Awaited<ReturnType<typeof createRuntime>> | undefined;
+    try {
+      const manager = new PiLoginManager({
+        createRuntime: async () => {
+          loginRuntime = await createRuntime();
+          return loginRuntime.runtime;
+        },
+        appOrigin: "http://localhost:3000",
+      });
+      const owner = { userId: ctx.userId, projectId: oauthProject.id };
+      const started = await manager.start(owner, "local-oauth", "oauth");
+      const redirectUri = await waitFor(() => manager.get(owner, started.loginId).redirectUri);
+      expect(redirectUri).toBe(
+        `http://localhost:3000${PI_AUTH_CALLBACK_PATH}?login=${started.loginId}`,
+      );
+      expect(
+        manager.get(owner, started.loginId).events.find((event) => event.type === "auth_url"),
+      ).toMatchObject({
+        type: "auth_url",
+        url: `http://127.0.0.1:${address.port}/authorize?state=local-state`,
+      });
+
+      const callback = new URL(redirectUri);
+      callback.searchParams.set("code", "local-code");
+      callback.searchParams.set("state", "local-state");
+      expect(manager.completeRedirect(started.loginId, callback.toString())).toMatchObject({
+        kind: "success",
+        status: 200,
+      });
+      const completed = await waitFor(() => {
+        const snapshot = manager.get(owner, started.loginId);
+        return snapshot.status === "completed" ? snapshot : undefined;
+      });
+      expect(completed.credential).toMatchObject({ type: "oauth", masked: "••••••••" });
+      expect(JSON.stringify(completed)).not.toContain("local-access-one");
+      expect(JSON.stringify(completed)).not.toContain("local-refresh-one");
+
+      const stored = JSON.parse(readFileSync(authPath, "utf8")) as Record<
+        string,
+        Record<string, unknown>
+      >;
+      expect(stored["local-oauth"]).toMatchObject({
+        type: "oauth",
+        access: "local-access-one",
+        refresh: "local-refresh-one",
+      });
+      expect((statSync(authPath).mode & 0o777).toString(8)).toBe("600");
+      expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
+      expect(calls.map((call) => call.grant)).toEqual(["authorization_code"]);
+
+      // 令牌过期后由 SDK 解析凭据时刷新，并把新令牌写回同一个 Project auth.json。
+      stored["local-oauth"].expires = Date.now() - 1000;
+      writeFileSync(authPath, JSON.stringify(stored));
+      const refreshBase = await createRuntime();
+      try {
+        await refreshBase.runtime.getAuth("local-oauth");
+        await refreshBase.runtime.settleCredentialWrites();
+        const refreshed = JSON.parse(readFileSync(authPath, "utf8")) as Record<
+          string,
+          Record<string, unknown>
+        >;
+        expect(refreshed["local-oauth"]).toMatchObject({
+          access: "local-access-two",
+          refresh: "local-refresh-two",
+        });
+        expect(refreshBase.runtime.getProviderAuthStatus("local-oauth")).toMatchObject({
+          configured: true,
+        });
+        expect(calls.map((call) => call.grant)).toEqual(["authorization_code", "refresh_token"]);
+
+        await refreshBase.runtime.logout("local-oauth");
+        await refreshBase.runtime.settleCredentialWrites();
+        const afterLogout = JSON.parse(readFileSync(authPath, "utf8")) as Record<string, unknown>;
+        expect(afterLogout["local-oauth"]).toBeUndefined();
+        expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
+      } finally {
+        await refreshBase.runtime.dispose();
+      }
+    } finally {
+      await new Promise<void>((done) => tokenServer.close(() => done()));
+      await loginRuntime?.runtime.dispose().catch(() => undefined);
+    }
   });
 });

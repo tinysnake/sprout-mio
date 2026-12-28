@@ -109,6 +109,7 @@ Project 设置 `/projects/$projectId/settings?tab=models` 的「Pi 模型」面�
 
 - 登录交互桥在宿主侧运行 Pi runtime，消费 `AuthPrompt`（`text`、`secret`、`select`、`manual_code`）与 `AuthEvent`（`info`、`auth_url`、`device_code`、`progress`）。API key provider 走 `api_key` 登录提示；OAuth 流程显示链接、设备码与进度，并支持取消。浏览器仅拿到清除了 `id` 等敏感上下文的提示与事件；凭据只展示类型、账号与掩码，原始 key/token 不进入响应或日志。
 - OAuth 浏览器回调走 `/api/pi-auth/callback`：会话校验 `state`，loopback/redirect 可捕获时由 `AuthInteraction.catchRedirect` 接管并安全回到当前登录对话框；浏览器无法完成回调或 provider 只提供手工码时使用 `manual_code` 提示粘贴授权码或完整回调 URL。登录会话绑定用户与 Project，失去所有权、取消或超时后不可读取或回答；结束时中止并释放 runtime。
+- OAuth 全链路由本地假 OAuth 服务验证：测试内起 loopback token 端点并注册假 OAuth provider，用真实 SDK runtime 与 Project profile 完成 `authorization_code` 交换、`/api/pi-auth/callback` 回调桥、`auth.json` 落盘（权限 600）、过期后 `refresh_token` 轮换写回与退出登录；覆盖在 `tests/project-pi.test.ts`「本地假 OAuth 服务」用例，宿主 `auth.json` 逐字节不变。真实第三方 OAuth 服务（GitHub Copilot、OpenAI 等）仍未验证。
 - 自定义 provider 只保存在当前 Project profile：`models.json` 写入 Pi SDK 支持的 `providers` 配置（`openai-completions` API、名称、Base URL、模型 ID、上下文/输出上限、reasoning 等），API key 写入同一 profile 的 `auth.json`。编辑保留未改动的密钥，删除只清理该 Project 配置；保留内置 provider ID，校验 URL、重复模型与缺少认证。模型目录、Agent 模型测试与 runner 继续读取同一 profile，无需额外缓存。Phase 3 不提供全局 Pi 配置导入（Phase 4）。
 
 ## 宿主开关与给 p3-b 的接口
