@@ -57,7 +57,7 @@ P1 的 recovering 事务内调用 `recoverAgentRuns()`。遗留 queued 与 runni
 
 `ready` 返回实际快照。`progress` 包括文本增量与工具开始、结束，不把工具结果写到协议。文本增量与 text_end 由父进程按 run 聚合成回复流（独立于工具条目，不写「中间说明」；运行中快照带 `responseStream` 与 `latestKind`，终态落库前丢弃）。工具事件还带一份可选的展示摘要：类别、名称、参数摘要、耗时与是否失败，由 runner 用纯函数从工具名和入参生成，供 Chat 的运行中活动展示；父进程按 run 保存完整工具记录（上限 200 条），界面收起时在回复流与最新工具活动间按最近更新切换、展开看工具记录与回复流，run 结束即清除内存。协议里的摘要不是工具输出，也不持久化。`input_delivered` 表示 runner 已接收该 message ID 的 prompt。`settled` 带最终文本、停止原因与可选的结构化 `resultIds` 声明（非法声明在 runner 侧报「大脑结果投递声明无效」）；父进程提交最终消息时以回复流聚合文本为准，`settled.text` 只在回复流为空时兜底。父进程在 runner 正常关闭后才提交 completed，进程崩溃不会作为成功。
 
-每轮快照保存实际 model、provider、thinking、生效工具、extension 名单、session ID 与文件、工作目录、SDK 版本，以及当轮 profile 的 ID、名称、人设、harness、model、effort、updatedAt。resource 快照还记录 `profileDir`（Project Pi profile）与 `hostAgentDir`（仅全局 SDK 来源）；旧快照缺少 `profileDir` 时，摘要等读取方按 run 的 `projectId` 回退到当前 Project profile。profile 后续修改不会改写已有快照。SDK 如果根据模型能力调整 thinking，快照保存 session 的实际 thinking。queued 或 session 打开失败时尚无实际执行配置，不补造快照。
+每轮快照保存实际 model、provider、thinking、生效工具、extension 名单、session ID 与文件、工作目录、SDK 版本，以及当轮 profile 的 ID、名称、人设、harness、model、effort、updatedAt。resource 快照还记录 `profileDir`（Project Pi profile）与 `hostAgentDir`（仅全局 SDK 来源）；旧快照缺少 `profileDir` 时，摘要等读取方按 run 的 `projectId` 回退到当前 Project profile。Pi 技能来源以当前 Project 有效技能重新解析，旧快照记录的技能路径只作历史证据，不在摘要/新运行中重放。profile 后续修改不会改写已有快照。SDK 如果根据模型能力调整 thinking，快照保存 session 的实际 thinking。queued 或 session 打开失败时尚无实际执行配置，不补造快照。
 
 ## Pi SDK 与资源加载
 
@@ -67,7 +67,7 @@ Project 的运行配置来自独立的 Project profile 目录（`SPROUT_PI_DATA_
 
 profile 的 model 推荐写成 `provider/model`，例如 `deepseek/deepseek-flash`。只写模型 ID 时沿用 Pi settings 的 defaultProvider。profile 未配置 model 时沿用 settings 的 defaultProvider 与 defaultModel。每次创建 session 都显式传入 `ModelRuntime` 与解析后的 model，并核对 session 的实际模型。
 
-magpie 作为 native provider 注册，不加载整个用户 extension 集合。provider 源码只从 Project profile 的 packages 发现：支持 profile 内本地/绝对路径与 `npm:pi-magpie`（解析到 `profileDir/npm/node_modules/pi-magpie`），不读取宿主全局 packages 或宿主 settings；npm 包内 `.ts` 通过类型剥离 hook 加载。`SPROUT_PI_PROVIDER_ROOT` 只保留为测试/开发 override，不是产品配置方式。runner 打开时把 `PI_MAGPIE_CONFIG` 指向 `profileDir/pi-magpie.json`，native runtime 也从该文件读取 `modelsJson`。子进程 runner 的环境是它自己的接口，由父进程显式构造并传入；父进程侧的应用配置必须经 `src/lib/config.ts` 解析。模块解析 hook 让 provider 使用当前 SDK release 的 `pi-ai/compat`。其他用户 extension、技能、上下文文件与 package 不进入分身的 resource loader；Phase 1 暂时保留既有宿主 skills source 行为，技能来源隔离留到 Phase 2。
+magpie 作为 native provider 注册，不加载整个用户 extension 集合。provider 源码只从 Project profile 的 packages 发现：支持 profile 内本地/绝对路径与 `npm:pi-magpie`（解析到 `profileDir/npm/node_modules/pi-magpie`），不读取宿主全局 packages 或宿主 settings；npm 包内 `.ts` 通过类型剥离 hook 加载。`SPROUT_PI_PROVIDER_ROOT` 只保留为测试/开发 override，不是产品配置方式。runner 打开时把 `PI_MAGPIE_CONFIG` 指向 `profileDir/pi-magpie.json`，native runtime 也从该文件读取 `modelsJson`。子进程 runner 的环境是它自己的接口，由父进程显式构造并传入；父进程侧的应用配置必须经 `src/lib/config.ts` 解析。模块解析 hook 让 provider 使用当前 SDK release 的 `pi-ai/compat`。其他用户 extension、上下文文件与 package 不进入分身的 resource loader。技能只从 Project profile `skills/`（覆盖）、工作区 `.agents/skills`，以及 per-Project `globalSkillsEnabled`（默认 false）打开时的宿主 agent 目录 `skills/` 与 `~/.agents/skills` 解析；不读取宿主 packages、settings 路径或 `SPROUT_PI_INHERIT_HOST_RESOURCES`。
 
 受控 loader 只加载 Sprout extension，工具显式允许 `read`、`bash`、`edit`、`write`。默认工作目录为分身自己的持久目录，仓库入口由 p3-c 接入。本 unit 没有采用原 Sprout 的 OS sandbox，不声明文件系统隔离。
 

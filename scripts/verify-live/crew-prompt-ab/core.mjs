@@ -501,7 +501,7 @@ export function comparisonReasons(
         !run.availableTools.length
       )
         add(`missing ready resources.systemPromptChars or tools for completed ${run.role} run`);
-      if (run.inheritHostResources !== false) add("host resource inheritance was not disabled");
+      if (run.resourcesEnabled !== true) add("project profile resources were not enabled");
       if (
         dry &&
         (!run.systemPromptHashes?.length ||

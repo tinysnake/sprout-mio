@@ -253,10 +253,11 @@ beforeAll(() => {
 
     const oldMigrations = join(migrationDirectory, "migrations");
     cpSync(resolve("drizzle"), oldMigrations, { recursive: true });
-    rmSync(join(oldMigrations, "0090_instance_setup.sql"));
     const journalPath = join(oldMigrations, "meta/_journal.json");
     const journal = JSON.parse(readFileSync(journalPath, "utf8"));
-    journal.entries = journal.entries.filter((entry: any) => entry.tag !== "0090_instance_setup");
+    for (const entry of journal.entries.filter((entry: any) => entry.idx >= 90))
+      rmSync(join(oldMigrations, `${entry.tag}.sql`), { force: true });
+    journal.entries = journal.entries.filter((entry: any) => entry.idx < 90);
     writeFileSync(journalPath, JSON.stringify(journal));
     const migrationDb = join(migrationDirectory, "legacy.sqlite");
     migration = runScript(

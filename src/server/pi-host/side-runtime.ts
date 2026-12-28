@@ -11,14 +11,14 @@ export async function resolveSideRuntime(
   projectId: string,
   ctx: ProjectContext,
 ): Promise<Pick<OpenSession, "resources" | "projectExtensions" | "projectMcpConfigPath">> {
-  if (side === AGENT_SIDE.chat) return { resources: { kind: "disabled" }, projectExtensions: [] };
-  const [resources, projectExtensions] = await Promise.all([
-    prepareInheritedResources(projectId, ctx),
-    resolveProjectExtensionPaths(projectId, hostPiAgentDir()).catch(() => {
+  const resources = await prepareInheritedResources(projectId, ctx);
+  if (side === AGENT_SIDE.chat) return { resources, projectExtensions: [] };
+  const projectExtensions = await resolveProjectExtensionPaths(projectId, hostPiAgentDir()).catch(
+    () => {
       console.warn("[pi-host] Project 扩展目录无法解析，本次不加载 Project 扩展");
       return [];
-    }),
-  ]);
+    },
+  );
   const mcpConfigPath = projectMcpConfigPath(projectId);
   return {
     resources,

@@ -97,7 +97,7 @@ const snapshotSchema = z.object({
   // 继承边界的实测结果（runner 从 loader 自己读出）。旧快照没有这一段，所以可选。
   resources: z
     .object({
-      inheritHostResources: z.boolean(),
+      resourcesEnabled: z.boolean(),
       agentDir: z.string().min(1),
       hostAgentDir: z.string().min(1),
       /** 新快照记录本轮 Project profile；旧快照缺省时读取侧按 projectId 回退。 */

@@ -43,7 +43,7 @@
 4. 直接打开 Chat 深链，检查同一历史；用不存在的 Chat 与另一用户会话检查失败和隔离结果。
 5. 若涉及运行行为，实际发送一次触发运行的消息，观察状态变化和最终结果。对失败、中止、运行中追加输入及 Repo 错误，按对应脚本覆盖具体分支。
 
-技能专项：`bash scripts/verify/chat-skills.sh`（local，需要已安装 Pi SDK）覆盖 scope/package 开关、无 run 候选、token 插入、事务/span、chip 原文、prompt/steer 与故障边界；原始输出在 `.verify/chat-skills/gate.log`。投递 fixture 不调用付费模型，真实 SDK resource loader 另由 `p7-pi-inheritance.sh` 验证。页面评审在真实 dev server 的 Chat 中输入 `$`，鼠标与键盘各选择一个技能，发送后核对 `[data-testid=message-skill]` 的 `textContent` 与原 token 完全相同；保留首次运行前候选及发送后截图，最终观感交 Human Review。
+技能专项：`bash scripts/verify/chat-skills.sh`（local，需要已安装 Pi SDK）覆盖 scope/package 开关、无 run 候选、token 插入、事务/span、chip 原文、prompt/steer 与故障边界；原始输出在 `.verify/chat-skills/gate.log`。投递 fixture 不调用付费模型。技能来源、开关、优先级与安装由 `pnpm exec vp test run tests/project-skills-runtime.test.ts tests/project-skills-install.test.ts` 覆盖（后者在 CI target），摘要重开技能解析由 `tests/session-summary-pi.test.ts` 覆盖。页面评审在真实 dev server 的 Chat 中输入 `$`，鼠标与键盘各选择一个技能，发送后核对 `[data-testid=message-skill]` 的 `textContent` 与原 token 完全相同；保留首次运行前候选及发送后截图，最终观感交 Human Review。
 
 按改动选择入口。
 
@@ -64,7 +64,7 @@ Run 注意力验收入口：`bash scripts/verify/run-attention.sh`。SQLite 集�
 
 - 消息内 HTML 的沙箱不重载换主题：父页面把整份 `src/theme.css`（`?raw`）注入 `<style>`，用 `.dark` class 和 `postMessage` 切外观，文档因此能直接用 `var(--background)` 这类应用令牌。`theme.css` 的 `@theme inline` 块在沙箱里不生效，`--color-*` 不可用。`?raw` 依赖 `vite.config.ts` 的 `test.css: true`，否则单元测试拿到空串。
 
-- 技能在保存时只做纯语法解析，不扫描 catalog；未知/已删除/关闭继承的技能投递保留原 token，并记结构化 warning。技能正文不落进消息；历史 span 与 chip 不因宿主文件变化而改变。输入框 `$` 与 `@` 共享触发状态，但完整技能 token 内的 `@` 不会成为 mention。
+- 技能在保存时只做纯语法解析，不扫描 catalog；未知/已删除/当前来源不可用的技能投递保留原 token，并记结构化 warning。技能正文不落进消息；历史 span 与 chip 不因宿主文件变化而改变。输入框 `$` 与 `@` 共享触发状态，但完整技能 token 内的 `@` 不会成为 mention。
 - 消息成功持久化不代表模型已运行。协议 stub、真实模型和远程执行分别记录。
 - 工具工作记录来自 runner 的 progress 摘要（进程内保存，上限 200 条），回复流另存进程内快照（带 `responseStream` 与 `latestKind`，不占条目上限），二者在 `transitionAgentRun` 进入终态那一刻收口：工具记录整组落到 `agent_run.activity`。小助理 DM 的工作侧同时持久化回复流，其他运行在终态清除临时回复流；因此完成、失败、中止、中断的 run 都能在刷新后回看，未产出回复的中止 run 只有数据库记录、不挂消息。归属只认 `assistantMessageId` 外键，不按时间或相邻消息推断；最终消息不写 activity，仍由 `settleAgentRun` 发 Chat，正文优先用聚合回复流（runner `settled.text` 仅兜底，brain 结果经 `settled.resultIds` 结构化回传），有文本的非 completed 终态也落该 run 的消息。
 - `sprout_chat_send` 暂未声明给模型：避免同一 run 既用工具发消息、又把最终文本再发一次。registry 与网关能力保留，后续跨 Chat / Agent 通信再启用；最终文本的 `@` mention 由 `sendMessage` 正常解析。

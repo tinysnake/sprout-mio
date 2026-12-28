@@ -32,15 +32,3 @@ export function sdkRoot(agentDir) {
 export function jsonFile(path, fallback) {
   return existsSync(path) ? JSON.parse(readFileSync(path, "utf8")) : fallback;
 }
-
-export async function resolveHostSkillPaths(sdk, config) {
-  // Project 配置按分身的实际 cwd 生效。
-  const settingsManager = sdk.SettingsManager.create(config.cwd, config.agentDir);
-  const packageManager = new sdk.DefaultPackageManager({
-    cwd: config.cwd,
-    agentDir: config.agentDir,
-    settingsManager,
-  });
-  const resolved = await packageManager.resolve(async () => "skip");
-  return resolved.skills.filter((skill) => skill.enabled).map((skill) => skill.path);
-}

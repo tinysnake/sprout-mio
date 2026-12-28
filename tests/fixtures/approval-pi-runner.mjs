@@ -49,7 +49,6 @@ Object.assign(process.env, {
   DATABASE_URL: join(directory, "approval.sqlite"),
   SPROUT_PI_DATA_DIR: join(directory, "pi"),
   SPROUT_PI_ENABLED: "false",
-  SPROUT_PI_INHERIT_HOST_RESOURCES: "0",
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
   PORT: String(server.address().port),
   APP_ORIGIN: `http://127.0.0.1:${server.address().port}`,

@@ -9,7 +9,7 @@ const preparedMessages = new WeakSet<object>();
 export type SkillWarning = Readonly<{
   messageId: string;
   name: string;
-  reason: "inheritance_disabled" | "unknown_skill" | "session_skill_missing";
+  reason: "resources_disabled" | "unknown_skill" | "session_skill_missing";
 }>;
 export type PreparedPiMessage = Readonly<{
   [brand]: true;
@@ -77,8 +77,7 @@ export function expandSkillSpans(
     pieces.push(body.slice(cursor, span.start));
     const definition = catalog?.byName.get(span.name);
     let replacement = body.slice(span.start, span.end);
-    if (openedResources.kind === "disabled" || catalog?.scope.enabled === false)
-      warn("inheritance_disabled");
+    if (openedResources.kind === "disabled") warn("resources_disabled");
     else if (!catalog) throw new MessageSkillError("skill_catalog_unavailable");
     else if (!definition) warn("unknown_skill");
     else if (!openedResources.skillPaths.includes(definition.filePath))
@@ -173,17 +172,14 @@ export async function preparePiMessage(
   const { resolveSkillScope, readSkillCatalog } = await import("./pi-host/skills");
   const scope = resolveSkillScope(input.projectId, ctx);
   let catalog: SkillCatalog | null = null;
-  if (scope.enabled && openedResources.kind === "enabled") {
+  if (openedResources.kind === "enabled") {
     try {
       catalog = await readSkillCatalog(scope, "fresh");
     } catch {
       throw new MessageSkillError("skill_catalog_unavailable");
     }
   }
-  const effectiveResources: InheritedResources = scope.enabled
-    ? openedResources
-    : { kind: "disabled" };
-  const expanded = expandSkillSpans(row.id, masked, spans, catalog, effectiveResources);
+  const expanded = expandSkillSpans(row.id, masked, spans, catalog, openedResources);
   return seal(row.id, withThreadPrefix(withAttachments(expanded.text)), expanded.warnings);
 }
 

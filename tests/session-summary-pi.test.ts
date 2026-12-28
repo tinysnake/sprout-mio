@@ -1,8 +1,16 @@
 import { afterAll, expect, it } from "vite-plus/test";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 
 const { sdkRoot } = await import(new URL("../scripts/pi-host-skills.mjs", import.meta.url).href);
@@ -17,6 +25,37 @@ process.env.SPROUT_PI_ENABLED = "false";
 process.env.BETTER_AUTH_SECRET = randomBytes(32).toString("hex");
 process.env.SPROUT_PI_DATA_DIR = join(directory, "pi");
 process.env.PI_CODING_AGENT_DIR = agentDir;
+const summaryRunnerWrapper = join(directory, "summary-runner-wrapper.mjs");
+const realRunnerPath = resolve(import.meta.dirname, "..", "scripts", "pi-host-runner.mjs");
+writeFileSync(
+  summaryRunnerWrapper,
+  `#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import { appendFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+const child = spawn(process.execPath, [${JSON.stringify(realRunnerPath)}], {
+  stdio: ["pipe", "pipe", "pipe"],
+  env: process.env,
+});
+createInterface({ input: process.stdin }).on("line", (line) => {
+  try {
+    const value = JSON.parse(line);
+    if (value.type === "open" && process.env.SUMMARY_OPEN_LOG)
+      appendFileSync(process.env.SUMMARY_OPEN_LOG, line + "\\n");
+  } catch {}
+  child.stdin.write(line + "\\n");
+});
+child.stdout.on("data", (chunk) => process.stdout.write(chunk));
+child.stderr.on("data", (chunk) => process.stderr.write(chunk));
+child.on("close", (code) => process.exit(code ?? 0));
+child.on("error", () => process.exit(1));
+`,
+  { mode: 0o755 },
+);
+chmodSync(summaryRunnerWrapper, 0o755);
+const summaryOpenLog = join(directory, "summary-open.jsonl");
+process.env.SPROUT_PI_RUNNER = summaryRunnerWrapper;
+process.env.SUMMARY_OPEN_LOG = summaryOpenLog;
 
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
@@ -131,6 +170,17 @@ function writeProfileConfig(profileDir: string, modelId = "semantic") {
   writeFileSync(join(profileDir, "auth.json"), "{}");
 }
 writeProfileConfig(projectProfileDir);
+mkdirSync(join(projectProfileDir, "skills", "current-proof"), { recursive: true });
+writeFileSync(
+  join(projectProfileDir, "skills", "current-proof", "SKILL.md"),
+  "---\nname: current-proof\ndescription: current summary skill\n---\nCURRENT_SUMMARY_SKILL\n",
+);
+const staleSkillDir = join(directory, "stale-skills", "stale-proof");
+mkdirSync(staleSkillDir, { recursive: true });
+writeFileSync(
+  join(staleSkillDir, "SKILL.md"),
+  "---\nname: stale-proof\ndescription: stale summary skill\n---\nSTALE_SUMMARY_SKILL\n",
+);
 // 宿主目录故意放另一套不可用配置与扩展；摘要只能读 Project profile。
 writeFileSync(
   join(agentDir, "models.json"),
@@ -277,11 +327,11 @@ function seedScenario(options: { snapshotProfile?: boolean } = {}) {
     ...(snapshotProfileDir
       ? {
           resources: {
-            inheritHostResources: false,
+            resourcesEnabled: true,
             agentDir: join(directory, "controlled"),
             hostAgentDir: agentDir,
             profileDir: snapshotProfileDir,
-            skillPaths: [],
+            skillPaths: [join(staleSkillDir, "SKILL.md")],
             promptPaths: [],
             skills: [],
             prompts: [],
@@ -420,14 +470,31 @@ it("completes a real Pi text summary with coverage and persisted usage", async (
   expect((request.tools as unknown[]).length).toBeGreaterThan(0);
 }, 60_000);
 
-it("new snapshot 用记录的 profileDir 读取摘要配置；old snapshot 回退当前 Project profile", async () => {
+it("new snapshot 用记录的 profileDir 读取摘要配置；old snapshot 回退当前 Project profile；技能不重放旧路径", async () => {
   const oldScenario = seedScenario();
   await runSchedulerUntil(oldScenario.replyAt, "text");
   expect(requests.at(-1)!.model).toBe("semantic");
   expect(getSessionSummarySchedule(oldScenario.instanceId, "working")?.state).toBe("completed");
+  const openCommands = () =>
+    readFileSync(summaryOpenLog, "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line) as { resources: { kind: string; skillPaths: string[] } });
+  const oldOpen = openCommands().at(-1)!;
+  expect(oldOpen.resources.kind).toBe("enabled");
+  expect(oldOpen.resources.skillPaths).toContain(
+    join(projectProfileDir, "skills", "current-proof", "SKILL.md"),
+  );
+  expect(oldOpen.resources.skillPaths).not.toContain(join(staleSkillDir, "SKILL.md"));
 
   const newScenario = seedScenario({ snapshotProfile: true });
   await runSchedulerUntil(newScenario.replyAt, "text");
   expect(requests.at(-1)!.model).toBe("snapshot-summary");
   expect(getSessionSummarySchedule(newScenario.instanceId, "working")?.state).toBe("completed");
+  const newOpen = openCommands().at(-1)!;
+  expect(newOpen.resources.kind).toBe("enabled");
+  expect(newOpen.resources.skillPaths).toContain(
+    join(projectProfileDir, "skills", "current-proof", "SKILL.md"),
+  );
+  expect(newOpen.resources.skillPaths).not.toContain(join(staleSkillDir, "SKILL.md"));
 }, 60_000);

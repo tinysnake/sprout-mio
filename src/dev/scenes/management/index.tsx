@@ -545,6 +545,7 @@ function SettingsScene({ embedded }: { embedded: boolean }) {
     const next: ProjectProfile = {
       projectId: project.id,
       defaultBranch: draft.defaultBranch,
+      globalSkillsEnabled: profile.globalSkillsEnabled,
       environmentKind: draft.environmentKind,
       ...(remote.success ? { gitRemote: remote.data } : source ? { workDirectory: source } : {}),
       ...(draft.containerImage.trim() ? { containerImage: draft.containerImage.trim() } : {}),
