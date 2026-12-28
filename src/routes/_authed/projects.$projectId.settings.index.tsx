@@ -16,7 +16,9 @@ import { WebhookSettings } from "../../components/project/webhook-settings";
 import { CronSettings } from "../../components/project/cron-settings";
 import { FeishuSettings } from "../../components/project/feishu-settings";
 import { ProjectExtensionsPanel } from "../../components/project/project-extensions-panel";
+import { ProjectMcpPanel } from "../../components/project/project-mcp-panel";
 import { listProjectExtensionsFn } from "../../server/functions/project-extension";
+import { listProjectMcpServersFn } from "../../server/functions/project-mcp";
 import { ProjectFacts } from "../../components/project/project-facts";
 import { SettingsSection } from "../../components/project/settings-section";
 import { ProjectConfigForm } from "../../components/project-config/project-config-form";
@@ -51,17 +53,27 @@ import { mergeProjectMachines } from "../../components/info-hub/merge-info-hub";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
   loader: async ({ params }) => {
-    const [project, profile, repo, infoHub, machines, executions, environments, projectExtensions] =
-      await Promise.all([
-        getProjectFn({ data: { projectId: params.projectId } }),
-        getProjectProfileFn({ data: { projectId: params.projectId } }),
-        getProjectRepoStateFn({ data: { projectId: params.projectId } }),
-        getProjectInfoHubFn({ data: { projectId: params.projectId } }),
-        listMachinesFn({ data: {} }),
-        listProjectExecutionsFn({ data: { projectId: params.projectId } }),
-        listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
-        listProjectExtensionsFn({ data: { projectId: params.projectId } }),
-      ]);
+    const [
+      project,
+      profile,
+      repo,
+      infoHub,
+      machines,
+      executions,
+      environments,
+      projectExtensions,
+      projectMcp,
+    ] = await Promise.all([
+      getProjectFn({ data: { projectId: params.projectId } }),
+      getProjectProfileFn({ data: { projectId: params.projectId } }),
+      getProjectRepoStateFn({ data: { projectId: params.projectId } }),
+      getProjectInfoHubFn({ data: { projectId: params.projectId } }),
+      listMachinesFn({ data: {} }),
+      listProjectExecutionsFn({ data: { projectId: params.projectId } }),
+      listProjectEnvironmentsFn({ data: { projectId: params.projectId } }),
+      listProjectExtensionsFn({ data: { projectId: params.projectId } }),
+      listProjectMcpServersFn({ data: { projectId: params.projectId } }),
+    ]);
     return {
       project,
       profile,
@@ -71,6 +83,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
       executions,
       environments,
       projectExtensions,
+      projectMcp,
     };
   },
   component: ProjectSettingsPage,
@@ -83,13 +96,13 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings/")({
  */
 function ProjectSettingsPage() {
   const { tab = "general" } = getRouteApi("/_authed/projects/$projectId/settings").useSearch();
-  const { profile, projectExtensions } = Route.useLoaderData();
+  const { profile, projectExtensions, projectMcp } = Route.useLoaderData();
   const { projectId } = Route.useParams();
   if (tab !== "general")
     return (
       <PageFrame
         title="Project settings"
-        description="管理当前 Project 的 Pi 扩展、自动化规则与飞书接入。"
+        description="管理当前 Project 的 Pi 扩展、MCP 配置、自动化规则与飞书接入。"
         back={
           <PageBackLink to="/projects/$projectId/chats" params={{ projectId }}>
             <Icon as={ArrowLeft} />
@@ -108,6 +121,8 @@ function ProjectSettingsPage() {
               initial={projectExtensions}
               fallbackEnvironmentKind={profile.ok ? profile.data.environmentKind : "remote_machine"}
             />
+          ) : tab === "mcp" ? (
+            <ProjectMcpPanel key={projectId} projectId={projectId} initial={projectMcp} />
           ) : tab === "webhooks" ? (
             <WebhookSettings key={projectId} projectId={projectId} />
           ) : tab === "cron" ? (

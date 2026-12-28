@@ -19,7 +19,7 @@
 | 查看并处理 Project 收件箱条目 | [审批收件箱](approval-cards.md) | 仪表盘/阻塞胶囊/来源 Chat 时间线、Agent 工具与 `approval_mutate` 网关 |
 
 | 在 Project 配置 webhook，通过外部事件唤醒 Agent 并查看结果 | [自动化](automation.md) | Project settings、外部 webhook POST、触发历史与 Chat |
-| 配置 MCP server，通过原生 extension 使用远程工具 | [MCP](mcp.md) | Machine 配置、Pi extension 的工具发现与调用 |
+| 配置 MCP server，通过原生 extension 使用远程工具 | [MCP](mcp.md) | Project settings 的 MCP tab、Machine worker MCP、Pi extension 的工具发现与调用 |
 
 ## 选择路径
 

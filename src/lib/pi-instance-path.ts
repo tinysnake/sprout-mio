@@ -21,3 +21,7 @@ export function hostPiAgentDir(): string {
 export function projectPiProfileDirectory(projectId: string): string {
   return join(config.SPROUT_PI_DATA_DIR, "projects", projectId, "profile");
 }
+
+export function projectMcpConfigPath(projectId: string): string {
+  return join(projectPiProfileDirectory(projectId), "mcp.json");
+}

@@ -6,7 +6,7 @@ export function SettingsTabs({
   tab,
 }: {
   projectId: string;
-  tab: "general" | "extensions" | "webhooks" | "cron" | "feishu";
+  tab: "general" | "extensions" | "mcp" | "webhooks" | "cron" | "feishu";
 }) {
   return (
     <nav
@@ -17,6 +17,7 @@ export function SettingsTabs({
         [
           { value: "general", label: "基础信息" },
           { value: "extensions", label: "Pi 扩展" },
+          { value: "mcp", label: "MCP" },
           { value: "webhooks", label: "Webhooks" },
           { value: "cron", label: "定时任务" },
           { value: "feishu", label: "飞书" },

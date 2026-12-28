@@ -96,13 +96,15 @@ async function buildSummaryOpenSession(job: SessionSummaryJob, now: number): Pro
   if (!projectRow) throw new Error("摘要对应的 Project 不存在");
   let resources = resourcesOf(snapshot.resourcesInput);
   let projectExtensions = snapshot.projectExtensions;
-  if (!resources) {
+  let projectMcpConfigPath = snapshot.projectMcpConfigPath;
+  if (!resources || (job.side !== "chat" && projectMcpConfigPath === undefined)) {
     const sideRuntime = await resolveSideRuntime(job.side, job.projectId, {
       userId: projectRow.createdBy,
       requestId: `summary:${job.usageId}`,
     });
-    resources = sideRuntime.resources;
+    resources ??= sideRuntime.resources;
     projectExtensions ??= sideRuntime.projectExtensions;
+    projectMcpConfigPath ??= sideRuntime.projectMcpConfigPath;
   }
   const { sessionDirectory } = ensurePiSessionDirectory(job.scheduleInstanceId);
   return {
@@ -118,6 +120,7 @@ async function buildSummaryOpenSession(job: SessionSummaryJob, now: number): Pro
     extensionPath: resolve("pi/sprout-extension.ts"),
     resources,
     ...(projectExtensions ? { projectExtensions: [...projectExtensions] } : {}),
+    ...(projectMcpConfigPath ? { projectMcpConfigPath } : {}),
     purpose: snapshot.purpose ?? "worker",
     profile: snapshot.profile,
     ...(snapshot.situation ? { situation: snapshot.situation } : {}),

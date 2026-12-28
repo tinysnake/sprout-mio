@@ -93,6 +93,7 @@ export type RunConfigSnapshot = {
   /** 本轮 open 时的资源与上下文输入；系统生成的摘要请求复用它来保持原请求前缀。 */
   resourcesInput?: InheritedResources;
   projectExtensions?: string[];
+  projectMcpConfigPath?: string;
   projectLead?: boolean;
   chatSide?: ChatSideContext;
   /** 新 session 带入的上一代交接材料；旧快照可缺省。 */

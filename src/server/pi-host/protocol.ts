@@ -38,6 +38,8 @@ export type OpenSession = {
   resources: InheritedResources;
   /** Absolute extension entry paths materialized into this Project profile; working sessions only. */
   projectExtensions?: string[];
+  /** Project-scoped Pi mcp.json; working sessions only. */
+  projectMcpConfigPath?: string;
   purpose: "worker" | "assistant";
   profile: RunConfigSnapshot["profile"];
   /** 与 `profile` 平级：应由服务端认定的运行处境，旧宿主可能缺省。 */
@@ -122,6 +124,7 @@ const snapshotSchema = z.object({
     ])
     .optional(),
   projectExtensions: z.array(z.string()).optional(),
+  projectMcpConfigPath: z.string().min(1).optional(),
   projectLead: z.boolean().optional(),
   chatSide: chatSideContextSchema.optional(),
   handoff: sessionHandoffSchema.optional(),

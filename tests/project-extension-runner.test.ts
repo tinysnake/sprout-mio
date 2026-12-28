@@ -27,7 +27,7 @@ afterAll(async () => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-async function openSide(side: "chat" | "working") {
+async function openSide(side: "chat" | "working", options: { projectMcpConfigPath?: string } = {}) {
   const child = spawn(process.execPath, ["--import", "tsx", runnerPath], {
     cwd: root,
     stdio: ["pipe", "pipe", "pipe"],
@@ -86,6 +86,9 @@ async function openSide(side: "chat" | "working") {
         projectContext: { kind: "coding" },
         resources: { kind: "disabled" },
         projectExtensions: [extensionDir],
+        ...(options.projectMcpConfigPath
+          ? { projectMcpConfigPath: options.projectMcpConfigPath }
+          : {}),
         profile: {
           id: "cfg_00000000-0000-4000-8000-000000000000",
           name: "Probe",
@@ -105,7 +108,11 @@ async function openSide(side: "chat" | "working") {
     const ready = await waitFor("ready");
     child.stdin.write(JSON.stringify({ type: "close", id: "run_00000000" }) + "\n");
     await exited;
-    return ready.snapshot as { tools: string[]; extensions: string[] };
+    return ready.snapshot as {
+      tools: string[];
+      registeredTools?: string[];
+      extensions: string[];
+    };
   } finally {
     if (child.exitCode === null) child.kill("SIGKILL");
   }
@@ -119,4 +126,26 @@ it("declares configured Project extension tools only for working sessions", asyn
   const chat = await openSide("chat");
   expect(chat.extensions).not.toContain(extensionDir);
   expect(chat.tools).not.toContain("probe_extension_tool");
+}, 60000);
+
+it("loads Project MCP config into working sessions only", async () => {
+  const mcpDir = join(directory, "mcp");
+  mkdirSync(mcpDir, { recursive: true });
+  const mcpConfigPath = join(mcpDir, "mcp.json");
+  writeFileSync(
+    mcpConfigPath,
+    JSON.stringify({
+      mcpServers: {
+        fixture: {
+          command: process.execPath,
+          args: [join(root, "tests/fixtures/mcp-surface-server.mjs")],
+          exposure: "direct",
+        },
+      },
+    }),
+  );
+  const working = await openSide("working", { projectMcpConfigPath: mcpConfigPath });
+  expect(working.extensions).toContain("mcp");
+  const chat = await openSide("chat", { projectMcpConfigPath: mcpConfigPath });
+  expect(chat.extensions).not.toContain("mcp");
 }, 60000);
