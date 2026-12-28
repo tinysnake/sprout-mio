@@ -295,6 +295,7 @@ function NpxInstallDialog({
 }) {
   const [source, setSource] = useState("");
   const [installing, setInstalling] = useState(false);
+  const [installed, setInstalled] = useState<string[] | null>(null);
   const [error, setError] = useState<AppError | null>(null);
   const [fieldError, setFieldError] = useState<string | null>(null);
 
@@ -302,12 +303,18 @@ function NpxInstallDialog({
     if (open) return;
     setSource("");
     setInstalling(false);
+    setInstalled(null);
     setError(null);
     setFieldError(null);
   }, [open]);
 
+  function handleOpenChange(nextOpen: boolean) {
+    if (!nextOpen && installing) return;
+    onOpenChange(nextOpen);
+  }
+
   async function install() {
-    if (installing) return;
+    if (installing || installed) return;
     const trimmed = source.trim();
     setError(null);
     if (!trimmed) {
@@ -323,7 +330,7 @@ function NpxInstallDialog({
         return;
       }
       onInstalled(result.data);
-      onOpenChange(false);
+      setInstalled(result.data.installed);
     } catch {
       setError(requestFailure());
     } finally {
@@ -332,8 +339,8 @@ function NpxInstallDialog({
   }
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent data-testid="project-skills-npx-dialog">
+    <Dialog open={open} onOpenChange={handleOpenChange}>
+      <DialogContent data-testid="project-skills-npx-dialog" showCloseButton={!installing}>
         <DialogTitle>用 npx skills 安装</DialogTitle>
         <DialogDescription>
           在宿主上运行 npx skills，完成后技能会加入项目技能目录。
@@ -343,12 +350,13 @@ function NpxInstallDialog({
             <Input
               value={source}
               placeholder="vercel-labs/agent-skills"
-              disabled={installing}
+              disabled={installing || installed !== null}
               autoComplete="off"
               data-testid="project-skills-npx-source"
               onChange={(event) => {
                 setSource(event.target.value);
                 if (fieldError) setFieldError(null);
+                if (error) setError(null);
               }}
               onKeyDown={(event) => {
                 if (event.key === "Enter") {
@@ -365,25 +373,65 @@ function NpxInstallDialog({
             命令在宿主机上以受限环境执行，不经过 Project
             环境；安装结果通过校验后才会写入项目技能目录。
           </p>
+          {installing && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="project-skills-npx-progress"
+              className="flex flex-col gap-1.5 rounded-container border border-border bg-background px-3 py-2.5 text-xs"
+            >
+              <p className="flex items-center gap-1.5 font-medium">
+                <Icon as={LoaderCircle} size={14} className="animate-spin" />
+                正在安装技能…
+              </p>
+              <p className="leading-5 text-muted-foreground">
+                在宿主机上运行 npx skills，正在等待安装结果。
+              </p>
+            </div>
+          )}
+          {installed && (
+            <div
+              role="status"
+              aria-live="polite"
+              data-testid="project-skills-npx-success"
+              className="flex flex-col gap-1.5 rounded-container border border-status-success/40 bg-status-success/10 px-3 py-2.5 text-xs"
+            >
+              <p className="flex items-center gap-1.5 font-medium text-status-success">
+                <Icon as={CheckCircle2} size={14} />
+                安装成功
+              </p>
+              <p className="leading-5 text-muted-foreground">
+                已安装：{installed.join("、")}，项目技能列表已更新。
+              </p>
+            </div>
+          )}
           {error && <ResultError error={error} testId="project-skills-npx-error" />}
         </div>
         <DialogFooter>
-          <Button
-            type="button"
-            variant="secondary"
-            disabled={installing}
-            onClick={() => onOpenChange(false)}
-          >
-            取消
-          </Button>
-          <Button
-            type="button"
-            loading={installing}
-            disabled={!source.trim()}
-            onClick={() => void install()}
-          >
-            安装
-          </Button>
+          {installed ? (
+            <Button type="button" variant="secondary" onClick={() => onOpenChange(false)}>
+              关闭
+            </Button>
+          ) : (
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={installing}
+                onClick={() => onOpenChange(false)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                loading={installing}
+                disabled={!source.trim() || installing}
+                onClick={() => void install()}
+              >
+                {error ? "重新安装" : "安装"}
+              </Button>
+            </>
+          )}
         </DialogFooter>
       </DialogContent>
     </Dialog>
