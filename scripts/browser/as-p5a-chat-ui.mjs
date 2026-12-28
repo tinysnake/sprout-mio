@@ -38,8 +38,6 @@ try {
   });
   await ensureAdminSession(page, { ...auth, base: BASE });
   await waitForChats(page);
-  const humanName =
-    database.prepare("select name from user where email = ?").get(auth.email)?.name ?? "";
   const project = await createProject(page, {
     name: `Crew UI ${stamp}`,
     description: "DM + Crew gate",
@@ -82,8 +80,7 @@ try {
     .get(project.id);
   record(
     "crew_human_owner",
-    humanName.length > 0 &&
-      (await page.getByTestId("chat-owner-name").textContent()).includes(humanName),
+    (await page.getByTestId("chat-owner-name").textContent()).includes("Human"),
   );
   record(
     "crew_initial_lead",

@@ -130,7 +130,7 @@ try {
   await page.locator('#name').fill('RM3 HTML 验收')
   await page.locator('#email').fill(email)
   await page.locator('#password').fill(`${randomBytes(24).toString('base64url')}aA1!`)
-  await page.locator('##confirmPassword').fill(await page.locator('#password').inputValue())
+  await page.locator('#confirmPassword').fill(await page.locator('#password').inputValue())
   await page.getByTestId('setup-submit').click()
 
   const { createProject, waitForChats } = await import('./scripts/browser/ui-navigation.mjs')
