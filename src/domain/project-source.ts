@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, realpathSync, statSync } from "node:fs";
-import { isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
+import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { ProjectSourcePreview } from "../contracts/project-config";
 import { gitRemoteInput } from "../contracts/project-config";
 import type { EnvironmentKind } from "../contracts/environment";
@@ -12,28 +13,55 @@ function invalid(message: string): never {
   throw new EnvironmentError("validation_failed", message);
 }
 
+function homeDirectory(): string | undefined {
+  const fromEnv = homedir();
+  if (isAbsolute(fromEnv)) return fromEnv;
+  try {
+    const fromPasswd = userInfo().homedir;
+    if (isAbsolute(fromPasswd)) return fromPasswd;
+  } catch {
+    // 用户数据库里查不到时仍按无法展开处理。
+  }
+  return undefined;
+}
+
+export function expandSource(source: string, home: string | undefined = homeDirectory()): string {
+  if (source !== "~" && !source.startsWith("~/")) return source;
+  if (!home || !isAbsolute(home)) invalid("无法确定当前用户主目录，请输入绝对路径。");
+  return source === "~" ? home : join(home, source.slice(2));
+}
+
+/**
+ * 项目来源可以绑定宿主机上的任意绝对路径，也可以继续使用相对 Sprout 仓库根目录的路径。
+ * 只校验路径可解析、目标存在且是文件夹，不再要求目录位于托管根内。
+ */
 export function boundProjectPath(source: string): string {
-  if (source.includes("\\") || source.includes(":") || source.startsWith("~")) {
+  const expanded = expandSource(source.trim());
+  if (!expanded || expanded.includes("\0") || /[\r\n]/.test(expanded)) {
     invalid("请输入项目文件夹路径或有效的 Git URL。");
   }
-  const root = resolve(config.SPROUT_REPO_DIR);
-  const path = resolve(root, source);
-  const name = relative(root, path);
-  if (
-    !name ||
-    name.startsWith(`..${sep}`) ||
-    name === ".." ||
-    isAbsolute(name) ||
-    [".workspaces", ".clones"].includes(name.split(sep)[0])
-  ) {
-    invalid("请选择 Sprout 仓库根目录内的项目文件夹。");
+  if (expanded.includes("\\") || (!isAbsolute(expanded) && expanded.includes(":"))) {
+    invalid("请输入项目文件夹路径或有效的 Git URL。");
+  }
+  let path: string;
+  if (isAbsolute(expanded)) {
+    path = resolve(expanded);
+  } else {
+    if (expanded.startsWith("~")) invalid("请输入项目文件夹路径或有效的 Git URL。");
+    const root = resolve(config.SPROUT_REPO_DIR);
+    path = resolve(root, expanded);
+    const name = relative(root, path);
+    if (
+      !name ||
+      name.startsWith(`..${sep}`) ||
+      name === ".." ||
+      isAbsolute(name) ||
+      [".workspaces", ".clones"].includes(name.split(sep)[0])
+    ) {
+      invalid("相对路径必须位于 Sprout 仓库根目录内，或使用宿主机绝对路径。");
+    }
   }
   try {
-    let cursor = root;
-    for (const part of name.split(sep)) {
-      cursor = resolve(cursor, part);
-      if (lstatSync(cursor).isSymbolicLink()) invalid("项目文件夹路径不能经过符号链接。");
-    }
     if (!statSync(path).isDirectory()) invalid("项目来源必须是文件夹。");
     return path;
   } catch (error) {

@@ -375,4 +375,17 @@ describe("Project 配置契约", () => {
     ).toBe(false);
     expect(updateProjectProfileInput.safeParse({ containerImage: "" }).success).toBe(true);
   });
+
+  it("工作目录接受宿主机绝对路径与相对路径，拒绝越界和非法字符", () => {
+    expect(
+      updateProjectProfileInput.safeParse({ workDirectory: "/home/snake/workspace/my-game" })
+        .success,
+    ).toBe(true);
+    expect(updateProjectProfileInput.safeParse({ workDirectory: "bound-copy" }).success).toBe(true);
+    expect(updateProjectProfileInput.safeParse({ workDirectory: "../escape" }).success).toBe(false);
+    expect(updateProjectProfileInput.safeParse({ workDirectory: "/home/../escape" }).success).toBe(
+      false,
+    );
+    expect(updateProjectProfileInput.safeParse({ workDirectory: "~" }).success).toBe(false);
+  });
 });

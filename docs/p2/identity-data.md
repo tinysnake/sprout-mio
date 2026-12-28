@@ -45,7 +45,7 @@ Agent profile 是全局对象，按 `createdBy` 授权。本人可以在多个�
 
 无 `project_profile` 行时，返回 `{ projectId, defaultBranch: "main", updatedAt: project.updatedAt }`，不写入默认行。更新采用局部 patch，省略字段保留原值。`gitRemote` 和 `workDirectory` 传 `null` 清空，返回对象省略对应字段。
 
-`gitRemote` 接受 Zod 合法 URL，包括 `https://` 和 `ssh://` URL。`git@example.com:repo.git` 这种 SCP 写法不是 URL，会拒绝。`defaultBranch` trim 后非空且最多 200 字。工作目录 trim 后长度为 1 到 500，必须是相对路径。拒绝 `/` 开头、反斜杠、冒号、NUL、`~` 开头和任意 `..` 路径段。`.` 可表示仓库根目录。该字段目前只保存配置，不访问宿主文件系统，也不检查符号链接。
+`gitRemote` 接受 Zod 合法 URL，包括 `https://` 和 `ssh://` URL。`git@example.com:repo.git` 这种 SCP 写法不是 URL，会拒绝。`defaultBranch` trim 后非空且最多 200 字。工作目录 trim 后长度为 1 到 2000，可以是宿主机绝对路径，也可以是相对 `SPROUT_REPO_DIR` 的路径。拒绝控制字符、反斜杠、冒号、`~` 开头和任意 `..` 路径段。该字段目前只保存配置，不访问宿主文件系统，也不检查符号链接。
 
 ### Agent profile 与 Project 成员
 

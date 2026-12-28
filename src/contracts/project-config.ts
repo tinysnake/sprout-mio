@@ -38,13 +38,12 @@ const workDirectory = z
   .max(2000)
   .refine(
     (value) =>
-      !value.startsWith("/") &&
+      !hasControlCharacter(value) &&
       !value.includes("\\") &&
       !value.includes(":") &&
-      !value.includes("\0") &&
       !value.startsWith("~") &&
       !value.split("/").includes(".."),
-    "工作目录必须是相对路径，不能包含 ..、反斜杠、冒号或用户目录缩写",
+    "工作目录必须是宿主机绝对路径或相对 Sprout 仓库根目录的路径，不能包含 ..、反斜杠、冒号或用户目录缩写",
   );
 const containerImage = z
   .string()

@@ -4,12 +4,12 @@
 
 ## 两种入口
 
-| 入口         | 配置                                             | 行为                                                                                                                                                                                                                |
-| ------------ | ------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 复用本地副本 | `workDirectory`（相对 `SPROUT_REPO_DIR` 的路径） | 不重新 clone。`git rev-parse` 取副本自身 HEAD 为分析依据；配置了 `gitRemote` 时先 `git fetch origin <defaultBranch>` 验证远端可达并更新引用，但**不改写工作树**（不 checkout、不 reset），副本的未提交状态被尊重    |
-| 按需获取     | 只有 `gitRemote`                                 | clone 到 `<SPROUT_REPO_DIR>/<projectId>`。目录不存在时 `git clone --branch <defaultBranch> --single-branch`；已是托管仓库时 `git fetch` + `git checkout -f -B <defaultBranch> FETCH_HEAD`，工作树强制对齐到目标 ref |
+| 入口         | 配置                                                               | 行为                                                                                                                                                                                                                |
+| ------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 复用本地副本 | `workDirectory`（宿主机绝对路径，或相对 `SPROUT_REPO_DIR` 的路径） | 不重新 clone。`git rev-parse` 取副本自身 HEAD 为分析依据；配置了 `gitRemote` 时先 `git fetch origin <defaultBranch>` 验证远端可达并更新引用，但**不改写工作树**（不 checkout、不 reset），副本的未提交状态被尊重    |
+| 按需获取     | 只有 `gitRemote`                                                   | clone 到 `<SPROUT_REPO_DIR>/<projectId>`。目录不存在时 `git clone --branch <defaultBranch> --single-branch`；已是托管仓库时 `git fetch` + `git checkout -f -B <defaultBranch> FETCH_HEAD`，工作树强制对齐到目标 ref |
 
-两者都未配置时，run 沿用 p3-a 的分身实例目录 `<SPROUT_PI_DATA_DIR>/<instanceId>/workspace`，不写 provenance。`workDirectory` 解析为 `join(SPROUT_REPO_DIR, workDirectory)`，与 P2 契约的「相对路径」约束一致，不新造配置字段。轮次 cwd 的传递方式是宿主在 `open` 命令里把 `cwd` 指向工作副本；runner 与 p3-a/b 的事件语义、投递与关闭时限不变。
+两者都未配置时，run 沿用 p3-a 的分身实例目录 `<SPROUT_PI_DATA_DIR>/<instanceId>/workspace`，不写 provenance。`workDirectory` 为绝对路径时直接使用该目录；为相对路径时解析为 `join(SPROUT_REPO_DIR, workDirectory)`。轮次 cwd 的传递方式是宿主在 `open` 命令里把 `cwd` 指向工作副本；runner 与 p3-a/b 的事件语义、投递与关闭时限不变。
 
 绑定副本的语义是宿主管理：fetch 会更新远端引用，但工作树保持用户副本的原样，provenance 如实记录 HEAD 的 commit 与 `fresh = false`，UI 显示「本地副本（宿主复用）」且获取时点为空时显示「宿主未取过」。托管副本属于宿主，可以被强制对齐与清理。
 
@@ -67,7 +67,7 @@ provenance 在 runner `open` 成功之后、run 进入 `running` 之前写入，
 
 ## 磁盘策略
 
-- `SPROUT_REPO_DIR` 默认 `~/.local/share/sprout-mio/repos`，是托管克隆的根，也是 `workDirectory` 相对路径的基准。
+- `SPROUT_REPO_DIR` 默认 `~/.local/share/sprout-mio/repos`，是托管克隆的根，也是 `workDirectory` 相对路径的基准；宿主机已有目录可直接绑定为其外的绝对路径。
 - `SPROUT_REPO_MAX_BYTES` 默认 2 GiB，作用于单个工作副本。超限时托管克隆被整个删除（半成品不留盘），run 以 `repo_disk_limit` 失败；绑定副本不被删除（用户数据），但同样显式失败并注明未修改副本。
 - 占用可查询：`repo_checkout.size_bytes` 与设置页的「占用」行。
 - 淘汰（eviction）本阶段不实现：宿主不会主动删除旧副本回收磁盘，磁盘增长只来自 fetch 的增量对象与克隆本身。
