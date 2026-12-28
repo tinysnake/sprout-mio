@@ -26,7 +26,25 @@ export async function readDraft(page, testId = "message-input") {
 }
 
 export async function waitForChats(page) {
-  await page.waitForURL((url) => PROJECT_CHATS.test(url.pathname), { timeout: 20000 });
+  // 单 Project 会在 /projects 直接分发到 Chats；多 Project 时停在列表，需要显式打开一个。
+  await page.waitForFunction(
+    () =>
+      /^\/projects\/prj_[0-9a-f]{8,16}\/chats$/.test(location.pathname) ||
+      document.querySelector('[data-testid="project-list"]') !== null,
+    null,
+    { timeout: 20000 },
+  );
+  if (new URL(page.url()).pathname === "/projects") {
+    const seeded = page.locator('[data-testid="project-item"]').filter({
+      has: page.locator('[data-testid="project-item-name"]', { hasText: /^我的项目$/ }),
+    });
+    const target =
+      (await seeded.count()) > 0
+        ? seeded.first()
+        : page.locator('[data-testid="project-item"]').first();
+    await target.locator("a").click();
+    await page.waitForURL((url) => PROJECT_CHATS.test(url.pathname), { timeout: 20000 });
+  }
   await page.waitForSelector('[data-testid="chat-list-content"]', { timeout: 20000 });
   return projectBase(page);
 }
