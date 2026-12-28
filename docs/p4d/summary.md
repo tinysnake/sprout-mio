@@ -65,7 +65,7 @@ Project 设置页与 Machine 详情页共用同一份关系投影：当前资源
 
 ## 7. 完成向指定分身交接、Human 强制收回和 Machine 移除的交互、警告与确认
 
-移出与强制收回都走对话框，确认文字写明范围与后果：只作用于当前 Project × Machine、不终止进程、detach 可能停在待处理、force 无法确认远端已停止。Human 在 Lavish 评审里选定的是 B 分区加对话框确认。
+移出与强制收回都走对话框，确认文字写明范围与后果：只作用于当前 Project × Machine、不终止进程、detach 可能停在待处理、force 无法确认远端已停止。Human 在页面评审里选定的是 B 分区加对话框确认。
 
 实现见 `b12ebf2`，门禁 `bash scripts/verify/aq-p4d-pages.sh`。
 
@@ -89,7 +89,7 @@ Project 设置页与 Machine 详情页共用同一份关系投影：当前资源
 
 ## UI 交付证据
 
-Human 在 Lavish 评审里选定 D01 分区 B、D02 待处理摘要常显细节按需展开、D03 历史内容收起、D04 对话框确认，四项都有对应的门禁断言。实现提交 `b12ebf2` 与 `73a9864`，产物在 `.verify/p4d-ui-sketch/`。
+Human 在页面评审里选定 D01 分区 B、D02 待处理摘要常显细节按需展开、D03 历史内容收起、D04 对话框确认，四项都有对应的门禁断言。实现提交 `b12ebf2` 与 `73a9864`，产物在 `.verify/p4d-ui-sketch/`。
 
 重跑 `bash scripts/verify/aq-p4d-pages.sh`。
 

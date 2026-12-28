@@ -13,7 +13,9 @@ trap cleanup EXIT
 
 git -C "$root" worktree add --detach "$tree" "$base" >/dev/null 2>&1
 rm -rf "$tree/docs" "$tree/scripts" "$tree/.agents"
-cp -R "$root/docs" "$root/scripts" "$root/.agents" "$tree/"
+cp -R "$root/docs" "$root/scripts" "$tree/"
+# .agents 只承载 gitignore 的本地目录，不再有受版本控制的技能文件。
+if [ -d "$root/.agents" ]; then cp -R "$root/.agents" "$tree/"; fi
 
 PROBE_TREE="$tree" node --input-type=module <<'NODE'
 import fs from 'node:fs';
