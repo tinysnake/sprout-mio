@@ -53,7 +53,7 @@
 
 ### 本地与远端工具
 
-- 宿主本地工具面只保留只读能力：文件读取、内容搜索、目录列举、只读 Git 查询、时间与 web 访问；不向 Agent 提供宿主 shell、文件编辑或写入工具。
+- 宿主本地工具面只保留只读能力：文件读取、内容搜索、目录列举、只读 Git 查询与时间；不向 Agent 提供宿主 shell、文件编辑或写入工具。web 访问等能力由 Project 安装的 Pi extension 提供。
 - Sprout extension 另提供明确指定 Machine 的远端操作工具。
 - 两套工具并存，由 Agent 选择使用；不将原有工具自动重定向到 Machine。
 - Agent 可以通过 Project 的宿主侧仓库入口分析分支、源码和历史等，无需 Machine 租约，也无需先创建 Task。宿主副本与 Machine 现场分别识别，回答依据的来源和版本不能混用。
