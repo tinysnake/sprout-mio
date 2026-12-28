@@ -1,0 +1,844 @@
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+
+const { sdkRoot } = await import(new URL("../scripts/pi-host-skills.mjs", import.meta.url).href);
+
+const directory = mkdtempSync(join(tmpdir(), "project-pi-"));
+const sourceAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+const hostDir = join(directory, "host-agent");
+const dataDir = join(directory, "pi-data");
+process.env.DATABASE_URL = join(directory, "test.sqlite");
+process.env.SPROUT_PI_DATA_DIR = dataDir;
+process.env.SPROUT_REPO_DIR = join(directory, "repos");
+process.env.PI_CODING_AGENT_DIR = hostDir;
+process.env.SPROUT_PI_ENABLED = "false";
+delete process.env.SPROUT_PI_PROVIDER_ROOT;
+delete process.env.PI_MAGPIE_CONFIG;
+
+mkdirSync(join(hostDir, "bin"), { recursive: true });
+mkdirSync(join(hostDir, "extensions"), { recursive: true });
+symlinkSync(join(sdkRoot(sourceAgentDir), "dist", "cli.js"), join(hostDir, "bin", "pi"));
+
+function fixtureModel(id: string) {
+  return {
+    id,
+    name: id,
+    api: "openai-completions",
+    baseUrl: "http://127.0.0.1:1/v1",
+    reasoning: false,
+    input: ["text"],
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    contextWindow: 64000,
+    maxTokens: 4096,
+  };
+}
+
+const hostModelsText = `${JSON.stringify(
+  {
+    providers: {
+      "host-leak": {
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions",
+        models: [fixtureModel("host-only")],
+      },
+    },
+  },
+  null,
+  2,
+)}\n`;
+const hostAuthText = `${JSON.stringify({ "host-leak": { type: "api_key", key: "host-only-secret" } }, null, 2)}\n`;
+writeFileSync(join(hostDir, "models.json"), hostModelsText);
+writeFileSync(join(hostDir, "auth.json"), hostAuthText);
+writeFileSync(
+  join(hostDir, "settings.json"),
+  JSON.stringify({
+    defaultProvider: "host-leak",
+    defaultModel: "host-only",
+    defaultThinkingLevel: "off",
+  }),
+);
+
+const { migrateDatabase } = await import("../src/db/migrate");
+migrateDatabase();
+const { sqlite } = await import("../src/db");
+const { createProject } = await import("../src/domain/project");
+const { ProjectAccessError } = await import("../src/domain/access");
+const {
+  ProjectPiError,
+  buildCustomProviderEntry,
+  listStoredCustomProviders,
+  readProjectPiModelsConfig,
+} = await import("../src/domain/project-pi");
+const { projectPiProfileDirectory } = await import("../src/lib/pi-instance-path");
+const { saveProjectPiCustomProviderInput, projectPiStateSchema } =
+  await import("../src/contracts/project-pi");
+const { PiLoginManager, handlePiAuthCallback, PI_AUTH_CALLBACK_PATH } =
+  await import("../src/server/pi-host/provider-login");
+const { createProjectPiRuntime } = await import("../src/server/pi-host/provider-runtime");
+const {
+  listProjectPiState,
+  logoutProjectPiProvider,
+  removeProjectPiCustomProvider,
+  saveProjectPiCustomProvider,
+  validateProjectPiProvider,
+} = await import("../src/server/pi-host/project-pi");
+const { readAgentModelCatalog } = await import("../src/server/pi-host/models");
+const { createPiModelBaseRuntime } = await import(
+  new URL("../scripts/pi-model-runtime.mjs", import.meta.url).href
+);
+const { toDomainAppError } = await import("../src/server/functions/domain-errors");
+
+const ctx = { userId: "pi-human", requestId: "req_pi_test" };
+sqlite
+  .prepare(
+    "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,0,1,1)",
+  )
+  .run(ctx.userId, "pi-human", "pi-human@test.example");
+sqlite
+  .prepare(
+    "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,0,1,1)",
+  )
+  .run("pi-outsider", "pi-outsider", "pi-outsider@test.example");
+
+const project = createProject({ name: "Pi 模型测试 Project" }, ctx);
+const outsiderCtx = { userId: "pi-outsider", requestId: "req_pi_outsider" };
+const projectProfileDir = projectPiProfileDirectory(project.id);
+mkdirSync(projectProfileDir, { recursive: true });
+writeFileSync(
+  join(projectProfileDir, "models.json"),
+  JSON.stringify({
+    providers: {
+      "fixture-api": {
+        name: "Fixture API",
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions",
+        models: [fixtureModel("plain")],
+      },
+    },
+  }),
+);
+
+afterAll(() => {
+  sqlite.close();
+  rmSync(directory, { recursive: true, force: true });
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (error: Error) => void;
+  const promise = new Promise<T>((accept, decline) => {
+    resolve = accept;
+    reject = decline;
+  });
+  return { promise, resolve, reject };
+}
+
+async function waitFor<T>(read: () => T | undefined, timeout = 3000): Promise<T> {
+  const start = Date.now();
+  while (Date.now() - start < timeout) {
+    const value = read();
+    if (value !== undefined) return value;
+    await new Promise<void>((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error("waitFor timed out");
+}
+
+type LoginInteraction = {
+  signal: AbortSignal;
+  prompt(raw: unknown): Promise<string>;
+  notify(event: unknown): void;
+  catchRedirect?(request: unknown): Promise<unknown>;
+};
+
+function createFakeRuntime(
+  login: (
+    interaction: LoginInteraction,
+    type: "api_key" | "oauth",
+  ) => Promise<Record<string, unknown>>,
+) {
+  let disposed = 0;
+  let settled = 0;
+  const providers = [
+    {
+      id: "fake-oauth",
+      name: "Fake OAuth",
+      auth: {
+        apiKey: { name: "API Key", login: async () => undefined },
+        oauth: { name: "OAuth", loginLabel: "Fake 账号登录", login: async () => undefined },
+      },
+      getModels: () => [{ id: "fake-model", provider: "fake-oauth" }],
+    },
+  ];
+  const runtime = {
+    getProviders: () => providers,
+    getProvider: (id: string) => providers.find((provider) => provider.id === id),
+    getModels: () => [{ id: "fake-model", provider: "fake-oauth" }],
+    getProviderAuthStatus: () => ({ configured: false }),
+    getError: () => undefined,
+    listCredentials: async () => [],
+    login: async (providerId: string, type: "api_key" | "oauth", interaction: LoginInteraction) => {
+      if (providerId !== "fake-oauth") throw new Error("missing provider");
+      return login(interaction, type);
+    },
+    logout: async () => undefined,
+    refresh: async () => undefined,
+    settleCredentialWrites: async () => {
+      settled += 1;
+    },
+    dispose: async () => {
+      disposed += 1;
+    },
+  };
+  return {
+    runtime,
+    get disposed() {
+      return disposed;
+    },
+    get settled() {
+      return settled;
+    },
+  };
+}
+
+function createManager(fake: ReturnType<typeof createFakeRuntime>) {
+  return new PiLoginManager({
+    createRuntime: async () => fake.runtime,
+    appOrigin: "http://localhost:3000",
+  });
+}
+
+describe("Pi 登录交互桥", () => {
+  it("API Key 登录通过 secret prompt 完成，状态只暴露掩码", async () => {
+    const promptSeen = deferred<unknown>();
+    const fake = createFakeRuntime(async (interaction, type) => {
+      expect(type).toBe("api_key");
+      const prompt = {
+        type: "secret",
+        message: "Enter API key",
+        placeholder: "sk-...",
+      };
+      const answerPromise = interaction.prompt(prompt);
+      promptSeen.resolve(prompt);
+      const answer = await answerPromise;
+      expect(answer).toBe("sk-key-12345678");
+      return { type: "api_key", key: answer };
+    });
+    const manager = createManager(fake);
+    const owner = { userId: "pi-human", projectId: project.id };
+    const started = await manager.start(owner, "fake-oauth", "api_key");
+    await promptSeen.promise;
+    const pending = await waitFor(() => {
+      const snapshot = manager.get(owner, started.loginId);
+      return snapshot.prompt?.type === "secret" ? snapshot : undefined;
+    });
+    expect(pending.prompt).toMatchObject({ type: "secret", message: "Enter API key" });
+    const afterAnswer = manager.answer(
+      owner,
+      started.loginId,
+      pending.prompt!.id,
+      "sk-key-12345678",
+    );
+    expect(afterAnswer.prompt).toBeNull();
+    const completed = await waitFor(() => {
+      const snapshot = manager.get(owner, started.loginId);
+      return snapshot.status === "completed" ? snapshot : undefined;
+    });
+    expect(completed.credential).toEqual({ type: "api_key", masked: "••••••••5678" });
+    expect(JSON.stringify(completed)).not.toContain("sk-key-12345678");
+    expect(fake.disposed).toBeGreaterThanOrEqual(1);
+  });
+
+  it("OAuth 事件桥接支持 auth_url、device_code、progress、select 与 manual_code", async () => {
+    const fake = createFakeRuntime(async (interaction) => {
+      interaction.notify({
+        type: "info",
+        message: "正在准备登录",
+        links: [{ url: "https://provider.example/help", label: "帮助" }],
+      });
+      interaction.notify({
+        type: "auth_url",
+        url: "https://provider.example/oauth/authorize?state=abc",
+        instructions: "在浏览器中完成授权",
+      });
+      interaction.notify({
+        type: "device_code",
+        userCode: "ABCD-1234",
+        verificationUri: "https://provider.example/device",
+        intervalSeconds: 5,
+        expiresInSeconds: 300,
+      });
+      interaction.notify({ type: "progress", message: "等待浏览器授权…" });
+      const choice = await interaction.prompt({
+        type: "select",
+        message: "选择登录方式",
+        options: [
+          { id: "browser", label: "浏览器" },
+          { id: "device", label: "设备码" },
+        ],
+        default: "browser",
+      });
+      expect(choice).toBe("device");
+      const code = await interaction.prompt({
+        type: "manual_code",
+        message: "粘贴授权码",
+        placeholder: "授权码或完整回调地址",
+      });
+      expect(code).toBe("auth-code-manual");
+      return {
+        type: "oauth",
+        access: "access-secret-value",
+        refresh: "refresh-secret-value",
+        email: "person@example.com",
+        expires: 1900000000000,
+      };
+    });
+    const manager = createManager(fake);
+    const owner = { userId: "pi-human", projectId: project.id };
+    const started = await manager.start(owner, "fake-oauth", "oauth");
+    const selectSnapshot = await waitFor(() => {
+      const snapshot = manager.get(owner, started.loginId);
+      return snapshot.prompt?.type === "select" ? snapshot : undefined;
+    });
+    expect(selectSnapshot.events.map((event) => event.type)).toEqual([
+      "info",
+      "auth_url",
+      "device_code",
+      "progress",
+    ]);
+    expect(selectSnapshot.events[1]).toMatchObject({
+      type: "auth_url",
+      url: "https://provider.example/oauth/authorize?state=abc",
+    });
+    expect(selectSnapshot.events[2]).toMatchObject({
+      type: "device_code",
+      userCode: "ABCD-1234",
+      verificationUri: "https://provider.example/device",
+    });
+    manager.answer(owner, started.loginId, selectSnapshot.prompt!.id, "device");
+    const manualSnapshot = await waitFor(() => {
+      const snapshot = manager.get(owner, started.loginId);
+      return snapshot.prompt?.type === "manual_code" ? snapshot : undefined;
+    });
+    manager.answer(owner, started.loginId, manualSnapshot.prompt!.id, "auth-code-manual");
+    const completed = await waitFor(() => {
+      const snapshot = manager.get(owner, started.loginId);
+      return snapshot.status === "completed" ? snapshot : undefined;
+    });
+    expect(completed.credential).toEqual({
+      type: "oauth",
+      masked: "••••••••",
+      account: "person@example.com",
+      expiresAt: 1900000000000,
+    });
+    expect(JSON.stringify(completed)).not.toContain("access-secret-value");
+    expect(JSON.stringify(completed)).not.toContain("refresh-secret-value");
+  });
+
+  it("OAuth catchRedirect 捕获浏览器回调、校验 state，并拒绝篡改回调", async () => {
+    const redirected = deferred<string>();
+    const callbackReceived = deferred<string>();
+    const fake = createFakeRuntime(async (interaction) => {
+      const redirect = await interaction.catchRedirect?.({
+        accepts: { type: "loopback", path: PI_AUTH_CALLBACK_PATH },
+        state: "state-good",
+        signal: new AbortController().signal,
+      });
+      if (!redirect) throw new Error("expected redirect bridge");
+      const uri = (redirect as { uri: string }).uri;
+      redirected.resolve(uri);
+      const received = await (redirect as { wait(): Promise<string> }).wait();
+      callbackReceived.resolve(received);
+      return { type: "oauth", access: "redirect-access-secret" };
+    });
+    const manager = createManager(fake);
+    const owner = { userId: "pi-human", projectId: project.id };
+    const started = await manager.start(owner, "fake-oauth", "oauth");
+    const redirectUri = await redirected.promise;
+    expect(redirectUri).toBe(
+      `http://localhost:3000${PI_AUTH_CALLBACK_PATH}?login=${started.loginId}`,
+    );
+    const snapshot = manager.get(owner, started.loginId);
+    expect(snapshot.redirectUri).toBe(redirectUri);
+    const callback = new URL(redirectUri);
+    callback.searchParams.set("code", "callback-code-123");
+    callback.searchParams.set("state", "wrong-state");
+    expect(manager.completeRedirect(started.loginId, callback.toString())).toMatchObject({
+      kind: "state_mismatch",
+      status: 400,
+    });
+    callback.searchParams.set("state", "state-good");
+    expect(manager.completeRedirect(started.loginId, callback.toString())).toMatchObject({
+      kind: "success",
+      status: 200,
+    });
+    expect(await callbackReceived.promise).toContain("code=callback-code-123");
+    const completed = await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.status === "completed" ? current : undefined;
+    });
+    expect(completed.credential).toMatchObject({ type: "oauth", masked: "••••••••" });
+    expect(JSON.stringify(completed)).not.toContain("redirect-access-secret");
+  });
+
+  it("exact 回调不接管时回落到 manual_code prompt", async () => {
+    const fake = createFakeRuntime(async (interaction) => {
+      const redirect = await interaction.catchRedirect?.({
+        accepts: { type: "exact", scheme: "fake-provider" },
+        state: "state-exact",
+        signal: new AbortController().signal,
+      });
+      expect(redirect).toBeUndefined();
+      const code = await interaction.prompt({
+        type: "manual_code",
+        message: "粘贴授权码",
+      });
+      expect(code).toBe("exact-manual-code");
+      return { type: "oauth", access: "exact-access-secret" };
+    });
+    const manager = createManager(fake);
+    const owner = { userId: "pi-human", projectId: project.id };
+    const started = await manager.start(owner, "fake-oauth", "oauth");
+    const snapshot = await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.prompt?.type === "manual_code" ? current : undefined;
+    });
+    manager.answer(owner, started.loginId, snapshot.prompt!.id, "exact-manual-code");
+    await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.status === "completed" ? current : undefined;
+    });
+  });
+
+  it("取消登录会中止、清理运行时，失去 owner 的会话不可读取或操作", async () => {
+    const promptReady = deferred<void>();
+    const fake = createFakeRuntime(async (interaction) => {
+      const answer = await interaction.prompt({ type: "secret", message: "Enter API key" });
+      return { type: "api_key", key: answer };
+    });
+    const manager = createManager(fake);
+    const owner = { userId: "pi-human", projectId: project.id };
+    const started = await manager.start(owner, "fake-oauth", "api_key");
+    const snapshot = await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.prompt ? current : undefined;
+    });
+    promptReady.resolve();
+    await promptReady.promise;
+    expect(() =>
+      manager.get({ userId: "pi-outlier", projectId: project.id }, started.loginId),
+    ).toThrow(ProjectPiError);
+    expect(() =>
+      manager.get({ userId: owner.userId, projectId: "other-project" }, started.loginId),
+    ).toThrow(ProjectPiError);
+    expect(() =>
+      manager.cancel({ userId: "pi-outlier", projectId: project.id }, started.loginId),
+    ).toThrow(ProjectPiError);
+    const cancelled = manager.cancel(owner, started.loginId);
+    expect(cancelled.status).toBe("cancelled");
+    expect(cancelled.prompt).toBeNull();
+    await waitFor(() => (fake.disposed >= 1 ? true : undefined));
+    expect(cancelled.error).toBeUndefined();
+    expect(() =>
+      manager.answer(owner, started.loginId, snapshot.prompt!.id, "late-answer"),
+    ).toThrow(ProjectPiError);
+    expect(manager.get(owner, started.loginId).status).toBe("cancelled");
+  });
+
+  it("回调路由在缺少会话标识时返回安全 HTML 错误页", async () => {
+    const response = handlePiAuthCallback(
+      new Request(`http://localhost:3000${PI_AUTH_CALLBACK_PATH}`),
+    );
+    expect(response.status).toBe(404);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const html = await response.text();
+    expect(html).toContain("登录回调无效");
+    expect(html).not.toContain("<script");
+  });
+
+  it("失败消息与凭据展示脱敏", async () => {
+    const fake = createFakeRuntime(async () => {
+      throw new Error("Provider error with Bearer raw-secret-token and api_key=abc123");
+    });
+    const manager = createManager(fake);
+    const owner = { userId: "pi-human", projectId: project.id };
+    const started = await manager.start(owner, "fake-oauth", "api_key");
+    const failed = await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.status === "failed" ? current : undefined;
+    });
+    expect(failed.error).toContain("[已隐藏]");
+    expect(failed.error).not.toContain("raw-secret-token");
+    expect(failed.error).not.toContain("abc123");
+  });
+});
+
+describe("Project profile Provider 登录与隔离", () => {
+  it("真实 SDK API Key 登录只写 Project auth.json，并可退出登录", async () => {
+    const secret = "fixture-project-api-key-9876";
+    const projectProfile = projectPiProfileDirectory(project.id);
+    const profileAuthPath = join(projectProfile, "auth.json");
+    if (existsSync(profileAuthPath)) rmSync(profileAuthPath);
+
+    const manager = new PiLoginManager({
+      createRuntime: async (projectId) => {
+        const base = await createProjectPiRuntime(projectId, { writableAuth: true });
+        return base.runtime;
+      },
+      appOrigin: "http://localhost:3000",
+    });
+    const owner = { userId: ctx.userId, projectId: project.id };
+    const started = await manager.start(owner, "fixture-api", "api_key");
+    const pending = await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.prompt?.type === "secret" ? current : undefined;
+    });
+    expect(pending.prompt?.message).toContain("API key");
+    manager.answer(owner, started.loginId, pending.prompt!.id, secret);
+    const completed = await waitFor(() => {
+      const current = manager.get(owner, started.loginId);
+      return current.status === "completed" ? current : undefined;
+    });
+    expect(completed.credential).toEqual({ type: "api_key", masked: "••••••••9876" });
+    expect(JSON.stringify(completed)).not.toContain(secret);
+    expect(JSON.parse(readFileSync(profileAuthPath, "utf8"))["fixture-api"]).toEqual({
+      type: "api_key",
+      key: secret,
+    });
+    expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
+
+    const state = await listProjectPiState({ projectId: project.id }, ctx);
+    expect(state.state).toBe("ready");
+    if (state.state !== "ready") throw new Error("expected ready state");
+    const custom = state.customProviders.find((provider) => provider.id === "fixture-api");
+    expect(custom).toMatchObject({
+      id: "fixture-api",
+      name: "Fixture API",
+      hasApiKey: true,
+      configured: true,
+      credential: { type: "api_key", masked: "••••••••9876" },
+    });
+    expect(state.providers.some((provider) => provider.id === "openai")).toBe(true);
+    const validation = await validateProjectPiProvider(
+      { projectId: project.id, providerId: "fixture-api" },
+      ctx,
+    );
+    expect(validation).toMatchObject({
+      providerId: "fixture-api",
+      configured: true,
+      hasStoredCredential: true,
+      modelCount: 1,
+    });
+
+    const loggedOut = await logoutProjectPiProvider(
+      { projectId: project.id, providerId: "fixture-api" },
+      ctx,
+    );
+    expect(loggedOut.state).toBe("ready");
+    if (loggedOut.state !== "ready") throw new Error("expected ready state");
+    expect(
+      loggedOut.customProviders.find((provider) => provider.id === "fixture-api"),
+    ).toMatchObject({ hasApiKey: false, configured: false });
+    const afterLogoutAuth = JSON.parse(readFileSync(profileAuthPath, "utf8")) as Record<
+      string,
+      unknown
+    >;
+    expect(afterLogoutAuth["fixture-api"]).toBeUndefined();
+    expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
+  });
+
+  it("自定义 OpenAI-compatible Provider 配置往返、运行时发现、编辑与删除", async () => {
+    const customProject = createProject({ name: "Custom Provider Project" }, ctx);
+    const profileDir = projectPiProfileDirectory(customProject.id);
+    mkdirSync(profileDir, { recursive: true });
+    const apiKey = "fixture-custom-api-key-5555";
+    const saved = await saveProjectPiCustomProvider(
+      {
+        projectId: customProject.id,
+        id: "team-gateway",
+        name: "Team Gateway",
+        baseUrl: "https://gateway.example.com/v1",
+        apiKey,
+        models: [
+          {
+            id: "gw-model-a",
+            name: "Gateway A",
+            contextWindow: 64000,
+            maxTokens: 4096,
+            reasoning: true,
+          },
+          { id: "gw-model-b" },
+        ],
+      },
+      ctx,
+    );
+    expect(saved.state).toBe("ready");
+    if (saved.state !== "ready") throw new Error("expected ready state");
+    const savedCustom = saved.customProviders.find((provider) => provider.id === "team-gateway");
+    expect(savedCustom).toMatchObject({
+      id: "team-gateway",
+      name: "Team Gateway",
+      baseUrl: "https://gateway.example.com/v1",
+      hasApiKey: true,
+      configured: true,
+      credential: { type: "api_key", masked: "••••••••5555" },
+    });
+    expect(JSON.stringify(saved)).not.toContain(apiKey);
+
+    const modelsText = readFileSync(join(profileDir, "models.json"), "utf8");
+    expect(modelsText).not.toContain(apiKey);
+    const modelsConfig = JSON.parse(modelsText) as {
+      providers: Record<string, Record<string, unknown>>;
+    };
+    expect(modelsConfig.providers["team-gateway"]).toMatchObject({
+      name: "Team Gateway",
+      baseUrl: "https://gateway.example.com/v1",
+      api: "openai-completions",
+    });
+    const rawModels = modelsConfig.providers["team-gateway"]!.models as Record<string, unknown>[];
+    expect(rawModels.map((model) => model.id)).toEqual(["gw-model-a", "gw-model-b"]);
+    expect(rawModels[0]).toMatchObject({
+      id: "gw-model-a",
+      name: "Gateway A",
+      contextWindow: 64000,
+      maxTokens: 4096,
+      reasoning: true,
+    });
+    expect(JSON.parse(readFileSync(join(profileDir, "auth.json"), "utf8"))["team-gateway"]).toEqual(
+      {
+        type: "api_key",
+        key: apiKey,
+      },
+    );
+    expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
+    expect(readFileSync(join(hostDir, "models.json"), "utf8")).toBe(hostModelsText);
+
+    const baseRuntime = await createPiModelBaseRuntime({
+      agentDir: hostDir,
+      profileDir,
+    });
+    try {
+      const provider = baseRuntime.runtime.getProvider("team-gateway");
+      expect(provider).toBeDefined();
+      expect(
+        baseRuntime.runtime.getModels("team-gateway").map((model: { id: string }) => model.id),
+      ).toEqual(["gw-model-a", "gw-model-b"]);
+      expect(baseRuntime.runtime.getProviderAuthStatus("team-gateway").configured).toBe(true);
+    } finally {
+      await baseRuntime.runtime.dispose();
+    }
+    const catalog = await readAgentModelCatalog({ profileDir });
+    expect(catalog.map((item) => item.value)).toContain("team-gateway/gw-model-a");
+    expect(catalog.map((item) => item.value)).toContain("team-gateway/gw-model-b");
+
+    const edited = await saveProjectPiCustomProvider(
+      {
+        projectId: customProject.id,
+        previousProviderId: "team-gateway",
+        id: "team-gateway",
+        name: "Team Gateway Edited",
+        baseUrl: "https://gateway.example.com/v2",
+        models: [{ id: "gw-model-c", contextWindow: 128000 }],
+      },
+      ctx,
+    );
+    expect(edited.state).toBe("ready");
+    if (edited.state !== "ready") throw new Error("expected ready state");
+    expect(edited.customProviders.find((provider) => provider.id === "team-gateway")).toMatchObject(
+      {
+        name: "Team Gateway Edited",
+        baseUrl: "https://gateway.example.com/v2",
+        hasApiKey: true,
+        models: [{ id: "gw-model-c", contextWindow: 128000 }],
+      },
+    );
+    expect(JSON.parse(readFileSync(join(profileDir, "auth.json"), "utf8"))["team-gateway"]).toEqual(
+      {
+        type: "api_key",
+        key: apiKey,
+      },
+    );
+
+    const duplicate = await (async () => {
+      try {
+        await saveProjectPiCustomProvider(
+          {
+            projectId: customProject.id,
+            id: "team-gateway",
+            name: "Duplicate",
+            baseUrl: "https://gateway.example.com/v1",
+            apiKey: "another-secret-value",
+            models: [{ id: "dupe" }],
+          },
+          ctx,
+        );
+        return undefined;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(duplicate).toBeInstanceOf(ProjectPiError);
+    expect(duplicate).toMatchObject({ code: "conflict" });
+
+    const reserved = await (async () => {
+      try {
+        await saveProjectPiCustomProvider(
+          {
+            projectId: customProject.id,
+            id: "openai",
+            name: "Reserved",
+            baseUrl: "https://gateway.example.com/v1",
+            apiKey: "another-secret-value",
+            models: [{ id: "reserved" }],
+          },
+          ctx,
+        );
+        return undefined;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(reserved).toBeInstanceOf(ProjectPiError);
+    expect(reserved).toMatchObject({ code: "validation_failed" });
+
+    const missingKey = await (async () => {
+      try {
+        await saveProjectPiCustomProvider(
+          {
+            projectId: customProject.id,
+            id: "new-gateway",
+            name: "New Gateway",
+            baseUrl: "https://gateway.example.com/v1",
+            models: [{ id: "new-model" }],
+          },
+          ctx,
+        );
+        return undefined;
+      } catch (error) {
+        return error;
+      }
+    })();
+    expect(missingKey).toBeInstanceOf(ProjectPiError);
+    expect(missingKey).toMatchObject({ code: "validation_failed" });
+    expect(
+      JSON.parse(readFileSync(join(profileDir, "models.json"), "utf8")).providers["new-gateway"],
+    ).toBeUndefined();
+
+    const removed = await removeProjectPiCustomProvider(
+      { projectId: customProject.id, providerId: "team-gateway" },
+      ctx,
+    );
+    expect(removed.state).toBe("ready");
+    if (removed.state !== "ready") throw new Error("expected ready state");
+    expect(removed.customProviders.some((provider) => provider.id === "team-gateway")).toBe(false);
+    expect(
+      JSON.parse(readFileSync(join(profileDir, "models.json"), "utf8")).providers["team-gateway"],
+    ).toBeUndefined();
+    expect(
+      JSON.parse(readFileSync(join(profileDir, "auth.json"), "utf8"))["team-gateway"],
+    ).toBeUndefined();
+    expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
+    expect(readFileSync(join(hostDir, "models.json"), "utf8")).toBe(hostModelsText);
+  });
+
+  it("自定义 Provider 输入校验拒绝重复模型、改 ID、非法 URL 与冲突 ID", () => {
+    const base = {
+      projectId: project.id,
+      id: "my-gateway",
+      name: "My Gateway",
+      baseUrl: "https://gateway.example.com/v1",
+      apiKey: "fixture-validation-key-4321",
+      models: [{ id: "model-a" }],
+    };
+    expect(saveProjectPiCustomProviderInput.safeParse(base).success).toBe(true);
+    expect(
+      saveProjectPiCustomProviderInput.safeParse({
+        ...base,
+        models: [{ id: "model-a" }, { id: "model-a" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      saveProjectPiCustomProviderInput.safeParse({
+        ...base,
+        previousProviderId: "old-id",
+        id: "new-id",
+      }).success,
+    ).toBe(false);
+    expect(
+      saveProjectPiCustomProviderInput.safeParse({ ...base, baseUrl: "ftp://gateway.example.com" })
+        .success,
+    ).toBe(false);
+    expect(
+      saveProjectPiCustomProviderInput.safeParse({
+        ...base,
+        baseUrl: "https://user:pass@gateway.example.com/v1",
+      }).success,
+    ).toBe(false);
+    expect(saveProjectPiCustomProviderInput.safeParse({ ...base, id: "Bad/Id" }).success).toBe(
+      false,
+    );
+    const reserved = new Set(["openai"]);
+    expect(() =>
+      buildCustomProviderEntry(
+        { ...base, id: "openai", models: [{ id: "m" }] },
+        { providers: {} },
+        reserved,
+      ),
+    ).toThrow(ProjectPiError);
+    expect(
+      listStoredCustomProviders(
+        {
+          team: { name: "Team", baseUrl: "https://team.example/v1", models: [{ id: "m" }] },
+          openai: { name: "OpenAI override", models: [] },
+        },
+        reserved,
+      ).map((provider) => provider.id),
+    ).toEqual(["team"]);
+    expect(projectPiStateSchema.safeParse({ state: "unavailable" }).success).toBe(true);
+  });
+
+  it("Project 授权阻止非成员读取或修改模型与凭据", async () => {
+    const modelsBefore = readFileSync(join(projectProfileDir, "models.json"), "utf8");
+    await expect(listProjectPiState({ projectId: project.id }, outsiderCtx)).rejects.toBeInstanceOf(
+      ProjectAccessError,
+    );
+    await expect(
+      saveProjectPiCustomProvider(
+        {
+          projectId: project.id,
+          id: "outsider-provider",
+          name: "Outsider",
+          baseUrl: "https://outsider.example/v1",
+          apiKey: "fixture-outsider-api-key-0001",
+          models: [{ id: "outsider-model" }],
+        },
+        outsiderCtx,
+      ),
+    ).rejects.toBeInstanceOf(ProjectAccessError);
+    expect(readFileSync(join(projectProfileDir, "models.json"), "utf8")).toBe(modelsBefore);
+    expect(
+      readProjectPiModelsConfig(project.id, ctx).providers["outsider-provider"],
+    ).toBeUndefined();
+  });
+
+  it("ProjectPiError 映射到领域错误码并保留可读消息", async () => {
+    const mapped = await toDomainAppError(
+      new ProjectPiError("validation_failed", "Provider ID 与内置 Provider 冲突"),
+      "req_pi_error",
+    );
+    expect(mapped).toEqual({
+      code: "validation_failed",
+      message: "Provider ID 与内置 Provider 冲突",
+      requestId: "req_pi_error",
+    });
+  });
+});

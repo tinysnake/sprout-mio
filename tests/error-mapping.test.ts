@@ -12,6 +12,7 @@ const REACHABLE: Record<string, readonly string[]> = {
   infoHub: ["ProjectAccessError", "AgentError"],
   projectConfig: ["ProjectAccessError"],
   agentModel: ["ProjectAccessError"],
+  projectPi: ["ProjectAccessError"],
 };
 
 type ProbeSpec = {
@@ -184,6 +185,19 @@ const EXPECTED_PROBES: ProbeSpec[] = [
   },
 
   {
+    key: "project-pi-list-missing-project",
+    boundary: "projectPi",
+    errorClass: "ProjectAccessError",
+    code: "not_found",
+  },
+  {
+    key: "project-pi-start-cross-project",
+    boundary: "projectPi",
+    errorClass: "ProjectAccessError",
+    code: "not_found",
+  },
+
+  {
     key: "session-project-unauthorized",
     boundary: "session",
     errorClass: "Session",
@@ -240,6 +254,7 @@ beforeAll(() => {
       await runtime.startRuntime();
       const projectConfig = await import("./src/server/functions/project-config.ts");
       const agentModel = await import("./src/server/functions/agent-model.ts");
+      const projectPi = await import("./src/server/functions/project-pi.ts");
       const { sqlite } = await import("./src/db/index.ts");
       const signUp = (tag) => createTestAccount(tag);
       const userA = await signUp("error-map-a");
@@ -308,6 +323,8 @@ beforeAll(() => {
       await probe("project-config-get-cross-project", "projectConfig", "ProjectAccessError", (r) => projectConfig.getProjectProfileBoundary({ projectId: projectB.id }, userA.headers, r));
       await probe("project-config-update-cross-project", "projectConfig", "ProjectAccessError", (r) => projectConfig.updateProjectProfileBoundary({ projectId: projectB.id, defaultBranch: "main" }, userA.headers, r));
 
+      await probe("project-pi-list-missing-project", "projectPi", "ProjectAccessError", (r) => projectPi.listProjectPiStateBoundary({ projectId: missing.projectId }, userA.headers, r));
+      await probe("project-pi-start-cross-project", "projectPi", "ProjectAccessError", (r) => projectPi.startProjectPiLoginBoundary({ projectId: projectB.id, providerId: "openai", authType: "oauth" }, userA.headers, r));
       await probe("agent-model-list-missing-project", "agentModel", "ProjectAccessError", (r) => agentModel.listAgentModelsBoundary({ projectId: missing.projectId }, userA.headers, r));
       await probe("agent-model-test-cross-project", "agentModel", "ProjectAccessError", (r) => agentModel.testAgentModelBoundary({ projectId: projectB.id, model: "fixture/plain" }, userA.headers, r));
       const agentModelNoProject = {

@@ -52,7 +52,8 @@
 - 宿主 extensions、themes、context files 不继承，宿主 prompts 也不继承；prompts 只使用 Project profile 的 prompts（若存在）。技能来源隔离、全局技能开关与 zip/npx 安装留到 Phase 2；Phase 1 暂时保留既有宿主 skills source 行为，这是明确的临时兼容项。
 - 模型目录与模型测试按 Project profile 读取和缓存，并要求 Project 授权。Agent profile 仍是账号级资源；没有 Project 上下文（例如 `/agents` 详情）时保留手动输入模型，目录返回 `unavailable`、测试返回 `available:false`，不调用宿主或 Project 的 SDK 配置。
 - 会话与摘要快照记录当轮 Project profile 目录；读取旧快照缺少该字段时按 `projectId` 回退到当前 Project profile。
-- 第一版不另建 Sprout 专用的默认工具配置或 provider 登录/OAuth/全局配置导入界面，这些属于 Phase 3。宿主环境变量凭据的回退语义不在 Phase 1 改动。
+- Phase 3 在 Project 设置「Pi 模型」标签页提供本项目 provider 的登录/退出与认证管理：认证只写入 Project profile 的 `auth.json`，不读取或修改宿主 `auth.json`；支持 API key 与 OAuth 交互提示/事件、浏览器回调捕获及手工授权码回退，并可取消清理会话。浏览器只看到掩码或非敏感元数据，原始密钥与令牌不返回、不记日志。
+- 同一页面支持添加、编辑与删除第三方 OpenAI-compatible provider：配置写入 Project profile 的 `models.json`，API key 写入同一 Project 的 `auth.json`，模型目录、模型测试与 runner 都按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。Phase 3 不做全局 Pi 配置导入界面（属于 Phase 4），也不改变宿主环境变量凭据的回退语义。
 - Project 配置隔离不改变各对话分身的独立身份、历史和租约归属。
 
 ### 本地与远端工具

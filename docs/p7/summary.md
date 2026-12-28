@@ -97,13 +97,14 @@ P7 交付「一个人在一台 Mac 上，用浏览器与手机把一期的主要
 1. **真机只到 Human 亲自走过，没有留存设备取证。** Human 在局域网预览上用手机与电脑逐项验过 UI-P7 的导航、深链、窄屏与输入交互，并确认通过（`6a676a9`），但没有保留设备截图或录屏，也没有跨 iOS/Android 的对照。PWA 装机、独立窗口与离线体验的评审由 Human 决定推迟到部署与 HTTPS 就绪之后，因此 UI-P7 第 3 条保持未勾。
 2. **跨机与现场恢复未验证。** 只在本机全新目录恢复并启动；没有第二台机器、不同文件系统、网络挂载，也没有 ENOSPC、`fsync` 失败、VACUUM 过程中断电。Worker 的 journal/结果文件、Git checkout、模型 session 文件都在库外，不在备份范围。
 3. **性能基线是单机单请求。** 5 个端点、并发 1、keep-alive、单机 M4；没有并发吞吐、冷缓存、跨网络、鉴权失败、写请求。数字写进 `.verify/p7-service-baseline.json`，不设产品 SLA。空载复跑（load average 4）的实测：`health` p95 0.393ms、`auth-session` 1.018ms、`diagnostics-project-page-200` 1.576ms；日志读取 `pageP95` 2.618ms、`fullP95` 16.987ms。早前 1.39→10.71ms 与 16.82→60.70ms 的抖动是三个 worker 同时占 CPU 造成的，不能当基线。
-4. **付费模型路由未验。** `p7-loop-multiround` 只跑 `model-fixture`（`paid-model-calls=0`）；真实 provider 表现属 MANUAL `p6a-live-routing`。
-5. **Pi 继承已覆盖私有目录装载与真实配置解析，未验证所有真实技能正文。** macOS + Pi 1.5.0 下，`p7-pi-inheritance` 用私有 HOME、宿主目录、本地 `pi.skills` 包与 A/B Project 跑过 8 次真实 runner open：各自完整技能集进入，themes/contextFiles 为空，38 个工具不变，付费调用为 0。独立 SDK 实测：本仓库 worktree cwd 解析出 75 个 enabled 资源路径（61 个来自 pi-pstack，20.06ms），临时空 cwd 得到 40 个（pi-pstack 为 0，9.48ms），两侧 `installFailures` 均为空；这些是解析路径数，不是展开目录并去重后的技能名总数。真实技能的非法 frontmatter、重名与超大正文尚未逐项验证，也未让付费模型实际读取或调用这些技能；prompt templates 仍不在产品模型输入中展开（`expandPromptTemplates: false`）；Phase 1 起 prompts 来源改为 Project profile prompts。
-6. **并发上限只有可测口径。** 产品没有「同时运行 Agent 数」的封顶，只声明并实测每 instance 在途 run = 1、消息 8000 字、扇出 = 点名 Agent 数；「超过 N 个明确拒绝」不存在，这是缺口不是通过。
-7. **重启语义是「都不继续」。** `queued` 与 `running` 一律 `interrupted`；Worker 失联后的租约自动回收与冻结契约冲突，未实现也未改契约。
-8. **离线只有读。** 没有离线写队列，断线时的执行动作不可用；缓存命中的读标为未确认，不代表服务端现状。
-9. **诊断过滤入口有限。** `/api/diagnostics` 只支持 `requestId`/`projectId`，没有 Chat/run/execution 的 HTTP 过滤入口。
-10. **三条长期红的 tools 门禁已修好，修的是断言不是产品**（`x-remote-tools`、`ae-remote-tools-cancel-log`、`z-lease-integration`）。它们从 P6b/P7 陆续加工具起就红：工具面断言只从 `remoteToolInputSchemas` 一张表推，漏了 info-hub 与 `sprout_status`；参数检查假定每个工具顶层写 `additionalProperties`，而联合类型的 Info Hub 工具把它写在分支上；租约意图比对没有剥掉轮初上下文那行 JSON 前缀。三者在 `main@8f0ddf3` 上各跑两次同样红，说明不是本轮引入；修好后各跑一次全绿（`abcfac6`）。
+4. **Phase 3 Provider 登录与自定义模型只做了本地定向验证。** `tests/project-pi.test.ts` 以伪 runtime 覆盖交互桥、回调校验、取消与脱敏，并以宿主已装 Pi SDK 的本地 fixture 覆盖 API key 登录/退出、Project `auth.json` 隔离、自定义 OpenAI-compatible provider 往返与模型目录发现；没有实际第三方 OAuth 浏览器回调、设备码真实服务、付费模型调用或 Human 页面体验验收；全局 Pi 配置导入留待 Phase 4。
+5. **付费模型路由未验。** `p7-loop-multiround` 只跑 `model-fixture`（`paid-model-calls=0`）；真实 provider 表现属 MANUAL `p6a-live-routing`。
+6. **Pi 继承已覆盖私有目录装载与真实配置解析，未验证所有真实技能正文。** macOS + Pi 1.5.0 下，`p7-pi-inheritance` 用私有 HOME、宿主目录、本地 `pi.skills` 包与 A/B Project 跑过 8 次真实 runner open：各自完整技能集进入，themes/contextFiles 为空，38 个工具不变，付费调用为 0。独立 SDK 实测：本仓库 worktree cwd 解析出 75 个 enabled 资源路径（61 个来自 pi-pstack，20.06ms），临时空 cwd 得到 40 个（pi-pstack 为 0，9.48ms），两侧 `installFailures` 均为空；这些是解析路径数，不是展开目录并去重后的技能名总数。真实技能的非法 frontmatter、重名与超大正文尚未逐项验证，也未让付费模型实际读取或调用这些技能；prompt templates 仍不在产品模型输入中展开（`expandPromptTemplates: false`）；Phase 1 起 prompts 来源改为 Project profile prompts。
+7. **并发上限只有可测口径。** 产品没有「同时运行 Agent 数」的封顶，只声明并实测每 instance 在途 run = 1、消息 8000 字、扇出 = 点名 Agent 数；「超过 N 个明确拒绝」不存在，这是缺口不是通过。
+8. **重启语义是「都不继续」。** `queued` 与 `running` 一律 `interrupted`；Worker 失联后的租约自动回收与冻结契约冲突，未实现也未改契约。
+9. **离线只有读。** 没有离线写队列，断线时的执行动作不可用；缓存命中的读标为未确认，不代表服务端现状。
+10. **诊断过滤入口有限。** `/api/diagnostics` 只支持 `requestId`/`projectId`，没有 Chat/run/execution 的 HTTP 过滤入口。
+11. **三条长期红的 tools 门禁已修好，修的是断言不是产品**（`x-remote-tools`、`ae-remote-tools-cancel-log`、`z-lease-integration`）。它们从 P6b/P7 陆续加工具起就红：工具面断言只从 `remoteToolInputSchemas` 一张表推，漏了 info-hub 与 `sprout_status`；参数检查假定每个工具顶层写 `additionalProperties`，而联合类型的 Info Hub 工具把它写在分支上；租约意图比对没有剥掉轮初上下文那行 JSON 前缀。三者在 `main@8f0ddf3` 上各跑两次同样红，说明不是本轮引入；修好后各跑一次全绿（`abcfac6`）。
 
 ## human-体验确认
 

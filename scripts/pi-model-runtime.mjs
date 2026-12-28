@@ -44,7 +44,44 @@ function magpieConfig(profileDir) {
 const MAGPIE_MISSING =
   "magpie 需要在 Project profile 安装 pi-magpie package（npm:pi-magpie 或本地路径）；测试/开发可用 SPROUT_PI_PROVIDER_ROOT 指向 provider.ts 所在目录";
 
-/** 构建只读的 Project Pi 运行时；SDK 来自宿主 agentDir，配置与凭据来自 Project profileDir。 */
+const builtinProviderIdCache = new Map();
+
+/** 宿主 SDK 自带的 provider ID；models.json 中不在这张表里的 provider 才是自定义 Provider。 */
+export async function readPiBuiltinProviderIds(agentDir) {
+  if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
+  const root = sdkRoot(agentDir);
+  const cached = builtinProviderIdCache.get(root);
+  if (cached) return [...cached];
+  const all = await import(
+    pathToFileURL(join(dirname(root), "pi-ai", "dist", "providers", "all.js")).href
+  );
+  const ids = new Set(all.getBuiltinProviders());
+  if (typeof all.builtinProviders === "function") {
+    for (const provider of all.builtinProviders()) ids.add(provider.id);
+  }
+  const list = [...ids].sort((left, right) => left.localeCompare(right));
+  builtinProviderIdCache.set(root, list);
+  return [...list];
+}
+
+/** 打开 Project profile 的 auth.json；writable 使用 SDK 文件锁与原子写，默认只读。 */
+export async function createPiProfileAuthStorage(config) {
+  const agentDir = config?.agentDir;
+  const profileDir = config?.profileDir;
+  if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
+  if (typeof profileDir !== "string" || profileDir.length === 0)
+    throw new Error("缺少 Pi profileDir");
+  const root = sdkRoot(agentDir);
+  const { AuthStorage, ReadOnlyAuthStorage } = await import(
+    pathToFileURL(join(root, "dist", "core", "auth-storage.js")).href
+  );
+  const authPath = join(profileDir, "auth.json");
+  return config?.writable === false
+    ? new ReadOnlyAuthStorage(authPath)
+    : AuthStorage.create(authPath);
+}
+
+/** 构建 Project Pi 运行时；SDK 来自宿主 agentDir，配置与凭据来自 Project profileDir。 */
 export async function createPiModelBaseRuntime(config) {
   const agentDir = config?.agentDir;
   const profileDir = config?.profileDir;
@@ -53,11 +90,14 @@ export async function createPiModelBaseRuntime(config) {
     throw new Error("缺少 Pi profileDir");
   const root = sdkRoot(agentDir);
   const sdk = await import(pathToFileURL(join(root, "dist", "index.js")).href);
-  const { ReadOnlyAuthStorage } = await import(
-    pathToFileURL(join(root, "dist", "core", "auth-storage.js")).href
-  );
+  const credentials = await createPiProfileAuthStorage({
+    agentDir,
+    profileDir,
+    writable: config?.authMode === "writable",
+  });
+  const builtinProviderIds = await readPiBuiltinProviderIds(agentDir);
   const runtime = await sdk.ModelRuntime.create({
-    credentials: new ReadOnlyAuthStorage(join(profileDir, "auth.json")),
+    credentials,
     modelsPath: existsSync(join(profileDir, "models.json"))
       ? join(profileDir, "models.json")
       : null,
@@ -112,7 +152,7 @@ export async function createPiModelBaseRuntime(config) {
       throw new Error(MAGPIE_MISSING);
     }
     await runtime.refresh({ allowNetwork: false });
-    return { root, sdk, runtime, defaults };
+    return { root, sdk, runtime, defaults, credentials, builtinProviderIds };
   } catch (error) {
     await runtime.dispose().catch(() => {});
     throw error;
