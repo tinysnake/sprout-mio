@@ -22,6 +22,7 @@ export function useFieldControl(): FieldControlState | null {
 
 type FieldProps = {
   label: ReactNode;
+  labelAction?: ReactNode;
   htmlFor?: string;
   hint?: ReactNode;
   error?: ReactNode;
@@ -29,7 +30,15 @@ type FieldProps = {
   className?: string;
 };
 
-export function Field({ label, htmlFor, hint, error, children, className }: FieldProps) {
+export function Field({
+  label,
+  labelAction,
+  htmlFor,
+  hint,
+  error,
+  children,
+  className,
+}: FieldProps) {
   const id = useId();
   const controlId = htmlFor ?? id;
   const hintId = hint ? `${id}hint` : undefined;
@@ -38,9 +47,14 @@ export function Field({ label, htmlFor, hint, error, children, className }: Fiel
 
   return (
     <div data-slot="field" className={cn("flex flex-col gap-1.75", className)}>
-      <label htmlFor={controlId} className="text-xs font-medium">
-        {label}
-      </label>
+      <div className="relative flex items-center">
+        <label htmlFor={controlId} className="text-xs font-medium">
+          {label}
+        </label>
+        {labelAction && (
+          <div className="absolute top-1/2 right-0 -translate-y-1/2">{labelAction}</div>
+        )}
+      </div>
       <FieldContext.Provider value={{ controlId, describedBy, invalid: Boolean(error) }}>
         {children}
       </FieldContext.Provider>

@@ -304,6 +304,36 @@ async function open(config) {
     ? { skills: config.resources.skillPaths, prompts: config.resources.promptPaths }
     : { skills: [], prompts: [] };
   const workingSessionProjectExtensions = !isChatSide ? (config.projectExtensions ?? []) : [];
+  let mcpExtensionFactory;
+  if (!isChatSide && config.projectMcpConfigPath) {
+    const { loadMcpConfig } = await import(
+      pathToFileURL(join(root, "dist", "extensions", "mcp", "config.js")).href
+    );
+    const { McpOAuthCredentialStore } = await import(
+      pathToFileURL(join(root, "dist", "extensions", "mcp", "oauth.js")).href
+    );
+    const { FileAuthStorageBackend } = await import(
+      pathToFileURL(join(root, "dist", "core", "auth-storage.js")).href
+    );
+    const mcpConfigPath = config.projectMcpConfigPath;
+    const mcpDir = dirname(mcpConfigPath);
+    mcpExtensionFactory = {
+      name: "mcp",
+      factory: sdk.createMcpExtension({
+        loadConfig: (ctx) =>
+          loadMcpConfig({
+            agentDir: mcpDir,
+            cwd: ctx.cwd,
+            projectTrusted: false,
+          }),
+        credentials: new McpOAuthCredentialStore(
+          new FileAuthStorageBackend(join(mcpDir, "mcp-auth.json")),
+          mcpDir,
+        ),
+        logPath: join(mcpDir, "mcp.log"),
+      }),
+    };
+  }
   const workingFactories = [
     {
       name: "codemode",
@@ -318,6 +348,7 @@ async function open(config) {
         }),
     },
     { name: "tool-search", factory: sdk.createToolSearchExtension() },
+    ...(mcpExtensionFactory ? [mcpExtensionFactory] : []),
   ];
   const preliminarySessionFile =
     config.sessionFile ??
@@ -765,6 +796,7 @@ async function open(config) {
       purpose: config.purpose ?? "worker",
       resourcesInput: config.resources,
       ...(config.projectExtensions ? { projectExtensions: config.projectExtensions } : {}),
+      ...(config.projectMcpConfigPath ? { projectMcpConfigPath: config.projectMcpConfigPath } : {}),
       ...(config.projectLead !== undefined ? { projectLead: config.projectLead } : {}),
       ...(config.chatSide ? { chatSide: config.chatSide } : {}),
       ...(effectiveHandoff ? { handoff: effectiveHandoff } : {}),

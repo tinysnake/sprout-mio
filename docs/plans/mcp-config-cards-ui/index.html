@@ -1,0 +1,1604 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="darkreader-lock" />
+    <title>MCP 配置与卡片 · 设计比较</title>
+    <style>
+      :root {
+        color-scheme: light;
+        --c-fg: #26251e;
+        --c-muted: oklch(0.475 0.009 90);
+        --c-line: oklch(0.875 0.006 90);
+        --c-soft: rgba(38, 37, 30, 0.06);
+        --c-accent: #c84306;
+        --c-accent-soft: color-mix(in oklch, #f54e00 10%, transparent);
+
+        --s-bg: color-mix(in oklch, #f2f1ed 35%, #fff);
+        --s-fg: #26251e;
+        --s-card: #f2f1ed;
+        --s-popover: #f2f1ed;
+        --s-border: oklch(0.875 0.006 90);
+        --s-border-soft: rgba(38, 37, 30, 0.06);
+        --s-muted: oklch(0.947 0.004 90);
+        --s-muted-fg: oklch(0.475 0.009 90);
+        --s-input: oklch(0.755 0.008 90);
+        --s-primary: color-mix(in oklch, #f54e00 80%, #26251e);
+        --s-primary-fg: #ffffff;
+        --s-selected: #e6e5e0;
+        --s-hover: #ebeae5;
+        --s-destructive: oklch(0.49 0.17 13);
+        --s-destructive-soft: oklch(0.955 0.018 13);
+        --s-warning: oklch(0.46 0.085 70);
+        --s-success: oklch(0.44 0.085 165);
+        --s-code-bg: oklch(0.958 0.004 90);
+        --s-overlay: rgba(32, 31, 26, 0.42);
+        --c-font:
+          "Geist Variable", "Geist", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        --c-mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          color-scheme: dark;
+          --c-fg: oklch(0.92 0.004 90);
+          --c-muted: oklch(0.7 0.008 90);
+          --c-line: oklch(0.325 0.005 90);
+          --c-soft: rgba(255, 255, 255, 0.08);
+          --c-accent: oklch(0.82 0.12 52);
+
+          --s-bg: oklch(0.205 0.005 90);
+          --s-fg: oklch(0.92 0.004 90);
+          --s-card: oklch(0.185 0.005 90);
+          --s-popover: oklch(0.245 0.005 90);
+          --s-border: oklch(0.325 0.005 90);
+          --s-border-soft: rgba(255, 255, 255, 0.08);
+          --s-muted: oklch(0.255 0.005 90);
+          --s-muted-fg: oklch(0.7 0.008 90);
+          --s-input: oklch(0.5 0.005 90);
+          --s-primary: color-mix(in oklch, #f54e00 80%, #26251e);
+          --s-primary-fg: #ffffff;
+          --s-selected: oklch(0.29 0.005 90);
+          --s-hover: oklch(0.27 0.005 90);
+          --s-destructive: oklch(0.77 0.13 13);
+          --s-destructive-soft: oklch(0.27 0.025 13);
+          --s-warning: oklch(0.8 0.09 70);
+          --s-success: oklch(0.76 0.09 165);
+          --s-code-bg: oklch(0.17 0.004 90);
+          --s-overlay: rgba(5, 5, 4, 0.66);
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+      }
+      body {
+        color: var(--c-fg);
+        font: 14px/1.55 var(--c-font);
+        -webkit-font-smoothing: antialiased;
+      }
+      h1,
+      h2,
+      h3,
+      h4,
+      p,
+      dl,
+      dd,
+      dt,
+      ul,
+      ol {
+        margin: 0;
+        padding: 0;
+      }
+      button,
+      textarea {
+        font: inherit;
+        color: inherit;
+      }
+      button {
+        cursor: pointer;
+      }
+      button:disabled {
+        cursor: default;
+        opacity: 0.45;
+      }
+      :focus-visible {
+        outline: 2px solid var(--s-primary);
+        outline-offset: 2px;
+      }
+      code,
+      pre,
+      textarea {
+        font-family: var(--c-mono);
+      }
+      .sr-only {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        padding: 0;
+        margin: -1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+        border: 0;
+      }
+
+      .page {
+        width: min(100%, 1040px);
+        margin-inline: auto;
+        padding: 4px 2px 28px;
+      }
+      .eyebrow {
+        color: var(--c-muted);
+        font-size: 11px;
+        font-weight: 600;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+      }
+      .intro {
+        display: grid;
+        gap: 8px;
+        padding-bottom: 18px;
+        border-bottom: 1px solid var(--c-line);
+      }
+      .intro h1 {
+        font-size: clamp(22px, 3.4vw, 30px);
+        letter-spacing: -0.025em;
+        line-height: 1.2;
+        font-weight: 650;
+      }
+      .intro .lede {
+        max-width: 75ch;
+        color: var(--c-muted);
+        font-size: 13px;
+        line-height: 1.65;
+      }
+      .shared {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 0;
+        border: 1px solid var(--c-line);
+        border-radius: 10px;
+        margin-top: 16px;
+        overflow: hidden;
+      }
+      .shared > div {
+        min-width: 0;
+        padding: 13px 15px;
+      }
+      .shared > div + div {
+        border-inline-start: 1px solid var(--c-line);
+      }
+      .shared h2 {
+        font-size: 12px;
+        font-weight: 650;
+        margin-bottom: 4px;
+      }
+      .shared p {
+        color: var(--c-muted);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .shared code {
+        font-size: 11px;
+        padding: 1px 4px;
+        border: 1px solid var(--c-soft);
+        border-radius: 4px;
+        background: color-mix(in oklch, var(--c-fg) 4%, transparent);
+      }
+      .toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-top: 18px;
+      }
+      .toolbar-note {
+        color: var(--c-muted);
+        font-size: 12px;
+      }
+      .segments {
+        display: inline-flex;
+        align-items: center;
+        gap: 2px;
+        padding: 3px;
+        border: 1px solid var(--c-line);
+        border-radius: 8px;
+        background: transparent;
+      }
+      .segments button {
+        min-height: 28px;
+        padding: 3px 10px;
+        border: 0;
+        border-radius: 6px;
+        background: transparent;
+        font-size: 12px;
+      }
+      .segments button[aria-pressed="true"] {
+        background: color-mix(in oklch, var(--c-fg) 10%, transparent);
+        font-weight: 600;
+      }
+      .option {
+        margin-top: 24px;
+      }
+      .option-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px 20px;
+        padding-bottom: 10px;
+        border-bottom: 1px solid var(--c-line);
+      }
+      .option-head .title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 8px;
+      }
+      .option-head .letter {
+        color: var(--c-accent);
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.04em;
+      }
+      .option-head h2 {
+        font-size: 17px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+      .option-head .caption {
+        flex-basis: 100%;
+        color: var(--c-muted);
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      .option-side {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+      }
+      .tags {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 5px;
+        list-style: none;
+      }
+      .tags li {
+        padding: 2px 7px;
+        border: 1px solid var(--c-line);
+        border-radius: 999px;
+        color: var(--c-muted);
+        font-size: 11px;
+        white-space: nowrap;
+      }
+      .option-controls {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .option-controls .label {
+        color: var(--c-muted);
+        font-size: 11px;
+      }
+      .option-controls .segments {
+        padding: 2px;
+      }
+      .option-controls .segments button {
+        min-height: 25px;
+        padding: 2px 8px;
+        font-size: 11px;
+      }
+      .viewport {
+        margin-top: 10px;
+      }
+      .viewport[data-device="narrow"] {
+        display: flex;
+        justify-content: center;
+      }
+      .viewport[data-device="narrow"] .s-page {
+        width: min(100%, 390px);
+        padding: 16px 16px 24px;
+      }
+      .viewport[data-device="narrow"] .s-cards.cols-2,
+      .viewport[data-device="narrow"] .s-split {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .viewport[data-device="narrow"] .s-head-row {
+        flex-direction: column;
+        align-items: flex-start;
+      }
+      .viewport[data-device="narrow"] .s-modal {
+        width: min(100%, 360px);
+        max-height: 86%;
+        padding: 16px;
+      }
+      .viewport[data-device="narrow"] .s-pane-right {
+        border-inline-start: 0;
+        border-top: 1px solid var(--s-border);
+        padding-inline-start: 0;
+        padding-top: 16px;
+      }
+
+      /* Sprout page mock */
+      .s-page {
+        width: 100%;
+        overflow: hidden;
+        padding: 28px 40px 36px;
+        border: 1px solid var(--c-line);
+        border-radius: 10px;
+        background: var(--s-bg);
+        color: var(--s-fg);
+        font: 13px/1.55 var(--c-font);
+        container-type: inline-size;
+      }
+      .s-back {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        min-height: 28px;
+        color: var(--s-fg);
+        font-size: 12px;
+        text-decoration: none;
+      }
+      .s-back svg {
+        width: 14px;
+        height: 14px;
+      }
+      .s-page-head {
+        margin-top: 8px;
+        margin-bottom: 20px;
+      }
+      .s-page-head h1 {
+        font-size: 24px;
+        font-weight: 650;
+        letter-spacing: -0.02em;
+        line-height: 1.35;
+      }
+      .s-page-head p {
+        margin-top: 6px;
+        color: var(--s-muted-fg);
+        font-size: 13px;
+        line-height: 1.6;
+      }
+      .s-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 0;
+        padding-bottom: 14px;
+        border-bottom: 1px solid var(--s-border);
+      }
+      .s-tab {
+        display: inline-flex;
+        align-items: center;
+        min-height: 30px;
+        padding: 4px 9px;
+        border: 1px solid transparent;
+        border-radius: 6px;
+        color: var(--s-fg);
+        font-size: 11.5px;
+        white-space: nowrap;
+      }
+      .s-tab.active {
+        border-color: var(--s-border);
+        background: var(--s-card);
+        font-weight: 550;
+      }
+      .s-section {
+        padding: 22px 0 6px;
+      }
+      .s-section + .s-section {
+        margin-top: 20px;
+        border-top: 1px solid var(--s-border);
+      }
+      .s-section-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 10px 16px;
+        margin-bottom: 14px;
+      }
+      .s-section-head h2 {
+        font-size: 13px;
+        font-weight: 650;
+        line-height: 1.5;
+      }
+      .s-section-head p {
+        max-width: 72ch;
+        margin-top: 4px;
+        color: var(--s-muted-fg);
+        font-size: 11.5px;
+        line-height: 1.65;
+      }
+      .s-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 5px;
+        min-height: 32px;
+        padding: 5px 10px;
+        border: 1px solid var(--s-border);
+        border-radius: 6px;
+        background: var(--s-bg);
+        color: var(--s-fg);
+        font-size: 11.5px;
+        font-weight: 550;
+        white-space: nowrap;
+      }
+      .s-btn svg {
+        width: 13px;
+        height: 13px;
+      }
+      .s-btn-primary {
+        border-color: transparent;
+        background: var(--s-primary);
+        color: var(--s-primary-fg);
+      }
+      .s-btn-secondary {
+        background: var(--s-bg);
+      }
+      .s-btn-ghost {
+        border-color: transparent;
+        background: transparent;
+      }
+      .s-btn-danger {
+        border-color: var(--s-destructive);
+        background: var(--s-destructive-soft);
+        color: var(--s-destructive);
+      }
+      .s-btn-xs {
+        min-height: 24px;
+        padding: 2px 7px;
+        font-size: 11px;
+      }
+      .s-btn-sm {
+        min-height: 27px;
+        padding: 3px 8px;
+        font-size: 11px;
+      }
+      .s-note-warning,
+      .s-warning {
+        display: flex;
+        align-items: flex-start;
+        gap: 8px;
+        margin-bottom: 14px;
+        padding: 10px 12px;
+        border: 1px solid color-mix(in oklch, var(--s-warning) 40%, transparent);
+        border-radius: 8px;
+        background: color-mix(in oklch, var(--s-warning) 6%, transparent);
+        color: var(--s-fg);
+        font-size: 11px;
+        line-height: 1.65;
+      }
+      .s-note-warning svg,
+      .s-warning svg {
+        width: 14px;
+        height: 14px;
+        flex: none;
+        margin-top: 1px;
+        color: var(--s-warning);
+      }
+      .s-label {
+        display: block;
+        margin-bottom: 5px;
+        font-size: 11px;
+        font-weight: 550;
+      }
+      .s-input {
+        display: flex;
+        align-items: center;
+        min-height: 34px;
+        padding: 6px 10px;
+        border: 1px solid var(--s-input);
+        border-radius: 6px;
+        background: var(--s-bg);
+        color: var(--s-muted-fg);
+        font-size: 11.5px;
+        overflow-wrap: anywhere;
+      }
+      .s-source-row {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) auto;
+        gap: 8px;
+      }
+      .s-installed-head {
+        margin-top: 16px;
+        margin-bottom: 6px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .s-installed-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 0;
+        border-top: 1px solid var(--s-border);
+        border-bottom: 1px solid var(--s-border);
+      }
+      .s-installed-row code {
+        min-width: 0;
+        font-size: 11px;
+        overflow-wrap: anywhere;
+      }
+      .s-editor textarea,
+      .s-pane textarea,
+      .s-modal textarea {
+        display: block;
+        width: 100%;
+        min-height: 148px;
+        resize: vertical;
+        padding: 9px 10px;
+        border: 1px solid var(--s-input);
+        border-radius: 6px;
+        background: var(--s-bg);
+        color: var(--s-fg);
+        font-size: 11px;
+        line-height: 1.65;
+        tab-size: 2;
+      }
+      .s-editor textarea::placeholder,
+      .s-pane textarea::placeholder,
+      .s-modal textarea::placeholder {
+        color: var(--s-muted-fg);
+        opacity: 0.78;
+      }
+      .s-editor textarea[aria-invalid="true"],
+      .s-pane textarea[aria-invalid="true"],
+      .s-modal textarea[aria-invalid="true"] {
+        border-color: var(--s-destructive);
+      }
+      .s-editor-foot {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        margin-top: 8px;
+      }
+      .s-hint {
+        color: var(--s-muted-fg);
+        font-size: 11px;
+        line-height: 1.6;
+      }
+      .s-hint code {
+        font-size: 10.5px;
+      }
+      .s-status {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        margin-top: 8px;
+        font-size: 11px;
+        font-weight: 550;
+      }
+      .s-status svg {
+        width: 13px;
+        height: 13px;
+      }
+      .s-status.ok {
+        color: var(--s-success);
+      }
+      .s-error {
+        display: flex;
+        align-items: flex-start;
+        gap: 6px;
+        margin-top: 7px;
+        color: var(--s-destructive);
+        font-size: 11px;
+        line-height: 1.55;
+      }
+      .s-error svg {
+        width: 13px;
+        height: 13px;
+        flex: none;
+        margin-top: 1px;
+      }
+      .s-list-head {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+        margin: 16px 0 8px;
+      }
+      .s-list-head h3 {
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .s-list-head span {
+        color: var(--s-muted-fg);
+        font-size: 11px;
+      }
+      .s-list-head.draft h3 {
+        color: var(--s-muted-fg);
+      }
+      .s-cards {
+        display: grid;
+        gap: 12px;
+      }
+      .s-cards.cols-2 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .s-cards.cols-1 {
+        grid-template-columns: minmax(0, 1fr);
+      }
+      .s-card {
+        min-width: 0;
+        padding: 13px 14px 12px;
+        border: 1px solid var(--s-border);
+        border-radius: 10px;
+        background: var(--s-card);
+        color: var(--s-fg);
+      }
+      .s-card-head {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 8px;
+      }
+      .s-card-title {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 6px;
+        min-width: 0;
+      }
+      .s-card-title h3 {
+        font-family: var(--c-mono);
+        font-size: 12px;
+        font-weight: 600;
+        overflow-wrap: anywhere;
+      }
+      .s-card-desc {
+        margin-top: 4px;
+        color: var(--s-muted-fg);
+        font-size: 11.5px;
+        line-height: 1.55;
+      }
+      .s-badge {
+        display: inline-flex;
+        align-items: center;
+        min-height: 19px;
+        padding: 1px 6px;
+        border: 1px solid var(--s-border);
+        border-radius: 999px;
+        background: var(--s-bg);
+        color: var(--s-muted-fg);
+        font-family: var(--c-mono);
+        font-size: 10px;
+        line-height: 1;
+        white-space: nowrap;
+      }
+      .s-badge.off {
+        border-color: color-mix(in oklch, var(--s-warning) 45%, transparent);
+        background: color-mix(in oklch, var(--s-warning) 8%, transparent);
+        color: var(--s-warning);
+        font-family: var(--c-font);
+        font-size: 10.5px;
+      }
+      .s-fields {
+        display: grid;
+        grid-template-columns: 3.7rem minmax(0, 1fr);
+        gap: 4px 10px;
+        margin-top: 9px;
+        font-size: 11.5px;
+        line-height: 1.65;
+      }
+      .s-fields .s-field {
+        display: contents;
+      }
+      .s-fields dt {
+        color: var(--s-muted-fg);
+        font-size: 11px;
+      }
+      .s-fields dd {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .s-fields code {
+        font-size: 10.5px;
+        line-height: 1.65;
+        padding: 1px 4px;
+        border-radius: 4px;
+        background: var(--s-code-bg);
+        overflow-wrap: anywhere;
+      }
+      .s-kv {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 5px;
+        max-width: 100%;
+      }
+      .s-secret {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        color: var(--s-muted-fg);
+        font-family: var(--c-mono);
+        font-size: 10.5px;
+        letter-spacing: 0.02em;
+        vertical-align: middle;
+      }
+      .s-secret svg {
+        width: 11px;
+        height: 11px;
+        flex: none;
+      }
+      .s-url {
+        display: inline;
+      }
+      .s-draft {
+        margin-top: 14px;
+        padding: 12px 12px 10px;
+        border: 1px solid var(--s-border);
+        border-radius: 10px;
+        background: color-mix(in oklch, var(--s-card) 55%, var(--s-bg));
+      }
+      .s-draft .s-list-head {
+        margin-top: 0;
+        margin-bottom: 8px;
+      }
+      .s-draft .s-card {
+        background: var(--s-bg);
+      }
+      .s-save-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 10px;
+        padding-top: 10px;
+        border-top: 1px solid var(--s-border);
+      }
+      .s-save-bar .s-hint {
+        margin-right: auto;
+      }
+      .s-split {
+        display: grid;
+        grid-template-columns: minmax(0, 0.88fr) minmax(0, 1.12fr);
+        gap: 20px;
+        align-items: start;
+      }
+      .s-pane {
+        min-width: 0;
+      }
+      .s-pane-right {
+        min-width: 0;
+        padding-inline-start: 20px;
+        border-inline-start: 1px solid var(--s-border);
+      }
+      .s-pane textarea {
+        min-height: 214px;
+      }
+      .s-pane-actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        margin-top: 10px;
+      }
+      .s-pane .s-status {
+        margin-top: 8px;
+      }
+      .s-pane-right .s-list-head {
+        margin-top: 0;
+      }
+      .s-empty-preview {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        min-height: 190px;
+        padding: 20px;
+        border: 1px dashed var(--s-input);
+        border-radius: 10px;
+        color: var(--s-muted-fg);
+        text-align: center;
+        font-size: 11.5px;
+        line-height: 1.6;
+      }
+      .s-empty-preview svg {
+        width: 20px;
+        height: 20px;
+        opacity: 0.75;
+      }
+      .s-overlay {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 18px;
+        background: var(--s-overlay);
+      }
+      .s-modal-wrap {
+        position: relative;
+        min-height: 100%;
+      }
+      .s-modal {
+        width: min(100%, 610px);
+        max-height: 100%;
+        overflow: auto;
+        padding: 20px;
+        border: 1px solid var(--s-border);
+        border-radius: 10px;
+        background: var(--s-popover);
+        color: var(--s-fg);
+        box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
+      }
+      .s-modal h2 {
+        font-size: 15px;
+        font-weight: 650;
+      }
+      .s-modal-desc {
+        margin-top: 4px;
+        color: var(--s-muted-fg);
+        font-size: 11.5px;
+        line-height: 1.6;
+      }
+      .s-modal textarea {
+        min-height: 158px;
+        margin-top: 12px;
+      }
+      .s-modal-preview {
+        margin-top: 12px;
+      }
+      .s-modal-preview .s-list-head {
+        margin: 0 0 7px;
+      }
+      .s-modal .s-card {
+        background: var(--s-card);
+      }
+      .s-modal-footer {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: flex-end;
+        gap: 8px;
+        margin-top: 14px;
+        padding-top: 12px;
+        border-top: 1px solid var(--s-border);
+      }
+      .s-modal .s-error {
+        margin-top: 8px;
+        padding: 8px 10px;
+        border: 1px solid color-mix(in oklch, var(--s-destructive) 40%, transparent);
+        border-radius: 6px;
+        background: color-mix(in oklch, var(--s-destructive) 5%, transparent);
+      }
+      .s-sr {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0, 0, 0, 0);
+        white-space: nowrap;
+      }
+      .s-page-wrap {
+        position: relative;
+      }
+      .s-page-wrap:has(.s-overlay) {
+        min-height: 860px;
+      }
+
+      .compare {
+        margin-top: 28px;
+        padding-top: 18px;
+        border-top: 1px solid var(--c-line);
+      }
+      .compare h2 {
+        font-size: 16px;
+        font-weight: 650;
+        margin-bottom: 4px;
+      }
+      .compare > p {
+        color: var(--c-muted);
+        font-size: 12px;
+        line-height: 1.65;
+        margin-bottom: 12px;
+      }
+      .table-wrap {
+        overflow-x: auto;
+        border: 1px solid var(--c-line);
+        border-radius: 10px;
+      }
+      table {
+        width: 100%;
+        min-width: 680px;
+        border-collapse: collapse;
+        font-size: 12px;
+        line-height: 1.6;
+      }
+      th,
+      td {
+        padding: 10px 12px;
+        text-align: start;
+        vertical-align: top;
+        border-bottom: 1px solid var(--c-line);
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      thead th {
+        color: var(--c-muted);
+        font-size: 11px;
+        font-weight: 600;
+      }
+      tbody th {
+        width: 112px;
+        color: var(--c-muted);
+        font-weight: 500;
+        white-space: nowrap;
+      }
+      td.recommend {
+        background: color-mix(in oklch, var(--c-accent) 5%, transparent);
+      }
+      .rec-line {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 6px 8px;
+        margin-top: 14px;
+        font-size: 12.5px;
+      }
+      .rec-line strong {
+        color: var(--c-accent);
+        font-weight: 650;
+      }
+      .notes {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 24px;
+        margin-top: 16px;
+        padding-top: 14px;
+        border-top: 1px solid var(--c-line);
+      }
+      .notes h3 {
+        font-size: 12px;
+        font-weight: 650;
+        margin-bottom: 4px;
+      }
+      .notes p,
+      .notes li {
+        color: var(--c-muted);
+        font-size: 12px;
+        line-height: 1.65;
+      }
+      .notes ul {
+        padding-inline-start: 16px;
+      }
+      .ask {
+        margin-top: 20px;
+        padding: 12px 14px;
+        border: 1px solid var(--c-line);
+        border-radius: 8px;
+        font-size: 12.5px;
+        line-height: 1.65;
+      }
+      .ask strong {
+        font-weight: 650;
+      }
+      @media (max-width: 760px) {
+        .shared {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .shared > div + div {
+          border-inline-start: 0;
+          border-top: 1px solid var(--c-line);
+        }
+        .notes {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .s-page {
+          padding: 20px 18px 26px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main class="page">
+      <header class="intro">
+        <p class="eyebrow">设计比较 · Project settings</p>
+        <h1>导入 MCP JSON，生成配置卡片</h1>
+        <p class="lede">
+          在 Project 设置里导入 Pi、Claude Code 或 Codex 风格的 MCP JSON。校验通过后，每个 server
+          生成一张卡片，命令、URL、参数和请求头按配置展示，敏感值隐藏。
+        </p>
+      </header>
+
+      <section class="shared" aria-label="共同行为">
+        <div>
+          <h2>可导入的格式</h2>
+          <p>
+            <code>mcpServers</code> 对应 Pi 和 Claude Code，<code>mcp_servers</code> 对应
+            Codex。字段归一后保存到当前 Project 的 Pi profile，旧版 <code>sse</code> 传输会被拒绝。
+          </p>
+        </div>
+        <div>
+          <h2>每个 server 一张卡片</h2>
+          <p>
+            stdio 显示命令、参数、环境变量和 cwd；HTTP 显示 URL、请求头和 OAuth。
+            <code>enabled: false</code> 标记为已停用，仍保留在已配置列表里。
+          </p>
+        </div>
+        <div>
+          <h2>敏感值不回到页面</h2>
+          <p>
+            env 值、敏感请求头、URL 中的 token 参数和 <code>oauth.clientSecret</code> 显示为
+            ••••••••。列表接口只返回隐藏后的卡片，不提供显示原文的开关。
+          </p>
+        </div>
+      </section>
+
+      <div class="toolbar">
+        <span class="toolbar-note"
+          >三套方案使用同一批配置和同一个导入样例，只比较落位与操作路径。</span
+        >
+        <div class="segments" role="group" aria-label="示意布局">
+          <button type="button" data-device="desktop" aria-pressed="true">桌面</button>
+          <button type="button" data-device="narrow" aria-pressed="false">窄屏</button>
+        </div>
+      </div>
+
+      <section class="options" id="options" aria-label="候选方案">
+        <article class="option" data-option="a">
+          <header class="option-head">
+            <div class="title">
+              <span class="letter">方案 A</span>
+              <h2>同页内联</h2>
+            </div>
+            <div class="option-side">
+              <ul class="tags">
+                <li>不新增标签页</li>
+                <li>页面变长</li>
+              </ul>
+            </div>
+            <p class="caption">
+              保留在「Pi 扩展」标签页，现有扩展区下方增加 MCP servers 小节。JSON
+              输入框常驻，解析后直接生成待保存卡片，已配置的卡片按单列排布。
+            </p>
+          </header>
+          <div class="option-controls">
+            <span class="label">演示状态</span>
+            <div class="segments" role="group" aria-label="方案 A 状态">
+              <button type="button" data-state="saved" aria-pressed="true">已配置</button>
+              <button type="button" data-state="editing" aria-pressed="false">输入 JSON</button>
+              <button type="button" data-state="error" aria-pressed="false">校验失败</button>
+            </div>
+          </div>
+          <div class="viewport" data-device="desktop">
+            <div class="s-page" data-mock="a"></div>
+          </div>
+        </article>
+
+        <article class="option" data-option="b">
+          <header class="option-head">
+            <div class="title">
+              <span class="letter">方案 B</span>
+              <h2>独立标签页，弹窗导入</h2>
+            </div>
+            <div class="option-side">
+              <ul class="tags">
+                <li>新增 MCP 标签页</li>
+                <li>卡片是主界面</li>
+                <li>建议</li>
+              </ul>
+            </div>
+            <p class="caption">
+              设置页新增「MCP」标签页。已配置的 server
+              直接以两列卡片网格展示，导入是一个独立的弹窗流程，校验通过后在弹窗内预览卡片再保存。
+            </p>
+          </header>
+          <div class="option-controls">
+            <span class="label">演示状态</span>
+            <div class="segments" role="group" aria-label="方案 B 状态">
+              <button type="button" data-state="saved" aria-pressed="true">已配置</button>
+              <button type="button" data-state="editing" aria-pressed="false">导入弹窗</button>
+              <button type="button" data-state="error" aria-pressed="false">校验失败</button>
+            </div>
+          </div>
+          <div class="viewport" data-device="desktop">
+            <div class="s-page" data-mock="b"></div>
+          </div>
+        </article>
+
+        <article class="option" data-option="c">
+          <header class="option-head">
+            <div class="title">
+              <span class="letter">方案 C</span>
+              <h2>独立标签页，左右分栏</h2>
+            </div>
+            <div class="option-side">
+              <ul class="tags">
+                <li>新增 MCP 标签页</li>
+                <li>输入与预览并排</li>
+                <li>窄屏上下堆叠</li>
+              </ul>
+            </div>
+            <p class="caption">
+              「MCP」标签页左侧常驻 JSON 编辑器，右侧实时显示待保存卡片或已配置卡片。适合一边改 JSON
+              一边核对转换结果。
+            </p>
+          </header>
+          <div class="option-controls">
+            <span class="label">演示状态</span>
+            <div class="segments" role="group" aria-label="方案 C 状态">
+              <button type="button" data-state="saved" aria-pressed="true">已配置</button>
+              <button type="button" data-state="editing" aria-pressed="false">输入 JSON</button>
+              <button type="button" data-state="error" aria-pressed="false">校验失败</button>
+            </div>
+          </div>
+          <div class="viewport" data-device="desktop">
+            <div class="s-page" data-mock="c"></div>
+          </div>
+        </article>
+      </section>
+
+      <section class="compare" aria-labelledby="compare-title">
+        <h2 id="compare-title">怎么选</h2>
+        <p>差别在 JSON 输入放在哪里，以及卡片占据主界面的程度。</p>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col"></th>
+                <th scope="col">A · 同页内联</th>
+                <th scope="col">B · 独立标签页，弹窗导入</th>
+                <th scope="col">C · 独立标签页，左右分栏</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <th scope="row">入口</th>
+                <td>Pi 扩展页下方</td>
+                <td class="recommend">设置页新增 MCP 标签</td>
+                <td>设置页新增 MCP 标签</td>
+              </tr>
+              <tr>
+                <th scope="row">输入 JSON</th>
+                <td>常驻 textarea，点解析后生成待保存卡片</td>
+                <td class="recommend">按钮打开弹窗，校验通过后预览卡片</td>
+                <td>左侧常驻编辑器，右侧同步预览</td>
+              </tr>
+              <tr>
+                <th scope="row">已配置卡片</th>
+                <td>单列列表</td>
+                <td class="recommend">两列卡片网格</td>
+                <td>右侧单列列表</td>
+              </tr>
+              <tr>
+                <th scope="row">适合</th>
+                <td>只想在现有页面里补一个配置入口，server 数量少</td>
+                <td class="recommend">以查看和管理卡片为主，导入是低频动作</td>
+                <td>经常粘贴和修改整段 JSON，需要对照预览</td>
+              </tr>
+              <tr>
+                <th scope="row">代价</th>
+                <td>Pi 扩展页明显变长，空输入框常驻占位</td>
+                <td>导入多一步弹窗，导入时看不到已配置列表</td>
+                <td>横向空间需求高，手机和窄屏退化为上下堆叠</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="rec-line">
+          <strong>我建议 B。</strong>
+          主页面只呈现已配置的卡片，导入弹窗能完整容纳格式提示、错误和预览，不挤压现有 Pi
+          扩展区，也不需要一直留着一块空编辑器。
+        </p>
+        <div class="notes">
+          <div>
+            <h3>保存与覆盖</h3>
+            <ul>
+              <li>同名 server 导入时覆盖已有配置，新名字新增为独立卡片。</li>
+              <li>删除卡片走确认弹窗，和现有扩展删除一致。</li>
+              <li>配置文件写入当前 Project 的 Pi profile，不写入仓库或宿主全局配置。</li>
+            </ul>
+          </div>
+          <div>
+            <h3>校验与隐藏规则</h3>
+            <ul>
+              <li>先校验 JSON 语法，再逐项校验 server 字段；错误定位到行或 server 名称。</li>
+              <li>整批输入全部合法才允许保存，失败时保留输入并显示具体原因。</li>
+              <li>
+                卡片上的 env 值、敏感头、URL token 与 clientSecret
+                都由服务端替换为掩码，页面拿不到原文。
+              </li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <footer class="ask">
+        <strong>请选择 A、B 或 C。</strong>
+        如果需要调整，直接指出具体小节、卡片字段或交互即可。
+      </footer>
+    </main>
+
+    <script>
+      const icons = {
+        back: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M19 12H5m6-6-6 6 6 6"/></svg>',
+        lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="5" y="10" width="14" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></svg>',
+        warning:
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M10.3 4.9 2.8 18a2 2 0 0 0 1.7 3h15a2 2 0 0 0 1.7-3L13.7 4.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4m0 3.5h.01"/></svg>',
+        check:
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8.5 12.2 2.4 2.4 4.7-4.8"/></svg>',
+        cross:
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg>',
+        file: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9Z"/><path d="M14 3v6h6M8 13h8m-8 4h5"/></svg>',
+      };
+
+      const savedServers = [
+        {
+          name: "filesystem",
+          description: "访问当前项目文件",
+          transport: "stdio",
+          command: "npx",
+          args: ["-y", "@modelcontextprotocol/server-filesystem", "."],
+          env: [{ key: "GITHUB_TOKEN", secret: true }],
+          enabled: true,
+        },
+        {
+          name: "docs",
+          description: "搜索与阅读产品文档",
+          transport: "http",
+          url: "https://mcp.example.com/mcp?token=",
+          urlSecret: true,
+          headers: [{ key: "Authorization", secret: true }],
+          enabled: true,
+        },
+        {
+          name: "github",
+          description: "GitHub 仓库与 issue",
+          transport: "http",
+          url: "https://api.githubcopilot.com/mcp/",
+          enabled: false,
+        },
+      ];
+      const draftServers = savedServers.slice(0, 2);
+      const baseServers = [savedServers[2]];
+
+      const validJson = `{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      "env": { "GITHUB_TOKEN": "ghp_demo_token_value" }
+    },
+    "docs": {
+      "url": "https://mcp.example.com/mcp?token=demo_url_token",
+      "headers": {
+        "Authorization": "Bearer demo_bearer_token"
+      }
+    }
+  }
+}`;
+      const invalidJson = `{
+  "mcpServers": {
+    "filesystem": {
+      "command": "npx",
+      "args": ["-y", "@modelcontextprotocol/server-filesystem", "."],
+      "env": { "GITHUB_TOKEN": "ghp_demo_token_value" }
+    }
+    "docs": {
+      "url": "https://mcp.example.com/mcp?token=demo_url_token"
+    }
+  }
+}`;
+
+      function esc(value) {
+        return String(value).replace(
+          /[&<>"']/g,
+          (char) =>
+            ({
+              "&": "&amp;",
+              "<": "&lt;",
+              ">": "&gt;",
+              '"': "&quot;",
+              "'": "&#39;",
+            })[char],
+        );
+      }
+
+      function secret() {
+        return `<span class="s-secret" role="img" aria-label="敏感值已隐藏" title="敏感值已隐藏">${icons.lock}<span aria-hidden="true">••••••••</span></span>`;
+      }
+
+      function renderFields(server) {
+        const rows = [];
+        if (server.transport === "stdio") {
+          rows.push(
+            `<div class="s-field"><dt>命令</dt><dd><code>${esc(server.command)}</code></dd></div>`,
+          );
+          if (server.args?.length) {
+            rows.push(
+              `<div class="s-field"><dt>参数</dt><dd><code>${esc(server.args.join(" "))}</code></dd></div>`,
+            );
+          }
+          if (server.env?.length) {
+            const values = server.env
+              .map((item) => `<span class="s-kv"><code>${esc(item.key)}</code>${secret()}</span>`)
+              .join("");
+            rows.push(`<div class="s-field"><dt>环境变量</dt><dd>${values}</dd></div>`);
+          }
+          if (server.cwd) {
+            rows.push(
+              `<div class="s-field"><dt>工作目录</dt><dd><code>${esc(server.cwd)}</code></dd></div>`,
+            );
+          }
+        } else {
+          const url = server.urlSecret
+            ? `<span class="s-url"><code>${esc(server.url)}</code>${secret()}</span>`
+            : `<code>${esc(server.url)}</code>`;
+          rows.push(`<div class="s-field"><dt>地址</dt><dd>${url}</dd></div>`);
+          if (server.headers?.length) {
+            const values = server.headers
+              .map((item) => `<span class="s-kv"><code>${esc(item.key)}</code>${secret()}</span>`)
+              .join("");
+            rows.push(`<div class="s-field"><dt>请求头</dt><dd>${values}</dd></div>`);
+          }
+        }
+        return `<dl class="s-fields">${rows.join("")}</dl>`;
+      }
+
+      function renderCard(server, { preview = false } = {}) {
+        const badges = [
+          `<span class="s-badge">${server.transport === "stdio" ? "stdio" : "HTTP"}</span>`,
+          server.enabled === false ? '<span class="s-badge off">已停用</span>' : "",
+        ].join("");
+        return `<article class="s-card" data-server="${esc(server.name)}">
+          <div class="s-card-head">
+            <div class="s-card-title">
+              <h3>${esc(server.name)}</h3>
+              ${badges}
+            </div>
+            ${preview ? "" : `<button type="button" class="s-btn s-btn-danger s-btn-xs">删除</button>`}
+          </div>
+          ${server.description ? `<p class="s-card-desc">${esc(server.description)}</p>` : ""}
+          ${renderFields(server)}
+        </article>`;
+      }
+
+      function renderCards(servers, cls = "cols-2", options = {}) {
+        return `<div class="s-cards ${cls}">${servers.map((server) => renderCard(server, options)).join("")}</div>`;
+      }
+
+      function pageHeader(activeTab) {
+        const tabsFor = {
+          extensions: ["基础信息", "Pi 扩展", "Webhooks", "定时任务", "飞书"],
+          mcp: ["基础信息", "Pi 扩展", "MCP", "Webhooks", "定时任务", "飞书"],
+        };
+        const tabs = tabsFor[activeTab === "MCP" ? "mcp" : "extensions"]
+          .map(
+            (label) =>
+              `<span class="s-tab${label === activeTab ? " active" : ""}"${label === activeTab ? ' aria-current="page"' : ""}>${label}</span>`,
+          )
+          .join("");
+        return `<a class="s-back" href="#" onclick="return false">${icons.back}返回 Chats</a>
+          <div class="s-page-head">
+            <h1>Project settings</h1>
+            <p>管理当前 Project 的 Pi 扩展、MCP 配置、自动化规则与飞书接入。</p>
+          </div>
+          <nav class="s-tabs" aria-label="Project 设置分类">${tabs}</nav>`;
+      }
+
+      function existingExtensions() {
+        return `<section class="s-section">
+          <div class="s-section-head">
+            <div>
+              <h2>Pi 扩展</h2>
+              <p>为当前 Project 添加 Pi extension。安装由当前宿主的 pi install 在后台执行，安装完成后的工作会话会加载该扩展。</p>
+            </div>
+          </div>
+          <div class="s-note-warning">${icons.warning}<p>扩展会在 Agent 未持有租约时加载。不要安装提供本地文件读写、命令执行或其他绕过 Sprout 租约权限的扩展。</p></div>
+          <div>
+            <span class="s-label">扩展来源</span>
+            <div class="s-source-row">
+              <div class="s-input">例如 npm:pi-web-access 或 git:github.com/…</div>
+              <button type="button" class="s-btn">添加</button>
+            </div>
+          </div>
+          <div class="s-installed-head">已安装</div>
+          <div class="s-installed-row">
+            <code>npm:pi-web-access</code>
+            <button type="button" class="s-btn s-btn-danger s-btn-sm">删除</button>
+          </div>
+        </section>`;
+      }
+
+      function mcpHead(withAction = false) {
+        return `<div class="s-section-head">
+          <div>
+            <h2>MCP servers</h2>
+            <p>从 Pi、Claude Code 或 Codex 的 JSON 导入。保存后每个 server 以卡片展示，敏感值不再显示。</p>
+          </div>
+          ${withAction ? '<button type="button" class="s-btn s-btn-primary" data-action="open-import">导入 MCP JSON</button>' : ""}
+        </div>
+        <div class="s-warning">${icons.warning}<p>MCP server 在宿主运行，不受 Sprout 租约限制。只添加你信任的 server。</p></div>`;
+      }
+
+      const hint =
+        "支持 <code>mcpServers</code>（Pi、Claude Code）和 <code>mcp_servers</code>（Codex）。";
+
+      function renderA(state) {
+        const editing = state === "editing";
+        const error = state === "error";
+        const value = editing ? validJson : error ? invalidJson : "";
+        const placeholder = "粘贴 mcpServers 或 mcp_servers JSON…";
+        const footer = `<div class="s-editor-foot">
+          <p class="s-hint">${hint}</p>
+          <button type="button" class="s-btn s-btn-secondary"${state === "saved" ? " disabled" : ""}>解析 JSON</button>
+        </div>`;
+        let status = "";
+        if (editing) {
+          status = `<p class="s-status ok">${icons.check}JSON 有效 · 2 个 server</p>`;
+        } else if (error) {
+          status = `<p class="s-error" role="alert">${icons.cross}<span>JSON 无效 · 第 7 行结尾缺少逗号</span></p>`;
+        }
+        let below = "";
+        if (editing) {
+          below = `<div class="s-draft">
+            <div class="s-list-head draft"><h3>待保存</h3><span>2 个 server</span></div>
+            ${renderCards(draftServers, "cols-1")}
+            <div class="s-save-bar">
+              <p class="s-hint">保存后加入已配置列表，同名 server 会被覆盖。</p>
+              <button type="button" class="s-btn s-btn-secondary">取消</button>
+              <button type="button" class="s-btn s-btn-primary">保存 2 个 server</button>
+            </div>
+          </div>`;
+        } else if (error) {
+          below = `<div class="s-list-head"><h3>已配置</h3><span>1 个 server</span></div>${renderCards(baseServers, "cols-1")}`;
+        } else {
+          below = `<div class="s-list-head"><h3>已配置</h3><span>3 个 server</span></div>${renderCards(savedServers, "cols-1")}`;
+        }
+        return `${pageHeader("Pi 扩展")}
+          ${existingExtensions()}
+          <section class="s-section">
+            ${mcpHead(false)}
+            <div class="s-editor">
+              <label class="s-label" for="a-json">MCP JSON</label>
+              <textarea id="a-json"${error ? ' aria-invalid="true"' : ""} placeholder="${placeholder}">${esc(value)}</textarea>
+              ${footer}
+              ${status}
+            </div>
+            ${below}
+          </section>`;
+      }
+
+      function renderB(state) {
+        const modal = state !== "saved";
+        const error = state === "error";
+        const value = error ? invalidJson : validJson;
+        const base = `<div class="s-page-wrap">
+          ${pageHeader("MCP")}
+          <section class="s-section">
+            ${mcpHead(true)}
+            ${renderCards(baseServers, "cols-2")}
+          </section>
+          ${
+            modal
+              ? `<div class="s-overlay">
+                  <div class="s-modal" role="dialog" aria-modal="true" aria-label="导入 MCP JSON">
+                    <h2>导入 MCP JSON</h2>
+                    <p class="s-modal-desc">粘贴 Pi、Claude Code 或 Codex 的 MCP 配置。${hint}</p>
+                    <textarea aria-label="MCP JSON"${error ? ' aria-invalid="true"' : ""}>${esc(value)}</textarea>
+                    ${
+                      error
+                        ? `<p class="s-error" role="alert">${icons.cross}<span>JSON 无效 · 第 7 行结尾缺少逗号</span></p>`
+                        : `<p class="s-status ok">${icons.check}JSON 有效 · 2 个 server</p>
+                           <div class="s-modal-preview">
+                             <div class="s-list-head"><h3>预览</h3><span>2 个 server</span></div>
+                             ${renderCards(draftServers, "cols-1")}
+                           </div>`
+                    }
+                    <div class="s-modal-footer">
+                      <button type="button" class="s-btn s-btn-secondary">取消</button>
+                      <button type="button" class="s-btn s-btn-primary"${error ? " disabled" : ""}>保存 2 个 server</button>
+                    </div>
+                  </div>
+                </div>`
+              : ""
+          }
+        </div>`;
+        if (state === "saved") {
+          return `${pageHeader("MCP")}
+            <section class="s-section">
+              ${mcpHead(true)}
+              ${renderCards(savedServers, "cols-2")}
+            </section>`;
+        }
+        return base;
+      }
+
+      function renderC(state) {
+        const editing = state === "editing";
+        const error = state === "error";
+        const value = editing ? validJson : error ? invalidJson : "";
+        const placeholder = "粘贴 mcpServers 或 mcp_servers JSON…";
+        let left = `<label class="s-label" for="c-json">MCP JSON</label>
+          <textarea id="c-json"${error ? ' aria-invalid="true"' : ""} placeholder="${placeholder}">${esc(value)}</textarea>`;
+        if (editing) {
+          left += `<p class="s-status ok">${icons.check}JSON 有效 · 2 个 server</p>
+            <div class="s-pane-actions">
+              <button type="button" class="s-btn s-btn-secondary">取消</button>
+              <button type="button" class="s-btn s-btn-primary">保存 2 个 server</button>
+            </div>`;
+        } else if (error) {
+          left += `<p class="s-error" role="alert">${icons.cross}<span>JSON 无效 · 第 7 行结尾缺少逗号</span></p>`;
+        } else {
+          left += `<p class="s-hint" style="margin-top:8px">${hint}</p>
+            <div class="s-pane-actions"><button type="button" class="s-btn s-btn-primary" disabled>解析 JSON</button></div>`;
+        }
+        let right = "";
+        if (editing) {
+          right = `<div class="s-list-head draft"><h3>预览</h3><span>2 个 server</span></div>
+            ${renderCards(draftServers, "cols-1", { preview: true })}`;
+        } else if (error) {
+          right = `<div class="s-empty-preview">${icons.file}<span>修正 JSON 后会在这里显示预览卡片</span></div>`;
+        } else {
+          right = `<div class="s-list-head"><h3>已配置</h3><span>3 个 server</span></div>
+            ${renderCards(savedServers, "cols-1")}`;
+        }
+        return `${pageHeader("MCP")}
+          <section class="s-section">
+            ${mcpHead(false)}
+            <div class="s-split">
+              <div class="s-pane">${left}</div>
+              <div class="s-pane s-pane-right">${right}</div>
+            </div>
+          </section>`;
+      }
+
+      const renderers = { a: renderA, b: renderB, c: renderC };
+      const stateByOption = { a: "saved", b: "saved", c: "saved" };
+
+      function renderOption(option) {
+        const article = document.querySelector(`.option[data-option="${option}"]`);
+        const state = stateByOption[option];
+        article.querySelectorAll(".option-controls button[data-state]").forEach((button) => {
+          button.setAttribute("aria-pressed", String(button.dataset.state === state));
+        });
+        const mock = article.querySelector(`[data-mock="${option}"]`);
+        mock.innerHTML = renderers[option](state);
+      }
+
+      function renderAll() {
+        Object.keys(renderers).forEach(renderOption);
+      }
+
+      document.querySelectorAll(".option").forEach((article) => {
+        const option = article.dataset.option;
+        article.querySelector(".option-controls").addEventListener("click", (event) => {
+          const button = event.target.closest("button[data-state]");
+          if (!button) return;
+          stateByOption[option] = button.dataset.state;
+          renderOption(option);
+        });
+      });
+
+      document.querySelector(".toolbar .segments").addEventListener("click", (event) => {
+        const button = event.target.closest("button[data-device]");
+        if (!button) return;
+        document.querySelectorAll(".toolbar .segments button").forEach((item) => {
+          item.setAttribute("aria-pressed", String(item === button));
+        });
+        document.querySelectorAll(".viewport").forEach((viewport) => {
+          viewport.dataset.device = button.dataset.device;
+        });
+      });
+
+      renderAll();
+    </script>
+  </body>
+</html>
