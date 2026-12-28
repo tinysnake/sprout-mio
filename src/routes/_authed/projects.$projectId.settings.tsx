@@ -4,15 +4,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings")({
   validateSearch: (
     search: Record<string, unknown>,
   ): {
-    tab?:
-      | "general"
-      | "extensions"
-      | "skills"
-      | "models"
-      | "mcp"
-      | "webhooks"
-      | "cron"
-      | "feishu";
+    tab?: "general" | "extensions" | "skills" | "models" | "mcp" | "webhooks" | "cron" | "feishu";
   } => ({
     tab:
       search.tab === "extensions" ||
