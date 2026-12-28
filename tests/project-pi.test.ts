@@ -97,7 +97,7 @@ const {
   validateProjectPiProvider,
 } = await import("../src/server/pi-host/project-pi");
 const { readAgentModelCatalog } = await import("../src/server/pi-host/models");
-const { createPiModelBaseRuntime } = await import(
+const { createPiModelBaseRuntime, createPiModelRuntime } = await import(
   new URL("../scripts/pi-model-runtime.mjs", import.meta.url).href
 );
 const { toDomainAppError } = await import("../src/server/functions/domain-errors");
@@ -762,6 +762,71 @@ describe("Project profile Provider 登录与隔离", () => {
     ).toBeUndefined();
     expect(readFileSync(join(hostDir, "auth.json"), "utf8")).toBe(hostAuthText);
     expect(readFileSync(join(hostDir, "models.json"), "utf8")).toBe(hostModelsText);
+  });
+
+  it("magpie ID 仅在 Project 安装 pi-magpie 时保留，否则可作为自定义 Provider", async () => {
+    const magpieProject = createProject({ name: "Magpie Custom Provider Project" }, ctx);
+    const profileDir = projectPiProfileDirectory(magpieProject.id);
+    mkdirSync(profileDir, { recursive: true });
+    const saved = await saveProjectPiCustomProvider(
+      {
+        projectId: magpieProject.id,
+        id: "magpie",
+        name: "Magpie Gateway",
+        api: "openai-responses",
+        baseUrl: "http://127.0.0.1:1/v1",
+        apiKey: "magpie-test-key",
+        models: [{ id: "auto/model-a", name: "Model A" }],
+      },
+      ctx,
+    );
+    expect(saved.state).toBe("ready");
+    if (saved.state !== "ready") throw new Error("expected ready state");
+    expect(saved.customProviders.find((provider) => provider.id === "magpie")).toMatchObject({
+      id: "magpie",
+      api: "openai-responses",
+      baseUrl: "http://127.0.0.1:1/v1",
+      hasApiKey: true,
+    });
+    const runtime = await createPiModelRuntime({
+      agentDir: hostDir,
+      profileDir,
+      profile: { model: "magpie/auto/model-a", effort: "off" },
+    });
+    try {
+      expect(runtime.model.provider).toBe("magpie");
+      expect(runtime.model.id).toBe("auto/model-a");
+    } finally {
+      await runtime.runtime.dispose();
+    }
+
+    const nativeProject = createProject({ name: "Native Magpie Project" }, ctx);
+    const nativeProfileDir = projectPiProfileDirectory(nativeProject.id);
+    const packageDir = join(nativeProfileDir, "npm", "node_modules", "pi-magpie");
+    mkdirSync(packageDir, { recursive: true });
+    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "pi-magpie" }));
+    writeFileSync(join(packageDir, "provider.ts"), "export {};\n");
+    writeFileSync(
+      join(nativeProfileDir, "settings.json"),
+      JSON.stringify({ packages: ["npm:pi-magpie"] }),
+    );
+    await expect(
+      saveProjectPiCustomProvider(
+        {
+          projectId: nativeProject.id,
+          id: "magpie",
+          name: "Magpie Gateway",
+          api: "openai-completions",
+          baseUrl: "http://127.0.0.1:1/v1",
+          apiKey: "magpie-test-key",
+          models: [{ id: "m" }],
+        },
+        ctx,
+      ),
+    ).rejects.toMatchObject({
+      code: "validation_failed",
+      message: "Provider ID 与内置 Provider 冲突，请换一个 ID。",
+    });
   });
 
   it("自定义 Provider 可自动发现模型且不修改 Project 配置与凭据", async () => {
