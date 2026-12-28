@@ -288,103 +288,109 @@ function ProjectSettingsView() {
               )}
             </>
           )}
-          <SettingsSection
-            title="Machines"
-            description="选择本账号的 Machine，在当前 Project 中加入或编辑说明。工作路径由 Machine root 与 Project ID 派生。"
-          >
-            <div className="mb-4 flex flex-wrap items-end gap-3">
-              <label className="flex flex-col gap-2 text-xs">
-                Machine
-                <select
-                  data-testid="project-machine-select"
-                  value={selectedMachine}
-                  onChange={(event) => setSelectedMachine(event.target.value)}
-                  className="h-9 rounded-control border border-input bg-background px-3"
-                >
-                  <option value="">选择 Machine</option>
-                  {machines.ok &&
-                    machines.data
-                      .filter((m) => {
-                        if (relationState.lastSuccessAt === null) return true;
-                        const relation = relationState.relations.find(
-                          (item) => item.machineId === m.machine.id && item.projectId === projectId,
-                        );
-                        // 从未加入过的 Machine 仍可用于新增；detaching/removed 不再出现在
-                        // 新增使用选择器里，重新加入走已移出记录中的显式入口。
-                        return !relation || relation.membership?.state === "active";
-                      })
-                      .map((m) => (
-                        <option key={m.machine.id} value={m.machine.id}>
-                          {m.machine.name}
-                        </option>
-                      ))}
-                </select>
-              </label>
-              <Link to="/machines" className="text-xs underline">
-                管理 Machines
-              </Link>
-              <button type="button" onClick={invalidate} className="text-xs underline">
-                刷新 Machine 事实
-              </button>
-            </div>
-            {selectedMachine && machines.ok && (
-              <div className="mb-6">
-                <MachineBindingForm
-                  key={`${selectedMachine}:${projectId}`}
-                  machineId={selectedMachine}
-                  project={project.data}
-                  binding={
-                    machines.data
-                      .find((item) => item.machine.id === selectedMachine)
-                      ?.bindings.find((item) => item.intent.projectId === projectId) ?? null
-                  }
-                  submit={(input) => saveProjectMachineBindingFn({ data: input })}
-                  onSaved={invalidate}
-                />
-              </div>
-            )}
-            {!machines.ok && <ResultError error={machines.error} />}
-            {liveHub.ok && (
-              <MembershipSections
-                scope="project"
-                projectId={projectId}
-                projectNames={{ [projectId]: project.data.name }}
-                relations={relationState.relations}
-                // 关系、绑定与工作目录是 MachineDetail 的事实，摘要投影不能顶替。
-                machines={machines.ok ? machines.data : []}
-                leases={liveHub.data.leases.items}
-                holderNames={holderNames(liveHub.data)}
-                executions={knownExecutions}
-                loading={relationState.loading}
-                error={relationState.error}
-                lastSuccessAt={relationState.lastSuccessAt}
-                onChanged={() => {
-                  relationState.refresh();
-                  invalidate();
-                }}
-                showLeaseOverview
-                testId="info-hub-project-machines"
-              />
-            )}
-          </SettingsSection>
-          <SettingsSection title="远端操作" description="本 Project 的最近操作与执行结果。">
-            {executions.ok ? (
-              <RemoteExecutionList
-                executions={executionRows}
-                machines={machines.ok ? machines.data : []}
-                holderNames={liveHub.ok ? holderNames(liveHub.data) : {}}
-                leases={liveHub.ok ? liveHub.data.leases.items : []}
-                logReader={executionWiring.logReader}
-                canceller={executionWiring.canceller}
-                connection={executionWiring.connection}
-                cancellations={executionWiring.cancellations}
-                onCancelled={executionWiring.onCancelled}
-                testId="settings-executions"
-              />
-            ) : (
-              <ResultError error={executions.error} />
-            )}
-          </SettingsSection>
+          {/* Machine 绑定、成员关系与租约只服务于 remote_machine 环境。 */}
+          {profile.ok && profile.data.environmentKind === "remote_machine" && (
+            <>
+              <SettingsSection
+                title="Machines"
+                description="选择本账号的 Machine，在当前 Project 中加入或编辑说明。工作路径由 Machine root 与 Project ID 派生。"
+              >
+                <div className="mb-4 flex flex-wrap items-end gap-3">
+                  <label className="flex flex-col gap-2 text-xs">
+                    Machine
+                    <select
+                      data-testid="project-machine-select"
+                      value={selectedMachine}
+                      onChange={(event) => setSelectedMachine(event.target.value)}
+                      className="h-9 rounded-control border border-input bg-background px-3"
+                    >
+                      <option value="">选择 Machine</option>
+                      {machines.ok &&
+                        machines.data
+                          .filter((m) => {
+                            if (relationState.lastSuccessAt === null) return true;
+                            const relation = relationState.relations.find(
+                              (item) =>
+                                item.machineId === m.machine.id && item.projectId === projectId,
+                            );
+                            // 从未加入过的 Machine 仍可用于新增；detaching/removed 不再出现在
+                            // 新增使用选择器里，重新加入走已移出记录中的显式入口。
+                            return !relation || relation.membership?.state === "active";
+                          })
+                          .map((m) => (
+                            <option key={m.machine.id} value={m.machine.id}>
+                              {m.machine.name}
+                            </option>
+                          ))}
+                    </select>
+                  </label>
+                  <Link to="/machines" className="text-xs underline">
+                    管理 Machines
+                  </Link>
+                  <button type="button" onClick={invalidate} className="text-xs underline">
+                    刷新 Machine 事实
+                  </button>
+                </div>
+                {selectedMachine && machines.ok && (
+                  <div className="mb-6">
+                    <MachineBindingForm
+                      key={`${selectedMachine}:${projectId}`}
+                      machineId={selectedMachine}
+                      project={project.data}
+                      binding={
+                        machines.data
+                          .find((item) => item.machine.id === selectedMachine)
+                          ?.bindings.find((item) => item.intent.projectId === projectId) ?? null
+                      }
+                      submit={(input) => saveProjectMachineBindingFn({ data: input })}
+                      onSaved={invalidate}
+                    />
+                  </div>
+                )}
+                {!machines.ok && <ResultError error={machines.error} />}
+                {liveHub.ok && (
+                  <MembershipSections
+                    scope="project"
+                    projectId={projectId}
+                    projectNames={{ [projectId]: project.data.name }}
+                    relations={relationState.relations}
+                    // 关系、绑定与工作目录是 MachineDetail 的事实，摘要投影不能顶替。
+                    machines={machines.ok ? machines.data : []}
+                    leases={liveHub.data.leases.items}
+                    holderNames={holderNames(liveHub.data)}
+                    executions={knownExecutions}
+                    loading={relationState.loading}
+                    error={relationState.error}
+                    lastSuccessAt={relationState.lastSuccessAt}
+                    onChanged={() => {
+                      relationState.refresh();
+                      invalidate();
+                    }}
+                    showLeaseOverview
+                    testId="info-hub-project-machines"
+                  />
+                )}
+              </SettingsSection>
+              <SettingsSection title="远端操作" description="本 Project 的最近操作与执行结果。">
+                {executions.ok ? (
+                  <RemoteExecutionList
+                    executions={executionRows}
+                    machines={machines.ok ? machines.data : []}
+                    holderNames={liveHub.ok ? holderNames(liveHub.data) : {}}
+                    leases={liveHub.ok ? liveHub.data.leases.items : []}
+                    logReader={executionWiring.logReader}
+                    canceller={executionWiring.canceller}
+                    connection={executionWiring.connection}
+                    cancellations={executionWiring.cancellations}
+                    onCancelled={executionWiring.onCancelled}
+                    testId="settings-executions"
+                  />
+                ) : (
+                  <ResultError error={executions.error} />
+                )}
+              </SettingsSection>
+            </>
+          )}
           <SettingsSection title="关联信息" description="成员分身、活动与最近 run。">
             <details data-testid="settings-info-hub" className="group">
               <summary
