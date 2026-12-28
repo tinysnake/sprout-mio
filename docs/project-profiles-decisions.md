@@ -49,6 +49,7 @@
 
 - 一个 Project profile 管理一个主工作目录，最多一个 Git 仓库。
 - 可以绑定已有目录，也可以通过 Git 配置建立 checkout。
+- 宿主机已有目录可直接按绝对路径绑定，不要求迁入 Sprout 托管目录；用户可能在使用 Sprout 前已有仓库。相对路径仍以 `SPROUT_REPO_DIR` 为基准，只用于托管目录与按需 clone。远端或容器执行环境不能直接使用宿主机路径，仍需 Git URL。
 - 同一个 profile 在不同 Machine 上可以有各自的实际工作目录。
 - 主工作目录决定默认工作位置，不限制 worker 用户权限内的其他目录访问。Sprout 层的 Project 硬隔离不增加 Machine 文件或进程的操作系统隔离。
 - 第一版不提供一个 profile 管理多个工作目录和多个 Git 仓库的配置体系。

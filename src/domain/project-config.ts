@@ -1,6 +1,6 @@
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import type { EnvironmentKind } from "../contracts/environment";
-import { relative } from "node:path";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { config } from "../lib/config";
 import type { ProjectProfile, UpdateProjectProfileInput } from "../contracts/project-config";
 import { db } from "../db";
@@ -35,6 +35,18 @@ export function previewProjectSource(
 ) {
   assertProjectAccess(ctx, projectId);
   return inspectProjectSource(projectId, source, kind);
+}
+
+/** 托管根内的目录存成相对路径；宿主机其它目录原样存绝对路径。 */
+function storedWorkDirectory(path: string): string {
+  const root = resolve(config.SPROUT_REPO_DIR);
+  const name = relative(root, path);
+  if (!name || name === ".." || name.startsWith(`..${sep}`) || isAbsolute(name)) return path;
+  return name;
+}
+
+function isHostBoundWorkDirectory(workDirectory: string | undefined): boolean {
+  return workDirectory !== undefined && isAbsolute(workDirectory);
 }
 
 function readEnvironmentSettings(value: string | undefined): Record<string, unknown> {
@@ -124,11 +136,20 @@ export function updateProjectProfile(
           : input.gitRemote;
       const nextWorkDirectory = selection
         ? selection.kind !== "remote" && source && selection.path
-          ? relative(config.SPROUT_REPO_DIR, selection.path)
+          ? storedWorkDirectory(selection.path)
           : null
         : input.workDirectory === undefined
           ? current?.workDirectory
           : input.workDirectory;
+      if (
+        (nextKind === "container" || nextKind === "remote_machine") &&
+        isHostBoundWorkDirectory(nextWorkDirectory ?? undefined)
+      ) {
+        throw new EnvironmentError(
+          "validation_failed",
+          "此执行环境需要 Git URL，不能绑定宿主机文件夹。",
+        );
+      }
       if (
         !selection &&
         nextKind === "worktree" &&

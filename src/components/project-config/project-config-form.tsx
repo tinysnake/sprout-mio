@@ -209,7 +209,7 @@ export function ProjectConfigForm({
           hint={
             usesRemote
               ? "输入 Git URL，或输入带有 origin 的本地仓库路径。"
-              : "输入本地文件夹或 Git URL。留空时，Sprout 为该 Project 分配目录。"
+              : "输入宿主机上的本地文件夹（绝对路径）或 Git URL。留空时，Sprout 为该 Project 分配目录。"
           }
           error={fieldErrors.source}
         >
