@@ -1,12 +1,12 @@
 import { execFile } from "node:child_process";
-import { homedir } from "node:os";
-import { join, resolve } from "node:path";
+import { resolve } from "node:path";
 import {
   claimAssistantWatchSummaries,
   finishAssistantWatchSummary,
   type WatchSummaryClaim,
 } from "../domain/assistant-watch-summary";
 import { deliverAssistantEvents } from "../domain/assistant";
+import { hostPiAgentDir, projectPiProfileDirectory } from "../lib/pi-instance-path";
 
 export function runAssistantWatchSummary(claim: WatchSummaryClaim, signal?: AbortSignal) {
   return new Promise<{ summary: string; model: string; effort: string }>((accept, reject) => {
@@ -47,7 +47,8 @@ export function runAssistantWatchSummary(claim: WatchSummaryClaim, signal?: Abor
     child.stdin?.on("error", () => {});
     child.stdin?.end(
       JSON.stringify({
-        agentDir: process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent"),
+        agentDir: hostPiAgentDir(),
+        profileDir: projectPiProfileDirectory(claim.event.fact.targetProjectId),
         profile: claim.profile,
         fact: claim.event.fact,
       }),

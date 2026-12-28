@@ -47,6 +47,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     access,
     projectExtension,
     projectMcp,
+    projectSkills,
     chat,
     attachment,
     agentRun,
@@ -62,12 +63,14 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     approvalCard,
     collab,
     instanceSetup,
+    projectPi,
   ] = await Promise.all([
     import("../../domain/project"),
     import("../../domain/agent"),
     import("../../domain/access"),
     import("../../domain/project-extension"),
     import("../../domain/project-mcp"),
+    import("../../domain/project-skills"),
     import("../../domain/chat"),
     import("../../domain/attachment"),
     import("../../domain/agent-run"),
@@ -83,6 +86,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     import("../../domain/approval-card"),
     import("../../domain/collab"),
     import("../../domain/instance-setup"),
+    import("../../domain/project-pi"),
   ]);
   return [
     project.ProjectError,
@@ -91,6 +95,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     access.ProjectAccessError,
     projectExtension.ProjectExtensionError,
     projectMcp.ProjectMcpError,
+    projectSkills.ProjectSkillsError,
     chat.ChatError,
     attachment.AttachmentError,
     agentRun.AgentRunError,
@@ -106,6 +111,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     approvalCard.ApprovalError,
     collab.CollabError,
     instanceSetup.InstanceSetupError,
+    projectPi.ProjectPiError,
   ];
 }
 

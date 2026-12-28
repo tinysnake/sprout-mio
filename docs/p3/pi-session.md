@@ -57,15 +57,17 @@ P1 的 recovering 事务内调用 `recoverAgentRuns()`。遗留 queued 与 runni
 
 `ready` 返回实际快照。`progress` 包括文本增量与工具开始、结束，不把工具结果写到协议。文本增量与 text_end 由父进程按 run 聚合成回复流（独立于工具条目，不写「中间说明」；运行中快照带 `responseStream` 与 `latestKind`，终态落库前丢弃）。工具事件还带一份可选的展示摘要：类别、名称、参数摘要、耗时与是否失败，由 runner 用纯函数从工具名和入参生成，供 Chat 的运行中活动展示；父进程按 run 保存完整工具记录（上限 200 条），界面收起时在回复流与最新工具活动间按最近更新切换、展开看工具记录与回复流，run 结束即清除内存。协议里的摘要不是工具输出，也不持久化。`input_delivered` 表示 runner 已接收该 message ID 的 prompt。`settled` 带最终文本、停止原因与可选的结构化 `resultIds` 声明（非法声明在 runner 侧报「大脑结果投递声明无效」）；父进程提交最终消息时以回复流聚合文本为准，`settled.text` 只在回复流为空时兜底。父进程在 runner 正常关闭后才提交 completed，进程崩溃不会作为成功。
 
-每轮快照保存实际 model、provider、thinking、生效工具、extension 名单、session ID 与文件、工作目录、SDK 版本，以及当轮 profile 的 ID、名称、人设、harness、model、effort、updatedAt。profile 后续修改不会改写已有快照。SDK 如果根据模型能力调整 thinking，快照保存 session 的实际 thinking。queued 或 session 打开失败时尚无实际执行配置，不补造快照。
+每轮快照保存实际 model、provider、thinking、生效工具、extension 名单、session ID 与文件、工作目录、SDK 版本，以及当轮 profile 的 ID、名称、人设、harness、model、effort、updatedAt。resource 快照还记录 `profileDir`（Project Pi profile）与 `hostAgentDir`（仅全局 SDK 来源）；旧快照缺少 `profileDir` 时，摘要等读取方按 run 的 `projectId` 回退到当前 Project profile。Pi 技能来源以当前 Project 有效技能重新解析，旧快照记录的技能路径只作历史证据，不在摘要/新运行中重放。profile 后续修改不会改写已有快照。SDK 如果根据模型能力调整 thinking，快照保存 session 的实际 thinking。queued 或 session 打开失败时尚无实际执行配置，不补造快照。
 
 ## Pi SDK 与资源加载
 
-runner 从 `PI_CODING_AGENT_DIR` 或 `~/.pi/agent` 读取凭据、模型目录与默认设置。SDK 路径先解析托管 `bin/pi` 的真实路径，再查找 `install/releases` 下的有效版本。实现没有固定 SDK release 版本。目录缺失或解析失败返回可读错误。
+宿主全局 Pi agent 目录（`PI_CODING_AGENT_DIR` 或 `~/.pi/agent`）只提供全局安装的 Pi SDK 与版本：SDK 路径先解析托管 `bin/pi` 的真实路径，再查找 `install/releases` 下的有效版本。实现没有固定 SDK release 版本。目录缺失或解析失败返回可读错误。
+
+Project 的运行配置来自独立的 Project profile 目录（`SPROUT_PI_DATA_DIR/projects/<projectId>/profile`）：`settings.json`、`auth.json`、`models.json`、`models-store.json`、`pi-magpie.json`、profile packages/extensions 与 profile prompts。runner 只读该目录，不读取宿主 `auth.json`、`models.json` 或 `settings.json`；宿主 prompts 也不继承，prompts 仅来自 `profileDir/prompts`（若存在）。受控 loader 的 `.sprout-pi` 目录仍与 Project profile 分开。
 
 profile 的 model 推荐写成 `provider/model`，例如 `deepseek/deepseek-flash`。只写模型 ID 时沿用 Pi settings 的 defaultProvider。profile 未配置 model 时沿用 settings 的 defaultProvider 与 defaultModel。每次创建 session 都显式传入 `ModelRuntime` 与解析后的 model，并核对 session 的实际模型。
 
-magpie 作为 native provider 注册，不加载整个用户 extension 集合。runner 从 Pi settings 的本地 `pi-magpie` package 路径发现 provider 源码，也允许宿主通过 `SPROUT_PI_PROVIDER_ROOT` 指定目录。该变量是 runner 侧的测试与运维缝，不是产品选项。子进程 runner 的环境是它自己的接口，由父进程显式构造并传入；父进程侧的应用配置必须经 `src/lib/config.ts` 解析。模块解析 hook 让 provider 使用当前 SDK release 的 `pi-ai/compat`。其他用户 extension、技能、上下文文件与 package 不进入分身的 resource loader。
+magpie 作为 native provider 注册，不加载整个用户 extension 集合。provider 源码只从 Project profile 的 packages 发现：支持 profile 内本地/绝对路径与 `npm:pi-magpie`（解析到 `profileDir/npm/node_modules/pi-magpie`），不读取宿主全局 packages 或宿主 settings；npm 包内 `.ts` 通过类型剥离 hook 加载。`SPROUT_PI_PROVIDER_ROOT` 只保留为测试/开发 override，不是产品配置方式。runner 打开时把 `PI_MAGPIE_CONFIG` 指向 `profileDir/pi-magpie.json`，native runtime 也从该文件读取 `modelsJson`。子进程 runner 的环境是它自己的接口，由父进程显式构造并传入；父进程侧的应用配置必须经 `src/lib/config.ts` 解析。模块解析 hook 让 provider 使用当前 SDK release 的 `pi-ai/compat`。其他用户 extension、上下文文件与 package 不进入分身的 resource loader。技能只从 Project profile `skills/`（覆盖）、工作区 `.agents/skills`，以及 per-Project `globalSkillsEnabled`（默认 false）打开时的宿主 agent 目录 `skills/` 与 `~/.agents/skills` 解析；不读取宿主 packages、settings 路径或 `SPROUT_PI_INHERIT_HOST_RESOURCES`。
 
 受控 loader 只加载 Sprout extension，工具显式允许 `read`、`bash`、`edit`、`write`。默认工作目录为分身自己的持久目录，仓库入口由 p3-c 接入。本 unit 没有采用原 Sprout 的 OS sandbox，不声明文件系统隔离。
 
@@ -100,6 +102,15 @@ await session.prompt(text, { expandPromptTemplates: false, source: "rpc" });
 P0 已证明普通 extension 可以通过 `additionalExtensionPaths` 加载。本次使用具名 `extensionFactories`，并实测加载本身不足以证明生命周期已绑定，还需要显式 `bindExtensions()`。首次 live 运行已有真实模型回复，但 transcript 缺少 Sprout 的 `session_start` 标记，SDK 没有抛异常。补上绑定后，live 脚本从真实 session JSONL 中断言 `sprout-session-binding` 标记存在。
 
 这只部分回答 P0 的 extension 加载未验证面，确认了 Sprout extension 的加载与生命周期接线。P0 原文中的 codemode、tool_search、MCP 三个内置 extension 本次均未加载，仍未验证，不能把 P0 的该未验证项标为关闭。首跑失败日志为 `/tmp/p3-a-live-red.log`。
+
+## Project Pi 登录与自定义模型配置（Phase 3）
+
+Project 设置 `/projects/$projectId/settings?tab=models` 的「Pi 模型」面板列出预置 provider 与本项目自定义 provider。所有服务端函数先核对当前用户对该 Project 的访问权，再按 Project profile 操作；隔离边界与 Phase 1 相同，宿主 `auth.json`、`models.json` 与环境变量凭据不作为回退来源，也不由本面板修改。
+
+- 登录交互桥在宿主侧运行 Pi runtime，消费 `AuthPrompt`（`text`、`secret`、`select`、`manual_code`）与 `AuthEvent`（`info`、`auth_url`、`device_code`、`progress`）。API key provider 走 `api_key` 登录提示；OAuth 流程显示链接、设备码与进度，并支持取消。浏览器仅拿到清除了 `id` 等敏感上下文的提示与事件；凭据只展示类型、账号与掩码，原始 key/token 不进入响应或日志。
+- OAuth 浏览器回调走 `/api/pi-auth/callback`：会话校验 `state`，loopback/redirect 可捕获时由 `AuthInteraction.catchRedirect` 接管并安全回到当前登录对话框；浏览器无法完成回调或 provider 只提供手工码时使用 `manual_code` 提示粘贴授权码或完整回调 URL。登录会话绑定用户与 Project，失去所有权、取消或超时后不可读取或回答；结束时中止并释放 runtime。
+- OAuth 全链路由本地假 OAuth 服务验证：测试内起 loopback token 端点并注册假 OAuth provider，用真实 SDK runtime 与 Project profile 完成 `authorization_code` 交换、`/api/pi-auth/callback` 回调桥、`auth.json` 落盘（权限 600）、过期后 `refresh_token` 轮换写回与退出登录；覆盖在 `tests/project-pi.test.ts`「本地假 OAuth 服务」用例，宿主 `auth.json` 逐字节不变。真实第三方 OAuth 服务（GitHub Copilot、OpenAI 等）仍未验证。
+- 自定义 provider 只保存在当前 Project profile：`models.json` 写入 Pi SDK 支持的 `providers` 配置（`openai-completions` API、名称、Base URL、模型 ID、上下文/输出上限、reasoning 等），API key 写入同一 profile 的 `auth.json`。编辑保留未改动的密钥，删除只清理该 Project 配置；保留内置 provider ID，校验 URL、重复模型与缺少认证。模型目录、Agent 模型测试与 runner 继续读取同一 profile，无需额外缓存。Phase 3 不提供全局 Pi 配置导入（Phase 4）。
 
 ## 宿主开关与给 p3-b 的接口
 
@@ -141,7 +152,7 @@ n 脚本验证懒启动、每条 human 消息恰一行输入、第二个活跃 r
 
 n 脚本还反证拒绝关闭的 runner 会被强杀，宿主在自身截止内退出 1，run 保持 interrupted，boot 保持 stopping，下一次启动恢复 boot。它不会靠 9 秒总截止杀死宿主来冒充优雅关闭。
 
-n 脚本与 live 脚本共享 HTTP 驱动，n 只通过固定的 `--protocol-stub` 参数调用。输出逐条标注 `HERMETIC` 或 `LIVE`，evidence 也记录 mode。live 默认不接受 runner 替换。缺少宿主 Pi 凭据时输出 SKIPPED 并非零退出。
+n 脚本与 live 脚本共享 HTTP 驱动，n 只通过固定的 `--protocol-stub` 参数调用。输出逐条标注 `HERMETIC` 或 `LIVE`，evidence 也记录 mode。live 默认不接受 runner 替换。缺少宿主 Pi 凭据时输出 SKIPPED 并非零退出。为了 Phase 1 可以运行真实模型验证，live 脚本在创建 Project 后会临时把宿主运行配置复制进该 Project profile；这是 live 验证前置而不是产品回退。Phase 3 提供的是本项目 provider 登录/认证管理与第三方 OpenAI-compatible provider 配置界面，不提供全局 Pi 配置导入；全局导入属于 Phase 4。
 
 已通过的真实样本使用显式 `deepseek/deepseek-flash`。三轮回复均为 `MIO_7f33234ac926e2e69b22665d`，停止原因均为 stop，状态均为 completed。live 逐轮读取真实 session transcript，核对 assistant 的 provider、model 与 stopReason 和该轮快照一致。session 为 `ins_c1eff278-ce7c-4572-8cc9-a3122124481a`。同一个文件为 `.verify/live-pi-dm-turn/pi-data/ins_c1eff278-ce7c-4572-8cc9-a3122124481a/sessions/2026-10-18T02-54-20-807Z_ins_c1eff278-ce7c-4572-8cc9-a3122124481a.jsonl`。宿主 boot 从 `boot_a11e52fb-9406-4c93-b6a8-c89edcb3b72d` 变为 `boot_d3602259-f36f-416c-9b81-58033ad4bf88`，session 文件保持一致。每次重跑随机口令、ID 与时间戳都会变化，应以最新 evidence 为准。
 
@@ -187,7 +198,7 @@ identity-data 测试的子进程加 `readdirSync` 导入。g 的 PASS 输出把 
 
 已读取原 Sprout 的 `src/engine/pi-host.ts`、`pi-host-runner.mjs`、`host-profile.ts` 和 `host-runtime-files.ts`，参考基线为 `5b48a53b3`。
 
-采用 SDK 子进程、JSONL、显式 ModelRuntime 和 model、只读凭据及模型目录、native provider 注册、session open、受控 loader、子进程崩溃失败与进程组清理。没有照搬固定 SDK 版本、provider 源码哈希、host profile 就绪缓存、多 host 抽象、远端工具、租约、Machine 或 macOS sandbox。工作目录与 session 由本地持久分身直接拥有，仓库接线留给 p3-c。
+采用 SDK 子进程、JSONL、显式 ModelRuntime 和 model、Project profile 只读凭据及模型目录、native provider 注册、session open、受控 loader、子进程崩溃失败与进程组清理。没有照搬固定 SDK 版本、provider 源码哈希、host profile 就绪缓存、多 host 抽象、远端工具、租约、Machine 或 macOS sandbox。工作目录与 session 由本地持久分身直接拥有，仓库接线留给 p3-c。
 
 业务入口只在同步消息事务内写 run 输入。ready 后的宿主扫描器读取持久 queued run。这避免把异步子进程生命周期绑在 HTTP 请求里。P1 仍拥有应用 runtime 的启动、恢复和释放。
 

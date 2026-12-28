@@ -179,8 +179,8 @@ Every task/repeat has a fresh DB, Pi data directory, fixture git repository, mac
 model fixture. The project's bound workDirectory is that fixture worktree; the enrolled machine's
 project path links to the same worktree, so native tools and machine tools inspect the same files.
 Services bind `0.0.0.0` and use one LAN hostname for origin and HTTP clients.
-`SPROUT_PI_INHERIT_HOST_RESOURCES=0` disables host skill and prompt template inheritance in both
-dry and live runs; the comparison checks the ready snapshot confirms it.
+Project Pi profiles isolate skills and prompts from host agent resources in both dry and live runs;
+the comparison checks the ready snapshot confirms project profile resources were enabled.
 
 All expected artifact values come from `fixtures.mjs`, which owns the fixture builder, its planted
 inputs and expected results. No oracle treats a worker summary as proof that a file was fixed.
@@ -203,7 +203,7 @@ including `bash`; a final textual claim alone cannot prove artifact access.
 
 Each run observation under `runs` (also under `workerRuns` for workers) records
 `role`, `systemPromptChars` from ready `resources.systemPromptChars`, `availableTools` from
-ready `tools`, `inheritHostResources`, and `systemPromptHashes`. `tools` remains the transcript's
+ready `tools`, `resourcesEnabled`, and `systemPromptHashes`. `tools` remains the transcript's
 actual tool calls; it is distinct from the ready tool allowlist. Comparison is role-aware, so
 lead and worker allowlists are not compared to one another. Missing ready fields on completed
 runs or different tool name sets for corresponding roles refuse the comparison with a reason.

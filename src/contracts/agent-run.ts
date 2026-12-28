@@ -50,12 +50,14 @@ export type RunInputCancelReason =
   | "assistant_context_changed";
 
 export type RunResourceSnapshot = {
-  /** 宿主 skills 与 prompt templates 是否进入本轮 loader。 */
-  inheritHostResources: boolean;
+  /** 本轮有效 skills 与 Profile prompt templates 是否进入 loader。 */
+  resourcesEnabled: boolean;
   /** 本轮 loader 的 agentDir：分身自己的受控目录，不是宿主 Pi 配置目录。 */
   agentDir: string;
-  /** 宿主 Pi 配置目录：只用于凭据、模型目录与（开关打开时）skills/prompts。 */
+  /** 宿主 Pi agentDir：只提供全局安装的 Pi SDK/version。 */
   hostAgentDir: string;
+  /** 本轮 Project Pi profile 目录（settings/auth/models/扩展/prompts）；旧快照没有，读取侧按 projectId 回退。 */
+  profileDir?: string;
   skillPaths: string[];
   promptPaths: string[];
   skills: string[];

@@ -1,17 +1,35 @@
-import { existsSync } from "node:fs";
-import { registerHooks } from "node:module";
+import { existsSync, readFileSync } from "node:fs";
+import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { sdkRoot, jsonFile } from "./pi-host-skills.mjs";
 
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
-function configuredMagpieRoot(agentDir, defaults) {
+function npmPackageName(specifier) {
+  const rest = specifier.slice("npm:".length).trim();
+  if (!rest) return undefined;
+  if (rest.startsWith("@")) {
+    const slash = rest.indexOf("/");
+    if (slash < 0) return undefined;
+    const version = rest.indexOf("@", slash + 1);
+    return version > 0 ? rest.slice(0, version) : rest;
+  }
+  const version = rest.indexOf("@");
+  return version > 0 ? rest.slice(0, version) : rest;
+}
+
+function configuredMagpieRoot(profileDir, defaults) {
   const configuredPackages = (defaults.packages ?? []).flatMap((entry) => {
     const source = typeof entry === "string" ? entry : entry.source;
-    return typeof source === "string" && (source.startsWith(".") || isAbsolute(source))
-      ? [resolve(agentDir, source)]
-      : [];
+    if (typeof source !== "string") return [];
+    if (source.startsWith(".") || isAbsolute(source)) return [resolve(profileDir, source)];
+    if (source.startsWith("npm:")) {
+      const name = npmPackageName(source);
+      if (!name || name !== "pi-magpie") return [];
+      return [join(profileDir, "npm", "node_modules", ...name.split("/"))];
+    }
+    return [];
   });
   return (
     process.env.SPROUT_PI_PROVIDER_ROOT ??
@@ -19,19 +37,72 @@ function configuredMagpieRoot(agentDir, defaults) {
   );
 }
 
-/** 构建只读的宿主 Pi 运行时；目录、凭据和模型配置都从 agentDir 读取，不在网络上刷新目录。 */
-export async function createPiModelBaseRuntime(agentDir) {
+function magpieConfig(profileDir) {
+  return jsonFile(join(profileDir, "pi-magpie.json"), {});
+}
+
+const MAGPIE_MISSING =
+  "magpie 需要在 Project profile 安装 pi-magpie package（npm:pi-magpie 或本地路径）；测试/开发可用 SPROUT_PI_PROVIDER_ROOT 指向 provider.ts 所在目录";
+
+const builtinProviderIdCache = new Map();
+
+/** 宿主 SDK 自带的 provider ID；models.json 中不在这张表里的 provider 才是自定义 Provider。 */
+export async function readPiBuiltinProviderIds(agentDir) {
   if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
   const root = sdkRoot(agentDir);
-  const sdk = await import(pathToFileURL(join(root, "dist", "index.js")).href);
-  const { ReadOnlyAuthStorage } = await import(
+  const cached = builtinProviderIdCache.get(root);
+  if (cached) return [...cached];
+  const all = await import(
+    pathToFileURL(join(dirname(root), "pi-ai", "dist", "providers", "all.js")).href
+  );
+  const ids = new Set(all.getBuiltinProviders());
+  if (typeof all.builtinProviders === "function") {
+    for (const provider of all.builtinProviders()) ids.add(provider.id);
+  }
+  const list = [...ids].sort((left, right) => left.localeCompare(right));
+  builtinProviderIdCache.set(root, list);
+  return [...list];
+}
+
+/** 打开 Project profile 的 auth.json；writable 使用 SDK 文件锁与原子写，默认只读。 */
+export async function createPiProfileAuthStorage(config) {
+  const agentDir = config?.agentDir;
+  const profileDir = config?.profileDir;
+  if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
+  if (typeof profileDir !== "string" || profileDir.length === 0)
+    throw new Error("缺少 Pi profileDir");
+  const root = sdkRoot(agentDir);
+  const { AuthStorage, ReadOnlyAuthStorage } = await import(
     pathToFileURL(join(root, "dist", "core", "auth-storage.js")).href
   );
+  const authPath = join(profileDir, "auth.json");
+  return config?.writable === false
+    ? new ReadOnlyAuthStorage(authPath)
+    : AuthStorage.create(authPath);
+}
+
+/** 构建 Project Pi 运行时；SDK 来自宿主 agentDir，配置与凭据来自 Project profileDir。 */
+export async function createPiModelBaseRuntime(config) {
+  const agentDir = config?.agentDir;
+  const profileDir = config?.profileDir;
+  if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
+  if (typeof profileDir !== "string" || profileDir.length === 0)
+    throw new Error("缺少 Pi profileDir");
+  const root = sdkRoot(agentDir);
+  const sdk = await import(pathToFileURL(join(root, "dist", "index.js")).href);
+  const credentials = await createPiProfileAuthStorage({
+    agentDir,
+    profileDir,
+    writable: config?.authMode === "writable",
+  });
+  const builtinProviderIds = await readPiBuiltinProviderIds(agentDir);
   const runtime = await sdk.ModelRuntime.create({
-    credentials: new ReadOnlyAuthStorage(join(agentDir, "auth.json")),
-    modelsPath: existsSync(join(agentDir, "models.json")) ? join(agentDir, "models.json") : null,
+    credentials,
+    modelsPath: existsSync(join(profileDir, "models.json"))
+      ? join(profileDir, "models.json")
+      : null,
     modelsStore: {
-      read: async (provider) => jsonFile(join(agentDir, "models-store.json"), {})[provider],
+      read: async (provider) => jsonFile(join(profileDir, "models-store.json"), {})[provider],
       write: async () => {
         throw new Error("只读模型目录");
       },
@@ -42,9 +113,10 @@ export async function createPiModelBaseRuntime(agentDir) {
     allowModelNetwork: false,
   });
   try {
-    const defaults = jsonFile(join(agentDir, "settings.json"), {});
-    const providerRoot = configuredMagpieRoot(agentDir, defaults);
+    const defaults = jsonFile(join(profileDir, "settings.json"), {});
+    const providerRoot = configuredMagpieRoot(profileDir, defaults);
     if (providerRoot && existsSync(join(providerRoot, "provider.ts"))) {
+      const providerBase = pathToFileURL(providerRoot).href.replace(/\/$/, "");
       registerHooks({
         resolve(specifier, context, nextResolve) {
           if (specifier === "@earendil-works/pi-ai/compat")
@@ -54,18 +126,33 @@ export async function createPiModelBaseRuntime(agentDir) {
             };
           return nextResolve(specifier, context);
         },
+        load(url, context, nextLoad) {
+          // npm 安装的 pi-magpie 在 node_modules 内交付 .ts；Node 默认拒绝剥离该目录的类型。
+          if (
+            url.endsWith(".ts") &&
+            (url === `${providerBase}/provider.ts` || url.startsWith(`${providerBase}/`))
+          ) {
+            const source = readFileSync(fileURLToPath(url), "utf8");
+            return {
+              format: "module",
+              source: stripTypeScriptTypes(source, { mode: "strip" }),
+              shortCircuit: true,
+            };
+          }
+          return nextLoad(url, context);
+        },
       });
       const { createMagpieProvider } = await import(
         pathToFileURL(join(providerRoot, "provider.ts")).href
       );
-      runtime.registerNativeProvider(createMagpieProvider().provider);
-    } else if (providerRoot) {
-      throw new Error(
-        "magpie 需要配置本地 pi-magpie package，或用 SPROUT_PI_PROVIDER_ROOT 指向 provider.ts 所在目录",
+      runtime.registerNativeProvider(
+        createMagpieProvider({ modelsJson: magpieConfig(profileDir).modelsJson === true }).provider,
       );
+    } else if (providerRoot) {
+      throw new Error(MAGPIE_MISSING);
     }
     await runtime.refresh({ allowNetwork: false });
-    return { root, sdk, runtime, defaults };
+    return { root, sdk, runtime, defaults, credentials, builtinProviderIds };
   } catch (error) {
     await runtime.dispose().catch(() => {});
     throw error;
@@ -81,18 +168,16 @@ export function resolvePiModelSource(selected, defaults) {
 }
 
 export async function createPiModelRuntime(config) {
-  const base = await createPiModelBaseRuntime(config.agentDir);
+  const base = await createPiModelBaseRuntime(config);
   try {
     const { defaults, runtime } = base;
     const { provider, modelId } = resolvePiModelSource(config.profile.model, defaults);
     if (!provider || !modelId)
       throw new Error("Agent profile 或 Pi settings.json 必须指定 provider 与 model");
     if (provider === "magpie") {
-      const providerRoot = configuredMagpieRoot(config.agentDir, defaults);
+      const providerRoot = configuredMagpieRoot(config.profileDir, defaults);
       if (!providerRoot || !existsSync(join(providerRoot, "provider.ts"))) {
-        throw new Error(
-          "magpie 需要配置本地 pi-magpie package，或用 SPROUT_PI_PROVIDER_ROOT 指向 provider.ts 所在目录",
-        );
+        throw new Error(MAGPIE_MISSING);
       }
     }
     const model = runtime.getModel(provider, modelId);

@@ -8,7 +8,12 @@ try {
   const config = JSON.parse(readFileSync(0, "utf8"));
   if (typeof config?.agentDir !== "string" || config.agentDir.length === 0)
     throw new Error("缺少 Pi agentDir");
-  const base = await createPiModelBaseRuntime(config.agentDir);
+  if (typeof config?.profileDir !== "string" || config.profileDir.length === 0)
+    throw new Error("缺少 Pi profileDir");
+  const base = await createPiModelBaseRuntime({
+    agentDir: config.agentDir,
+    profileDir: config.profileDir,
+  });
   runtime = base.runtime;
   const ai = await import(
     pathToFileURL(join(dirname(base.root), "pi-ai", "dist", "index.js")).href

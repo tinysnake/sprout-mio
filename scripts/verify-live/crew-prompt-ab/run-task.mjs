@@ -168,7 +168,6 @@ export async function runTask({
       NODE_ENV: "production",
       BETTER_AUTH_SECRET: randomBytes(32).toString("base64url"),
       SPROUT_PI_ENABLED: "true",
-      SPROUT_PI_INHERIT_HOST_RESOURCES: "0",
       SPROUT_PI_DATA_DIR: join(directory, "pi-data"),
       SPROUT_REPO_DIR: join(directory, "repos"),
     };
@@ -283,6 +282,9 @@ export async function runTask({
       name: `AB ${task.id} ${repeat}`,
       ...(task.projectContext ? { description: task.projectContext } : {}),
     });
+    if (fixture) {
+      fixture.materializeProfile(join(env.SPROUT_PI_DATA_DIR, "projects", project.id, "profile"));
+    }
     await call("updateProjectProfileFn", {
       projectId: project.id,
       gitRemote: "file://" + remote,

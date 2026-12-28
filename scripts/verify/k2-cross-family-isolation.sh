@@ -257,6 +257,7 @@ try {
   assert.deepEqual(aSnapshot.config, {
     projectId: aProject.data.id,
     environmentKind: 'remote_machine',
+    globalSkillsEnabled: false,
     ...aConfiguration,
     updatedAt: aSnapshot.config.updatedAt,
   })

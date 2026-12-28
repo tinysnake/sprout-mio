@@ -40,7 +40,6 @@ Object.assign(process.env, {
   SPROUT_PI_ENABLED: "true",
   SPROUT_PI_DATA_DIR: join(directory, "pi"),
   SPROUT_REPO_DIR: join(directory, "repos"),
-  SPROUT_PI_INHERIT_HOST_RESOURCES: "false",
   BETTER_AUTH_SECRET: randomBytes(32).toString("hex"),
   PORT: String(address.port),
   APP_ORIGIN: `http://127.0.0.1:${address.port}`,
@@ -103,6 +102,9 @@ try {
     )
     .run(ctx.userId, "Human", "feedback@example.test");
   const project = createProject({ name: "Feedback native assistant" }, ctx);
+  fixture.materializeProfile(
+    join(process.env.SPROUT_PI_DATA_DIR!, "projects", project.id, "profile"),
+  );
   const helper = getAgentProfile(project.leadProfileId!, ctx);
   const worker = createAgentProfile(
     { name: "Amenda", model: fixture.model("chatMentioned"), effort: "off" },

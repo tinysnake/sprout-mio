@@ -134,6 +134,9 @@ try {
   cookie = await seedAccount('Integration Human');
   projectId = (await call('createProjectFn', {name:'Lease integration', description:'Real Machine and Chat'})).id;
   const projectB = (await call('createProjectFn', {name:'Independent Project'})).id;
+  if (modelFixture) {
+    for (const id of [projectId, projectB]) modelFixture.materializeProfile(join(env.SPROUT_PI_DATA_DIR, 'projects', id, 'profile'));
+  }
   const profile = await call('createAgentProfileFn', {name:'Lease operator', persona:'Use the named Sprout remote tools exactly as requested. Never substitute host tools for remote tools. Report tool errors faithfully and do not retry changed generations.', ...profileModel('operator'), effort:'off'});
   await call('addProjectMemberFn', {projectId, agentProfileId:profile.id});
   const chat = await call('createDirectChatFn', {projectId, agentProfileId:profile.id});

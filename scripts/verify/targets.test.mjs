@@ -95,6 +95,8 @@ await test("every gate and unit file has an explicit target; only split A/B over
   }
   assert.deepEqual(validateUnitTargets(root).local, [
     "tests/agent-model.test.ts",
+    "tests/project-pi.test.ts",
+    "tests/pi-profile-isolation.test.ts",
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
     "tests/session-summary-pi.test.ts",
@@ -104,6 +106,7 @@ await test("every gate and unit file has an explicit target; only split A/B over
     "tests/chat-skills-foundation.test.ts",
     "tests/chat-skills-delivery.test.ts",
     "tests/chat-skills-spans.test.ts",
+    "tests/project-skills-runtime.test.ts",
     "tests/extension-mcp.test.ts",
     "tests/project-extension.test.ts",
     "tests/project-extension-runner.test.ts",

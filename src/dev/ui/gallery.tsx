@@ -173,7 +173,11 @@ export function Gallery() {
               defaultValue="负责整理 Daily 与周报，先给结论再给依据。"
             />
           </Field>
-          <Field label="model" htmlFor="gallery-model" hint="留空即沿用宿主默认模型。">
+          <Field
+            label="model"
+            htmlFor="gallery-model"
+            hint="留空即沿用 Project Pi profile 默认模型。"
+          >
             <Select id="gallery-model" defaultValue="">
               <option value="">使用默认</option>
               <option value="opus">opus</option>

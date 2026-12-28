@@ -273,6 +273,7 @@ try {
       sessionDirectory: join(directory, "sessions"),
       cwd: join(directory, "workspace"),
       agentDir: fixture.agentDir,
+      profileDir: fixture.profileDir,
       extensionPath: probePath,
       // 协议必填字段（src/server/pi-host/protocol.ts 的 OpenSession）：缺省等同 disabled，但必须显式写出。
       resources: { kind: "disabled" },

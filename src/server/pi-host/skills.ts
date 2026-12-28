@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { z } from "zod";
+import { projectSkillsListSchema, type ProjectSkillsList } from "../../contracts/project-skills";
 import {
   skillOptionSchema,
   type ChatSkillChoices,
@@ -13,8 +14,13 @@ import { getProjectRepoState, projectHostWorkspace } from "../../domain/reposito
 import { getProjectProfile } from "../../domain/project-config";
 import { getChat } from "../../domain/chat";
 import type { ProjectContext } from "../../domain/access";
+import { projectPiProfileDirectory } from "../../lib/pi-instance-path";
+
+export type SkillSourceKind = "project" | "workspace" | "global";
 
 const definitionSchema = z.object({
+  source: z.enum(["project", "workspace", "global"]),
+  overridesGlobal: z.boolean(),
   option: skillOptionSchema,
   filePath: z.string(),
   contentHash: z.string(),
@@ -28,10 +34,16 @@ const catalogSchema = z.object({
 });
 export type SkillScope = Readonly<{
   projectId: string;
+  /** 宿主 Pi agentDir：只提供 SDK，并在开关打开时提供全局 skills 目录之一。 */
   agentDir: string;
+  /** Project Pi profile：项目技能与 prompts 只从这里读取。 */
+  profileDir: string;
   resourceCwd: string;
+  projectSkillsDir: string;
+  workspaceSkillsDir: string;
+  globalSkillDirs: readonly string[];
+  globalSkillsEnabled: boolean;
   sourceKey: string;
-  enabled: boolean;
 }>;
 export type SkillCatalog = Readonly<{
   scope: SkillScope;
@@ -50,14 +62,53 @@ const canonical = (path: string) => (existsSync(path) ? realpathSync(path) : res
 export function resolveSkillScope(projectId: string, ctx: ProjectContext): SkillScope {
   const profile = getProjectProfile(projectId, ctx);
   const agentDir = canonical(process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent"));
+  const profileDir = canonical(projectPiProfileDirectory(projectId));
   const resourceCwd = canonical(
     projectHostWorkspace(profile, getProjectRepoState(projectId, ctx).checkout),
   );
-  const enabled = !["false", "0"].includes(process.env.SPROUT_PI_INHERIT_HOST_RESOURCES ?? "");
+  const projectSkillsDir = canonical(join(profileDir, "skills"));
+  const workspaceSkillsDir = canonical(join(resourceCwd, ".agents", "skills"));
+  const globalSkillDirs = [
+    canonical(join(agentDir, "skills")),
+    canonical(join(homedir(), ".agents", "skills")),
+  ] as const;
+  const globalSkillsEnabled = profile.globalSkillsEnabled;
   const sourceKey = createHash("sha256")
-    .update(JSON.stringify({ projectId, agentDir, resourceCwd, enabled, profile }))
+    .update(
+      JSON.stringify({
+        projectId,
+        agentDir,
+        profileDir,
+        resourceCwd,
+        projectSkillsDir,
+        workspaceSkillsDir,
+        globalSkillDirs,
+        globalSkillsEnabled,
+        profile,
+      }),
+    )
     .digest("hex");
-  return Object.freeze({ projectId, agentDir, resourceCwd, sourceKey, enabled });
+  return Object.freeze({
+    projectId,
+    agentDir,
+    profileDir,
+    resourceCwd,
+    projectSkillsDir,
+    workspaceSkillsDir,
+    globalSkillDirs,
+    globalSkillsEnabled,
+    sourceKey,
+  });
+}
+
+function scopeSources(scope: SkillScope): { kind: SkillSourceKind; dir: string }[] {
+  return [
+    { kind: "project", dir: scope.projectSkillsDir },
+    { kind: "workspace", dir: scope.workspaceSkillsDir },
+    ...(scope.globalSkillsEnabled
+      ? scope.globalSkillDirs.map((dir) => ({ kind: "global" as const, dir }))
+      : []),
+  ];
 }
 
 export async function readSkillCatalog(
@@ -65,15 +116,6 @@ export async function readSkillCatalog(
   mode: "display" | "fresh",
   now: () => number = Date.now,
 ): Promise<SkillCatalog> {
-  if (!scope.enabled)
-    return Object.freeze({
-      scope,
-      revision: "disabled",
-      loadedAt: now(),
-      byName: new Map(),
-      skillPaths: [],
-      diagnostics: [],
-    });
   const prior = cache.get(scope.sourceKey);
   if (mode === "display") {
     if (prior?.value && now() - prior.value.loadedAt < 5_000) return prior.value;
@@ -111,7 +153,13 @@ export async function readSkillCatalog(
         }
       },
     );
-    child.stdin?.end(JSON.stringify({ cwd: scope.resourceCwd, agentDir: scope.agentDir }) + "\n");
+    child.stdin?.end(
+      JSON.stringify({
+        cwd: scope.resourceCwd,
+        agentDir: scope.agentDir,
+        sources: scopeSources(scope),
+      }) + "\n",
+    );
   });
   entry.pending = pending;
   try {
@@ -123,13 +171,34 @@ export async function readSkillCatalog(
   }
 }
 
+export async function listProjectSkills(
+  projectId: string,
+  ctx: ProjectContext,
+  options: { refresh?: boolean } = {},
+): Promise<ProjectSkillsList> {
+  const scope = resolveSkillScope(projectId, ctx);
+  const catalog = await readSkillCatalog(scope, options.refresh ? "fresh" : "display");
+  return projectSkillsListSchema.parse({
+    projectId,
+    globalSkillsEnabled: scope.globalSkillsEnabled,
+    skillsDirectory: scope.projectSkillsDir,
+    skills: [...catalog.byName.values()].map((item) => ({
+      name: item.option.name,
+      description: item.option.description,
+      source: item.source,
+      overridesGlobal: item.overridesGlobal,
+    })),
+    revision: catalog.revision,
+    diagnostics: [...catalog.diagnostics],
+  });
+}
+
 export async function listChatSkillChoices(
   chatId: string,
   ctx: ProjectContext,
 ): Promise<ChatSkillChoices> {
   const chat = getChat(chatId, ctx);
   const scope = resolveSkillScope(chat.projectId, ctx);
-  if (!scope.enabled) return { state: "disabled", items: [] };
   try {
     const catalog = await readSkillCatalog(scope, "display");
     return { state: "ready", items: [...catalog.byName.values()].map((item) => item.option) };
@@ -143,13 +212,12 @@ export async function prepareInheritedResources(
   ctx: ProjectContext,
 ): Promise<InheritedResources> {
   const scope = resolveSkillScope(projectId, ctx);
-  if (!scope.enabled) return { kind: "disabled" };
-  // 宿主没装托管 Pi 时技能目录读不出来，继承为空仍要能开会话。
+  // 宿主没装托管 Pi 时技能目录读不出来，资源为空仍要能开会话。
   const catalog = await readSkillCatalog(scope, "fresh").catch(() => undefined);
   return {
     kind: "enabled",
     skillRevision: catalog?.revision ?? "unavailable",
     skillPaths: catalog?.skillPaths ?? [],
-    promptPaths: [join(scope.agentDir, "prompts")].filter(existsSync),
+    promptPaths: [join(scope.profileDir, "prompts")].filter(existsSync),
   };
 }

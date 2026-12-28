@@ -73,14 +73,24 @@ P6a 交付的 `ChatContinuationData`（`src/server/functions/chat-continuation.t
 - 恢复用 `restore --backup <快照> --database <绝对新路径>`：先完整校验，复制到同目录临时文件并 `fsync` 后原子改名，拒绝已有目标。之后用 `DATABASE_URL` 指向恢复库启动生产服务，由既有 `migrateDatabase` 再校验迁移与外键，并把上次未关闭的 `queued`/`running` run 恢复为 `interrupted`。
 - 数据库单文件不等于执行现场：Worker 的 journal/结果文件、Git checkout、模型 session 文件都在库外，不在备份范围。
 
-## Pi 资源继承边界
+## Pi 资源边界与技能来源
 
-- 默认**打开** skills 与 prompt templates 继承。`scripts/pi-host-runner.mjs` 用 SDK 的 `SettingsManager.create(config.cwd, config.agentDir)` 与 `DefaultPackageManager.resolve` 复现宿主自己的 Pi 在同一份配置下的解析结果，只把 enabled 技能路径作为 `additionalSkillPaths` 接进受控 loader。缺失包选择 `skip`，不触发安装。
-- 技能来源包括宿主 `agentDir` 的用户级来源（`skills`、settings 声明的路径与 packages）、`~/.agents/skills`，以及运行 cwd 的 Project 级来源：`.pi/skills`、`.agents/skills` 和 settings packages 的 `pi.skills`。Project 配置按 SDK 的默认信任规则生效；因此不同 Project checkout 会得到各自的技能集与系统提示，不再要求 A/B 系统提示等长。
-- prompt templates 仍只来自 `<宿主 agentDir>/prompts`。宿主 extensions、themes、context files 仍不继承，受控 loader 的 `noSkills: true` 保持不变；解析技能包的 `pi.skills` 不需要加载包内 extension。工具面不随资源继承开关改变：保留既有只读工具、Sprout 工具与可选 web 工具，不引入宿主 `bash`/`edit`/`write` 或 `mcp__*`。
-- 运维关闭缝是 `SPROUT_PI_INHERIT_HOST_RESOURCES=false` 或 `0`（`src/server/pi-host/run.ts` 解析，其他值与缺省均打开）。关闭时不解析宿主技能，skills 与 prompts 为空，工具面和受控目录边界不变。
-- 继承后**进入模型路径的只有 skills**：产品路径仍用 `session.prompt(..., { expandPromptTemplates: false })`，prompt templates 只被装载，不在模型输入中展开。
-- ready 快照里的 `registeredTools` 与 `resources`（`skillPaths`/`skills`/`themes`/`contextFiles`/`systemPromptChars`）是可选字段，只为让证据可核对，不改变运行语义。
+- Project 的 Pi 运行配置来自 `profileDir`（`SPROUT_PI_DATA_DIR/projects/<projectId>/profile`），宿主 `agentDir` 只提供全局 Pi SDK/version。Phase 2 起不再默认继承宿主 skills；`SPROUT_PI_INHERIT_HOST_RESOURCES` 关闭缝已移除，不再有宿主继承作为默认或兼容开关。
+- 技能来源固定为三类，解析一次为去重后的有效技能集：
+  1. Project profile 的 `<profileDir>/skills`：Project 设置页管理/安装的技能，优先级最高，同名覆盖工作区与全局技能。
+  2. 当前运行 cwd 的 Project 工作区 `.agents/skills`：始终加载，仅被 Project profile 同名技能覆盖。
+  3. 全局技能：只有 per-Project 开关 `globalSkillsEnabled`（存在 `project_profile.global_skills_enabled`，默认 false）打开时才加入，且只读宿主 agent 目录的 `skills/`（`PI_CODING_AGENT_DIR` 或 `~/.pi/agent/skills`）与 `~/.agents/skills` 两处。用户安装的 Pi packages、settings 声明的路径与其他配置路径不进入全局开关。
+- 同一份有效技能结果用于 Project 技能列表、Chat `$` 候选、runner 主/侧运行与摘要新开/重开；旧快照的 `resources` 不重放陈旧技能路径，摘要等读取方按当前 Project 设置重新解析。prompt templates 只来自 `<profileDir>/prompts`；宿主 extensions、themes、context files、packages 与 prompts 均不继承，工具面不随技能来源变化。模型输入仍以 `expandPromptTemplates: false` 调用，技能正文不内联进普通消息。
+- Project 技能安装保持简单：ZIP 上传校验路径穿越、符号链接、大小/数量上限及 SKILL.md frontmatter（name/description 等 SDK skills 规范），再以可回滚的暂存/原子替换安装到 profile `skills/`；`npx skills` 在服务端宿主机器以固定 argv、无 shell、超时与净化环境运行，暂存验证后复制到 profile `skills/`。没有修订历史、安装表或容器隔离。所有技能/安装 server function 都由项目授权保护，失败返回明确校验错误。
+- 新快照的 `resources` 记录 `profileDir`；旧快照缺少 `profileDir` 时按 `projectId` 回退当前 Project profile。ready 快照里的 `registeredTools` 与 `resources`（`resourcesEnabled`/`skillPaths`/`skills`/`themes`/`contextFiles`/`systemPromptChars`）是可选字段，只为证据可核对，不改变运行语义。
+
+## Project Pi Provider 认证与自定义模型
+
+- 项目设置的「Pi 模型」标签页只读写当前 Project profile 的 `auth.json` 与 `models.json`；所有读写、登录会话、验证与删除服务端函数都先做 Project 授权，跨用户或非成员请求按既有错误边界拒绝。宿主 `agentDir` 仍只提供 Pi SDK/version，宿主 `auth.json`、`models.json`、环境变量回退语义不在本单元变更范围。
+- 登录/退出由宿主侧 runtime 与交互桥完成。`AuthPrompt`/`AuthEvent` 经白名单清洗后传给浏览器：提示不含敏感默认值，事件不含 token/密钥原文；状态只展示凭据类型、账号（若可用）与掩码。服务端不把原始密钥写入响应或日志。取消、超时、所有者变化或完成都会中止并释放 login runtime，后续读取/回答返回冲突或不可见。
+- 浏览器重定向回调固定为 `/api/pi-auth/callback`，由会话登记的回调与 `state` 校验；可捕获时接管回调并把成功/失败安全送回登录对话框，提供 `manual_code` 回退用于无法回调或设备码场景。缺少/错误会话参数的 GET 请求返回无脚本的安全 HTML 错误页，不泄露内部状态。
+- 自定义 provider 配置映射到 Pi SDK 的 `models.json` `providers`（OpenAI-compatible `openai-completions`），API key 存当前 Project `auth.json`。列表、编辑、删除与预置 provider 冲突/重复模型/URL/缺失认证校验都在服务端执行；模型目录与测试服务按项目 profile 发现自定义模型，不返回密钥原文。
+- 本单元不提供全局 Pi 配置导入界面（Phase 4），也不改变 Phase 1 的 profile 隔离、宿主环境变量凭据回退语义与既有技能/资源继承边界。
 
 ## sprout_status 的事实
 

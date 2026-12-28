@@ -167,7 +167,7 @@ test("correction 5: pin low and retain requested versus effective thinking", () 
         status: "completed",
         systemPromptChars: arm === "A" ? 10 : 20,
         availableTools: ["read"],
-        inheritHostResources: false,
+        resourcesEnabled: true,
         thinkingEffective,
       },
     ],

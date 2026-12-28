@@ -9,7 +9,7 @@ node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -25,6 +25,20 @@ const evidence = []
 const children = new Set()
 const delay = ms => new Promise(done => setTimeout(done, ms))
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent')
+// 仅为 live 验证把宿主运行配置复制进 Project profile；产品路径不读取宿主配置，Phase 3 再提供导入。
+function seedProjectProfile(projectId) {
+  const profileDir = join(environment.SPROUT_PI_DATA_DIR, 'projects', projectId, 'profile')
+  mkdirSync(profileDir, { recursive: true, mode: 0o700 })
+  for (const file of ['auth.json', 'models.json', 'settings.json', 'models-store.json', 'pi-magpie.json']) {
+    const source = join(agentDir, file)
+    if (!existsSync(source)) continue
+    const target = join(profileDir, file)
+    copyFileSync(source, target)
+    chmodSync(target, 0o600)
+  }
+  const hostNpm = join(agentDir, 'npm')
+  if (existsSync(hostNpm)) cpSync(hostNpm, join(profileDir, 'npm'), { recursive: true, dereference: true })
+}
 const model = process.env.SPROUT_VERIFY_PI_MODEL
 if (!model) throw new Error('SPROUT_VERIFY_PI_MODEL is unset: a live run must name its model')
 const port = Number(process.env.SPROUT_VERIFY_PI_LIVE_PORT ?? 3163)
@@ -184,6 +198,7 @@ try {
     const source = seedRemote('live-repo', { 'NOTES.md': marker, 'src/main.ts': 'export const MAIN = true;' })
     const remoteHead = git(['--git-dir', source.remote, 'rev-parse', 'refs/heads/main']).trim()
     const projectId = (await call('createProjectFn', { name: 'Live repo analysis' })).id
+    seedProjectProfile(projectId)
     const agentProfileId = (await call('createAgentProfileFn', { name: 'Live repo agent', persona: 'Reply concisely. Use tools when asked for repository content.', model, effort: 'off' })).id
     await call('addProjectMemberFn', { projectId, agentProfileId })
     const direct = await call('createDirectChatFn', { projectId, agentProfileId })

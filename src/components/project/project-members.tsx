@@ -39,6 +39,7 @@ type RemoveTarget = Pick<AgentProfile, "id" | "name">;
  * 成员集合由服务端事实决定，写入结果只通过调用方刷新，不在本地推断成功。
  */
 export function ProjectMembers({
+  projectId,
   members,
   profiles,
   humanName,
@@ -47,6 +48,8 @@ export function ProjectMembers({
   forceRemove,
   onChanged,
 }: {
+  /** 从 Project 进入 Agent profile 时带上来源 Project，用于读取该 Project 的模型目录。 */
+  projectId?: string;
   members: ProjectMember[];
   profiles: AgentProfile[];
   humanName: string;
@@ -241,6 +244,7 @@ export function ProjectMembers({
               <Link
                 to="/agents/$agentProfileId"
                 params={{ agentProfileId: member.agentProfileId }}
+                search={projectId ? { fromProjectId: projectId } : undefined}
                 className="flex min-w-0 flex-1 items-start gap-3.5"
               >
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-secondary text-xs font-medium">

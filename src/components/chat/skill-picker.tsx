@@ -34,11 +34,7 @@ export function SkillPicker({
     >
       {matches.length === 0 ? (
         <p className="px-3 py-1.5 text-[11px] text-muted-foreground">
-          {state === "disabled"
-            ? "宿主技能继承已关闭"
-            : state === "unavailable"
-              ? "技能列表暂不可用"
-              : "没有匹配的技能"}
+          {state === "unavailable" ? "技能列表暂不可用" : "没有匹配的技能"}
         </p>
       ) : (
         matches.map((skill, index) => (
