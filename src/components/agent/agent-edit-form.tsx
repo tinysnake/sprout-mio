@@ -32,8 +32,17 @@ export function AgentEditForm({
             jobTitle: draft.jobTitle.trim() || null,
             description: draft.description.trim() || null,
             persona: draft.persona,
-            model: draft.model.trim() || null,
-            effort: draft.effort.trim() || null,
+            ...(profile.chatSideEnabled
+              ? {
+                  workingModel: draft.workingModel.trim() || null,
+                  workingEffort: draft.workingEffort.trim() || null,
+                  model: draft.chatModel.trim() || null,
+                  effort: draft.chatEffort.trim() || null,
+                }
+              : {
+                  model: draft.workingModel.trim() || null,
+                  effort: draft.workingEffort.trim() || null,
+                }),
           },
         })
       }

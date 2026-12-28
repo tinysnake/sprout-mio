@@ -35,6 +35,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/agent-prompt.test.ts",
     "tests/agent-run-turn.test.ts",
     "tests/agent-run.test.ts",
+    "tests/agent-side-model.test.ts",
     "tests/chat.test.ts",
     "tests/chat-governance.test.ts",
     "tests/chat-member-participation.test.ts",

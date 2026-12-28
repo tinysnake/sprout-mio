@@ -18,8 +18,6 @@ type TestPhase = "idle" | "starting" | "running" | "success" | "failure";
 
 const TEST_RUNNING_DELAY_MS = 180;
 const TEST_AUTO_DISMISS_MS = 5000;
-const MODEL_LISTBOX_ID = "agent-edit-model-listbox";
-const MODEL_HINT_ID = "agent-edit-model-default-hint";
 
 const TEST_MESSAGES: Record<Exclude<TestPhase, "idle">, string> = {
   starting: "正在启动测试…",
@@ -29,9 +27,12 @@ const TEST_MESSAGES: Record<Exclude<TestPhase, "idle">, string> = {
 };
 
 export function AgentModelField({
+  idPrefix,
   label,
   value,
   initial,
+  placeholder,
+  hint,
   disabled,
   error,
   catalog,
@@ -43,9 +44,12 @@ export function AgentModelField({
   onRetryModels,
   testModel,
 }: {
+  idPrefix: string;
   label: string;
   value: string;
   initial: string;
+  placeholder: string;
+  hint: string;
   disabled: boolean;
   error?: string;
   catalog: AgentModelCatalogView;
@@ -57,6 +61,8 @@ export function AgentModelField({
   onRetryModels: () => void;
   testModel: (model: string) => Promise<AppResult<AgentModelTestOutcome>>;
 }) {
+  const listboxId = `${idPrefix}-listbox`;
+  const hintId = `${idPrefix}-hint`;
   const field = useFieldControl();
   const inputRef = useRef<HTMLInputElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
@@ -227,7 +233,7 @@ export function AgentModelField({
     }
   }
 
-  const describedBy = [field?.describedBy, MODEL_HINT_ID].filter(Boolean).join(" ") || undefined;
+  const describedBy = [field?.describedBy, hintId].filter(Boolean).join(" ") || undefined;
   const popupNote =
     catalog.status === "loading"
       ? "正在加载模型列表…"
@@ -236,7 +242,7 @@ export function AgentModelField({
         : "没有匹配的模型";
 
   return (
-    <Field label={label} htmlFor="agent-edit-model" error={error}>
+    <Field label={label} htmlFor={idPrefix} error={error}>
       <div className="flex min-w-0 flex-col">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
           <div
@@ -267,22 +273,20 @@ export function AgentModelField({
             >
               <Autocomplete.Input
                 ref={inputRef}
-                id="agent-edit-model"
-                data-testid="agent-edit-model"
+                id={idPrefix}
+                data-testid={idPrefix}
                 role="combobox"
                 aria-autocomplete="list"
                 aria-expanded={open}
                 aria-controls={
-                  open && catalog.status === "ready" && visible.length > 0
-                    ? MODEL_LISTBOX_ID
-                    : undefined
+                  open && catalog.status === "ready" && visible.length > 0 ? listboxId : undefined
                 }
                 aria-invalid={field?.invalid || undefined}
                 aria-describedby={describedBy}
                 autoComplete="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                placeholder="使用默认"
+                placeholder={placeholder}
                 title={value}
                 value={value}
                 disabled={disabled}
@@ -293,7 +297,7 @@ export function AgentModelField({
               {value !== "" && (
                 <button
                   type="button"
-                  data-testid="agent-edit-model-clear"
+                  data-testid={`${idPrefix}-clear`}
                   aria-label="清空模型"
                   title="清空模型"
                   disabled={disabled}
@@ -313,7 +317,7 @@ export function AgentModelField({
                   className="z-50"
                 >
                   <Autocomplete.Popup
-                    data-testid="agent-edit-model-popup"
+                    data-testid={`${idPrefix}-popup`}
                     aria-busy={catalog.status === "loading" || undefined}
                     className="max-h-[154px] w-[var(--anchor-width)] max-w-[var(--available-width)] overflow-auto overscroll-contain rounded-control border border-border bg-popover text-popover-foreground shadow-lg outline-hidden [scrollbar-color:var(--input)_transparent] [scrollbar-width:thin]"
                   >
@@ -325,7 +329,7 @@ export function AgentModelField({
                             type="button"
                             variant="link"
                             size="sm"
-                            data-testid="agent-edit-model-retry"
+                            data-testid={`${idPrefix}-retry`}
                             disabled={disabled}
                             className="text-xs"
                             onMouseDown={preventMouseDown}
@@ -337,7 +341,7 @@ export function AgentModelField({
                       </div>
                     ) : (
                       <Autocomplete.List
-                        id={MODEL_LISTBOX_ID}
+                        id={listboxId}
                         aria-label="Pi 模型"
                         className="m-0 list-none p-1"
                       >
@@ -345,7 +349,7 @@ export function AgentModelField({
                           <Autocomplete.Item
                             key={item.value}
                             value={item}
-                            data-testid="agent-edit-model-option"
+                            data-testid={`${idPrefix}-option`}
                             data-value={item.value}
                             title={item.value}
                             aria-selected={item.value === value}
@@ -383,7 +387,7 @@ export function AgentModelField({
           <Button
             type="button"
             variant="secondary"
-            data-testid="agent-edit-model-test"
+            data-testid={`${idPrefix}-test`}
             disabled={disabled || value.trim() === "" || busy}
             className="self-stretch px-2.25 text-[13px]"
             onClick={() => void handleTest()}
@@ -394,7 +398,7 @@ export function AgentModelField({
         <div
           role="status"
           aria-atomic="true"
-          data-testid="agent-edit-model-feedback"
+          data-testid={`${idPrefix}-feedback`}
           data-kind={phase}
           className={cn(
             phase !== "idle" && "mt-1.5 flex items-center gap-1.75 text-xs break-words",
@@ -420,13 +424,13 @@ export function AgentModelField({
           )}
         </div>
         <div className="mt-1.25 flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 text-xs leading-6 text-muted-foreground">
-          <span id={MODEL_HINT_ID}>留空使用宿主 Pi 默认模型</span>
+          <span id={hintId}>{hint}</span>
           {initial !== "" && value !== initial && (
             <Button
               type="button"
               variant="link"
               size="sm"
-              data-testid="agent-edit-model-restore"
+              data-testid={`${idPrefix}-restore`}
               title={`恢复原值 ${initial}`}
               aria-label={`恢复原值 ${initial}`}
               disabled={disabled}

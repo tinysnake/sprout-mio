@@ -1,11 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
-import type {
-  AgentModelCatalogState,
-  AgentModelTestOutcome,
-  ThinkingLevel,
-} from "../../contracts/agent-model";
+import type { AgentModelCatalogState, AgentModelTestOutcome } from "../../contracts/agent-model";
 import type { FieldErrors } from "../../contracts/project";
 import type { AppError, AppResult } from "../../contracts/result";
 import { toAppError } from "../../contracts/result";
@@ -16,29 +12,44 @@ import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
-import { AgentEffortField } from "./agent-effort-field";
-import { AgentModelField } from "./agent-model-field";
 import type { AgentModelCatalogView } from "./agent-model-field";
+import { AgentSideModelFields } from "./agent-side-model-fields";
+import type { AgentSideModelValue } from "./agent-side-model-fields";
 
-/** 可编辑字段的草稿；空字符串表示「使用宿主默认」，与契约里的 null 对应。 */
+/** 可编辑字段的草稿；空字符串表示「使用宿主默认」或对话侧沿用工作侧。 */
 export type AgentProfileDraft = {
   name: string;
   jobTitle: string;
   description: string;
   persona: string;
-  model: string;
-  effort: string;
+  workingModel: string;
+  workingEffort: string;
+  chatModel: string;
+  chatEffort: string;
 };
 
 export function draftFromProfile(profile: AgentProfile): AgentProfileDraft {
-  return {
-    name: profile.name,
-    jobTitle: profile.jobTitle ?? "",
-    description: profile.description ?? "",
-    persona: profile.persona,
-    model: profile.model ?? "",
-    effort: profile.effort ?? "",
-  };
+  return profile.chatSideEnabled
+    ? {
+        name: profile.name,
+        jobTitle: profile.jobTitle ?? "",
+        description: profile.description ?? "",
+        persona: profile.persona,
+        workingModel: profile.workingModel ?? "",
+        workingEffort: profile.workingEffort ?? "",
+        chatModel: profile.model ?? "",
+        chatEffort: profile.effort ?? "",
+      }
+    : {
+        name: profile.name,
+        jobTitle: profile.jobTitle ?? "",
+        description: profile.description ?? "",
+        persona: profile.persona,
+        workingModel: profile.model ?? "",
+        workingEffort: profile.effort ?? "",
+        chatModel: "",
+        chatEffort: "",
+      };
 }
 
 function sameDraft(left: AgentProfileDraft, right: AgentProfileDraft) {
@@ -47,8 +58,10 @@ function sameDraft(left: AgentProfileDraft, right: AgentProfileDraft) {
     left.jobTitle === right.jobTitle &&
     left.description === right.description &&
     left.persona === right.persona &&
-    left.model === right.model &&
-    left.effort === right.effort
+    left.workingModel === right.workingModel &&
+    left.workingEffort === right.workingEffort &&
+    left.chatModel === right.chatModel &&
+    left.chatEffort === right.chatEffort
   );
 }
 
@@ -92,9 +105,6 @@ export function AgentProfileEditor({
   catalogRef.current = catalog;
   const catalogRequestRef = useRef(0);
   const mountedRef = useRef(true);
-  const [modelEditing, setModelEditingState] = useState(false);
-  const modelEditingRef = useRef(false);
-  const [effortHint, setEffortHint] = useState("");
   // 同步标记以 profile 身份为主键：两个 profile 可能恰好同 timestamp，
   // 只有「同一个 profile 的新事实」才回灌草稿，换了对象就整体重新开始。
   const synced = useRef({ id: profile.id, updatedAt: profile.updatedAt });
@@ -104,11 +114,6 @@ export function AgentProfileEditor({
   function replaceDraft(next: AgentProfileDraft) {
     draftRef.current = next;
     setDraft(next);
-  }
-
-  function updateModelEditing(next: boolean) {
-    modelEditingRef.current = next;
-    setModelEditingState(next);
   }
 
   useEffect(() => {
@@ -124,8 +129,6 @@ export function AgentProfileEditor({
     if (sameObject && synced.current.updatedAt === profile.updatedAt) return;
     synced.current = { id: profile.id, updatedAt: profile.updatedAt };
     replaceDraft(draftFromProfile(profile));
-    updateModelEditing(false);
-    setEffortHint("");
     if (!sameObject) {
       setSaved(false);
       setError(null);
@@ -141,60 +144,12 @@ export function AgentProfileEditor({
     setError(null);
   }
 
-  function changeModelInput(value: string) {
-    replaceDraft({ ...draftRef.current, model: value });
-    updateModelEditing(true);
-    setEffortHint("");
-    setSaved(false);
-    setError(null);
-  }
-
-  function applyModelCommit(value: string, force: boolean) {
-    if (!force && !modelEditingRef.current) return;
-    const previous = draftRef.current;
-    const trimmed = value.trim();
-    let nextEffort = previous.effort;
-    let hint = "";
-    if (trimmed === "") {
-      nextEffort = "";
-    } else if (catalogRef.current.status === "ready") {
-      const matched = catalogRef.current.models.find((model) => model.value === trimmed);
-      if (!matched) {
-        nextEffort = "";
-      } else if (
-        previous.effort !== "" &&
-        !matched.efforts.includes(previous.effort as ThinkingLevel)
-      ) {
-        nextEffort = "";
-        hint = `此模型不支持 ${previous.effort}，已恢复默认。`;
-      }
-    }
-    replaceDraft({ ...previous, model: value, effort: nextEffort });
-    updateModelEditing(false);
-    setEffortHint(hint);
-    setSaved(false);
-    setError(null);
-  }
-
-  function commitTypedModel(value: string) {
-    applyModelCommit(value, false);
-  }
-
-  function chooseModel(value: string) {
-    applyModelCommit(value, true);
-  }
-
-  function clearModel() {
-    applyModelCommit("", true);
-  }
-
-  function restoreModel() {
-    applyModelCommit(initial.model, true);
-  }
-
-  function chooseEffort(value: string) {
-    replaceDraft({ ...draftRef.current, effort: value });
-    setEffortHint("");
+  function changeSide(side: "working" | "chat", next: AgentSideModelValue) {
+    replaceDraft(
+      side === "working"
+        ? { ...draftRef.current, workingModel: next.model, workingEffort: next.effort }
+        : { ...draftRef.current, chatModel: next.model, chatEffort: next.effort },
+    );
     setSaved(false);
     setError(null);
   }
@@ -215,7 +170,6 @@ export function AgentProfileEditor({
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (modelEditingRef.current) applyModelCommit(draftRef.current.model, true);
     const submitted = { ...draftRef.current };
     if (pending || sameDraft(submitted, initial)) return;
     setPending(true);
@@ -242,29 +196,11 @@ export function AgentProfileEditor({
     }
   }
 
-  const trimmedModel = draft.model.trim();
-  const matchedModel =
-    catalog.status === "ready"
-      ? catalog.models.find((model) => model.value === trimmedModel)
-      : undefined;
-  const effortOptions = matchedModel?.efforts;
-  const effortUnsupported = Boolean(
-    effortOptions && draft.effort !== "" && !effortOptions.includes(draft.effort as ThinkingLevel),
-  );
-  const effortInvalid = !modelEditing && effortUnsupported;
-  const displayedEffort =
-    effortOptions && (!modelEditing || !effortUnsupported) ? draft.effort : "";
-  let effortHintText = "";
-  if (!modelEditing) {
-    if (catalog.status === "ready" && matchedModel) {
-      if (effortInvalid) effortHintText = `此模型不支持 ${draft.effort}，请改选。`;
-      else if (effortHint !== "") effortHintText = effortHint;
-    } else if (catalog.status === "ready" && trimmedModel !== "") {
-      effortHintText = effortHint || "未找到此模型的思考强度。";
-    } else if (effortHint !== "") {
-      effortHintText = effortHint;
-    }
-  }
+  const resetKey = `${profile.id}:${profile.updatedAt}`;
+  const workingModelError = profile.chatSideEnabled ? fieldErrors.workingModel : fieldErrors.model;
+  const workingEffortError = profile.chatSideEnabled
+    ? fieldErrors.workingEffort
+    : fieldErrors.effort;
 
   return (
     <SettingsSection
@@ -338,34 +274,48 @@ export function AgentProfileEditor({
             onChange={(event) => change("persona", event.target.value)}
           />
         </Field>
-        <div className="@container">
+        <div className="@container flex flex-col gap-3.5">
           <div className="grid grid-cols-1 gap-x-5 gap-y-3.5 @min-[530px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
-            <AgentModelField
-              label={profile.chatSideEnabled ? "对话侧模型" : "model"}
-              value={draft.model}
-              initial={initial.model}
+            <AgentSideModelFields
+              idPrefix="agent-edit"
+              modelLabel="工作侧模型"
+              effortLabel="工作侧思考强度"
+              modelPlaceholder="使用默认"
+              modelHint="留空使用宿主 Pi 默认模型"
+              resetKey={resetKey}
+              value={{ model: draft.workingModel, effort: draft.workingEffort }}
+              initial={{ model: initial.workingModel, effort: initial.workingEffort }}
               disabled={pending}
-              error={fieldErrors.model}
+              modelError={workingModelError}
+              effortError={workingEffortError}
               catalog={catalog}
-              onInputChange={changeModelInput}
-              onCommit={commitTypedModel}
-              onSelect={chooseModel}
-              onClear={clearModel}
-              onRestore={restoreModel}
               onRetryModels={() => void retryModels()}
               testModel={testModel}
-            />
-            <AgentEffortField
-              label={profile.chatSideEnabled ? "对话侧思考强度" : "effort"}
-              displayedValue={displayedEffort}
-              options={effortOptions}
-              hint={effortHintText || undefined}
-              invalid={effortInvalid}
-              disabled={pending}
-              error={fieldErrors.effort}
-              onValueChange={chooseEffort}
+              onChange={(next) => changeSide("working", next)}
             />
           </div>
+          {profile.chatSideEnabled && (
+            <div className="grid grid-cols-1 gap-x-5 gap-y-3.5 @min-[530px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+              <AgentSideModelFields
+                idPrefix="agent-edit-chat"
+                modelLabel="对话侧模型"
+                effortLabel="对话侧思考强度"
+                modelPlaceholder="与工作模型相同"
+                modelHint="留空时沿用工作侧配置"
+                effortEmptyLabel="与工作模型相同"
+                resetKey={resetKey}
+                value={{ model: draft.chatModel, effort: draft.chatEffort }}
+                initial={{ model: initial.chatModel, effort: initial.chatEffort }}
+                disabled={pending}
+                modelError={fieldErrors.model}
+                effortError={fieldErrors.effort}
+                catalog={catalog}
+                onRetryModels={() => void retryModels()}
+                testModel={testModel}
+                onChange={(next) => changeSide("chat", next)}
+              />
+            </div>
+          )}
         </div>
         {error && <ResultError error={error} testId="agent-edit-error" />}
         <div className="flex items-center gap-3.5">

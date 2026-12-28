@@ -151,6 +151,73 @@ async function waitForTestKind(page, kind, timeout = 6000) {
   );
 }
 
+await check("agent_assistant_working_and_chat_models", async () => {
+  const { context, page, errors } = await open({ scene: "agent-detail" });
+  const workingModel = test(page, "agent-edit-model");
+  await workingModel.waitFor();
+  const chatModel = test(page, "agent-edit-chat-model");
+  await chatModel.waitFor();
+  const labels = await page
+    .locator('label[for="agent-edit-model"], label[for="agent-edit-chat-model"]')
+    .allInnerTexts();
+  const workingBox = await workingModel.boundingBox();
+  const chatBox = await chatModel.boundingBox();
+  const chatPlaceholder = await chatModel.getAttribute("placeholder");
+  const chatEffort = test(page, "agent-edit-chat-effort");
+  const chatEffortEmpty = (await chatEffort.innerText()).trim();
+  const chatEffortDisabled = await chatEffort.isDisabled();
+
+  await workingModel.fill("magpie/auto/hy4-flash");
+  await workingModel.press("Enter");
+  await test(page, "agent-edit-effort").click();
+  await test(page, "agent-edit-effort-popup").waitFor({ state: "visible" });
+  await page.locator('[data-testid="agent-edit-effort-option"][data-value="high"]').click();
+  await test(page, "agent-edit-effort-popup").waitFor({ state: "hidden" });
+  await chatModel.fill("magpie/group/auto-gpt-6-sol");
+  await chatModel.press("Enter");
+  await chatEffort.click();
+  await test(page, "agent-edit-chat-effort-popup").waitFor({ state: "visible" });
+  await page.locator('[data-testid="agent-edit-chat-effort-option"][data-value="xhigh"]').click();
+  await test(page, "agent-edit-chat-effort-popup").waitFor({ state: "hidden" });
+  await test(page, "agent-edit-save").click();
+  await test(page, "agent-edit-saved").waitFor({ timeout: 8000 });
+
+  await test(page, "scene-profile-select").selectOption("2");
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="agent-edit-chat-model"]'),
+  );
+  const workerChatFields = await test(page, "agent-edit-chat-model").count();
+  const workerWorkingLabel = await page.locator('label[for="agent-edit-model"]').innerText();
+
+  await test(page, "scene-profile-select").selectOption("0");
+  await test(page, "agent-edit-chat-model").waitFor();
+  const workingAfter = await workingModel.inputValue();
+  const chatAfter = await chatModel.inputValue();
+  const workingEffortAfter = (await test(page, "agent-edit-effort").innerText()).trim();
+  const chatEffortAfter = (await test(page, "agent-edit-chat-effort").innerText()).trim();
+  await shot(page, "light-1440-agent-assistant-sides");
+
+  record(
+    "agent_assistant_working_and_chat_models",
+    JSON.stringify(labels) === JSON.stringify(["工作侧模型", "对话侧模型"]) &&
+      workingBox !== null &&
+      chatBox !== null &&
+      workingBox.y < chatBox.y &&
+      chatPlaceholder === "与工作模型相同" &&
+      chatEffortEmpty === "与工作模型相同" &&
+      chatEffortDisabled &&
+      workerChatFields === 0 &&
+      workerWorkingLabel === "工作侧模型" &&
+      workingAfter === "magpie/auto/hy4-flash" &&
+      chatAfter === "magpie/group/auto-gpt-6-sol" &&
+      workingEffortAfter === "high" &&
+      chatEffortAfter === "xhigh" &&
+      errors.length === 0,
+    `小助理工作侧在前=${workingBox?.y < chatBox?.y}，对话侧 placeholder「${chatPlaceholder}」；普通 Agent 无对话侧字段；保存后两侧配置持久化`,
+  );
+  await context.close();
+});
+
 await check("agent_model_dropdown_fuzzy_keyboard_clear_restore", async () => {
   const { context, page, errors } = await open({ scene: "agent-detail" });
   await test(page, "scene-profile-select").selectOption("2");

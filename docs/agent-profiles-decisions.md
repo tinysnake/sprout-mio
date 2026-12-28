@@ -72,7 +72,7 @@
 
 Agent 默认只有工作侧（working-side）。工作侧沿用 profile 的 model、effort 与工作上下文。对话侧（chat-side）是可选配置，有自己的模型、思考强度、工具授权与会话。每个 run 持久化 `side`，取值为 `chat` 或 `working`，调度、宿主与 gateway 使用该值。
 
-Profile 创建时选择不可变的 `purpose`。默认 `worker`，预设 `assistant` 开启对话侧，并在 Human 所有的 Project DM 中保留小助手功能。现有设置的 model、effort 对应对话侧，`workingModel`、`workingEffort` 对应工作侧配置。Agent 的名称、职位和人设两侧共享。工具注册、交办与通知边界见[原生助理契约](assistant-core.md)。
+Profile 创建时选择不可变的 `purpose`。默认 `worker`，预设 `assistant` 开启对话侧，并在 Human 所有的 Project DM 中保留小助手功能。现有设置的 model、effort 对应对话侧，`workingModel`、`workingEffort` 对应工作侧配置。普通 Agent 只配置工作侧模型与思考强度；小助理同时配置工作侧和对话侧，工作侧在前。对话侧模型留空时沿用工作侧配置，输入框 placeholder 显示「与工作模型相同」。Agent 的名称、职位和人设两侧共享。工具注册、交办与通知边界见[原生助理契约](assistant-core.md)。
 
 ## 未来方向：模型用量与成本
 
