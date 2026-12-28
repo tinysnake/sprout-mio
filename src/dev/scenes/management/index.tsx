@@ -26,12 +26,15 @@ import { ProjectRepoPanel } from "../../../components/project-config/project-rep
 import { Button } from "../../../components/ui/button";
 import { Icon } from "../../../components/ui/icon";
 import type { AgentProfile, ProjectMember } from "../../../contracts/agent";
+import type { AgentModelCatalogState, AgentModelTestOutcome } from "../../../contracts/agent-model";
 import type { Project } from "../../../contracts/project";
 import type { ProjectMemberRemovalOutcome } from "../../../contracts/project-member-removal";
 import type { ProjectProfile } from "../../../contracts/project-config";
 import type { AppError, AppResult, AppErrorCode } from "../../../contracts/result";
 import {
   DEMO_REQUEST_ID,
+  demoAgentCatalogState,
+  demoAgentModels,
   demoHumanName,
   demoInfoHub,
   demoMemberRemovalBlockedError,
@@ -246,6 +249,7 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
   const [index, setIndex] = useState(0);
   const [profiles, setProfiles] = useState<AgentProfile[]>(demoProfiles);
   const [fail, setFail] = useState(false);
+  const [catalogFail, setCatalogFail] = useState(false);
   const [status, setStatus] = useState("");
   const profile = agentProfileId
     ? profiles.find((item) => item.id === agentProfileId)
@@ -263,6 +267,20 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
   }
 
   const editingProfile = profile;
+  async function loadModels(): Promise<AppResult<AgentModelCatalogState>> {
+    await delay(400);
+    if (fail) return demoFailure("internal", "演示：模型列表加载失败。");
+    return demoSuccess(demoAgentCatalogState);
+  }
+
+  async function testModel(model: string): Promise<AppResult<AgentModelTestOutcome>> {
+    await delay(800);
+    if (fail) return demoFailure("internal", "演示：模型测试请求失败。");
+    return demoSuccess({
+      available: demoAgentModels.some((option) => option.value === model),
+    });
+  }
+
   async function submit(draft: AgentProfileDraft): Promise<AppResult<AgentProfile>> {
     await delay(700);
     if (fail) return demoFailure("forbidden", "没有修改此 profile 的权限。");
@@ -322,13 +340,27 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
           />
         </SettingsSection>
         <AgentProfileEditor
-          key={profile.id}
+          key={`${profile.id}-${catalogFail ? "catalog-unavailable" : "catalog-ready"}`}
           profile={profile}
+          initialCatalog={demoSuccess(
+            catalogFail ? ({ state: "unavailable" } as const) : demoAgentCatalogState,
+          )}
+          loadModels={loadModels}
+          testModel={testModel}
           submit={submit}
           onSaved={() => undefined}
         />
       </PageFrame>
       <SceneControls title="Agent 详情" fail={fail} onFailChange={setFail} status={status}>
+        <label className="mt-2 flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={catalogFail}
+            data-testid="scene-catalog-fail"
+            onChange={(event) => setCatalogFail(event.target.checked)}
+          />
+          模拟模型列表不可用
+        </label>
         <label className="mt-2 flex items-center gap-2">
           切换 profile
           <select

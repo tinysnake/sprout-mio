@@ -1,17 +1,24 @@
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
+import type {
+  AgentModelCatalogState,
+  AgentModelTestOutcome,
+  ThinkingLevel,
+} from "../../contracts/agent-model";
 import type { FieldErrors } from "../../contracts/project";
-import { ID_PREFIXES, newId } from "../../contracts/ids";
+import type { AppError, AppResult } from "../../contracts/result";
 import { toAppError } from "../../contracts/result";
-import type { AppError } from "../../contracts/result";
+import { ID_PREFIXES, newId } from "../../contracts/ids";
 import { SettingsSection } from "../project/settings-section";
 import { ResultError } from "../project/result-error";
 import { Button } from "../ui/button";
 import { Field } from "../ui/field";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
-import { AgentOptionField } from "./agent-option-field";
+import { AgentEffortField } from "./agent-effort-field";
+import { AgentModelField } from "./agent-model-field";
+import type { AgentModelCatalogView } from "./agent-model-field";
 
 /** 可编辑字段的草稿；空字符串表示「使用宿主默认」，与契约里的 null 对应。 */
 export type AgentProfileDraft = {
@@ -45,36 +52,80 @@ function sameDraft(left: AgentProfileDraft, right: AgentProfileDraft) {
   );
 }
 
+function catalogViewFromResult(result: AppResult<AgentModelCatalogState>): AgentModelCatalogView {
+  if (result.ok && result.data.state === "ready") {
+    return { status: "ready", models: result.data.models };
+  }
+  return { status: "error" };
+}
+
 /**
  * profile 编辑表单。保存写入下一轮快照：这里只提示语义，不假装当前轮已读到新配置。
  * 保存按钮在没有改动时禁用；失败保留草稿，成功后才提示已保存。
  */
 export function AgentProfileEditor({
   profile,
+  initialCatalog,
+  loadModels,
+  testModel,
   submit,
   onSaved,
 }: {
   profile: AgentProfile;
+  initialCatalog: AppResult<AgentModelCatalogState>;
+  loadModels: () => Promise<AppResult<AgentModelCatalogState>>;
+  testModel: (model: string) => Promise<AppResult<AgentModelTestOutcome>>;
   submit: (draft: AgentProfileDraft) => Promise<AgentResult<AgentProfile>>;
   onSaved: () => void;
 }) {
   const initial = draftFromProfile(profile);
   const [draft, setDraft] = useState<AgentProfileDraft>(initial);
+  const draftRef = useRef(draft);
   const [pending, setPending] = useState(false);
   const [saved, setSaved] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
+  const [catalog, setCatalog] = useState<AgentModelCatalogView>(() =>
+    catalogViewFromResult(initialCatalog),
+  );
+  const catalogRef = useRef(catalog);
+  catalogRef.current = catalog;
+  const catalogRequestRef = useRef(0);
+  const mountedRef = useRef(true);
+  const [modelEditing, setModelEditingState] = useState(false);
+  const modelEditingRef = useRef(false);
+  const [effortHint, setEffortHint] = useState("");
   // 同步标记以 profile 身份为主键：两个 profile 可能恰好同 timestamp，
   // 只有「同一个 profile 的新事实」才回灌草稿，换了对象就整体重新开始。
   const synced = useRef({ id: profile.id, updatedAt: profile.updatedAt });
   const currentId = useRef(profile.id);
   currentId.current = profile.id;
 
+  function replaceDraft(next: AgentProfileDraft) {
+    draftRef.current = next;
+    setDraft(next);
+  }
+
+  function updateModelEditing(next: boolean) {
+    modelEditingRef.current = next;
+    setModelEditingState(next);
+  }
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      catalogRequestRef.current += 1;
+    };
+  }, []);
+
   useEffect(() => {
     const sameObject = synced.current.id === profile.id;
     if (sameObject && synced.current.updatedAt === profile.updatedAt) return;
     synced.current = { id: profile.id, updatedAt: profile.updatedAt };
-    setDraft(draftFromProfile(profile));
+    replaceDraft(draftFromProfile(profile));
+    updateModelEditing(false);
+    setEffortHint("");
     if (!sameObject) {
       setSaved(false);
       setError(null);
@@ -85,21 +136,95 @@ export function AgentProfileEditor({
   const dirty = !sameDraft(draft, initial);
 
   function change(field: keyof AgentProfileDraft, value: string) {
-    setDraft((current) => ({ ...current, [field]: value }));
+    replaceDraft({ ...draftRef.current, [field]: value });
     setSaved(false);
     setError(null);
   }
 
+  function changeModelInput(value: string) {
+    replaceDraft({ ...draftRef.current, model: value });
+    updateModelEditing(true);
+    setEffortHint("");
+    setSaved(false);
+    setError(null);
+  }
+
+  function applyModelCommit(value: string, force: boolean) {
+    if (!force && !modelEditingRef.current) return;
+    const previous = draftRef.current;
+    const trimmed = value.trim();
+    let nextEffort = previous.effort;
+    let hint = "";
+    if (trimmed === "") {
+      nextEffort = "";
+    } else if (catalogRef.current.status === "ready") {
+      const matched = catalogRef.current.models.find((model) => model.value === trimmed);
+      if (!matched) {
+        nextEffort = "";
+      } else if (
+        previous.effort !== "" &&
+        !matched.efforts.includes(previous.effort as ThinkingLevel)
+      ) {
+        nextEffort = "";
+        hint = `此模型不支持 ${previous.effort}，已恢复默认。`;
+      }
+    }
+    replaceDraft({ ...previous, model: value, effort: nextEffort });
+    updateModelEditing(false);
+    setEffortHint(hint);
+    setSaved(false);
+    setError(null);
+  }
+
+  function commitTypedModel(value: string) {
+    applyModelCommit(value, false);
+  }
+
+  function chooseModel(value: string) {
+    applyModelCommit(value, true);
+  }
+
+  function clearModel() {
+    applyModelCommit("", true);
+  }
+
+  function restoreModel() {
+    applyModelCommit(initial.model, true);
+  }
+
+  function chooseEffort(value: string) {
+    replaceDraft({ ...draftRef.current, effort: value });
+    setEffortHint("");
+    setSaved(false);
+    setError(null);
+  }
+
+  async function retryModels() {
+    if (catalogRef.current.status === "loading") return;
+    const token = ++catalogRequestRef.current;
+    setCatalog({ status: "loading" });
+    try {
+      const result = await loadModels();
+      if (!mountedRef.current || catalogRequestRef.current !== token) return;
+      setCatalog(catalogViewFromResult(result));
+    } catch {
+      if (!mountedRef.current || catalogRequestRef.current !== token) return;
+      setCatalog({ status: "error" });
+    }
+  }
+
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || !dirty) return;
+    if (modelEditingRef.current) applyModelCommit(draftRef.current.model, true);
+    const submitted = { ...draftRef.current };
+    if (pending || sameDraft(submitted, initial)) return;
     setPending(true);
     setError(null);
     setSaved(false);
     setFieldErrors({});
     const targetId = profile.id;
     try {
-      const result = await submit(draft);
+      const result = await submit(submitted);
       // 已切到另一个 profile 时，旧请求的结果不能再写到新对象上。
       if (currentId.current !== targetId) return;
       if (!result.ok) {
@@ -114,6 +239,30 @@ export function AgentProfileEditor({
       setError(toAppError(cause, newId(ID_PREFIXES.request)));
     } finally {
       if (currentId.current === targetId) setPending(false);
+    }
+  }
+
+  const trimmedModel = draft.model.trim();
+  const matchedModel =
+    catalog.status === "ready"
+      ? catalog.models.find((model) => model.value === trimmedModel)
+      : undefined;
+  const effortOptions = matchedModel?.efforts;
+  const effortUnsupported = Boolean(
+    effortOptions && draft.effort !== "" && !effortOptions.includes(draft.effort as ThinkingLevel),
+  );
+  const effortInvalid = !modelEditing && effortUnsupported;
+  const displayedEffort =
+    effortOptions && (!modelEditing || !effortUnsupported) ? draft.effort : "";
+  let effortHintText = "";
+  if (!modelEditing) {
+    if (catalog.status === "ready" && matchedModel) {
+      if (effortInvalid) effortHintText = `此模型不支持 ${draft.effort}，请改选。`;
+      else if (effortHint !== "") effortHintText = effortHint;
+    } else if (catalog.status === "ready" && trimmedModel !== "") {
+      effortHintText = effortHint || "未找到此模型的思考强度。";
+    } else if (effortHint !== "") {
+      effortHintText = effortHint;
     }
   }
 
@@ -189,29 +338,34 @@ export function AgentProfileEditor({
             onChange={(event) => change("persona", event.target.value)}
           />
         </Field>
-        <div className="grid gap-5 desktop:grid-cols-2">
-          <AgentOptionField
-            label={profile.chatSideEnabled ? "对话侧模型" : "model"}
-            hint="留空即沿用宿主 Pi 的默认模型；可用模型由宿主决定，这里不预设候选。"
-            id="agent-edit-model"
-            testId="agent-edit-model"
-            value={draft.model}
-            initial={initial.model}
-            disabled={pending}
-            error={fieldErrors.model}
-            onValueChange={(value) => change("model", value)}
-          />
-          <AgentOptionField
-            label={profile.chatSideEnabled ? "对话侧思考强度" : "effort"}
-            hint="留空即沿用宿主的默认思考强度；取值由宿主解释。"
-            id="agent-edit-effort"
-            testId="agent-edit-effort"
-            value={draft.effort}
-            initial={initial.effort}
-            disabled={pending}
-            error={fieldErrors.effort}
-            onValueChange={(value) => change("effort", value)}
-          />
+        <div className="@container">
+          <div className="grid grid-cols-1 gap-x-5 gap-y-3.5 @min-[530px]:grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)]">
+            <AgentModelField
+              label={profile.chatSideEnabled ? "对话侧模型" : "model"}
+              value={draft.model}
+              initial={initial.model}
+              disabled={pending}
+              error={fieldErrors.model}
+              catalog={catalog}
+              onInputChange={changeModelInput}
+              onCommit={commitTypedModel}
+              onSelect={chooseModel}
+              onClear={clearModel}
+              onRestore={restoreModel}
+              onRetryModels={() => void retryModels()}
+              testModel={testModel}
+            />
+            <AgentEffortField
+              label={profile.chatSideEnabled ? "对话侧思考强度" : "effort"}
+              displayedValue={displayedEffort}
+              options={effortOptions}
+              hint={effortHintText || undefined}
+              invalid={effortInvalid}
+              disabled={pending}
+              error={fieldErrors.effort}
+              onValueChange={chooseEffort}
+            />
+          </div>
         </div>
         {error && <ResultError error={error} testId="agent-edit-error" />}
         <div className="flex items-center gap-3.5">

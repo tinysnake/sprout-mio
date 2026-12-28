@@ -1,4 +1,5 @@
 import type { AgentProfile, ProjectMember } from "../../../contracts/agent";
+import type { AgentModelCatalogState, AgentModelOption } from "../../../contracts/agent-model";
 import type {
   ProjectMemberRemovalBlockedError,
   ProjectMemberRemovalOutcome,
@@ -67,13 +68,28 @@ export const demoProfiles: AgentProfile[] = [
     purpose: "worker",
     chatSideEnabled: false,
     chatSideAssistant: false,
-    model: "claude-sonnet",
+    model: "magpie/auto/deepseek-v4.1-flash",
     effort: "high",
     createdBy: "demo-human",
     createdAt: "2026-10-05T09:00:00.000Z",
     updatedAt: "2026-10-12T11:45:00.000Z",
   },
 ];
+
+/** 演示用 Pi 模型目录：值与真实宿主一样使用完整的 provider/id。 */
+export const demoAgentModels: AgentModelOption[] = [
+  { value: "magpie/auto/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
+  { value: "magpie/auto/gpt-6-luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "magpie/group/auto-gpt-6-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "magpie/auto/hy4-flash", efforts: ["high"] },
+  { value: "magpie/auto/mimo-v2.6-flash", efforts: ["off", "minimal", "low", "medium", "high"] },
+  { value: "openai/gpt-4.1-mini", efforts: ["off"] },
+];
+
+export const demoAgentCatalogState: AgentModelCatalogState = {
+  state: "ready",
+  models: demoAgentModels,
+};
 
 export const demoMembers: ProjectMember[] = [
   {

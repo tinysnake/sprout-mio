@@ -11,10 +11,17 @@ import { ResultError } from "../../components/project/result-error";
 import { Facts, SettingsSection } from "../../components/project/settings-section";
 import { Icon } from "../../components/ui/icon";
 import { getAgentProfileFn } from "../../server/functions/agent";
+import { listAgentModelsFn } from "../../server/functions/agent-model";
 
 export const Route = createFileRoute("/_authed/agents/$agentProfileId")({
   validateSearch: agentDetailSearchSchema,
-  loader: ({ params }) => getAgentProfileFn({ data: { agentProfileId: params.agentProfileId } }),
+  loader: async ({ params }) => {
+    const [profile, models] = await Promise.all([
+      getAgentProfileFn({ data: { agentProfileId: params.agentProfileId } }),
+      listAgentModelsFn(),
+    ]);
+    return { profile, models };
+  },
   component: AgentDetailPage,
 });
 
@@ -46,7 +53,7 @@ function AgentBackLink(search: Parameters<typeof agentDetailBackTarget>[0]) {
 
 /** 详情页深链直接刷新时由 loader 重新取数，URL 与 profile id 永远一致。 */
 function AgentDetailPage() {
-  const result = Route.useLoaderData();
+  const { profile: result, models } = Route.useLoaderData();
   const router = useRouter();
   const search = Route.useSearch();
 
@@ -116,7 +123,11 @@ function AgentDetailPage() {
           ]}
         />
       </SettingsSection>
-      <AgentEditForm profile={profile} onSaved={() => void router.invalidate()} />
+      <AgentEditForm
+        profile={profile}
+        initialCatalog={models}
+        onSaved={() => void router.invalidate()}
+      />
     </PageFrame>
   );
 }
