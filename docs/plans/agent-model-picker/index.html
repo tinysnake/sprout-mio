@@ -1,0 +1,858 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="darkreader-lock" />
+    <title>Agent 模型与 effort · 设计比较</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --mio-bg: light-dark(#f2f1ed, oklch(0.205 0.005 90));
+        --mio-fg: light-dark(#26251e, oklch(0.92 0.004 90));
+        --mio-muted: light-dark(oklch(0.475 0.009 90), oklch(0.7 0.008 90));
+        --mio-line: light-dark(oklch(0.875 0.006 90), oklch(0.325 0.005 90));
+        --mio-input: light-dark(oklch(0.68 0.008 90), oklch(0.56 0.005 90));
+        --mio-ring: light-dark(oklch(0.55 0.008 90), oklch(0.72 0.008 90));
+        --mio-surface: light-dark(color-mix(in oklch, var(--mio-bg) 35%, white), var(--mio-bg));
+        --mio-selected: light-dark(#e9e6df, oklch(0.29 0.005 90));
+        --mio-hover: light-dark(#ebeae5, oklch(0.27 0.005 90));
+        --mio-popover: light-dark(var(--mio-bg), oklch(0.245 0.005 90));
+        --mio-primary: light-dark(color-mix(in oklch, #f54e00 80%, #26251e), oklch(0.78 0.13 53));
+        --mio-on-primary: light-dark(white, #26251e);
+        --mio-success: light-dark(oklch(0.44 0.085 165), oklch(0.76 0.09 165));
+        --mio-running: light-dark(#ad3908, oklch(0.75 0.16 42));
+        --mio-error: light-dark(#a92824, #ff9d98);
+        --mio-font: "Geist Variable", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+        --control: var(--control-radius, 6px);
+        --line: var(--border, var(--mio-line));
+        --input-line: var(--input, var(--mio-input));
+        --surface: var(--background, var(--mio-surface));
+        --muted-ink: var(--muted-foreground, var(--mio-muted));
+        --mono: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+      }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body {
+        margin: 0;
+        color: var(--foreground, var(--mio-fg));
+        font: 14px/1.5 var(--font-sans, var(--mio-font));
+      }
+      main { max-width: 42rem; margin-inline: auto; padding-block: 8px 16px; }
+      h2, h3, p { margin: 0; }
+      h2 { font-size: 15px; font-weight: 650; }
+      h3 { font-size: 14px; font-weight: 600; }
+      button, select, input { font: inherit; color: inherit; }
+      button { cursor: pointer; }
+      button:disabled { cursor: default; opacity: 0.52; }
+      :is(button, select, input):focus-visible {
+        outline: 2px solid var(--ring, var(--mio-ring));
+        outline-offset: 2px;
+      }
+      .toolbar, .widths, .scenario, .actions, .helper, .catalog-note {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      .toolbar { justify-content: space-between; }
+      .scenario > label { font-weight: 600; }
+      .segments { display: flex; border: 1px solid var(--line); border-radius: var(--control); }
+      .segments > button { border: 0; background: transparent; padding: 6px 10px; }
+      .segments > button:first-child { border-radius: 5px 0 0 5px; }
+      .segments > button:last-child { border-radius: 0 5px 5px 0; border-inline-start: 1px solid var(--line); }
+      .segments > button[aria-pressed="true"] { background: var(--selected, var(--mio-selected)); font-weight: 650; }
+      .small { font-size: 12px; color: var(--muted-ink); }
+      .instruction { margin-block: 8px 18px; }
+      article + article { margin-top: 16px; }
+      .option-head { margin-block-end: 8px; }
+      .mock {
+        --effort-row-height: 32px;
+        position: relative;
+        container-type: inline-size;
+        max-width: 100%;
+        padding: 16px;
+        border: 1px solid var(--line);
+        border-radius: var(--radius, 8px);
+        background: var(--surface);
+      }
+      main[data-device="mobile"] .mock { width: min(100%, 390px); }
+      .mock:has(.picker .menu:not([hidden]) [role="option"]:nth-child(3)) { min-block-size: 262px; }
+      .mock:has(.picker .menu:not([hidden]) [role="option"]:nth-child(4)) { min-block-size: 300px; }
+      .section-note { margin: 3px 0 14px; }
+      form { display: grid; width: min(100%, 40rem); gap: 16px; }
+      .fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px 20px; }
+      .field { min-width: 0; }
+      .field-label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+      .picker { min-width: 0; }
+      @container (min-width: 530px) {
+        .fields { grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); }
+      }
+      .control, .entry, .button {
+        min-height: 36px;
+        border: 1px solid var(--input-line);
+        border-radius: var(--control);
+        background: var(--surface);
+      }
+      .control, .button { max-width: 100%; padding: 5px 9px; }
+      .button { white-space: nowrap; }
+      .button:hover:not(:disabled, [aria-disabled="true"]) { background: var(--hover, var(--mio-hover)); }
+      .button[aria-disabled="true"] { cursor: default; }
+      .primary {
+        border-color: transparent;
+        color: var(--primary-foreground, var(--mio-on-primary));
+        background: var(--primary, var(--mio-primary));
+      }
+      .primary:hover:not(:disabled) {
+        background: color-mix(in oklch, var(--primary, var(--mio-primary)), var(--foreground, var(--mio-fg)) 12%);
+      }
+      .model-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+      .entry { display: flex; align-items: center; min-width: 0; }
+      .entry:focus-within, .picker[data-open] .entry {
+        border-color: var(--ring, var(--mio-ring));
+        box-shadow: 0 0 0 1px var(--ring, var(--mio-ring));
+      }
+      .entry input {
+        width: 100%;
+        min-width: 0;
+        align-self: stretch;
+        padding: 5px 8px;
+        font: 12px var(--mono);
+        background: transparent;
+        border: 0;
+        outline: 0;
+      }
+      .entry input::placeholder { font-family: var(--font-sans, var(--mio-font)); color: var(--muted-ink); }
+      .clear {
+        align-self: stretch;
+        flex: 0 0 36px;
+        padding: 0;
+        font-size: 19px;
+        line-height: 1;
+        background: transparent;
+        border: 0;
+        border-radius: 0 5px 5px 0;
+      }
+      .clear:hover { background: var(--hover, var(--mio-hover)); }
+      .clear:focus-visible { outline-offset: -3px; }
+      .test { font-size: 13px; }
+      .effort-trigger {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        width: 100%;
+        text-align: start;
+      }
+      .effort-trigger[aria-expanded="true"] {
+        border-color: var(--ring, var(--mio-ring));
+        box-shadow: 0 0 0 1px var(--ring, var(--mio-ring));
+      }
+      .effort-trigger[aria-invalid="true"] { border-color: var(--destructive, var(--mio-error)); }
+      .effort-arrow {
+        width: 7px;
+        height: 7px;
+        margin-inline-end: 3px;
+        border: solid currentColor;
+        border-width: 0 1px 1px 0;
+        transform: translateY(-2px) rotate(45deg);
+      }
+      .effort-level { font: 12px/1.4 var(--mono); }
+      .effort-hint { margin-top: 5px; overflow-wrap: anywhere; }
+      .effort:has([aria-invalid="true"]) .effort-hint { color: var(--destructive, var(--mio-error)); }
+      .helper { margin-top: 5px; gap: 2px 8px; justify-content: space-between; }
+      .link {
+        padding: 0;
+        background: transparent;
+        border: 0;
+        color: var(--foreground, var(--mio-fg));
+        text-decoration: underline;
+        text-underline-offset: 3px;
+      }
+      .link:hover { text-decoration-thickness: 2px; }
+      .anchor { position: relative; }
+      .menu {
+        position: absolute;
+        inset: 4px 0 auto;
+        z-index: 1;
+        max-height: 154px;
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: thin;
+        scrollbar-color: var(--input-line) transparent;
+        border: 1px solid var(--line);
+        border-radius: var(--control);
+        background: var(--popover, var(--mio-popover));
+        color: var(--popover-foreground, var(--mio-fg));
+        box-shadow: 0 4px 12px oklch(0.18 0.005 90 / 0.12);
+      }
+      .effort-menu { max-height: none; }
+      .effort-menu [role="option"] { min-height: var(--effort-row-height); }
+      .mock:has(.effort-menu:not([hidden])) {
+        padding-block-end: max(16px, calc(var(--effort-row-height) * var(--effort-option-count) - 24px));
+      }
+      [role="listbox"] { margin: 0; padding: 4px; list-style: none; }
+      [role="listbox"]:empty { padding: 0; }
+      [role="option"] {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 6px;
+        min-height: 36px;
+        padding: 6px 8px;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      [role="option"]:hover { background: var(--hover, var(--mio-hover)); }
+      [role="option"].active { background: var(--selected, var(--mio-selected)); }
+      .model-id { font: 12px/1.4 var(--mono); overflow-wrap: anywhere; }
+      mark {
+        background: transparent;
+        color: inherit;
+        font-weight: 750;
+        text-decoration: underline;
+        text-decoration-color: var(--primary, var(--mio-primary));
+        text-underline-offset: 3px;
+      }
+      .catalog-note { justify-content: space-between; padding: 8px 12px; }
+      .feedback:not(:empty) {
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        margin-top: 6px;
+        font-size: 12px;
+        overflow-wrap: anywhere;
+      }
+      .feedback[data-kind="starting"], .feedback[data-kind="running"] {
+        color: color-mix(in oklch, var(--status-running, var(--mio-running)), var(--foreground, var(--mio-fg)) 22%);
+      }
+      .feedback[data-kind="success"] { color: var(--status-success, var(--success, var(--mio-success))); }
+      .feedback[data-kind="failure"] { color: var(--status-failed, var(--destructive, var(--mio-error))); }
+      .cue { flex: none; font-size: 14px; line-height: 1; }
+      [data-kind="running"] .cue {
+        width: 12px;
+        height: 12px;
+        border: 1.5px solid currentColor;
+        border-inline-end-color: transparent;
+        border-radius: 50%;
+        animation: rotate 0.8s linear infinite;
+      }
+      @keyframes rotate { to { transform: rotate(360deg); } }
+      @media (prefers-reduced-motion: reduce) {
+        [data-kind="running"] .cue { animation: none; }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="toolbar">
+        <div class="scenario">
+          <label for="scenario">演示状态</label>
+          <select id="scenario" class="control">
+            <optgroup label="模型选择">
+              <option value="empty">默认 · 留空</option>
+              <option value="catalog">打开 · 全部候选</option>
+              <option value="filter">输入 · 模糊匹配</option>
+              <option value="no-match">输入 · 无匹配</option>
+              <option value="selected">已选 · 清空与恢复</option>
+            </optgroup>
+            <optgroup label="思考强度">
+              <option value="deepseek-effort" selected>effort · DeepSeek</option>
+              <option value="sol-effort">effort · GPT-6 Sol</option>
+              <option value="hy4-effort">effort · HY4 Flash</option>
+              <option value="mimo-effort">effort · MiMo</option>
+              <option value="off-effort">effort · 非推理模型</option>
+              <option value="unsupported-effort">切换模型 · 原值不受支持</option>
+              <option value="unknown-effort">手动输入 · 未知模型</option>
+            </optgroup>
+            <optgroup label="测试模型">
+              <option value="starting">测试 · 启动</option>
+              <option value="running">测试 · 进行中</option>
+              <option value="success">测试 · 成功</option>
+              <option value="failure">测试 · 失败</option>
+            </optgroup>
+            <optgroup label="模型列表">
+              <option value="loading">列表 · 加载中</option>
+              <option value="load-error">列表 · 加载失败</option>
+            </optgroup>
+          </select>
+        </div>
+        <div class="widths" role="group" aria-label="预览宽度">
+          <div class="segments">
+            <button type="button" data-device="desktop" aria-pressed="true">桌面</button>
+            <button type="button" data-device="mobile" aria-pressed="false">窄屏</button>
+          </div>
+        </div>
+      </div>
+      <p class="instruction small">模拟测试结果在完成后 5 秒收起。</p>
+
+      <article aria-labelledby="option-a1">
+        <header class="option-head">
+          <h2 id="option-a1">A1 · 自动恢复默认</h2>
+        </header>
+        <section class="mock" data-option="a1"></section>
+      </article>
+      <article aria-labelledby="option-a2">
+        <header class="option-head">
+          <h2 id="option-a2">A2 · 保留原值，提示改选</h2>
+        </header>
+        <section class="mock" data-option="a2"></section>
+      </article>
+    </main>
+
+    <template id="profile">
+      <h3>职位与人设</h3>
+      <p class="section-note small">修改后由下一轮运行生效。</p>
+      <form>
+        <div class="fields">
+          <div class="field picker">
+            <label class="field-label" data-label="model">model</label>
+            <div class="model-row">
+              <div class="entry">
+                <input class="model" role="combobox" aria-autocomplete="list" aria-expanded="false" autocomplete="off"
+                  autocapitalize="off" spellcheck="false" placeholder="使用默认" />
+                <button class="clear" type="button" aria-label="清空模型" title="清空模型" hidden>×</button>
+              </div>
+              <button class="button test" type="button" disabled>测试模型</button>
+            </div>
+            <div class="feedback" role="status" aria-atomic="true"></div>
+            <div class="anchor">
+              <div class="menu" hidden>
+                <ul role="listbox" aria-label="Pi 模型"></ul>
+                <div class="catalog-note small" hidden>
+                  <span role="status"></span>
+                  <button type="button" class="link retry" hidden>重试</button>
+                </div>
+              </div>
+            </div>
+            <div class="helper small">
+              <span class="default-hint">留空使用宿主 Pi 默认模型</span>
+              <button type="button" class="link restore" hidden>恢复原值</button>
+            </div>
+          </div>
+          <div class="field effort">
+            <label class="field-label">effort</label>
+            <button class="control effort-trigger" type="button" role="combobox" aria-haspopup="listbox" aria-expanded="false" disabled>
+              <span class="effort-value">使用默认</span>
+              <span class="effort-arrow" aria-hidden="true"></span>
+            </button>
+            <div class="anchor">
+              <div class="menu effort-menu" hidden>
+                <ul role="listbox" aria-label="思考强度"></ul>
+              </div>
+            </div>
+            <p class="effort-hint small" role="status" hidden></p>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" class="button primary" disabled>保存</button>
+          <span class="small saved" role="status"></span>
+        </div>
+      </form>
+    </template>
+
+    <script>
+      const initialModel = "auto/deepseek-v4.1-flash";
+      const chosenModel = "group/auto-gpt-6-sol";
+      const hy4Model = "auto/hy4-flash";
+      const mimoModel = "auto/mimo-v2.6-flash";
+      const offModel = "openai/gpt-4.1-mini";
+      const supportedLevels = new Map([
+        [initialModel, ["low", "high", "max"]],
+        ["auto/gpt-6-luna", ["low", "medium", "high", "xhigh", "max"]],
+        ["auto/glm-5.3-flash", ["low", "high", "max"]],
+        [hy4Model, ["high"]],
+        [mimoModel, ["off", "minimal", "low", "medium", "high"]],
+        ["auto/qwen3.8-flash", ["low", "xhigh"]],
+        ["codex/gpt-6.2-sol", ["low", "medium", "high", "xhigh", "max"]],
+        [chosenModel, ["low", "medium", "high", "xhigh", "max"]],
+        ["workbuddy/deepseek-v4.1-flash", ["off", "low", "high", "max"]],
+        [offModel, ["off"]],
+      ]);
+      const catalog = [...supportedLevels.keys()];
+      const effortLabel = (value) => value || "使用默认";
+      const states = {
+        empty: {},
+        catalog: { open: true },
+        filter: { value: "gptsol", open: true, filter: true, original: initialModel },
+        "no-match": { value: "xyz", open: true, filter: true, original: initialModel },
+        selected: { value: chosenModel, original: initialModel },
+        "deepseek-effort": { value: initialModel, original: initialModel, effortOpen: true },
+        "sol-effort": { value: chosenModel, original: chosenModel, effortOpen: true },
+        "hy4-effort": { value: hy4Model, original: hy4Model, effortOpen: true },
+        "mimo-effort": { value: mimoModel, original: mimoModel, effortOpen: true },
+        "off-effort": { value: offModel, original: offModel, effortOpen: true },
+        "unsupported-effort": { value: hy4Model, original: initialModel, effort: "max", originalEffort: "max" },
+        "unknown-effort": { value: "custom/my-model", original: initialModel },
+        starting: { value: chosenModel, original: initialModel, check: "starting" },
+        running: { value: chosenModel, original: initialModel, check: "running" },
+        success: { value: chosenModel, original: initialModel, check: "success" },
+        failure: { value: chosenModel, original: initialModel, check: "failure" },
+        loading: { open: true, list: "loading" },
+        "load-error": { open: true, list: "error" },
+      };
+      const messages = {
+        starting: ["◷", "正在启动测试…"],
+        running: ["", "正在测试模型…"],
+        success: ["✓", "模型可用"],
+        failure: ["!", "模型测试失败，请重试"],
+      };
+
+      function fuzzyMatch(id, query) {
+        const needle = query.trim().toLowerCase();
+        const start = id.indexOf(needle);
+        if (start !== -1) return Array.from(needle, (_, index) => start + index);
+        const hits = [];
+        for (const letter of needle) {
+          const next = id.indexOf(letter, (hits.at(-1) ?? -1) + 1);
+          if (next === -1) return null;
+          hits.push(next);
+        }
+        for (let index = hits.length - 2; index >= 0; index--) {
+          hits[index] = id.lastIndexOf(needle[index], hits[index + 1] - 1);
+        }
+        return hits;
+      }
+
+      function highlight(element, id, hits) {
+        let cursor = 0;
+        for (let index = 0; index < hits.length; index++) {
+          const start = hits[index];
+          while (hits[index + 1] === hits[index] + 1) index++;
+          const end = hits[index] + 1;
+          const mark = document.createElement("mark");
+          mark.textContent = id.slice(start, end);
+          element.append(id.slice(cursor, start), mark);
+          cursor = end;
+        }
+        element.append(id.slice(cursor));
+      }
+
+      function setup(mock) {
+        mock.setAttribute("aria-labelledby", `section-${mock.dataset.option}`);
+        mock.append(document.querySelector("#profile").content.cloneNode(true));
+        mock.querySelector("h3").id = `section-${mock.dataset.option}`;
+        const prefix = mock.dataset.option;
+        const form = mock.querySelector("form");
+        const picker = mock.querySelector(".picker");
+        const input = mock.querySelector(".model");
+        const clear = mock.querySelector(".clear");
+        const test = mock.querySelector(".test");
+        const feedback = mock.querySelector(".feedback");
+        const menu = mock.querySelector(".menu");
+        const listbox = menu.querySelector("[role=listbox]");
+        const note = menu.querySelector(".catalog-note");
+        const catalogMessage = note.querySelector("span");
+        const retry = note.querySelector(".retry");
+        const hint = mock.querySelector(".default-hint");
+        const restore = mock.querySelector(".restore");
+        const effortField = mock.querySelector(".effort");
+        const effort = effortField.querySelector(".effort-trigger");
+        const effortValueLabel = effortField.querySelector(".effort-value");
+        const effortMenu = effortField.querySelector(".effort-menu");
+        const effortOptions = effortMenu.querySelector("[role=listbox]");
+        const effortHint = effortField.querySelector(".effort-hint");
+        const effortFieldLabel = effortField.querySelector("label");
+        const keepUnsupported = prefix === "a2";
+        const save = mock.querySelector(".primary");
+        const saved = mock.querySelector(".saved");
+        input.id = `${prefix}-model`;
+        effort.id = `${prefix}-effort`;
+        effortFieldLabel.id = `${prefix}-effort-label`;
+        effortFieldLabel.htmlFor = effort.id;
+        effortValueLabel.id = `${prefix}-effort-value`;
+        effortOptions.id = `${prefix}-effort-options`;
+        effortHint.id = `${prefix}-effort-hint`;
+        effort.setAttribute("aria-labelledby", `${effortFieldLabel.id} ${effortValueLabel.id}`);
+        effort.setAttribute("aria-controls", effortOptions.id);
+        effort.setAttribute("aria-describedby", effortHint.id);
+        listbox.id = `${prefix}-models`;
+        hint.id = `${prefix}-default-hint`;
+        input.setAttribute("aria-controls", listbox.id);
+        input.setAttribute("aria-describedby", hint.id);
+        mock.querySelector('[data-label="model"]').htmlFor = input.id;
+
+        let original = "";
+        let originalEffort = "";
+        let effortValue = "";
+        let effortActive = -1;
+        let resetEffort = "";
+        let modelDraft = false;
+        let open = false;
+        let filter = false;
+        let listState = "ready";
+        let active = -1;
+        let items = [];
+        let check = "";
+        let testTimer;
+        let catalogTimer;
+        let quietFocus = false;
+
+        function focusInput() {
+          quietFocus = true;
+          input.focus();
+          quietFocus = false;
+        }
+
+        function updateActive(scroll) {
+          [...listbox.children].forEach((row, index) => row.classList.toggle("active", index === active));
+          const row = listbox.children[active];
+          if (row) {
+            input.setAttribute("aria-activedescendant", row.id);
+            if (scroll) {
+              const above = row.offsetTop < menu.scrollTop;
+              const below = row.offsetTop + row.offsetHeight > menu.scrollTop + menu.clientHeight;
+              if (above) menu.scrollTop = row.offsetTop;
+              if (below) menu.scrollTop = row.offsetTop + row.offsetHeight - menu.clientHeight;
+            }
+          } else {
+            input.removeAttribute("aria-activedescendant");
+          }
+        }
+
+        function renderMenu() {
+          menu.hidden = !open;
+          picker.toggleAttribute("data-open", open);
+          input.setAttribute("aria-expanded", String(open));
+          const query = filter ? input.value : "";
+          items = open && listState === "ready"
+            ? catalog.map((id) => ({ id, hits: fuzzyMatch(id, query) })).filter(({ hits }) => hits !== null)
+            : [];
+          listbox.replaceChildren();
+          listbox.setAttribute("aria-busy", String(open && listState === "loading"));
+          items.forEach(({ id, hits }, index) => {
+            const row = document.createElement("li");
+            const name = document.createElement("span");
+            const selected = id === input.value;
+            row.id = `${prefix}-candidate-${index}`;
+            row.setAttribute("role", "option");
+            row.setAttribute("aria-selected", String(selected));
+            name.className = "model-id";
+            highlight(name, id, hits);
+            row.append(name);
+            if (selected) {
+              const tick = document.createElement("span");
+              tick.setAttribute("aria-hidden", "true");
+              tick.textContent = "✓";
+              row.append(tick);
+            }
+            row.addEventListener("mousedown", (event) => event.preventDefault());
+            row.addEventListener("click", () => choose(id));
+            listbox.append(row);
+          });
+          note.hidden = !open || items.length > 0;
+          retry.hidden = listState !== "error";
+          catalogMessage.textContent = note.hidden ? "" : {
+            loading: "正在加载模型列表…",
+            error: "模型列表加载失败",
+            ready: "没有匹配的模型",
+          }[listState];
+          menu.scrollTop = 0;
+          updateActive(false);
+        }
+
+        function modelLevels() {
+          return listState === "ready" ? supportedLevels.get(input.value.trim()) : undefined;
+        }
+
+        function effortIsUnsupported(levels = modelLevels()) {
+          return Boolean(levels && effortValue && !levels.includes(effortValue));
+        }
+
+        function renderEffort() {
+          const levels = modelLevels();
+          const invalid = !modelDraft && effortIsUnsupported(levels);
+          const displayed = levels && (!modelDraft || !effortIsUnsupported(levels)) ? effortValue : "";
+          effort.disabled = !levels;
+          effort.setAttribute("aria-invalid", String(invalid));
+          effortValueLabel.textContent = effortLabel(displayed);
+          effortValueLabel.classList.toggle("effort-level", Boolean(displayed));
+
+          let message = "";
+          if (invalid) message = `此模型不支持 ${effortValue}，请改选。`;
+          else if (resetEffort) message = `此模型不支持 ${resetEffort}，已恢复默认。`;
+          else if (!levels && input.value.trim() && !modelDraft) message = "未找到此模型的思考强度。";
+          effortHint.textContent = message;
+          effortHint.hidden = !message;
+        }
+
+        function setEffortActive(index) {
+          effortActive = index;
+          [...effortOptions.children].forEach((row, position) => row.classList.toggle("active", position === index));
+          if (index < 0) {
+            effort.removeAttribute("aria-activedescendant");
+          } else {
+            effort.setAttribute("aria-activedescendant", effortOptions.children[index].id);
+          }
+        }
+
+        function closeEffort() {
+          effortMenu.hidden = true;
+          effort.setAttribute("aria-expanded", "false");
+          setEffortActive(-1);
+        }
+
+        function openEffort() {
+          const levels = modelLevels();
+          if (!levels || !effortMenu.hidden) return;
+          closeMenu();
+          const choices = ["", ...levels];
+          effortOptions.replaceChildren(...choices.map((value, index) => {
+            const row = document.createElement("li");
+            const label = document.createElement("span");
+            const selected = value === effortValue;
+            row.id = `${prefix}-effort-option-${index}`;
+            row.dataset.value = value;
+            row.setAttribute("role", "option");
+            row.setAttribute("aria-selected", String(selected));
+            label.textContent = effortLabel(value);
+            label.classList.toggle("effort-level", Boolean(value));
+            row.append(label);
+            if (selected) {
+              const tick = document.createElement("span");
+              tick.setAttribute("aria-hidden", "true");
+              tick.textContent = "✓";
+              row.append(tick);
+            }
+            return row;
+          }));
+          mock.style.setProperty("--effort-option-count", choices.length);
+          effortMenu.hidden = false;
+          effort.setAttribute("aria-expanded", "true");
+        }
+
+        function chooseEffort(value) {
+          effortValue = value;
+          resetEffort = "";
+          saved.textContent = "";
+          closeEffort();
+          renderEffort();
+          renderActions();
+          effort.focus();
+        }
+
+        function commitModel() {
+          modelDraft = false;
+          const levels = modelLevels();
+          if (!levels) {
+            effortValue = "";
+          } else if (!keepUnsupported && effortIsUnsupported(levels)) {
+            resetEffort = effortValue;
+            effortValue = "";
+          }
+          renderEffort();
+          renderActions();
+        }
+
+        function renderActions() {
+          const busy = check === "starting" || check === "running";
+          clear.hidden = input.value === "";
+          test.disabled = input.value.trim() === "";
+          test.setAttribute("aria-disabled", String(busy || test.disabled));
+          restore.hidden = original === "" || input.value === original;
+          restore.title = `恢复原值 ${original}`;
+          restore.setAttribute("aria-label", restore.title);
+          save.disabled = (!modelDraft && effortIsUnsupported())
+            || (input.value === original && effortValue === originalEffort);
+        }
+
+        function setCheck(next) {
+          check = next;
+          feedback.dataset.kind = next;
+          feedback.replaceChildren();
+          if (next) {
+            const [symbol, message] = messages[next];
+            const cue = document.createElement("span");
+            cue.className = "cue";
+            cue.setAttribute("aria-hidden", "true");
+            cue.textContent = symbol;
+            feedback.append(cue, message);
+          }
+          renderActions();
+        }
+
+        function changeModel(value, draft = false) {
+          clearTimeout(testTimer);
+          input.value = value;
+          input.title = value;
+          active = -1;
+          saved.textContent = "";
+          resetEffort = "";
+          modelDraft = draft;
+          closeEffort();
+          if (modelDraft) renderEffort();
+          else commitModel();
+          setCheck("");
+        }
+
+        function closeMenu() {
+          if (!open) return;
+          open = false;
+          active = -1;
+          renderMenu();
+        }
+
+        function openCatalog() {
+          closeEffort();
+          if (open) return;
+          open = true;
+          filter = false;
+          renderMenu();
+        }
+
+        function choose(id) {
+          changeModel(id);
+          closeMenu();
+          focusInput();
+        }
+
+        input.addEventListener("focus", () => { if (!quietFocus) openCatalog(); });
+        input.addEventListener("click", openCatalog);
+        input.addEventListener("input", () => {
+          changeModel(input.value, true);
+          filter = true;
+          open = true;
+          renderMenu();
+        });
+        input.addEventListener("keydown", (event) => {
+          if (event.isComposing) return;
+          if (event.key === "Escape" && open) {
+            event.preventDefault();
+            closeMenu();
+          }
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            openCatalog();
+            if (!items.length) return;
+            active = event.key === "ArrowDown"
+              ? (active + 1) % items.length
+              : active <= 0 ? items.length - 1 : active - 1;
+            updateActive(true);
+          }
+          if (event.key === "Enter") {
+            event.preventDefault();
+            if (open && active >= 0) choose(items[active].id);
+            else {
+              if (modelDraft) commitModel();
+              closeMenu();
+            }
+          }
+        });
+        input.addEventListener("blur", () => { if (modelDraft) commitModel(); });
+        function inOtherExample(target) {
+          const example = target?.closest(".mock");
+          return example && example !== mock;
+        }
+
+        picker.addEventListener("focusout", (event) => {
+          if (!picker.contains(event.relatedTarget) && !inOtherExample(event.relatedTarget)) closeMenu();
+        });
+        document.addEventListener("click", (event) => {
+          if (event.target.closest(".toolbar") || inOtherExample(event.target)) return;
+          if (!picker.contains(event.target)) closeMenu();
+          if (!effortField.contains(event.target)) closeEffort();
+        });
+        clear.addEventListener("mousedown", (event) => event.preventDefault());
+        clear.addEventListener("click", () => {
+          focusInput();
+          changeModel("");
+          filter = false;
+          renderMenu();
+        });
+        restore.addEventListener("click", () => choose(original));
+        retry.addEventListener("click", () => {
+          focusInput();
+          listState = "loading";
+          renderMenu();
+          catalogTimer = setTimeout(() => {
+            listState = "ready";
+            renderMenu();
+          }, 400);
+        });
+        test.addEventListener("click", () => {
+          if (test.getAttribute("aria-disabled") === "true") return;
+          const tested = input.value.trim();
+          closeMenu();
+          clearTimeout(testTimer);
+          setCheck("starting");
+          testTimer = setTimeout(() => {
+            setCheck("running");
+            testTimer = setTimeout(() => {
+              setCheck(catalog.includes(tested) ? "success" : "failure");
+              testTimer = setTimeout(() => setCheck(""), 5000);
+            }, 2220);
+          }, 180);
+        });
+        effort.addEventListener("click", () => {
+          if (effortMenu.hidden) openEffort();
+          else closeEffort();
+        });
+        effort.addEventListener("keydown", (event) => {
+          if (event.key === "Tab") closeEffort();
+          if (event.key === "Escape" && !effortMenu.hidden) {
+            event.preventDefault();
+            closeEffort();
+          }
+          if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+            event.preventDefault();
+            openEffort();
+            const count = effortOptions.children.length;
+            const next = effortActive < 0
+              ? (event.key === "ArrowDown" ? 0 : count - 1)
+              : (effortActive + (event.key === "ArrowDown" ? 1 : -1) + count) % count;
+            setEffortActive(next);
+          }
+          if ((event.key === "Enter" || event.key === " ") && effortActive >= 0) {
+            event.preventDefault();
+            chooseEffort(effortOptions.children[effortActive].dataset.value);
+          }
+        });
+        effort.addEventListener("blur", (event) => {
+          if (!inOtherExample(event.relatedTarget)) closeEffort();
+        });
+        effortOptions.addEventListener("mousedown", (event) => event.preventDefault());
+        effortOptions.addEventListener("click", (event) => {
+          const row = event.target.closest("[role=option]");
+          if (row) chooseEffort(row.dataset.value);
+        });
+        form.addEventListener("submit", (event) => {
+          event.preventDefault();
+          if (modelDraft) commitModel();
+          if (save.disabled) return;
+          original = input.value;
+          originalEffort = effortValue;
+          saved.textContent = "已保存，下一轮生效。";
+          renderActions();
+        });
+
+        return function show(state) {
+          clearTimeout(catalogTimer);
+          original = state.original ?? "";
+          originalEffort = state.originalEffort ?? "";
+          effortValue = state.effort ?? "";
+          open = Boolean(state.open);
+          filter = Boolean(state.filter);
+          listState = state.list ?? "ready";
+          changeModel(state.value ?? "");
+          setCheck(state.check ?? "");
+          renderMenu();
+          if (state.effortOpen) openEffort();
+        };
+      }
+
+      const examples = [...document.querySelectorAll(".mock")].map(setup);
+      const scenario = document.querySelector("#scenario");
+      function showScenario() { examples.forEach((show) => show(states[scenario.value])); }
+      scenario.addEventListener("change", showScenario);
+      document.querySelectorAll("button[data-device]").forEach((button) => {
+        button.addEventListener("click", () => {
+          document.querySelector("main").dataset.device = button.dataset.device;
+          document.querySelectorAll("button[data-device]").forEach((choice) => {
+            choice.setAttribute("aria-pressed", String(choice === button));
+          });
+        });
+      });
+      showScenario();
+    </script>
+  </body>
+</html>
