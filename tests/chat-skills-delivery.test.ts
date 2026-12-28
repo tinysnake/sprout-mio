@@ -37,7 +37,7 @@ const direct = chats.createDirectChat(project.id, agent.id, ctx);
 const scope = resolveSkillScope(project.id, ctx);
 mkdirSync(join(scope.resourceCwd, ".git"), { recursive: true });
 const skill = (name: string, body: string) => {
-  const path = join(scope.resourceCwd, ".pi/skills", name);
+  const path = join(scope.profileDir, "skills", name);
   mkdirSync(path, { recursive: true });
   writeFileSync(
     join(path, "SKILL.md"),
@@ -131,19 +131,17 @@ it("real process prompt and steer expand fresh skill blocks without changing sto
 it("disabled, missing, unavailable and over-limit preparation never forge delivery or rewrite persisted spans", async () => {
   const saved = send("📖skill-proof-one 📖unknown-proof");
   const opened = await prepareInheritedResources(project.id, ctx);
-  process.env.SPROUT_PI_INHERIT_HOST_RESOURCES = "0";
   const disabled = await preparePiMessage(
     { projectId: project.id, chatId: direct.chat.id, messageId: saved.id },
-    opened,
+    { kind: "disabled" },
     ctx,
   );
   expect(disabled.text).toBe(saved.body);
   expect(disabled.warnings.map((w) => w.reason)).toEqual([
-    "inheritance_disabled",
-    "inheritance_disabled",
+    "resources_disabled",
+    "resources_disabled",
   ]);
-  delete process.env.SPROUT_PI_INHERIT_HOST_RESOURCES;
-  rmSync(join(scope.resourceCwd, ".pi/skills/skill-proof-one"), { recursive: true });
+  rmSync(join(scope.profileDir, "skills/skill-proof-one"), { recursive: true });
   const removed = await preparePiMessage(
     { projectId: project.id, chatId: direct.chat.id, messageId: saved.id },
     opened,
@@ -207,6 +205,6 @@ it("disabled, missing, unavailable and over-limit preparation never forge delive
   expect(input).toMatchObject({ messageId: huge.id, disposition: "pending" });
   expect(input?.deliveredAt).toBeUndefined();
   console.log(
-    "PASS delivery failures: off=0, deleted/unknown skill, catalog failure, ordinary no-scan path, 256KiB rejection without prompt or receipt",
+    "PASS delivery failures: disabled resources, deleted/unknown skill, catalog failure, ordinary no-scan path, 256KiB rejection without prompt or receipt",
   );
 });

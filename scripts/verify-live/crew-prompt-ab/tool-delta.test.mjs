@@ -18,7 +18,7 @@ function ledger() {
       role,
       status: "completed",
       thinkingEffective: "low",
-      inheritHostResources: false,
+      resourcesEnabled: true,
       systemPromptChars: 200 - i * 100,
       systemPromptHashes: [String(i + 1).repeat(64)],
       availableTools: i
@@ -82,14 +82,14 @@ test("allowing tool delta preserves every other comparison gate", () => {
   const rows = ledger();
   rows[1].runs[0].systemPromptChars = rows[0].runs[0].systemPromptChars;
   rows[1].runs[0].thinkingEffective = "high";
-  rows[1].runs[0].inheritHostResources = true;
+  rows[1].runs[0].resourcesEnabled = false;
   rows[1].runs[0].systemPromptHashes = rows[0].runs[0].systemPromptHashes;
   rows.push({ ...structuredClone(rows[0]), head: "3".repeat(40), repeat: 2 });
   const strict = comparisonReasons(rows, { dry: true, allowToolDelta: false });
   for (const reason of [
     "system prompt character counts overlap for trim/lead",
     "effective thinking levels differ for trim/lead",
-    "host resource inheritance was not disabled",
+    "project profile resources were not enabled",
     "missing or unstable resolved commit SHA",
     "observed system prompt hashes match for trim/lead",
   ])

@@ -71,6 +71,7 @@ export const projectProfileSchema = z.object({
   gitRemote: gitRemote.optional(),
   defaultBranch,
   workDirectory: workDirectory.optional(),
+  globalSkillsEnabled: z.boolean(),
   environmentKind: environmentKindSchema,
   containerImage: z.string().optional(),
   updatedAt: z.iso.datetime(),

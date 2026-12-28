@@ -404,6 +404,7 @@ describe("Project Pi profile 隔离", () => {
     const snapshot = await openRunner();
     expect(snapshot.provider).toBe("fixture-local");
     expect(snapshot.model).toBe("plain");
+    expect(snapshot.resources.resourcesEnabled).toBe(true);
     expect(snapshot.resources.profileDir).toBe(profileDir);
     expect(snapshot.resources.hostAgentDir).toBe(hostDir);
     expect(snapshot.resources.agentDir).toBe(join(workspace, ".sprout-pi"));

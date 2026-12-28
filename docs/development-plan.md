@@ -24,7 +24,7 @@
 
 2026-11 起，Group、公共频道、对话接续与唤醒判定已由 Crew 取代并删除，历史章节里的相关名称只用于追溯；现行范围见 [核心范围](core-scope.md)。
 
-P3 之后又合入了宿主 skills 默认继承（`7416b1b`）及正文内联技能标记与候选插入（`1cfa15f`）。当前实现入口是 `src/server/pi-host/skills.ts` 和 `src/server/message-skills.ts`。这些增量不追改 P3 当时的验收，也没有在本次归档中重新验证。产品范围继续由 [核心范围](core-scope.md)维护。
+P3 之后又合入了正文内联技能标记与候选插入（`1cfa15f`）；Pi 技能来源后来由 Phase 2 改为 Project 隔离：Project profile `skills/`、工作区 `.agents/skills`，以及默认关闭的 per-Project 全局技能开关（仅宿主 agentDir `skills/` 与 `~/.agents/skills`），并提供简单 ZIP/npx 安装。当前实现入口是 `src/domain/project-skills.ts`、`src/server/pi-host/skills.ts`、`src/server/project-skills-install.ts` 与 `src/server/message-skills.ts`；历史宿主 skills 默认继承（`7416b1b`）与 `SPROUT_PI_INHERIT_HOST_RESOURCES` 已移除。这些增量不追改 P3 当时的验收，也没有在本次归档中重新验证。产品范围继续由 [核心范围](core-scope.md)维护。
 
 ## 遗留与未验证项
 

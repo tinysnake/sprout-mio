@@ -188,7 +188,7 @@ function evidenceFixture(root) {
             sessionFile: file,
             profile: { id: "lead-profile" },
             tools: ["read", "bash"],
-            resources: { systemPromptChars: 100, inheritHostResources: false },
+            resources: { systemPromptChars: 100, resourcesEnabled: true },
           },
         },
       ],
@@ -276,7 +276,7 @@ const run = (role = "lead", hash = "a".repeat(64)) => ({
   role,
   systemPromptChars: 10,
   availableTools: ["read", "bash"],
-  inheritHostResources: false,
+  resourcesEnabled: true,
   thinkingRequested: "low",
   thinkingEffective: "low",
   systemPromptHashes: [hash],
@@ -312,7 +312,7 @@ test("comparison rejects equal commits, same hashes, missing fields and tool mis
     { runs: [{ ...run(), availableTools: null }] },
     { runs: [{ ...run(), availableTools: ["read"] }] },
     { runs: [{ ...run(), systemPromptHashes: null }] },
-    { runs: [{ ...run(), inheritHostResources: true }] },
+    { runs: [{ ...run(), resourcesEnabled: false }] },
   ]) {
     const rows = pair();
     rows[1] = { ...rows[1], ...patch };

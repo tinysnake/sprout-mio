@@ -303,8 +303,8 @@ async function open(config) {
     config.projectContext === undefined
       ? undefined
       : projectContextSchema.parse(config.projectContext);
-  const inheritHostResources = !isChatSide && config.resources.kind === "enabled";
-  const inheritedPaths = inheritHostResources
+  const resourcesEnabled = config.resources.kind === "enabled";
+  const inheritedPaths = resourcesEnabled
     ? { skills: config.resources.skillPaths, prompts: config.resources.promptPaths }
     : { skills: [], prompts: [] };
   const workingSessionProjectExtensions = !isChatSide ? (config.projectExtensions ?? []) : [];
@@ -412,7 +412,7 @@ async function open(config) {
     noThemes: true,
     noContextFiles: true,
     additionalExtensionPaths: workingSessionProjectExtensions,
-    // 开关只搬 skills 与 prompt templates。extensions / themes / context files 仍然关闭：
+    // 只搬有效 skills 与 profile prompt templates。extensions / themes / context files 仍然关闭：
     // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
     additionalPromptTemplatePaths: inheritedPaths.prompts,
@@ -715,7 +715,7 @@ async function open(config) {
       loader: basename(fileURLToPath(import.meta.url)).replace(/\.mjs$/, ""),
       runtime: { node: process.versions.node, pi: pkg.version ?? "unknown" },
       host: {
-        inheritHostResources,
+        resourcesEnabled,
         extensions: extensions.extensions.map((extension) =>
           extension.path.replace(/^<inline:(.*)>$/, "$1"),
         ),
@@ -768,7 +768,7 @@ async function open(config) {
         extension.path.replace(/^<inline:(.*)>$/, "$1"),
       ),
       resources: {
-        inheritHostResources,
+        resourcesEnabled,
         agentDir: loaderOptions.agentDir,
         hostAgentDir: config.agentDir,
         profileDir: config.profileDir,

@@ -14,7 +14,7 @@ export const messageSkillSpanSchema = z
   .refine((span) => span.end > span.start);
 export type MessageSkillSpan = Readonly<z.infer<typeof messageSkillSpanSchema>>;
 export const chatSkillChoicesSchema = z.object({
-  state: z.enum(["ready", "disabled", "unavailable"]),
+  state: z.enum(["ready", "unavailable"]),
   items: z.array(skillOptionSchema),
 });
 export type ChatSkillChoices = z.infer<typeof chatSkillChoicesSchema>;

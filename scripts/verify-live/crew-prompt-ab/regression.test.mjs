@@ -193,7 +193,7 @@ test("live and dry comparisons reject any shared prompt length, including across
       role: "worker",
       systemPromptChars: count,
       availableTools: ["read"],
-      inheritHostResources: false,
+      resourcesEnabled: true,
       thinkingRequested: "low",
       thinkingEffective: "low",
       systemPromptHashes: [arm.toLowerCase().repeat(64)],

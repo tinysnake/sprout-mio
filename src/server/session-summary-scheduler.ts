@@ -1,5 +1,4 @@
 import { eq } from "drizzle-orm";
-import type { InheritedResources } from "../contracts/skill";
 import type { SessionSummaryRunnerOutcome } from "../contracts/session-continuity";
 import { SESSION_SUMMARY_INPUT_THRESHOLD_TOKENS } from "../contracts/session-continuity";
 import { db } from "../db";
@@ -62,27 +61,6 @@ export type SessionSummarySchedulerOptions = {
   onError?: (error: unknown) => void;
 };
 
-function resourcesOf(value: unknown): InheritedResources | null {
-  if (!value || typeof value !== "object") return null;
-  const record = value as Record<string, unknown>;
-  if (record.kind === "disabled") return { kind: "disabled" };
-  if (
-    record.kind === "enabled" &&
-    typeof record.skillRevision === "string" &&
-    Array.isArray(record.skillPaths) &&
-    record.skillPaths.every((path) => typeof path === "string") &&
-    Array.isArray(record.promptPaths) &&
-    record.promptPaths.every((path) => typeof path === "string")
-  )
-    return {
-      kind: "enabled",
-      skillRevision: record.skillRevision,
-      skillPaths: record.skillPaths,
-      promptPaths: record.promptPaths,
-    };
-  return null;
-}
-
 async function buildSummaryOpenSession(job: SessionSummaryJob, now: number): Promise<OpenSession> {
   const run = db.select().from(agentRun).where(eq(agentRun.id, job.replyRunId)).get();
   if (!run) throw new Error("摘要对应的原 run 不存在");
@@ -94,18 +72,14 @@ async function buildSummaryOpenSession(job: SessionSummaryJob, now: number): Pro
     .where(eq(project.id, job.projectId))
     .get();
   if (!projectRow) throw new Error("摘要对应的 Project 不存在");
-  let resources = resourcesOf(snapshot.resourcesInput);
-  let projectExtensions = snapshot.projectExtensions;
-  let projectMcpConfigPath = snapshot.projectMcpConfigPath;
-  if (!resources || (job.side !== "chat" && projectMcpConfigPath === undefined)) {
-    const sideRuntime = await resolveSideRuntime(job.side, job.projectId, {
-      userId: projectRow.createdBy,
-      requestId: `summary:${job.usageId}`,
-    });
-    resources ??= sideRuntime.resources;
-    projectExtensions ??= sideRuntime.projectExtensions;
-    projectMcpConfigPath ??= sideRuntime.projectMcpConfigPath;
-  }
+  // 重新解析当前有效 skills，不重放旧快照中的技能路径。
+  const sideRuntime = await resolveSideRuntime(job.side, job.projectId, {
+    userId: projectRow.createdBy,
+    requestId: `summary:${job.usageId}`,
+  });
+  const resources = sideRuntime.resources;
+  const projectExtensions = snapshot.projectExtensions ?? sideRuntime.projectExtensions;
+  const projectMcpConfigPath = snapshot.projectMcpConfigPath ?? sideRuntime.projectMcpConfigPath;
   const { sessionDirectory } = ensurePiSessionDirectory(job.scheduleInstanceId);
   return {
     type: "open",

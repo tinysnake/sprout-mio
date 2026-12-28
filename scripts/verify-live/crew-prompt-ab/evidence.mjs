@@ -186,7 +186,7 @@ export function factsFrom(e, chatId, artifactFiles = [], requiredDelegationArtif
       role: r.chatId === chatId ? "lead" : "worker",
       systemPromptChars: r.configSnapshot?.resources?.systemPromptChars ?? null,
       availableTools: r.configSnapshot?.tools ?? null,
-      inheritHostResources: r.configSnapshot?.resources?.inheritHostResources ?? null,
+      resourcesEnabled: r.configSnapshot?.resources?.resourcesEnabled ?? null,
       cwd: r.configSnapshot?.cwd ?? null,
       finalReplyText: (
         messages.findLast((x) => x.message.stopReason === "stop")?.message.content ?? []

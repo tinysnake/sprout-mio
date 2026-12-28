@@ -74,6 +74,7 @@ function toProjectProfile(row: typeof projectProfile.$inferSelect): ProjectProfi
     ...(row.gitRemote === null ? {} : { gitRemote: row.gitRemote }),
     defaultBranch: row.defaultBranch,
     ...(row.workDirectory === null ? {} : { workDirectory: row.workDirectory }),
+    globalSkillsEnabled: row.globalSkillsEnabled,
     environmentKind: row.environmentKind,
     ...(image ? { containerImage: image } : {}),
     updatedAt: row.updatedAt.toISOString(),
@@ -88,6 +89,7 @@ export function getProjectProfile(projectId: string, ctx: ProjectContext): Proje
     : {
         projectId,
         defaultBranch: "main",
+        globalSkillsEnabled: false,
         environmentKind: "remote_machine",
         updatedAt: project.updatedAt,
       };

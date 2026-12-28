@@ -49,7 +49,7 @@ const count = (table: string) =>
 it("syntax spans freeze for human, authenticated remote sender and settled Agent replies, atomically and without catalog", async () => {
   const { resolveSkillScope, readSkillCatalog } = await import("../src/server/pi-host/skills");
   const scope = resolveSkillScope(project.id, ctx);
-  const skillDir = join(scope.resourceCwd, ".pi/skills/missing");
+  const skillDir = join(scope.resourceCwd, ".agents/skills/missing");
   mkdirSync(skillDir, { recursive: true });
   const skillFile = join(skillDir, "SKILL.md");
   writeFileSync(skillFile, "---\nname: missing\ndescription: frozen fixture\n---\nold body");
@@ -89,10 +89,8 @@ it("syntax spans freeze for human, authenticated remote sender and settled Agent
   expect(html()).toBe(before);
   rmSync(skillDir, { recursive: true });
   expect((await readSkillCatalog(scope, "fresh")).byName.has("renamed")).toBe(false);
-  process.env.SPROUT_PI_INHERIT_HOST_RESOURCES = "false";
   expect(read().skills).toEqual(saved.skills);
   expect(html()).toBe(before);
-  delete process.env.SPROUT_PI_INHERIT_HOST_RESOURCES;
 
   const rows = [
     count("message"),

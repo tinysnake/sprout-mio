@@ -345,6 +345,9 @@ export const projectProfile = sqliteTable(
     gitRemote: text("git_remote"),
     defaultBranch: text("default_branch").notNull().default("main"),
     workDirectory: text("work_directory"),
+    globalSkillsEnabled: integer("global_skills_enabled", { mode: "boolean" })
+      .notNull()
+      .default(false),
     environmentKind: text("environment_kind", { enum: ENVIRONMENT_KINDS })
       .notNull()
       .default("remote_machine"),
@@ -361,6 +364,10 @@ export const projectProfile = sqliteTable(
     check(
       "project_profile_environment_kind_check",
       sql`${table.environmentKind} IN ('remote_machine', 'localmachine', 'container', 'worktree')`,
+    ),
+    check(
+      "project_profile_global_skills_enabled_check",
+      sql`typeof(${table.globalSkillsEnabled}) = 'integer' AND ${table.globalSkillsEnabled} IN (0, 1)`,
     ),
     check(
       "project_profile_environment_revision_check",
