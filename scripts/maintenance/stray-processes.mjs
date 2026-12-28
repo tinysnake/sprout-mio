@@ -103,8 +103,7 @@ export function classifyKind(command) {
   if (/dist\/worker\/main\.js\b/.test(command)) return "worker";
   if (/scripts\/verify\//.test(command)) return "verify";
   if (/scripts\/pi-host-runner\.mjs\b|scripts\/verify\.sh\b/.test(command)) return "harness";
-  if (/scripts\/(?:dev|browser|diagnostics|maintenance)\//.test(command))
-    return "harness";
+  if (/scripts\/(?:dev|browser|diagnostics|maintenance)\//.test(command)) return "harness";
   if (
     /node_modules\/(?:\.bin\/)?(?:playwright|playwright-core)\b|node_modules\/@playwright\b/.test(
       command,
