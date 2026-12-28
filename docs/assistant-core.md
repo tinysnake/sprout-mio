@@ -48,7 +48,7 @@ Core 使用真实迁移的 SQLite、runtime grant 与生命周期，覆盖 side 
 
 ## 工作侧交办与回传
 
-`sprout_dispatch` 将交办写入同一 DM 的普通工作侧 run。每个 Chat 对同一 Profile 只创建一个 instance。对话侧与工作侧分别排队和续接，会话首次使用 `<instanceId>-chat` 和 `<instanceId>`，后续各自复用该侧会话。Profile 用 `model/effort` 保存工作侧配置，用 `chat_side_model/chat_side_effort` 保存对话侧配置。工作侧优先使用自己的配置，其次沿用对话侧模型配置，均为空时使用 Pi 默认值。
+`sprout_dispatch` 将交办写入同一 DM 的普通工作侧 run。每个 Chat 对同一 Profile 只创建一个 instance。对话侧与工作侧分别排队和续接，会话首次使用 `<instanceId>-chat` 和 `<instanceId>`，后续各自复用该侧会话。Profile 用 `model/effort` 保存工作侧配置，用 `chat_side_model/chat_side_effort` 保存对话侧配置。工作侧优先使用自己的工作侧配置，留空时使用 Pi 默认值；对话侧优先使用自己的配置，对话模型留空时连同思考强度沿用工作侧配置，两侧均为空时使用 Pi 默认值。
 
 工作侧工具活动和回复流独立保存到工作记录，按来源 run 展示在原 DM 的对话侧回复下方。Human 可展开活动和查看回复全文。普通协作、系统事件、话题与 Crew 的工作侧回复保留在各自 Chat。
 

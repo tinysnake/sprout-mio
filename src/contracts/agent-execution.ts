@@ -18,13 +18,11 @@ export function sideForChatRun(profile: AgentExecutionProfile): AgentSide {
 export function resolveSideModel(profile: AgentExecutionProfile, side: AgentSide): SideModel {
   if (side === AGENT_SIDE.chat) {
     if (!profile.chatSideEnabled) throw new Error("Agent profile 缺少对话侧配置");
-    return { model: profile.chatSideModel, effort: profile.chatSideEffort };
-  }
-  if (!profile.chatSideEnabled || profile.model) {
+    // 对话侧优先使用自己的配置；留空时与工作侧配置相同。
+    if (profile.chatSideModel) {
+      return { model: profile.chatSideModel, effort: profile.chatSideEffort };
+    }
     return { model: profile.model, effort: profile.effort };
   }
-  return {
-    model: profile.chatSideModel,
-    effort: profile.chatSideModel ? profile.chatSideEffort : null,
-  };
+  return { model: profile.model, effort: profile.effort };
 }

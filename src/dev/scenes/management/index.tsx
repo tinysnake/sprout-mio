@@ -286,18 +286,33 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
     if (fail) return demoFailure("forbidden", "没有修改此 profile 的权限。");
     const jobTitle = draft.jobTitle.trim();
     const description = draft.description.trim();
-    const model = draft.model.trim();
-    const effort = draft.effort.trim();
+    const workingModel = draft.workingModel.trim();
+    const workingEffort = draft.workingEffort.trim();
+    const chatModel = draft.chatModel.trim();
+    const chatEffort = draft.chatEffort.trim();
     const next: AgentProfile = {
       ...editingProfile,
       name: draft.name,
       jobTitle: jobTitle || undefined,
       description: description || undefined,
       persona: draft.persona,
-      model: model || undefined,
-      effort: effort || undefined,
       updatedAt: new Date().toISOString(),
     };
+    if (editingProfile.chatSideEnabled) {
+      if (workingModel) next.workingModel = workingModel;
+      else delete next.workingModel;
+      if (workingEffort) next.workingEffort = workingEffort;
+      else delete next.workingEffort;
+      if (chatModel) next.model = chatModel;
+      else delete next.model;
+      if (chatEffort) next.effort = chatEffort;
+      else delete next.effort;
+    } else {
+      if (workingModel) next.model = workingModel;
+      else delete next.model;
+      if (workingEffort) next.effort = workingEffort;
+      else delete next.effort;
+    }
     setProfiles((current) => current.map((item) => (item.id === next.id ? next : item)));
     setStatus("演示：人设已保存，下一轮运行生效。");
     return demoSuccess(next);
