@@ -184,7 +184,7 @@ try {
     await page.fill("#name", "P6b 接线验收");
     await page.fill("#email", `p6b-wiring-${stamp}@example.test`);
     await page.fill("#password", randomBytes(18).toString("hex"));
-    await page.fill("##confirmPassword", await page.inputValue("#password"));
+    await page.fill("#confirmPassword", await page.inputValue("#password"));
     await page.click('[data-testid="setup-submit"]');
     await page.waitForURL((url) => /^\/projects\/prj_[0-9a-f]{8,16}\/chats$/.test(url.pathname), {
       timeout: 30000,

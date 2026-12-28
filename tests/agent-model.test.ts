@@ -1,0 +1,186 @@
+import { afterAll, describe, expect, it } from "vite-plus/test";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+const { sdkRoot } = await import(new URL("../scripts/pi-host-skills.mjs", import.meta.url).href);
+const { createPiModelRuntime } = await import(
+  new URL("../scripts/pi-model-runtime.mjs", import.meta.url).href
+);
+const { createAgentModelCatalogReader, readAgentModelCatalog, testAgentModel } =
+  await import("../src/server/pi-host/models");
+
+const directory = mkdtempSync(join(tmpdir(), "agent-model-"));
+const sourceAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
+const agentDir = join(directory, "agent");
+mkdirSync(join(agentDir, "bin"), { recursive: true });
+symlinkSync(join(sdkRoot(sourceAgentDir), "dist", "cli.js"), join(agentDir, "bin", "pi"));
+const model = (id: string, thinkingLevelMap?: Record<string, string | null>) => ({
+  id,
+  name: id,
+  api: "openai-completions",
+  baseUrl: "http://127.0.0.1:1/v1",
+  reasoning: thinkingLevelMap !== undefined,
+  input: ["text"],
+  cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+  contextWindow: 32000,
+  maxTokens: 2000,
+  ...(thinkingLevelMap === undefined ? {} : { thinkingLevelMap }),
+  compat: { supportsDeveloperRole: false },
+});
+writeFileSync(
+  join(agentDir, "models.json"),
+  JSON.stringify({
+    providers: {
+      "fixture-local": {
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions",
+        models: [
+          model("deepseek-v4.1-flash", {
+            off: null,
+            minimal: null,
+            low: "low",
+            medium: null,
+            high: "high",
+            xhigh: null,
+            max: "max",
+          }),
+          model("plain"),
+        ],
+      },
+      "fixture-noauth": {
+        baseUrl: "http://127.0.0.1:1/v1",
+        api: "openai-completions",
+        models: [model("hidden")],
+      },
+    },
+  }),
+);
+writeFileSync(
+  join(agentDir, "settings.json"),
+  JSON.stringify({
+    defaultProvider: "fixture-local",
+    defaultModel: "deepseek-v4.1-flash",
+    defaultThinkingLevel: "off",
+  }),
+);
+writeFileSync(
+  join(agentDir, "auth.json"),
+  JSON.stringify({ "fixture-local": { type: "api_key", key: "fixture-local-key" } }),
+);
+const scriptEnv = () => {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  delete env.SPROUT_PI_PROVIDER_ROOT;
+  return env;
+};
+const runScript = (name: string, input: unknown) =>
+  execFileSync(process.execPath, [`scripts/${name}`], {
+    input: JSON.stringify(input) + "\n",
+    encoding: "utf8",
+    env: scriptEnv(),
+    timeout: 15_000,
+  });
+
+afterAll(() => rmSync(directory, { recursive: true, force: true }));
+
+describe("宿主 Pi 模型目录", () => {
+  it("catalog 脚本只列出已配置凭据的 chat 模型，并保留 Pi 支持的档位（含 max）", () => {
+    const wire = JSON.parse(runScript("pi-model-catalog.mjs", { agentDir }));
+    expect(wire.models).toEqual([
+      { value: "fixture-local/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
+      { value: "fixture-local/plain", efforts: ["off"] },
+    ]);
+    const deepseek = wire.models.find(
+      (item: { value: string }) => item.value === "fixture-local/deepseek-v4.1-flash",
+    );
+    expect(deepseek.efforts).toContain("max");
+    expect(wire.models.some((item: { value: string }) => item.value.includes("hidden"))).toBe(
+      false,
+    );
+  });
+
+  it("readAgentModelCatalog 读取脚本结果并校验 shape", async () => {
+    const models = await readAgentModelCatalog({ agentDir });
+    expect(models.map((item) => item.value)).toEqual([
+      "fixture-local/deepseek-v4.1-flash",
+      "fixture-local/plain",
+    ]);
+    expect(models[0]?.efforts).toEqual(["low", "high", "max"]);
+  });
+
+  it("目录缓存按 agentDir 复用 60s、合并并发请求且不缓存失败", async () => {
+    const fixture = { value: "fixture-local/plain", efforts: ["off" as const] };
+    let clock = 1_000;
+    let calls = 0;
+    let release: (() => void) | undefined;
+    let failure: Error | undefined;
+    const reader = createAgentModelCatalogReader({
+      now: () => clock,
+      run: async () => {
+        calls += 1;
+        if (failure) {
+          const error = failure;
+          failure = undefined;
+          throw error;
+        }
+        if (calls === 1) await new Promise<void>((resolve) => (release = resolve));
+        return [fixture];
+      },
+    });
+    const first = reader({ agentDir });
+    const second = reader({ agentDir });
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    expect(calls).toBe(1);
+    release?.();
+    await expect(Promise.all([first, second])).resolves.toEqual([[fixture], [fixture]]);
+    clock += 30_000;
+    await expect(reader({ agentDir })).resolves.toEqual([fixture]);
+    expect(calls).toBe(1);
+    clock += 30_001;
+    await expect(reader({ agentDir })).resolves.toEqual([fixture]);
+    expect(calls).toBe(2);
+    clock += 60_001;
+    failure = new Error("temporary");
+    await expect(reader({ agentDir })).rejects.toThrow("temporary");
+    await expect(reader({ agentDir })).resolves.toEqual([fixture]);
+    expect(calls).toBe(4);
+  });
+
+  it("运行时接受 max 档位，不再把 max 判为不支持", async () => {
+    const runtime = await createPiModelRuntime({
+      agentDir,
+      profile: { model: "fixture-local/deepseek-v4.1-flash", effort: "max" },
+    });
+    try {
+      expect(runtime.model.provider).toBe("fixture-local");
+      expect(runtime.model.id).toBe("deepseek-v4.1-flash");
+      expect(runtime.thinking).toBe("max");
+    } finally {
+      await runtime.runtime.dispose();
+    }
+  });
+});
+
+describe("测试模型脚本", () => {
+  it("对不存在的模型或未配置凭据的 provider 快速返回 available:false 且不请求网络", () => {
+    for (const candidate of ["fixture-local/does-not-exist", "fixture-noauth/hidden"]) {
+      const started = Date.now();
+      const output = runScript("pi-model-test.mjs", { agentDir, model: candidate });
+      expect(output).toBe(JSON.stringify({ available: false }) + "\n");
+      expect(Date.now() - started).toBeLessThan(10_000);
+    }
+  });
+
+  it("server testAgentModel 对不存在模型返回 available:false", async () => {
+    const previous = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    try {
+      await expect(testAgentModel("fixture-local/does-not-exist")).resolves.toEqual({
+        available: false,
+      });
+    } finally {
+      if (previous === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = previous;
+    }
+  });
+});

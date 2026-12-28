@@ -164,6 +164,10 @@ try {
   const admin = await seedTestAccount(environment, 'project-verifier', { name: 'Project verifier', email, password })
   writeCurlCookieJar(join(directory, 'cookies.txt'), admin.cookie)
   pass('fixture seed 管理员并保存会话 cookie', { cookies: 'cookies.txt' })
+  // HTTP 验收会以管理员身份创建 Project；浏览器验收用独立账号，列表才从默认 Project 起步。
+  const browserEmail = 'project-flow@example.test'
+  const browserPassword = randomBytes(24).toString('hex')
+  await seedTestAccount(environment, 'project-flow', { name: 'Project 验收', email: browserEmail, password: browserPassword })
   const unfiltered = await curl(`${base}/api/diagnostics`, 'diagnostics-unfiltered', { cookie: true })
   assert.equal(unfiltered.status, 400, unfiltered.text)
   assert.equal(unfiltered.body.error.code, 'validation_failed')
@@ -221,7 +225,7 @@ try {
 
   assert(statSync(join('.verify', 'e-project', 'project.sqlite')).size > 0, '真实 SQLite 文件必须存在')
   if (process.env.SPROUT_SKIP_BROWSER !== '1') {
-    const browser = await bounded(launch(process.execPath, ['scripts/browser/project-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: email, SPROUT_TEST_PASSWORD: password }), 300000)
+    const browser = await bounded(launch(process.execPath, ['scripts/browser/project-flow.mjs'], 'browser.log', { ...environment, BASE_URL: base, SPROUT_TEST_EMAIL: browserEmail, SPROUT_TEST_PASSWORD: browserPassword }), 300000)
     assert.equal(browser.code, 0, `浏览器流程失败；见 browser.log:\n${readFileSync(join(directory, 'browser.log'), 'utf8')}`)
     pass('真实 Chromium 流程', { log: 'browser.log', screenshots: `${process.env.SPROUT_UI_EVIDENCE_DIR ?? '.verify/e-project/evidence'}/*.png` })
   } else {

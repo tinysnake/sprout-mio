@@ -134,24 +134,57 @@ await check("create_agent_and_open_detail", async () => {
 
 await check("profile_options_configurable_and_object_isolated", async () => {
   const firstId = page.agentProfileId;
-  // 空配置 → 自定义 model → 保存 → 再清空，全部走真实 updateAgentProfile。
+  // 空配置 → 输入真实 model 并选择 effort → 保存 → 再清空，全部走真实 updateAgentProfile。
   await page.goto(`${BASE}/agents/${firstId}`, { waitUntil: "domcontentloaded" });
-  await test("agent-edit-model").waitFor();
-  const modeBefore = await test("agent-edit-model").inputValue();
-  await test("agent-edit-model").selectOption("custom");
-  await test("agent-edit-model-custom").fill("demo-model-z");
+  const model = test("agent-edit-model");
+  await model.waitFor();
+  const effort = test("agent-edit-effort");
+  await effort.waitFor();
+  const modeBefore = await model.inputValue();
+  const chosenModel = "magpie/auto/hy4-flash";
+  await model.fill(chosenModel);
+  await model.press("Enter");
+  await page.waitForFunction(
+    () => {
+      const trigger = document.querySelector('[data-testid="agent-edit-effort"]');
+      return trigger !== null && !trigger.hasAttribute("disabled");
+    },
+    undefined,
+    { timeout: 20000 },
+  );
+  await effort.click();
+  await test("agent-edit-effort-popup").waitFor({ state: "visible" });
+  await page.locator('[data-testid="agent-edit-effort-option"][data-value="high"]').click();
+  await test("agent-edit-effort-popup").waitFor({ state: "hidden" });
+  const chosenEffort = (await effort.innerText()).trim();
   await test("agent-edit-save").click();
   await test("agent-edit-saved").waitFor({ timeout: 20000 });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await test("agent-edit-model-custom").waitFor({ timeout: 20000 });
-  const persisted = await test("agent-edit-model-custom").inputValue();
-  await test("agent-edit-model").selectOption("default");
+  await model.waitFor({ timeout: 20000 });
+  const persisted = await model.inputValue();
+  const persistedEffort = (await effort.innerText()).trim();
+
+  // 未知模型走真实测试脚本，应快速给出失败反馈且不依赖线上模型调用。
+  await model.fill("custom/nonexistent-model-for-check");
+  await model.press("Enter");
+  const unknownEffortDisabled = await effort.isDisabled();
+  await test("agent-edit-model-test").click();
+  await page.waitForFunction(
+    () =>
+      (
+        document.querySelector('[data-testid="agent-edit-model-feedback"]')?.textContent ?? ""
+      ).includes("模型测试失败"),
+    undefined,
+    { timeout: 25000 },
+  );
+  const failedTest = await test("agent-edit-model-feedback").innerText();
+  await test("agent-edit-model-clear").click();
   await test("agent-edit-save").click();
   await test("agent-edit-saved").waitFor({ timeout: 20000 });
   await page.reload({ waitUntil: "domcontentloaded" });
-  await test("agent-edit-model").waitFor({ timeout: 20000 });
-  const cleared = await test("agent-edit-model").inputValue();
-  const clearedInput = await test("agent-edit-model-custom").count();
+  await model.waitFor({ timeout: 20000 });
+  const cleared = await model.inputValue();
+  const clearedInput = await test("agent-edit-model-clear").count();
   await shot("06-agent-options-cleared");
 
   // 对象隔离：在第一个 profile 留下草稿，切到另一个 profile，草稿必须换成对方的。
@@ -168,14 +201,18 @@ await check("profile_options_configurable_and_object_isolated", async () => {
   const backToFirst = await test("agent-edit-persona").inputValue();
   record(
     "profile_options_configurable_and_object_isolated",
-    modeBefore === "default" &&
-      persisted === "demo-model-z" &&
-      cleared === "default" &&
+    modeBefore === "" &&
+      persisted === chosenModel &&
+      persistedEffort === "high" &&
+      chosenEffort === "high" &&
+      unknownEffortDisabled &&
+      /模型测试失败/.test(failedTest) &&
+      cleared === "" &&
       clearedInput === 0 &&
       secondId !== firstId &&
       secondPersona !== "不应带到别的 profile" &&
       backToFirst === "验收后的人设，下一轮生效。",
-    `自定义 model 持久化=${persisted}，已清空回默认；切到 ${secondId} 得到其自身草稿，返回 ${firstId} 恢复自身值`,
+    `model=${persisted} / effort=${persistedEffort} 持久化，未知模型测试反馈失败，清空后为默认；切到 ${secondId} 得到其自身草稿，返回 ${firstId} 恢复自身值`,
   );
 });
 

@@ -94,6 +94,8 @@ export default defineConfig({
       "src/db/auth-schema.ts",
       // 证据快照按探针实际写出的字节保存，格式化成别的形状就和被验产物对不上了。
       "docs/r1/evidence/**",
+      // 人工评审过的设计稿按提交字节保留，避免格式化改写评审对象。
+      "docs/plans/agent-model-picker/index.html",
     ],
   },
   lint: {

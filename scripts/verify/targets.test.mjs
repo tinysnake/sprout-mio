@@ -94,6 +94,7 @@ await test("every gate and unit file has an explicit target; only split A/B over
     assert(!inventory.local.includes(id));
   }
   assert.deepEqual(validateUnitTargets(root).local, [
+    "tests/agent-model.test.ts",
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
     "tests/session-summary-pi.test.ts",

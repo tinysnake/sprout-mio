@@ -115,6 +115,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/stray-processes.test.ts",
   ],
   local: [
+    "tests/agent-model.test.ts",
     "tests/agent-prompt-runner.test.ts",
     "tests/assistant-watch-summary-pi.test.ts",
     "tests/session-summary-pi.test.ts",
