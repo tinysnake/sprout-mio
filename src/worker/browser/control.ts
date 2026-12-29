@@ -28,6 +28,7 @@ export class WorkerBrowserControlLoop {
   private readonly fetchImpl: typeof fetch;
   private session: WorkerSession | undefined;
   private stopped = false;
+  private readonly stopSignal = new AbortController();
   private abort: AbortController | undefined;
   private results: BrowserHostControlResult[] = [];
   private active = 0;
@@ -51,16 +52,18 @@ export class WorkerBrowserControlLoop {
   private delay(ms: number, signal?: AbortSignal): Promise<void> {
     if (this.stopped) return Promise.resolve();
     return new Promise((resolveDelay) => {
-      const timer = setTimeout(() => {
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const finish = () => {
+        if (timer) clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
-        resolveDelay();
-      }, ms);
-      timer.unref();
-      const onAbort = () => {
-        clearTimeout(timer);
+        this.stopSignal.signal.removeEventListener("abort", onAbort);
         resolveDelay();
       };
+      const onAbort = () => finish();
+      timer = setTimeout(finish, ms);
+      timer.unref();
       signal?.addEventListener("abort", onAbort, { once: true });
+      this.stopSignal.signal.addEventListener("abort", onAbort, { once: true });
     });
   }
 
@@ -153,6 +156,7 @@ export class WorkerBrowserControlLoop {
   async stop(): Promise<void> {
     if (this.stopped) return;
     this.stopped = true;
+    this.stopSignal.abort();
     this.abort?.abort();
     await this.running.catch(() => undefined);
   }

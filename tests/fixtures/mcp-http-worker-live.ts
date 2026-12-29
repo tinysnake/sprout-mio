@@ -146,6 +146,7 @@ const gateway = createServer(async (req, res) => {
       }
       data = exchangeWorker(input, ctx);
     } else if (req.url === "/api/worker/close") data = closeWorker(input, ctx);
+    else if (req.url === "/api/worker/browser") data = { commands: [] };
     else throw new Error("Unexpected Worker route");
     res
       .writeHead(200, { "Content-Type": "application/json" })

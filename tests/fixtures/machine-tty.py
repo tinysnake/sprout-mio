@@ -12,6 +12,7 @@ master, slave = pty.openpty()
 child = subprocess.Popen(sys.argv[2:], stdin=slave, stdout=slave, stderr=slave, close_fds=True)
 output = b""
 sent = False
+answered_browser = False
 deadline = time.monotonic() + 20
 try:
     while child.poll() is None and time.monotonic() < deadline:
@@ -27,6 +28,9 @@ try:
             assert not termios.tcgetattr(slave)[3] & termios.ECHO, "ticket input disables terminal echo"
             os.write(master, ticket + b"\n")
             sent = True
+        if sent and not answered_browser and b"Install it now?" in output:
+            os.write(master, b"n\n")
+            answered_browser = True
     child.wait(timeout=3)
     assert child.returncode == 0, "hidden init exits successfully"
     assert sent and ticket not in output, "ticket never appears in PTY transcript"

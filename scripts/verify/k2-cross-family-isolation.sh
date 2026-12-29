@@ -258,6 +258,7 @@ try {
     projectId: aProject.data.id,
     environmentKind: 'remote_machine',
     globalSkillsEnabled: false,
+    browserEnabled: true,
     ...aConfiguration,
     updatedAt: aSnapshot.config.updatedAt,
   })

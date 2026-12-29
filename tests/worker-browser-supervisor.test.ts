@@ -412,4 +412,41 @@ describe("worker BrowserHost supervisor", () => {
     });
     await runtime.shutdown();
   });
+
+  it("wakes pending polling backoff when stopped", async () => {
+    const stateDir = await tempState();
+    const runtime = new WorkerBrowserRuntime({ stateDir });
+    const session = {
+      machineId: newId(ID_PREFIXES.machine),
+      generation: 1,
+      bootId: newId(ID_PREFIXES.boot),
+      attemptId: randomUUID(),
+    };
+    let failedRequest: (() => void) | undefined;
+    const requested = new Promise<void>((resolveRequested) => {
+      failedRequest = resolveRequested;
+    });
+    const loop = startWorkerBrowserControlLoop({
+      identity: {
+        version: 1 as const,
+        server: "http://127.0.0.1:43123",
+        allowHttpOrigins: ["http://127.0.0.1:43123"],
+        machineId: session.machineId,
+        secret: randomBytes(32).toString("base64url"),
+      },
+      runtime,
+      waitMs: 1_000,
+      pollMs: 5,
+      fetchImpl: async () => {
+        failedRequest?.();
+        throw new Error("gateway unavailable");
+      },
+    });
+    loop.setSession(session);
+    await requested;
+    const startedAt = Date.now();
+    await loop.stop();
+    expect(Date.now() - startedAt).toBeLessThan(300);
+    await runtime.shutdown();
+  });
 });
