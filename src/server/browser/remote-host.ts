@@ -5,8 +5,9 @@ import { db } from "../../db";
 import { machineConnection } from "../../db/schema";
 import { environmentTargetForEnvironmentId } from "../environment-target";
 import { BrowserHostUnavailableError } from "../browser-host-supervisor";
-import { machineRuntimeContext, localBrowserHostForEnvironment } from "../runtime";
+import { machineRuntimeContext, localBrowserHostForEnvironment, runtimeSnapshot } from "../runtime";
 import { requestWorkerBrowser } from "../worker-browser-channel";
+import { containerBrowserHostForEnvironment } from "../container-browser-host";
 import type { BrowserHostClient } from "./broker";
 import type { BrowserAutomationRequest } from "../../contracts/browser-automation";
 
@@ -68,6 +69,12 @@ export function browserHostForEnvironment(environmentId: string): BrowserHostCli
   const target = environmentTargetForEnvironmentId(environmentId);
   if (target?.hostScope === "worker" && target.machineId !== null) {
     return new RemoteWorkerBrowserHost(environmentId, target.machineId);
+  }
+  if (target?.kind === "container") {
+    const serverEpoch = runtimeSnapshot().bootId;
+    return containerBrowserHostForEnvironment(environmentId, {
+      ...(serverEpoch === null ? {} : { serverEpoch }),
+    });
   }
   return localBrowserHostForEnvironment(environmentId);
 }

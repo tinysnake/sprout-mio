@@ -50,7 +50,7 @@ import {
   type BrowserAutomationUploadInput,
   type BrowserAutomationWaitForInput,
 } from "../contracts/browser-automation.ts";
-import { normalizeBrowserUrl } from "../domain/browser-url.ts";
+import { normalizeBrowserUrl, resolveBrowserTarget } from "../domain/browser-url.ts";
 import { BrowserHostControlInterrupted, BrowserHostOperationError } from "./errors.ts";
 import { checkBrowserNetworkUrl } from "./network-policy.ts";
 import { rawAsset } from "./raw-asset.ts";
@@ -1129,7 +1129,9 @@ export class BrowserTab {
   ): Promise<BrowserAutomationStatus | null> {
     this.assertNoDialogPending();
     const rawUrl =
-      input.url !== undefined ? normalizeBrowserUrl(input.url) : this.resolveTarget(input.target!);
+      input.url !== undefined
+        ? normalizeBrowserUrl(input.url)
+        : resolveBrowserTarget(input.target!);
     const readiness = input.readiness ?? "load";
     const timeout = Math.min(input.timeoutMs ?? timeoutMs, NAVIGATION_TIMEOUT_MS);
     this.loadError = undefined;
@@ -1179,18 +1181,6 @@ export class BrowserTab {
       }
       throw cause;
     }
-  }
-
-  private resolveTarget(target: NonNullable<BrowserAutomationNavigateInput["target"]>): string {
-    if (target.kind === "url") return normalizeBrowserUrl(target.url);
-    const protocol = target.protocol ?? "http";
-    const path =
-      target.path === undefined
-        ? "/"
-        : target.path.startsWith("/")
-          ? target.path
-          : `/${target.path}`;
-    return normalizeBrowserUrl(`${protocol}://localhost:${target.port}${path}`);
   }
 
   async snapshot(

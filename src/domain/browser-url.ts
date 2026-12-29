@@ -1,4 +1,5 @@
 import type { BrowserSearchEngine } from "../contracts/browser";
+import type { BrowserAutomationNavigateInput } from "../contracts/browser-automation";
 
 export type BrowserUrlNormalizationReason = "empty" | "parse" | "unsupported-protocol";
 
@@ -31,6 +32,16 @@ export function isBrowserUrlNormalizationError(
   error: unknown,
 ): error is BrowserUrlNormalizationError {
   return error instanceof BrowserUrlNormalizationError;
+}
+
+export function resolveBrowserTarget(
+  target: NonNullable<BrowserAutomationNavigateInput["target"]>,
+): string {
+  if (target.kind === "url") return normalizeBrowserUrl(target.url);
+  const protocol = target.protocol ?? "http";
+  const path =
+    target.path === undefined ? "/" : target.path.startsWith("/") ? target.path : `/${target.path}`;
+  return normalizeBrowserUrl(`${protocol}://localhost:${target.port}${path}`);
 }
 
 export function browserUrlProtocol(rawUrl: string): string | undefined {

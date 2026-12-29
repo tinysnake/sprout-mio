@@ -35,6 +35,7 @@ import { BrowserControlInterrupted, SessionControl } from "./session-control";
 
 export interface BrowserHostClient {
   request(request: BrowserAutomationRequest): Promise<unknown>;
+  close?(): Promise<void>;
 }
 
 export interface BrowserBrokerOptions {
@@ -279,6 +280,7 @@ export class BrowserBroker {
   private readonly now: () => number;
   private readonly idleMs: number;
   private readonly chats = new Map<string, BrowserChatState>();
+  private readonly hosts = new Map<string, Set<BrowserHostClient>>();
   private readonly idleTimer: ReturnType<typeof setInterval>;
   private epoch: string | null;
 
@@ -294,7 +296,16 @@ export class BrowserBroker {
   }
 
   private hostFor(environmentId: string): BrowserHostClient {
-    return this.options.hostForEnvironment(environmentId);
+    const host = this.options.hostForEnvironment(environmentId);
+    if (typeof host.close === "function") {
+      let hosts = this.hosts.get(environmentId);
+      if (!hosts) {
+        hosts = new Set();
+        this.hosts.set(environmentId, hosts);
+      }
+      hosts.add(host);
+    }
+    return host;
   }
 
   private chatState(environmentId: string, chatId: string): BrowserChatState {
@@ -1250,6 +1261,11 @@ export class BrowserBroker {
       if (chat.environmentId !== environmentId) continue;
       for (const tab of [...chat.tabs.values()]) this.detachTab(chat, tab);
     }
+    const hosts = this.hosts.get(environmentId);
+    this.hosts.delete(environmentId);
+    if (hosts) {
+      await Promise.allSettled([...hosts].map((host) => host.close?.()));
+    }
   }
 
   async close(): Promise<void> {
@@ -1258,5 +1274,8 @@ export class BrowserBroker {
       for (const tab of [...chat.tabs.values()]) this.detachTab(chat, tab);
       chat.listeners.clear();
     }
+    const hosts = [...this.hosts.values()].flatMap((set) => [...set]);
+    this.hosts.clear();
+    await Promise.allSettled(hosts.map((host) => host.close?.()));
   }
 }

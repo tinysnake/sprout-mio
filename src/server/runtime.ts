@@ -373,6 +373,8 @@ async function stopPiHostOnce(): Promise<void> {
   await stopAllLocalBrowserHosts();
   const { closeAllWorkerBrowserChannels } = await import("./worker-browser-channel");
   closeAllWorkerBrowserChannels();
+  const { closeAllContainerBrowserHosts } = await import("./container-browser-lifecycle");
+  await closeAllContainerBrowserHosts();
   const { stopActiveProjectExtensionInstalls } = await import("../domain/project-extension");
   stopActiveProjectExtensionInstalls();
   state.sessionSummary?.stop();

@@ -54,6 +54,17 @@ agent 请求沿用 sprout remote tool 流程，身份和 Project 由 run grant �
 - 截图、可访问性树、控制台和网络诊断都有大小上限。密码字段掩码，`data:` URI 载荷不进入快照。
 - BrowserHost 进程、context、profile 和录制文件归 environment 生命周期管理；环境释放和 runtime 停止时不得留下进程或临时文件。
 
+### Container BrowserHost 布局与能力约定
+
+容器内 BrowserHost 固定在 `/opt/sprout-browser` 提供，不改写用户镜像，也不在运行时下载。两种供给方式共用同一布局：
+
+- 固定 digest 镜像在 `/opt/sprout-browser` 直接包含 BrowserHost、固定版本 Chromium 和 Node 运行时。
+- 预装载命名 Docker volume 以只读方式挂载到 `/opt/sprout-browser`。项目容器设置 `container.browserVolume` 只接受本地 Docker 命名卷（`sprout.browser=true`、`sprout.browser.protocol=1` label，`local` driver），拒绝宿主路径、bind mount 和任意额外挂载。
+- `/opt/sprout-browser/metadata.json` 声明 `schemaVersion: 1`、`protocolVersion`、`platform: "linux"`、`arch`（`x64`/`arm64`）、与 server 一致的 `hostVersion`、固定版本 `browserVersion`，以及 `paths` 下安全相对路径 `node`、`entry`、`executable`。三个路径必须位于根内，且对容器 uid 可读/可执行；根目录还需提供 `node_modules/playwright-core`（与 BrowserHost 包内的运行时依赖一致）。
+- capability 探测在启动 BrowserHost 前校验容器状态、镜像、可选 volume、容器架构、metadata、协议版本、平台、版本和文件权限；任一项不满足返回 `unavailable` 与原因，不启动 BrowserHost，也不回退到宿主机。
+- BrowserHost 通过 `docker exec -i` 在容器内以容器 uid 启动，runtime/profile 根固定在容器临时目录 `/tmp/sprout-browser/<environmentId>`，使用容器内显式 executable 路径和 `--no-install`。容器已配置只读根、非 root、`--cap-drop ALL` 与 `no-new-privileges`，无法依赖嵌套 Chromium sandbox，因此容器内以 `--sandbox-disable` 启动，由容器边界承担隔离；容器网络策略保持原样（默认 `none`），容器内 `environment-port` 目标解析为 `http://localhost:<port>`。`/tmp` 使用 `256m` tmpfs，容纳 BrowserHost profile、下载和最长 50 MiB 的录制文件。
+- 容器释放、Broker 关闭和 server 关闭都停止 `docker exec`、终止容器内 BrowserHost/Chromium 进程并删除临时 runtime 根；`keep` 策略保留容器时同样清理。
+
 ## 交付单元
 
 每个单元单独提交，并在进入下一单元前完成自己的验证。
@@ -72,7 +83,7 @@ agent 请求沿用 sprout remote tool 流程，身份和 Project 由 run grant �
 
 验证使用真实 `chrome-headless-shell` 和真实测试页面。覆盖启动和退出、上下文隔离、沙箱和缺库诊断、snapshot 掩码、严格定位器、动作、evaluate、CDP、上传下载、录制和残留进程检查。
 
-PR 2 对 PR 3 / PR 5 的交接：产物是 `dist/browser-host/main.js`（`pnpm browser-host:build`），只通过父进程 stdio JSONL 通信，消息为 `hello` / `setup` / `response` 请求协议与 `request` / `shutdown` 客户端协议；本地 supervisor 客户端位于 `src/server/browser-host-supervisor.ts`。启动参数和 env 包括 `--environment-id` / `SPROUT_ENVIRONMENT_ID`、`--runtime-root` / `SPROUT_BROWSER_HOST_RUNTIME_ROOT`、`--executable` / `SPROUT_BROWSER_HOST_EXECUTABLE`（测试与安装器显式路径）、`--sandbox-disable` / `SPROUT_BROWSER_SANDBOX=0`、`--no-install` / `SPROUT_BROWSER_HOST_NO_INSTALL=1`、`--host-version`、`--server-epoch`。默认 runtime 根为 `<SPROUT_ENVIRONMENT_ROOT>/<environmentId>/browser`。PR 5 实现设置诊断中的 `sprout-worker browser setup` 命令（不得用 sudo 或安装系统包；只能使用 sprout runtime 目录内安装的固定版本 chrome-headless-shell 与宿主用户权限可完成的配置）；root 用户启动时除非显式 `SPROUT_BROWSER_SANDBOX=0` 否则拒绝沙箱启动，缺库与 AppArmor userns 限制返回对应 `setup.need`。
+PR 2 对 PR 3 / PR 5 的交接：产物是 `dist/browser-host/main.js` 与包含 `main.js` 和 `node_modules/playwright-core` 的 `dist/browser-host/host.zip`（`pnpm browser-host:build`），只通过父进程 stdio JSONL 通信，消息为 `hello` / `setup` / `response` 请求协议与 `request` / `shutdown` 客户端协议；本地 supervisor 客户端位于 `src/server/browser-host-supervisor.ts`。启动参数和 env 包括 `--environment-id` / `SPROUT_ENVIRONMENT_ID`、`--runtime-root` / `SPROUT_BROWSER_HOST_RUNTIME_ROOT`、`--executable` / `SPROUT_BROWSER_HOST_EXECUTABLE`（测试与安装器显式路径）、`--sandbox-disable` / `SPROUT_BROWSER_SANDBOX=0`、`--no-install` / `SPROUT_BROWSER_HOST_NO_INSTALL=1`、`--host-version`、`--server-epoch`。默认 runtime 根为 `<SPROUT_ENVIRONMENT_ROOT>/<environmentId>/browser`。PR 5 实现设置诊断中的 `sprout-worker browser setup` 命令（不得用 sudo 或安装系统包；只能使用 sprout runtime 目录内安装的固定版本 chrome-headless-shell 与宿主用户权限可完成的配置）；root 用户启动时除非显式 `SPROUT_BROWSER_SANDBOX=0` 否则拒绝沙箱启动，缺库与 AppArmor userns 限制返回对应 `setup.need`。
 
 ### PR 3 Browser session service
 

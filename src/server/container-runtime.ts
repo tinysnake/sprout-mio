@@ -1,10 +1,11 @@
 import { spawn, spawnSync } from "node:child_process";
-import type { ChildProcess } from "node:child_process";
+import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_process";
 import {
   PINNED_CONTAINER_IMAGE,
   PINNED_CONTAINER_IMAGE_MESSAGE,
 } from "../contracts/container-image";
 import type { AppErrorCode } from "../contracts/result";
+import { CONTAINER_BROWSER_ROOT } from "../contracts/container-browser";
 
 /**
  * Docker CLI adapter for the container provider. Every failure is one of the three
@@ -51,7 +52,7 @@ export type ContainerInspection = {
     Running: boolean;
     ExitCode: number;
   };
-  Mounts?: Array<{ Type?: string; Name?: string; Destination?: string }>;
+  Mounts?: Array<{ Type?: string; Name?: string; Destination?: string; RW?: boolean }>;
 };
 
 export type ContainerSpec = {
@@ -63,6 +64,13 @@ export type ContainerSpec = {
   pidsLimit: number;
   network: "none" | "egress";
   volumeName: string;
+  browserVolume?: string | null;
+};
+
+export type VolumeInspection = {
+  Name?: string;
+  Driver?: string;
+  Labels?: Record<string, string>;
 };
 
 export function dockerBin(): string {
@@ -177,6 +185,26 @@ export function inspectImage(image: string): string {
   return match.slice(match.lastIndexOf("@") + 1);
 }
 
+export function inspectVolume(name: string): VolumeInspection | null {
+  assertSafeObjectName(name);
+  const result = runDockerResult(["volume", "inspect", "--format", "{{json .}}", name]);
+  if (result.status !== 0) {
+    const detail = `${result.stderr}\n${result.stdout}`.trim();
+    if (isMissing(detail)) return null;
+    failure(detail);
+  }
+  try {
+    const parsed = JSON.parse(result.stdout) as VolumeInspection;
+    if (parsed.Name !== name) {
+      throw new ContainerProviderError("conflict", "Docker 返回了另一个 volume");
+    }
+    return parsed;
+  } catch (error) {
+    if (error instanceof ContainerProviderError) throw error;
+    throw new ContainerProviderError("conflict", "Docker volume inspect 返回了无效 JSON");
+  }
+}
+
 export function createVolume(name: string, labels: Record<string, string>): void {
   assertSafeObjectName(name);
   const args = ["volume", "create"];
@@ -206,6 +234,14 @@ export function inspectContainer(id: string): ContainerInspection | null {
     throw new ContainerProviderError("conflict", "Docker inspect 返回了无效 JSON");
   }
 }
+
+const SAFE_VOLUME_SOURCE = "[A-Za-z0-9][A-Za-z0-9_.-]*";
+const WORKSPACE_MOUNT = new RegExp(
+  `^type=volume,source=${SAFE_VOLUME_SOURCE},target=\\/workspace$`,
+);
+const BROWSER_ROOT_MOUNT = new RegExp(
+  `^type=volume,source=${SAFE_VOLUME_SOURCE},target=${CONTAINER_BROWSER_ROOT.replace("/", "\\/")},readonly(?:=true)?$`,
+);
 
 function assertSafeCreateArgs(args: string[], allowChownCapability = false): void {
   for (let index = 0; index < args.length; index += 1) {
@@ -238,8 +274,8 @@ function assertSafeCreateArgs(args: string[], allowChownCapability = false): voi
     }
     if (arg === "--mount") {
       const mount = args[index + 1] ?? "";
-      if (!/^type=volume,source=[^,]+,target=\/workspace$/.test(mount)) {
-        throw new ContainerProviderError("conflict", "只允许私有 volume 挂载到 /workspace");
+      if (!WORKSPACE_MOUNT.test(mount) && !BROWSER_ROOT_MOUNT.test(mount)) {
+        throw new ContainerProviderError("conflict", "容器只允许私有 volume 挂载到固定路径");
       }
     }
   }
@@ -289,6 +325,12 @@ export function initializeVolumeOwnership(spec: {
 export function createContainer(spec: ContainerSpec): string {
   assertSafeObjectName(spec.name);
   assertSafeObjectName(spec.volumeName);
+  if (spec.browserVolume) {
+    assertSafeObjectName(spec.browserVolume);
+    if (spec.browserVolume === spec.volumeName) {
+      throw new ContainerProviderError("conflict", "browser volume 不能与 workspace volume 相同");
+    }
+  }
   if (!Number.isSafeInteger(spec.uid) || spec.uid <= 0) {
     throw new ContainerProviderError("conflict", "容器 uid 必须是非零整数");
   }
@@ -307,7 +349,7 @@ export function createContainer(spec: ContainerSpec): string {
     `${spec.uid}:${spec.gid}`,
     "--read-only",
     "--tmpfs",
-    "/tmp:rw,noexec,nosuid,size=64m",
+    "/tmp:rw,noexec,nosuid,size=256m",
     "--network",
     spec.network === "none" ? "none" : "bridge",
     "--cap-drop",
@@ -320,6 +362,12 @@ export function createContainer(spec: ContainerSpec): string {
     "/workspace",
     "--mount",
     `type=volume,source=${spec.volumeName},target=/workspace`,
+    ...(spec.browserVolume
+      ? [
+          "--mount",
+          `type=volume,source=${spec.browserVolume},target=${CONTAINER_BROWSER_ROOT},readonly`,
+        ]
+      : []),
     "--entrypoint",
     "/bin/sh",
     spec.image,
@@ -399,6 +447,22 @@ export function spawnContainerExec(
     detached: true,
     env: { ...process.env, DOCKER_CLI_HINTS: "false" },
   });
+}
+
+export function spawnContainerExecInteractive(
+  id: string,
+  command: string[],
+  options: { workdir?: string } = {},
+): ChildProcessWithoutNullStreams {
+  const args = ["exec", "-i"];
+  if (options.workdir !== undefined) args.push("--workdir", options.workdir);
+  args.push(id, ...command);
+  return spawn(dockerBin(), args, {
+    stdio: ["pipe", "pipe", "pipe"],
+    detached: process.platform !== "win32",
+    windowsHide: true,
+    env: { ...process.env, DOCKER_CLI_HINTS: "false" },
+  }) as ChildProcessWithoutNullStreams;
 }
 
 /** `docker top` is exposed for diagnostics; execution uses /proc inside the container. */
