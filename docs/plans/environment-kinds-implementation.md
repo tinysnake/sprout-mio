@@ -131,7 +131,10 @@ Acceptance:
 
 ## Risks
 
-- Localmachine confinement is a policy boundary, not an OS jail. The provider must fail closed rather than claim containment it cannot prove.
+- Localmachine confinement is a policy boundary, not an OS jail. The provider must fail closed rather than claim containment it cannot prove. On Linux this means bubblewrap + seccomp: missing `bwrap`, unsupported CPU architecture or a failed containment probe returns `machine_unavailable`/`unreachable` instead of running unsandboxed on the host. CI installs `bubblewrap` on the Ubuntu runner for the contracts group and portable unit shards so Linux containment tests execute instead of reporting skipped.
+- Linux network isolation uses a private network namespace (`--unshare-net`), so workloads have no host or external network access in this first version.
+- The seccomp denylist (x64/arm64 syscall numbers checked against `unistd_64.h`/`asm-generic/unistd.h`) blocks ptrace/process_vm, keyrings, io_uring, bpf, perf_event_open, userfaultfd, mount-related syscalls, modules/kexec/reboot/swap/acct and clock setting. It is a denylist: new or obscure kernel attack surface is not automatically covered and must be extended deliberately.
+- Temporary 2A deviation: worktree targets bind the shared `base.git` writable into the sandbox. Refs/objects are shared with sibling worktrees, so a malicious shell could theoretically rewrite sibling branches or worktree metadata; the Git broker lock and lease are only soft constraints. This must converge to the lease-gated Git broker with scoped refs; sibling checkouts remain masked and non-writable.
 - Worktrees share Git object and ref storage. Only metadata operations are serialized; the writable checkouts stay separate.
 - Container availability depends on the host. A missing Docker runtime is a capability error, not a silent fallback to host execution.
 - The Project settings page needs a Human-selected shape before Phase 6 UI work starts.

@@ -11,11 +11,14 @@ DATABASE_URL="$verification_dir/force.sqlite" node --import tsx tests/fixtures/l
 node --import tsx src/db/migrate.ts
 export SPROUT_ENVIRONMENT_ROOT="$verification_dir/environments"
 export SPROUT_REPO_DIR="$verification_dir/repos"
-if command -v sandbox-exec >/dev/null 2>&1; then
+if node --import tsx --input-type=module -e 'import { containmentStatus } from "./src/server/local-sandbox"; const status = containmentStatus(); if (!status.available) { console.error(status.detail); process.exit(77); }'; then
   node --import tsx tests/fixtures/local-provider-contracts.ts
-  local_provider_note="localmachine provider"
+  printf 'PASS lease force constraints and localmachine provider\n'
 else
-  printf 'SKIP localmachine provider contracts: containment unavailable\n'
-  local_provider_note="localmachine provider (skipped: no containment)"
+  rc=$?
+  if [ "$rc" = 77 ]; then
+    printf 'SKIP localmachine provider contracts: containment unavailable\n'
+    exit 77
+  fi
+  exit "$rc"
 fi
-printf 'PASS lease force constraints and %s\n' "$local_provider_note"

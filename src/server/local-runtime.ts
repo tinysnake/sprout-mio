@@ -441,7 +441,11 @@ function claimResource(
 }
 
 /** 执行前的检查：lease 的 incarnation 必须对上当前 live resource，否则 fail closed。 */
-export function readyLocalRoot(key: TargetKey): { realRoot: string; incarnation: number } {
+export function readyLocalRoot(key: TargetKey): {
+  realRoot: string;
+  incarnation: number;
+  worktreeBase?: string;
+} {
   const health = environmentHealth(key.projectId, key.environmentId);
   if (health.state !== "ready") {
     throw new LocalProviderError("directory_unavailable", health.detail ?? health.state);
@@ -463,7 +467,12 @@ export function readyLocalRoot(key: TargetKey): { realRoot: string; incarnation:
   if (!current || !realRoot || current.incarnation !== lease.incarnation) {
     throw new LocalProviderError("directory_unavailable", "lease 的 incarnation 没有对应 resource");
   }
-  return { realRoot, incarnation: current.incarnation };
+  const providerRef = current.providerRef;
+  const worktreeBase =
+    providerRef && providerRef.kind === "worktree" && typeof providerRef.baseClone === "string"
+      ? providerRef.baseClone
+      : undefined;
+  return { realRoot, incarnation: current.incarnation, worktreeBase };
 }
 
 function terminalFailure(

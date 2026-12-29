@@ -6,6 +6,7 @@ import {
   fstatSync,
   lstatSync,
   mkdirSync,
+  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
@@ -14,10 +15,11 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
-import { homedir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AppErrorCode } from "../contracts/result";
 import { config } from "../lib/config";
+import { linuxSeccompFilter } from "./linux-seccomp";
 
 /**
  * 本机 provider 的错误码借用 remote 的错误词汇；调用方（lease / remote 边界）按需翻译，
@@ -42,17 +44,93 @@ export function sandboxExecPath(): string {
   return process.env.SPROUT_SANDBOX_EXEC ?? config.SPROUT_SANDBOX_EXEC;
 }
 
-export function containmentStatus(): ContainmentStatus {
-  if (process.platform !== "darwin") {
+export function bwrapExecPath(): string {
+  return process.env.SPROUT_BWRAP_EXEC ?? config.SPROUT_BWRAP_EXEC;
+}
+
+const containmentProbeCache = new Map<string, ContainmentStatus>();
+
+function linuxContainmentStatus(): ContainmentStatus {
+  const bwrap = bwrapExecPath();
+  if (!existsSync(bwrap)) {
+    return { available: false, detail: `缺少 bubblewrap：${bwrap}` };
+  }
+  const filter = linuxSeccompFilter(process.arch);
+  if (!filter) {
     return {
       available: false,
-      detail: `本机 containment 尚未在该平台提供（${process.platform}），localmachine 目标不可用`,
+      detail: `本机 containment 不支持该架构的 seccomp 过滤（${process.arch}）`,
     };
   }
-  const sandbox = sandboxExecPath();
-  return existsSync(sandbox)
-    ? { available: true, detail: sandbox }
-    : { available: false, detail: `缺少 sandbox-exec：${sandbox}` };
+  const cacheKey = `${bwrap}:${process.arch}`;
+  const cached = containmentProbeCache.get(cacheKey);
+  if (cached) return cached;
+  const probeDir = mkdtempSync(join(tmpdir(), "sprout-containment-"));
+  const filterPath = join(probeDir, "seccomp.bpf");
+  writeFileSync(filterPath, filter, { mode: 0o600 });
+  const fd = openSync(filterPath, "r");
+  let status: ContainmentStatus;
+  try {
+    const result = spawnSync(
+      bwrap,
+      [
+        "--unshare-user",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--unshare-net",
+        "--unshare-uts",
+        "--unshare-cgroup-try",
+        "--disable-userns",
+        "--die-with-parent",
+        "--new-session",
+        "--cap-drop",
+        "ALL",
+        "--ro-bind",
+        "/",
+        "/",
+        "--dev",
+        "/dev",
+        "--proc",
+        "/proc",
+        "--tmpfs",
+        "/tmp",
+        "--seccomp",
+        "3",
+        "--",
+        "/bin/true",
+      ],
+      {
+        stdio: ["ignore", "ignore", "pipe", fd],
+        timeout: 5000,
+      },
+    );
+    if (result.status === 0) {
+      status = { available: true, detail: bwrap };
+    } else {
+      const detail =
+        result.stderr?.toString("utf8").trim() || result.error?.message || "bubblewrap 探测失败";
+      status = { available: false, detail: `bubblewrap containment 不可用：${detail}` };
+    }
+  } finally {
+    closeSync(fd);
+    rmSync(probeDir, { recursive: true, force: true });
+  }
+  containmentProbeCache.set(cacheKey, status);
+  return status;
+}
+
+export function containmentStatus(): ContainmentStatus {
+  if (process.platform === "darwin") {
+    const sandbox = sandboxExecPath();
+    return existsSync(sandbox)
+      ? { available: true, detail: sandbox }
+      : { available: false, detail: `缺少 sandbox-exec：${sandbox}` };
+  }
+  if (process.platform === "linux") return linuxContainmentStatus();
+  return {
+    available: false,
+    detail: `本机 containment 尚未在该平台提供（${process.platform}），localmachine 目标不可用`,
+  };
 }
 
 /**
@@ -251,6 +329,119 @@ export function writeSandboxProfile(root: string, base: string, name: string): s
   const path = join(dir, `${name}.sb`);
   writeFileSync(path, sandboxProfile({ root, base }), { mode: 0o600 });
   return path;
+}
+
+export function writeLinuxSeccompFilter(base: string, name: string): string {
+  const filter = linuxSeccompFilter(process.arch);
+  if (!filter)
+    throw new LocalProviderError("machine_unavailable", `不支持的 seccomp 架构：${process.arch}`);
+  const dir = join(base, ".sandbox");
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const path = join(dir, `${name}.bpf`);
+  writeFileSync(path, filter, { mode: 0o600 });
+  return path;
+}
+
+export type SandboxLaunch = {
+  exec: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  /** Extra fd passed to the supervisor process (number 3 in stdio). */
+  seccompPath?: string;
+  cleanupPaths: string[];
+};
+
+function canonicalPath(path: string): string {
+  try {
+    return realpathSync(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+export function sandboxLaunch(input: {
+  root: string;
+  base: string;
+  name: string;
+  command: string;
+  cwd: string;
+  env: NodeJS.ProcessEnv;
+  home?: string;
+  worktreeBase?: string;
+}): SandboxLaunch {
+  if (process.platform === "darwin") {
+    const profile = writeSandboxProfile(input.root, input.base, input.name);
+    return {
+      exec: sandboxExecPath(),
+      args: ["-f", profile, "/bin/sh", "-c", input.command],
+      env: input.env,
+      cleanupPaths: [profile],
+    };
+  }
+  if (process.platform !== "linux") {
+    throw new LocalProviderError(
+      "machine_unavailable",
+      `本机 containment 尚未在该平台提供（${process.platform}）`,
+    );
+  }
+  const containment = linuxContainmentStatus();
+  if (!containment.available) {
+    throw new LocalProviderError("machine_unavailable", containment.detail);
+  }
+  const root = canonicalPath(input.root);
+  const base = canonicalPath(input.base);
+  const home = canonicalPath(input.home ?? homedir());
+  const worktreeBase = input.worktreeBase ? canonicalPath(input.worktreeBase) : undefined;
+  if (!existsSync(root)) {
+    throw new LocalProviderError("directory_unavailable", `sandbox root 不存在：${root}`);
+  }
+  if (worktreeBase && !existsSync(worktreeBase)) {
+    throw new LocalProviderError(
+      "directory_unavailable",
+      `sandbox worktree base 不存在：${worktreeBase}`,
+    );
+  }
+  const filter = writeLinuxSeccompFilter(base, input.name);
+  const args = [
+    "--unshare-user",
+    "--unshare-pid",
+    "--unshare-ipc",
+    "--unshare-net",
+    "--unshare-uts",
+    "--unshare-cgroup-try",
+    "--disable-userns",
+    "--die-with-parent",
+    "--new-session",
+    "--cap-drop",
+    "ALL",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--proc",
+    "/proc",
+  ];
+  const masked = new Set<string>([dirname(home), "/root", "/tmp", "/run", "/var/tmp"]);
+  masked.add(dirname(root));
+  if (worktreeBase) masked.add(dirname(worktreeBase));
+  for (const path of masked) {
+    if (path !== "/" && existsSync(path)) args.push("--tmpfs", path);
+  }
+  const nodeBinRoot = dirname(dirname(process.execPath));
+  if (nodeBinRoot.startsWith(home + sep) && existsSync(nodeBinRoot)) {
+    args.push("--ro-bind", nodeBinRoot, nodeBinRoot);
+  }
+  args.push("--bind", root, root);
+  if (worktreeBase) args.push("--bind", worktreeBase, worktreeBase);
+  args.push("--chdir", input.cwd, "--seccomp", "3", "--", "/bin/sh", "-c", input.command);
+  return {
+    exec: bwrapExecPath(),
+    args,
+    env: input.env,
+    seccompPath: filter,
+    cleanupPaths: [filter],
+  };
 }
 
 export function startTokenOf(pid: number): string | null {

@@ -158,7 +158,7 @@ async function terminal(executionId: string) {
 
 if (!containmentStatus().available) {
   console.log("SKIP localmachine provider contracts: containment unavailable");
-  process.exit(0);
+  process.exit(77);
 }
 
 const generation = mutate("acquire", 0);
