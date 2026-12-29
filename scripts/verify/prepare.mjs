@@ -23,7 +23,12 @@ const artifacts = {
   install: { args: ["install", "--frozen-lockfile"], outputs: ["node_modules"], inputs: [] },
   server: {
     args: ["build"],
-    outputs: [".output/server/index.mjs", ".output/public/_shell.html", ".output/public/assets"],
+    outputs: [
+      ".output/server/index.mjs",
+      ".output/public/_shell.html",
+      ".output/public/assets",
+      "dist/browser-host/main.js",
+    ],
     inputs: ["src", "public", "drizzle"],
   },
   worker: {

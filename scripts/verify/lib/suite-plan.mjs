@@ -56,6 +56,7 @@ export const MANUAL_GATES = Object.freeze(["p8d-windows-worker"]);
 
 export const SUITE_PLAN = Object.freeze({
   "chat-skills": plan(8, { unit: 1, sdk: 1 }),
+  "builtin-browser": plan(60, { browser: 1 }, server),
   "p7-client-navigation": plan(35, { browser: 1 }, server),
   "p7-client-pwa": plan(20, { browser: 1 }, server),
   "p7-service-baseline": plan(30, { light: 1, timing: 1 }, server),
