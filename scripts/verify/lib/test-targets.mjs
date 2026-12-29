@@ -104,6 +104,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/verify-ah-groups.test.ts",
     "tests/verify-preparation.test.ts",
     "tests/tooling.test.ts",
+    "tests/tool-surface-project-id.test.ts",
     "tests/verify-runner.test.ts",
     "tests/verify-sandbox.test.ts",
     "tests/verify-targets.test.ts",
