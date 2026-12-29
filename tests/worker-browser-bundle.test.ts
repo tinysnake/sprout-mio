@@ -1,7 +1,18 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { join, resolve } from "node:path";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
+import { readZipEntries } from "../src/lib/zip-archive";
 import { beforeAll, describe, expect, it } from "vite-plus/test";
 import {
   BROWSER_HOST_ARCHS,
@@ -60,7 +71,8 @@ describe("worker browser artifacts", () => {
       );
       const text = bytes.toString("utf8");
       for (const forbidden of [
-        "playwright-core",
+        "playwright-core/lib",
+        "chromium-bidi",
         "PreviewBrowser",
         "ServerBrowserContexts",
         "BrowserAutomationHost",
@@ -120,8 +132,38 @@ describe("worker browser artifacts", () => {
     }
     const response = await browserHostArtifactResponse();
     expect(response.status).toBe(200);
-    expect(response.headers.get("content-type")).toContain("application/javascript");
+    expect(response.headers.get("content-type")).toContain("application/zip");
     expect(response.headers.get("cache-control")).toBe("no-store");
     expect(Buffer.from(await response.arrayBuffer()).equals(bytes)).toBe(true);
+  });
+
+  it("packages the host with its playwright-core runtime dependency", () => {
+    const entries = readZipEntries(readFileSync(HOST_ARTIFACT_PATH), {
+      maxArchiveBytes: 32 * 1024 * 1024,
+      maxEntries: 500,
+      maxUncompressedBytes: 64 * 1024 * 1024,
+      maxEntryBytes: 8 * 1024 * 1024,
+      maxPathLength: 500,
+    });
+    expect(entries.some((entry) => entry.path === "main.js")).toBe(true);
+    expect(
+      entries.some((entry) => entry.path === "node_modules/playwright-core/package.json"),
+    ).toBe(true);
+    const dir = mkdtempSync(join(tmpdir(), "sprout-host-package-"));
+    try {
+      for (const entry of entries) {
+        const target = join(dir, entry.path);
+        if (entry.isDirectory) continue;
+        mkdirSync(dirname(target), { recursive: true });
+        writeFileSync(target, entry.data, { flag: "wx" });
+      }
+      const result = spawnSync(process.execPath, ["-e", "require.resolve('playwright-core')"], {
+        cwd: dir,
+        encoding: "utf8",
+      });
+      expect(result.status, result.stderr).toBe(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -12,7 +12,7 @@ import { APP_VERSION } from "../contracts/version";
 import { browserRelease } from "../browser-host/release";
 
 export const HOST_ARTIFACT_PATH = fileURLToPath(
-  new URL("../../dist/browser-host/main.js", import.meta.url),
+  new URL("../../dist/browser-host/host.zip", import.meta.url),
 );
 
 export async function browserHostManifestForOrigin(
@@ -47,7 +47,7 @@ export async function browserHostArtifactResponse(): Promise<Response> {
   const bytes = await readFile(HOST_ARTIFACT_PATH);
   return new Response(bytes, {
     headers: {
-      "content-type": "application/javascript; charset=utf-8",
+      "content-type": "application/zip",
       "content-length": String(bytes.byteLength),
       "cache-control": "no-store",
     },

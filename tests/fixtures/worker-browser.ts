@@ -187,9 +187,19 @@ export function artifactFixture(options: ArtifactOptions): {
   const browserVersion = options.browserVersion ?? "1.0.0";
   const platform = options.platform ?? "linux";
   const arch = options.arch ?? "x64";
-  const hostPath = `/host-${hostVersion}.js`;
+  const hostPath = `/host-${hostVersion}.zip`;
   const browserPath = `/browser-${platform}-${arch}-${browserVersion}.zip`;
-  const host = Buffer.from(options.hostContent ?? "// fake browser host package\n");
+  const host = createZip([
+    { path: "main.js", data: Buffer.from(options.hostContent ?? "// fake browser host package\n") },
+    {
+      path: "node_modules/playwright-core/package.json",
+      data: Buffer.from('{"name":"playwright-core","version":"0.0.0"}'),
+    },
+    {
+      path: "node_modules/playwright-core/index.js",
+      data: Buffer.from("module.exports = {};"),
+    },
+  ]);
   const archiveKey = browserArchiveKey(platform, arch);
   if (!archiveKey) throw new Error(`No archive key for ${platform}-${arch}`);
   const executableName =

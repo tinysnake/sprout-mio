@@ -201,6 +201,78 @@ async function downloadArtifact(
     );
 }
 
+const HOST_ZIP_LIMITS = {
+  maxArchiveBytes: 32 * 1024 * 1024,
+  maxEntries: 500,
+  maxUncompressedBytes: 64 * 1024 * 1024,
+  maxEntryBytes: 8 * 1024 * 1024,
+  maxPathLength: 500,
+};
+
+async function extractHostArchive(archivePath: string, destination: string): Promise<void> {
+  let entries;
+  try {
+    entries = readZipEntries(await readFile(archivePath), HOST_ZIP_LIMITS);
+  } catch (cause) {
+    throw new BrowserInstallError(
+      "install_failed",
+      "The BrowserHost archive is invalid or unsafe.",
+      cause,
+    );
+  }
+  const seen = new Set<string>();
+  let foundMain = false;
+  for (const entry of entries) {
+    if (
+      entry.path !== "main.js" &&
+      entry.path !== "node_modules/playwright-core/" &&
+      !entry.path.startsWith("node_modules/playwright-core/")
+    )
+      throw new BrowserInstallError(
+        "install_failed",
+        "The BrowserHost archive contains an unexpected entry.",
+      );
+    if (seen.has(entry.path))
+      throw new BrowserInstallError(
+        "install_failed",
+        "The BrowserHost archive contains duplicate entries.",
+      );
+    seen.add(entry.path);
+    const target = resolve(destination, entry.path.replace(/\/$/, ""));
+    if (target !== destination && !target.startsWith(`${destination}${sep}`))
+      throw new BrowserInstallError(
+        "install_failed",
+        "The BrowserHost archive contains an unsafe path.",
+      );
+    if (entry.isDirectory) {
+      await mkdir(target, { recursive: true });
+      continue;
+    }
+    if (entry.path === "main.js") {
+      if (entry.data.length === 0)
+        throw new BrowserInstallError("install_failed", "The BrowserHost package is empty.");
+      foundMain = true;
+    }
+    await mkdir(dirname(target), { recursive: true });
+    await writeFile(target, entry.data, { flag: "wx" });
+  }
+  if (!foundMain)
+    throw new BrowserInstallError(
+      "install_failed",
+      "The BrowserHost archive does not contain main.js.",
+    );
+  for (const required of [
+    "node_modules/playwright-core/package.json",
+    "node_modules/playwright-core/index.js",
+  ])
+    if (!seen.has(required))
+      throw new BrowserInstallError(
+        "install_failed",
+        `The BrowserHost archive is missing ${required}.`,
+      );
+  await chmod(destination, 0o700);
+}
+
 async function extractBrowserArchive(
   archivePath: string,
   destination: string,
@@ -417,15 +489,15 @@ export async function installBrowserHost(
 
     stagingRoot = join(paths.root, `.staging-${randomUUID()}`);
     await mkdir(stagingRoot, { recursive: true, mode: 0o700 });
-    const hostFile = join(stagingRoot, "main.js");
+    const hostArchive = join(stagingRoot, "host.zip");
     const browserArchive = join(stagingRoot, "browser.zip");
     await downloadArtifact(
       manifest.hostPackage.url,
-      hostFile,
+      hostArchive,
       manifest.hostPackage.sha256,
       fetchImpl,
     );
-    const hostStat = await stat(hostFile);
+    const hostStat = await stat(hostArchive);
     if (!hostStat.isFile() || hostStat.size === 0)
       throw new BrowserInstallError("install_failed", "The BrowserHost package is empty.");
     await downloadArtifact(browserArtifact.url, browserArchive, browserArtifact.sha256, fetchImpl);
@@ -433,7 +505,7 @@ export async function installBrowserHost(
     await extractBrowserArchive(browserArchive, unpacked, platform, arch);
     const stagedHost = join(stagingRoot, "host-dir");
     await mkdir(stagedHost, { recursive: true, mode: 0o700 });
-    await writeFile(join(stagedHost, "main.js"), await readFile(hostFile), { mode: 0o600 });
+    await extractHostArchive(hostArchive, stagedHost);
     await chmod(stagedHost, 0o700);
     createdHost = (await placeVersionDir(stagedHost, hostTarget, "version_mismatch"))
       ? hostTarget
