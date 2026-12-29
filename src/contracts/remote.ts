@@ -51,6 +51,7 @@ import {
   leaseEscrowCommandInputSchema,
   leaseKeySchema,
   leaseMutationInputSchema,
+  leaseListInputSchema,
   leaseReadInputSchema,
 } from "./lease";
 import {
@@ -803,6 +804,7 @@ export const remoteAgentRequestSchema = z.strictObject({
     }),
     z.strictObject({ type: z.literal("lease_mutate"), input: agentMutationInputSchema }),
     z.strictObject({ type: z.literal("lease_get"), input: leaseReadInputSchema }),
+    z.strictObject({ type: z.literal("lease_list"), input: leaseListInputSchema }),
     z.strictObject({ type: z.literal("execution_submit"), input: executionSubmitInputSchema }),
     z.strictObject({ type: z.literal("execution_get"), input: executionReadInputSchema }),
     z.strictObject({ type: z.literal("execution_list"), input: holderExecutionListRequestSchema }),
@@ -882,9 +884,11 @@ export const remoteToolInputSchemas = {
   sprout_resource_release: crewResourceReleaseSchema,
   sprout_resource_takeover: crewResourceTakeoverSchema,
   sprout_lease_acquire: z.strictObject({
-    ...toolMutationBase,
-    expectedGeneration: nonnegativeSafeIntegerSchema,
+    environmentId: leaseKeySchema.shape.environmentId.optional(),
+    requestId: requestIdSchema,
+    expectedGeneration: nonnegativeSafeIntegerSchema.optional(),
   }),
+  sprout_lease_list: z.strictObject({}),
   sprout_lease_release: z.strictObject({
     ...toolMutationBase,
     expectedGeneration: positiveSafeIntegerSchema,

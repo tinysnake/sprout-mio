@@ -12,8 +12,21 @@ export const ENVIRONMENT_KINDS = [
 export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
 export const environmentKindSchema = z.enum(ENVIRONMENT_KINDS);
 
-export type EnvironmentId = `${typeof ID_PREFIXES.environment}_${string}`;
-export const environmentIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environment));
+/**
+ * 工作空间的句柄：Project 内唯一的 slug，可由调用方指定，也可由服务端随机生成（`ws_<hex>`）。
+ * 旧版确定性 id（`env_<hex>`）同样落在这个字符集内，无需迁移。
+ */
+export const ENVIRONMENT_ID_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export type EnvironmentId = string;
+export const environmentIdSchema = z
+  .string()
+  .regex(ENVIRONMENT_ID_SLUG, "工作空间名只能包含小写字母、数字、- 和 _，且以字母或数字开头");
+/** 服务端新建工作空间时生成的句柄；`newId` 的前缀格式落在 slug 字符集内。 */
+export const workspaceIdPrefix = "ws";
+
+export function isEnvironmentId(value: string): value is EnvironmentId {
+  return ENVIRONMENT_ID_SLUG.test(value);
+}
 
 export type EnvironmentHostId = `${typeof ID_PREFIXES.environmentHost}_${string}`;
 export const environmentHostIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environmentHost));
@@ -47,6 +60,7 @@ export const environmentHostSchema = z.strictObject({
 export type EnvironmentHost = z.infer<typeof environmentHostSchema>;
 
 export const environmentSchema = z.strictObject({
+  projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
   id: environmentIdSchema,
   kind: environmentKindSchema,
   hostId: environmentHostIdSchema,
@@ -59,16 +73,14 @@ export const projectEnvironmentSchema = z.strictObject({
   projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
   environmentId: environmentIdSchema,
   kind: environmentKindSchema,
-  activeKind: environmentKindSchema.nullable(),
-  slotKey: z.string().trim().min(1).max(500),
   description: z.string().max(500),
   revision: z.number().int().min(1),
   attachedAt: z.iso.datetime(),
-  retiredAt: z.iso.datetime().nullable(),
 });
 export type ProjectEnvironment = z.infer<typeof projectEnvironmentSchema>;
 
 export const environmentBoundarySchema = z.strictObject({
+  projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
   environmentId: environmentIdSchema,
   hostId: environmentHostIdSchema,
   boundaryKey: z.string().trim().min(1).max(4096),
@@ -105,6 +117,7 @@ export const environmentResourceStateSchema = z.enum(ENVIRONMENT_RESOURCE_STATES
 export type EnvironmentResourceState = z.infer<typeof environmentResourceStateSchema>;
 
 export const environmentResourceSchema = z.strictObject({
+  projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
   environmentId: environmentIdSchema,
   incarnation: z.number().int().min(1),
   state: environmentResourceStateSchema,
@@ -158,8 +171,6 @@ export const projectEnvironmentViewSchema = z.strictObject({
   projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
   environmentId: environmentIdSchema,
   kind: environmentKindSchema,
-  activeKind: environmentKindSchema.nullable(),
-  slotKey: z.string().trim().min(1).max(500),
   description: z.string(),
   revision: z.number().int().min(1),
   attachedAt: z.iso.datetime(),
@@ -170,13 +181,8 @@ export const projectEnvironmentViewSchema = z.strictObject({
 });
 export type ProjectEnvironmentView = z.infer<typeof projectEnvironmentViewSchema>;
 
-export const ENVIRONMENT_RELEASE_POLICIES = [
-  "keep",
-  "stop",
-  "remove",
-  "remove_if_clean",
-  "force_remove",
-] as const;
+/** 人类显式销毁工作空间资源时的动作：`keep` 保留，`stop` 停止容器保留下次启动，`remove` 删除数据。 */
+export const ENVIRONMENT_RELEASE_POLICIES = ["keep", "stop", "remove"] as const;
 export const environmentReleasePolicySchema = z.enum(ENVIRONMENT_RELEASE_POLICIES);
 export type EnvironmentReleasePolicy = z.infer<typeof environmentReleasePolicySchema>;
 

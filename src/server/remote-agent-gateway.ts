@@ -70,13 +70,16 @@ import { config } from "../lib/config";
 import {
   acquireLease,
   cancelLeaseEscrow,
+  createLeaseCleanupPlan,
   claimLease,
   escrowLease,
   getLease,
+  listWorkspaceLeases,
   grantLease,
   handoffLease,
   releaseLease,
   revokeLeaseGrant,
+  runLeaseCleanup,
 } from "./lease";
 import type { AgentRemoteContext } from "./lease";
 import {
@@ -292,6 +295,8 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
   const { getRequestContext, REQUEST_ID_HEADER } = await import("./request-context");
   const { requestId } = getRequestContext(request);
   const headers = { [REQUEST_ID_HEADER]: requestId, "cache-control": "no-store" };
+  const compensation = createLeaseCleanupPlan();
+  let leaseCommitted = false;
   try {
     // 鉴权只有 grant 本身：每个 run 一份 43 字符 secret，且绑定 run/instance/chat/
     // user 与本进程存活的 runner。request.url 的 origin 不能作为边界：实例在 TLS
@@ -625,6 +630,16 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           }
           case "lease_get":
             return getLease(parsed.call.input, actorContext);
+          case "lease_list": {
+            const chatKind = db
+              .select({ kind: chat.kind })
+              .from(chat)
+              .where(eq(chat.id, actorContext.chatId))
+              .get()?.kind;
+            if (chatKind === "crew" || chatKind === "delegation")
+              throw new RemoteError("forbidden");
+            return listWorkspaceLeases(parsed.call.input, actorContext);
+          }
           case "execution_submit":
             return requestExecution(parsed.call.input, actorContext);
           case "execution_get":
@@ -657,7 +672,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             const input = parsed.call.input;
             switch (input.action) {
               case "acquire":
-                return acquireLease(input, actorContext);
+                return acquireLease(input, actorContext, compensation);
               case "release":
                 return releaseLease(input, actorContext);
               case "handoff":
@@ -677,6 +692,8 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
         }
       })
       .immediate();
+    leaseCommitted = true;
+    compensation.pending.length = 0;
     const payload = startWait.dispatch
       ? crewMutateResponseSchema.parse({
           projectId: startWait.dispatch.projectId,
@@ -717,6 +734,7 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
     if (Buffer.byteLength(encoded) > 512 * 1024) throw new RemoteError("too_many_requests");
     return new Response(encoded, { headers: { ...headers, "content-type": "application/json" } });
   } catch (error) {
+    if (!leaseCommitted) runLeaseCleanup(compensation);
     if (error instanceof CollabError)
       return Response.json(
         {

@@ -346,8 +346,8 @@ export function readLocalExecutionLog(
     hasMore: false,
     workerOnline:
       environmentTarget(row.projectId, row.environmentId)?.kind === "container"
-        ? containerHealth(row.environmentId).state === "ready"
-        : environmentHealth(row.environmentId).state === "ready",
+        ? containerHealth(row.projectId, row.environmentId).state === "ready"
+        : environmentHealth(row.projectId, row.environmentId).state === "ready",
   };
 }
 
@@ -743,7 +743,7 @@ function runImmediate(
     case "process_list": {
       const seen = new Set<number>();
       const items: Array<{ pid: number; command: string }> = [];
-      for (const entry of liveProcessesFor(row.environmentId)) {
+      for (const entry of liveProcessesFor(row.projectId, row.environmentId)) {
         seen.add(entry.pid);
         items.push({ pid: entry.pid, command: truncateUtf8(entry.command, COMMAND_LIMIT).text });
       }
@@ -752,6 +752,7 @@ function runImmediate(
         .from(localExecution)
         .where(
           and(
+            eq(localExecution.projectId, row.projectId),
             eq(localExecution.environmentId, row.environmentId),
             eq(localExecution.state, "running"),
             isNull(localExecution.terminalAt),
@@ -774,12 +775,15 @@ function runImmediate(
       return { kind: "process_list", items: items.slice(0, operation.limit), truncated };
     }
     case "process_signal": {
-      const live = liveProcessesFor(row.environmentId).find((entry) => entry.pid === operation.pid);
+      const live = liveProcessesFor(row.projectId, row.environmentId).find(
+        (entry) => entry.pid === operation.pid,
+      );
       const durable = db
         .select()
         .from(localExecution)
         .where(
           and(
+            eq(localExecution.projectId, row.projectId),
             eq(localExecution.environmentId, row.environmentId),
             eq(localExecution.pid, operation.pid),
             isNull(localExecution.terminalAt),
@@ -850,6 +854,7 @@ function runShell(
     .run();
   registerLocalProcess({
     executionId: row.id,
+    projectId: row.projectId,
     environmentId: row.environmentId,
     pid,
     pgid: pid,

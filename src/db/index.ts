@@ -13,5 +13,5 @@ connections.set(key, connection);
 
 export const db = connection.db;
 export const sqlite = connection.sqlite;
-export { openDatabase } from "./connection";
+export { openDatabase, registerTransactionRollbackCleanup } from "./connection";
 export type { DatabaseConnection } from "./connection";

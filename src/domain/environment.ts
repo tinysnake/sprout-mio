@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { and, desc, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import {
   LOCAL_ENVIRONMENT_HOST_ID,
   type EnvironmentKind,
@@ -29,50 +29,23 @@ export class EnvironmentError extends Error {
   }
 }
 
-/** Reuses a retired binding for the same slot so switching kinds does not orphan its resource. */
-function reactivateBinding(input: {
-  projectId: string;
-  kind: EnvironmentKind;
-  slotKey: string;
-  activeKind: EnvironmentKind;
-  now: Date;
-  description?: string;
-}): string | null {
-  const retired = db
-    .select({
-      environmentId: projectEnvironment.environmentId,
-      revision: projectEnvironment.revision,
-    })
-    .from(projectEnvironment)
-    .innerJoin(environment, eq(environment.id, projectEnvironment.environmentId))
-    .where(
-      and(
-        eq(projectEnvironment.projectId, input.projectId),
-        eq(projectEnvironment.kind, input.kind),
-        eq(environment.kind, input.kind),
-        eq(projectEnvironment.slotKey, input.slotKey),
-        isNotNull(projectEnvironment.retiredAt),
-      ),
-    )
-    .orderBy(desc(projectEnvironment.retiredAt))
-    .get();
-  if (!retired) return null;
-  db.update(projectEnvironment)
-    .set({
-      activeKind: input.activeKind,
-      retiredAt: null,
-      revision: retired.revision + 1,
-      updatedAt: input.now,
-      ...(input.description === undefined ? {} : { description: input.description }),
-    })
-    .where(
-      and(
-        eq(projectEnvironment.projectId, input.projectId),
-        eq(projectEnvironment.environmentId, retired.environmentId),
-      ),
-    )
-    .run();
-  return retired.environmentId;
+/** 新工作空间的句柄：Project 内唯一的 slug。 */
+export function newWorkspaceId(): string {
+  return `ws_${newId(ID_PREFIXES.workspace).slice(3)}`;
+}
+
+/** `env_<machine8><project8>` 是 Machine 绑定的确定性句柄，普通工作空间不得占用。 */
+const REMOTE_ENVIRONMENT_ID = /^env_[0-9a-f]{8}[0-9a-f]{8}$/;
+
+const DEFAULT_DESCRIPTION: Record<EnvironmentKind, string> = {
+  remote_machine: "",
+  localmachine: "本机环境",
+  container: "容器工作空间",
+  worktree: "Worktree 工作空间",
+};
+
+export function defaultWorkspaceDescription(kind: EnvironmentKind): string {
+  return DEFAULT_DESCRIPTION[kind];
 }
 
 /** New enrollments need an Environment host before any Project can bind them. */
@@ -103,6 +76,14 @@ export function ensureRemoteEnvironment(input: {
 }): string {
   const hostId = remoteHostId(input.machineId);
   const environmentId = remoteEnvironmentId(input.projectId, input.machineId);
+  const existing = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, input.projectId), eq(environment.id, environmentId)))
+    .get();
+  if (existing && (existing.kind !== "remote_machine" || existing.hostId !== hostId)) {
+    throw new EnvironmentError("conflict", "Machine 环境句柄已被其他工作空间占用");
+  }
   ensureRemoteHost(input.machineId, input.now);
   db.insert(projectProfile)
     .values({ projectId: input.projectId, updatedAt: input.now })
@@ -110,6 +91,7 @@ export function ensureRemoteEnvironment(input: {
     .run();
   db.insert(environment)
     .values({
+      projectId: input.projectId,
       id: environmentId,
       kind: "remote_machine",
       hostId,
@@ -118,36 +100,11 @@ export function ensureRemoteEnvironment(input: {
     })
     .onConflictDoNothing()
     .run();
-  const existing = db
-    .select()
-    .from(projectEnvironment)
-    .where(
-      and(
-        eq(projectEnvironment.projectId, input.projectId),
-        eq(projectEnvironment.environmentId, environmentId),
-      ),
-    )
-    .get();
-  if (existing) {
-    if (existing.retiredAt) {
-      reactivateBinding({
-        projectId: input.projectId,
-        kind: "remote_machine",
-        slotKey: hostId,
-        activeKind: "remote_machine",
-        now: input.now,
-        description: input.description,
-      });
-    }
-    return environmentId;
-  }
   db.insert(projectEnvironment)
     .values({
       projectId: input.projectId,
       environmentId,
       kind: "remote_machine",
-      activeKind: "remote_machine",
-      slotKey: hostId,
       createdBy: input.createdBy,
       description: input.description,
       revision: 1,
@@ -155,6 +112,7 @@ export function ensureRemoteEnvironment(input: {
       attachedAt: input.now,
       updatedAt: input.now,
     })
+    .onConflictDoNothing()
     .run();
   return environmentId;
 }
@@ -195,128 +153,73 @@ export function ensureLocalHost(now: Date): string {
   return created.id;
 }
 
-/**
- * Project 切换到 localmachine 时创建它的本机 Environment 与绑定。幂等：已有 live
- * 绑定时原样返回；这是一个 Project 唯一一个本机 target。
- */
-export function ensureLocalEnvironment(input: {
-  projectId: string;
-  now: Date;
-  description?: string;
-}): string {
-  const profile = db
+export function localBinding(
+  projectId: string,
+  environmentId: string,
+): typeof projectEnvironment.$inferSelect | undefined {
+  return db
     .select()
-    .from(projectProfile)
-    .where(eq(projectProfile.projectId, input.projectId))
-    .get();
-  if (!profile || profile.environmentKind !== "localmachine") {
-    throw new Error("Project 当前环境类型不是 localmachine");
-  }
-  const existing = db
-    .select({ id: projectEnvironment.environmentId })
     .from(projectEnvironment)
     .where(
       and(
-        eq(projectEnvironment.projectId, input.projectId),
-        eq(projectEnvironment.kind, "localmachine"),
-        isNull(projectEnvironment.retiredAt),
+        eq(projectEnvironment.projectId, projectId),
+        eq(projectEnvironment.environmentId, environmentId),
       ),
     )
     .get();
-  if (existing) return existing.id;
-  const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
-  if (!projectRow) throw new Error("Project 不存在");
-  const hostId = ensureLocalHost(input.now);
-  const reused = reactivateBinding({
-    projectId: input.projectId,
-    kind: "localmachine",
-    slotKey: hostId,
-    activeKind: "localmachine",
-    now: input.now,
-    description: input.description ?? "本机环境",
-  });
-  if (reused) return reused;
-  const environmentId = localEnvironmentId(input.projectId);
-  db.insert(environment)
-    .values({
-      id: environmentId,
-      kind: "localmachine",
-      hostId,
-      hostScope: "local",
-      createdAt: input.now,
-    })
-    .onConflictDoNothing()
-    .run();
-  db.insert(projectEnvironment)
-    .values({
-      projectId: input.projectId,
-      environmentId,
-      kind: "localmachine",
-      activeKind: "localmachine",
-      slotKey: hostId,
-      createdBy: projectRow.createdBy,
-      description: input.description ?? "本机环境",
-      revision: 1,
-      config: {},
-      attachedAt: input.now,
-      retiredAt: null,
-      updatedAt: input.now,
-    })
-    .onConflictDoNothing()
-    .run();
-  return environmentId;
 }
 
 /**
- * A container Project can own several independent targets. Without `slotKey` this is the
- * Project's first container target (idempotent); callers that want another one pass their
- * own slot key. The Docker container and volume are provisioned later by acquire.
+ * 新建一个工作空间身份（不含 provider 资源）：kind 固定为创建时的 Project 环境类型，
+ * 之后切换 Project 环境类型不影响已有工作空间。
  */
-export function ensureContainerEnvironment(input: {
+export function createWorkspaceEnvironment(input: {
   projectId: string;
-  now: Date;
-  slotKey?: string;
+  kind: EnvironmentKind;
+  environmentId?: string;
   description?: string;
+  now: Date;
 }): string {
-  const profile = db
-    .select()
-    .from(projectProfile)
-    .where(eq(projectProfile.projectId, input.projectId))
-    .get();
-  if (!profile || profile.environmentKind !== "container") {
-    throw new Error("Project 当前环境类型不是 container");
-  }
-  const slotKey = input.slotKey ?? "container";
-  const existing = db
-    .select({ id: projectEnvironment.environmentId })
-    .from(projectEnvironment)
-    .where(
-      and(
-        eq(projectEnvironment.projectId, input.projectId),
-        eq(projectEnvironment.kind, "container"),
-        eq(projectEnvironment.slotKey, slotKey),
-        isNull(projectEnvironment.retiredAt),
-      ),
-    )
-    .get();
-  if (existing) return existing.id;
   const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
   if (!projectRow) throw new Error("Project 不存在");
+  if (input.kind === "remote_machine") {
+    throw new EnvironmentError("validation_failed", "远程 Machine 工作空间由 Machine 绑定创建");
+  }
+  if (input.kind === "localmachine") {
+    return ensureLocalEnvironment(
+      input.projectId,
+      input.now,
+      input.environmentId,
+      input.description,
+    );
+  }
+  const environmentId = input.environmentId ?? newWorkspaceId();
+  if (
+    input.environmentId !== undefined &&
+    (REMOTE_ENVIRONMENT_ID.test(environmentId) ||
+      environmentId === localEnvironmentId(input.projectId))
+  ) {
+    throw new EnvironmentError("conflict", "该工作空间名被系统保留");
+  }
+  const existing = localBinding(input.projectId, environmentId);
+  if (existing) {
+    if (existing.kind !== input.kind) {
+      throw new EnvironmentError("conflict", "同名工作空间已存在且类型不同");
+    }
+    return existing.environmentId;
+  }
+  const orphan = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, input.projectId), eq(environment.id, environmentId)))
+    .get();
+  if (orphan) throw new EnvironmentError("conflict", "该工作空间名已被占用");
   const hostId = ensureLocalHost(input.now);
-  const reused = reactivateBinding({
-    projectId: input.projectId,
-    kind: profile.environmentKind,
-    slotKey,
-    activeKind: profile.environmentKind,
-    now: input.now,
-    description: input.description,
-  });
-  if (reused) return reused;
-  const environmentId = newId(ID_PREFIXES.environment);
   db.insert(environment)
     .values({
+      projectId: input.projectId,
       id: environmentId,
-      kind: "container",
+      kind: input.kind,
       hostId,
       hostScope: "local",
       createdAt: input.now,
@@ -326,15 +229,12 @@ export function ensureContainerEnvironment(input: {
     .values({
       projectId: input.projectId,
       environmentId,
-      kind: "container",
-      activeKind: "container",
-      slotKey,
+      kind: input.kind,
       createdBy: projectRow.createdBy,
-      description: input.description ?? "Container 环境",
+      description: input.description ?? defaultWorkspaceDescription(input.kind),
       revision: 1,
       config: {},
       attachedAt: input.now,
-      retiredAt: null,
       updatedAt: input.now,
     })
     .run();
@@ -342,74 +242,45 @@ export function ensureContainerEnvironment(input: {
 }
 
 /**
- * A worktree Project can own several independent targets. Without `slotKey` this is the
- * Project's first worktree target (idempotent); a caller that wants another one passes its
- * own slot key, which keeps earlier targets alive and independent.
+ * 一个 Project 只有一个本机环境：句柄由 Project id 决定，重复调用返回同一行。
+ * 创建时若 Profile 不是 localmachine，只有带显式句柄（本机确定性 id）才允许，供 acquire 入口创建。
  */
-export function ensureWorktreeEnvironment(input: {
-  projectId: string;
-  now: Date;
-  slotKey?: string;
-  description?: string;
-}): string {
-  const profile = db
-    .select()
-    .from(projectProfile)
-    .where(eq(projectProfile.projectId, input.projectId))
-    .get();
-  if (!profile || profile.environmentKind !== "worktree") {
-    throw new Error("Project 当前环境类型不是 worktree");
+export function ensureLocalEnvironment(
+  projectId: string,
+  now: Date,
+  explicitId?: string,
+  description?: string,
+): string {
+  const environmentId = localEnvironmentId(projectId);
+  if (explicitId !== undefined && explicitId !== environmentId) {
+    throw new EnvironmentError("conflict", "本机工作空间句柄由 Project id 决定");
   }
-  const slotKey = input.slotKey ?? "worktree";
-  const existing = db
-    .select({ id: projectEnvironment.environmentId })
-    .from(projectEnvironment)
-    .where(
-      and(
-        eq(projectEnvironment.projectId, input.projectId),
-        eq(projectEnvironment.kind, "worktree"),
-        eq(projectEnvironment.slotKey, slotKey),
-        isNull(projectEnvironment.retiredAt),
-      ),
-    )
-    .get();
-  if (existing) return existing.id;
-  const projectRow = db.select().from(project).where(eq(project.id, input.projectId)).get();
+  const existing = localBinding(projectId, environmentId);
+  if (existing) return existing.environmentId;
+  const projectRow = db.select().from(project).where(eq(project.id, projectId)).get();
   if (!projectRow) throw new Error("Project 不存在");
-  const hostId = ensureLocalHost(input.now);
-  const reused = reactivateBinding({
-    projectId: input.projectId,
-    kind: profile.environmentKind,
-    slotKey,
-    activeKind: profile.environmentKind,
-    now: input.now,
-    description: input.description,
-  });
-  if (reused) return reused;
-  const environmentId = newId(ID_PREFIXES.environment);
+  const hostId = ensureLocalHost(now);
   db.insert(environment)
     .values({
+      projectId,
       id: environmentId,
-      kind: "worktree",
+      kind: "localmachine",
       hostId,
       hostScope: "local",
-      createdAt: input.now,
+      createdAt: now,
     })
     .run();
   db.insert(projectEnvironment)
     .values({
-      projectId: input.projectId,
+      projectId,
       environmentId,
-      kind: "worktree",
-      activeKind: "worktree",
-      slotKey,
+      kind: "localmachine",
       createdBy: projectRow.createdBy,
-      description: input.description ?? "Worktree 环境",
+      description: description ?? defaultWorkspaceDescription("localmachine"),
       revision: 1,
       config: {},
-      attachedAt: input.now,
-      retiredAt: null,
-      updatedAt: input.now,
+      attachedAt: now,
+      updatedAt: now,
     })
     .run();
   return environmentId;

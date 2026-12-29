@@ -298,6 +298,7 @@ describe("Agent gateway side and Human authority matrix", () => {
       },
       execution_log_read: { ...executionScope, cursor: null },
       info_hub_get: { ...projectScope, view: "project", section: "chats" },
+      lease_list: projectScope,
       mcp_catalog_get: mcpScope,
       mcp_session_open: {
         ...mcpScope,

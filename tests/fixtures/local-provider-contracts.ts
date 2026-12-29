@@ -168,7 +168,7 @@ const boundary = sqlite
   .prepare("SELECT boundary_key AS boundaryKey FROM environment_boundary WHERE environment_id=?")
   .get(environmentId) as { boundaryKey: string };
 assert.equal(boundary.boundaryKey.length > 0, true);
-assert.equal(environmentHealth(environmentId).state, "ready");
+assert.equal(environmentHealth(projectId, environmentId).state, "ready");
 
 const shell = submit({ kind: "shell", command: "printf 'local-ok'", waitMs: 5000 }, generation);
 assert.equal((await terminal(shell.executionId)).state, "succeeded");
@@ -191,7 +191,7 @@ assert.throws(
 const freed = mutate("release", generation);
 assert.equal(freed, generation + 1);
 assert.ok(existsSync(root), "默认 retain 保留 managed root");
-assert.equal(environmentHealth(environmentId).state, "ready");
+assert.equal(environmentHealth(projectId, environmentId).state, "ready");
 
 console.log("PASS localmachine provider provisions managed root and claims boundary");
 console.log("PASS localmachine provider executes shell/file through the remote contract");

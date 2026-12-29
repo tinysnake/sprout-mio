@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
+import { environmentIdSchema } from "./environment";
 import { chatKindSchema } from "./chat";
 
 const id = (prefix: (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES]) =>
@@ -26,7 +27,7 @@ export const projectMemberRemovalRunRefSchema = z.object({
 export const projectMemberRemovalLeaseRefSchema = z.object({
   key: z.object({
     projectId: id(ID_PREFIXES.project),
-    environmentId: id(ID_PREFIXES.environment),
+    environmentId: environmentIdSchema,
   }),
   machineId: id(ID_PREFIXES.machine),
   machineName: z.string(),

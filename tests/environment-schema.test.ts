@@ -63,6 +63,7 @@ describe("environment target schema", () => {
         ]);
         expect(sqlite.prepare("SELECT * FROM environment").all()).toEqual([
           {
+            project_id: "prj_00000001",
             id: "env_0000000100000001",
             kind: "remote_machine",
             host_id: "eh_00000001",
@@ -75,14 +76,11 @@ describe("environment target schema", () => {
             project_id: "prj_00000001",
             environment_id: "env_0000000100000001",
             kind: "remote_machine",
-            active_kind: "remote_machine",
-            slot_key: "eh_00000001",
             created_by: "human",
             description: "",
             revision: 1,
             config: "{}",
             attached_at: 2,
-            retired_at: null,
             updated_at: 2,
           },
         ]);
@@ -101,7 +99,7 @@ describe("environment target schema", () => {
     }
   });
 
-  it("rejects a localmachine target on a worker host and a second kind for the same Project", () => {
+  it("rejects a localmachine target on a worker host and allows several workspaces per Project", () => {
     const directory = mkdtempSync(join(tmpdir(), "environment-schema-"));
     const file = join(directory, "constraints.sqlite");
     try {
@@ -126,7 +124,7 @@ describe("environment target schema", () => {
         expect(() =>
           sqlite
             .prepare(
-              "INSERT INTO environment(id,kind,host_id,host_scope,created_at) VALUES ('env_00000001','localmachine','eh_00000001','worker',1)",
+              "INSERT INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES ('prj_00000001','env_00000001','localmachine','eh_00000001','worker',1)",
             )
             .run(),
         ).toThrow(/CHECK/);
@@ -141,28 +139,42 @@ describe("environment target schema", () => {
 
         sqlite
           .prepare(
-            "INSERT INTO environment(id,kind,host_id,host_scope,created_at) VALUES ('env_00000002','localmachine','eh_00000002','local',1)",
+            "INSERT INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES ('prj_00000001','env_00000002','localmachine','eh_00000002','local',1)",
           )
           .run();
         sqlite
           .prepare(
-            "INSERT INTO environment(id,kind,host_id,host_scope,created_at) VALUES ('env_00000003','container','eh_00000002','local',1)",
+            "INSERT INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES ('prj_00000001','env_00000003','container','eh_00000002','local',1)",
           )
           .run();
         sqlite
           .prepare(
-            "INSERT INTO project_environment(project_id,environment_id,kind,active_kind,slot_key,created_by,description,revision,config,attached_at,retired_at,updated_at) VALUES ('prj_00000001','env_00000002','localmachine','localmachine','eh_00000002','human','',1,'{}',2,NULL,2)",
+            "INSERT INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at) VALUES ('prj_00000001','env_00000002','localmachine','human','',1,'{}',2,2)",
           )
           .run();
 
         expect(() =>
           sqlite
             .prepare(
-              "INSERT INTO project_environment(project_id,environment_id,kind,active_kind,slot_key,created_by,description,revision,config,attached_at,retired_at,updated_at) VALUES ('prj_00000001','env_00000003','container','container','container-slot','human','',1,'{}',2,NULL,2)",
+              "INSERT INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at) VALUES ('prj_00000001','env_00000003','container','human','',1,'{}',2,2)",
+            )
+            .run(),
+        ).not.toThrow();
+        expect(() =>
+          sqlite
+            .prepare(
+              "INSERT INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at) VALUES ('prj_00000001','env_00000003','localmachine','human','',1,'{}',2,2)",
+            )
+            .run(),
+        ).toThrow(/UNIQUE|CONSTRAINT/);
+
+        expect(() =>
+          sqlite
+            .prepare(
+              "INSERT INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES ('prj_missing','env_00000004','localmachine','eh_00000002','local',1)",
             )
             .run(),
         ).toThrow(/FOREIGN KEY/);
-
         expect(sqlite.pragma("foreign_key_check")).toEqual([]);
       } finally {
         sqlite.close();

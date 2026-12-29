@@ -142,9 +142,10 @@ function planSkillsFromFiles(
       throw new ProjectSkillsError("validation_failed", `${originLabel}的 SKILL.md 超过 256KB`);
     }
     const fallbackName = root === "" ? undefined : root.split("/").at(-1);
-    const checked = validateSkillMarkdown(skillFile.data.toString("utf8"), {
-      ...(fallbackName ? { fallbackName } : {}),
-    });
+    const checked = validateSkillMarkdown(
+      skillFile.data.toString("utf8"),
+      fallbackName ? { fallbackName } : {},
+    );
     if (!checked.ok) {
       const label = fallbackName ? `${originLabel}/${fallbackName}` : originLabel;
       throw new ProjectSkillsError("validation_failed", `${label} 校验失败：${checked.message}`);

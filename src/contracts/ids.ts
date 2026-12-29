@@ -4,6 +4,7 @@ export const ID_PREFIXES = {
   projectExtension: "pex",
   machine: "mch",
   environment: "env",
+  workspace: "ws",
   environmentHost: "eh",
   execution: "exe",
   run: "run",

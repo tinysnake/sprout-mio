@@ -506,12 +506,13 @@ describe("远端 Pi 工具边界", () => {
     let accepted = 0;
     for (const [name, parameters] of Object.entries(cases)) {
       const tool = registered.get(name)!;
-      expect(tool.parameters.required).toContain("environmentId");
+      if (name !== "sprout_lease_acquire")
+        expect(tool.parameters.required).toContain("environmentId");
       expect(tool.parameters.additionalProperties).toBe(false);
       const { environmentId: _environment, ...missing } = parameters;
       for (const bad of [
-        missing,
-        { ...parameters, environmentId: "bad" },
+        ...(name === "sprout_lease_acquire" ? [] : [missing]),
+        { ...parameters, environmentId: "Bad Name" },
         { ...parameters, instanceId },
         { ...parameters, projectId: "prj_11111111" },
       ]) {

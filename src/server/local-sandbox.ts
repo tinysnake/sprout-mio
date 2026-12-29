@@ -338,6 +338,7 @@ export function readProcessCommand(pid: number): string {
 
 export type LiveLocalProcess = {
   executionId: string;
+  projectId: string;
   environmentId: string;
   pid: number;
   pgid: number;
@@ -359,8 +360,10 @@ export function localProcessFor(executionId: string): LiveLocalProcess | undefin
   return live.get(executionId);
 }
 
-export function liveProcessesFor(environmentId: string): LiveLocalProcess[] {
-  return [...live.values()].filter((entry) => entry.environmentId === environmentId);
+export function liveProcessesFor(projectId: string, environmentId: string): LiveLocalProcess[] {
+  return [...live.values()].filter(
+    (entry) => entry.projectId === projectId && entry.environmentId === environmentId,
+  );
 }
 
 /** 测试与运维共用的孤儿清理：只删 supervisor 自己建的 profile 目录内容。 */

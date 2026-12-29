@@ -9,6 +9,7 @@ import { request as httpsRequest } from "node:https";
 import { z } from "zod";
 import {
   leaseEscrowResultSchema,
+  leaseListResultSchema,
   leaseMutationViewSchema,
   leaseViewSchema,
 } from "../contracts/lease";
@@ -89,6 +90,7 @@ type RemoteData =
   | z.infer<typeof leaseMutationViewSchema>
   | z.infer<typeof leaseEscrowResultSchema>
   | z.infer<typeof leaseReadSchema>
+  | z.infer<typeof leaseListResultSchema>
   | z.infer<typeof mcpCatalogViewSchema>
   | z.infer<typeof mcpSessionOpenOutputSchema>
   | z.infer<typeof mcpSessionExchangeOutputSchema>;
@@ -286,7 +288,26 @@ function readResponse(
       return ok(parsed.data);
     }
     const parsed = leaseMutationViewSchema.safeParse(raw);
-    if (!parsed.success || !sameBinding(parsed.data)) return bad;
+    if (!parsed.success) return bad;
+    // acquire 可省略 environmentId（新建工作空间），此时只校验 Project 绑定；
+    // 其余动作与其余情况都必须与请求的 environmentId 一致。
+    const acquireWithoutTarget =
+      call.input.action === "acquire" && call.input.environmentId === undefined;
+    if (acquireWithoutTarget) {
+      if (parsed.data.projectId !== input.projectId) return bad;
+    } else if (!sameBinding(parsed.data)) {
+      return bad;
+    }
+    return ok(parsed.data);
+  }
+  if (call.type === "lease_list") {
+    const parsed = leaseListResultSchema.safeParse(raw);
+    if (
+      !parsed.success ||
+      parsed.data.projectId !== input.projectId ||
+      parsed.data.workspaces.some((view) => view.projectId !== input.projectId)
+    )
+      return bad;
     return ok(parsed.data);
   }
   if (call.type === "execution_list") {
