@@ -193,6 +193,25 @@ export function removeVolume(name: string): void {
   }
 }
 
+export function inspectVolumeLabels(name: string): Record<string, string> | null {
+  assertSafeObjectName(name);
+  const result = runDockerResult(["volume", "inspect", name]);
+  if (result.status !== 0) {
+    const detail = `${result.stderr}\n${result.stdout}`.trim();
+    if (isMissing(detail)) return null;
+    failure(detail);
+  }
+  try {
+    const parsed = JSON.parse(result.stdout) as
+      | { Labels?: Record<string, string> | null }
+      | Array<{ Labels?: Record<string, string> | null }>;
+    const entry = Array.isArray(parsed) ? parsed[0] : parsed;
+    return entry?.Labels ?? {};
+  } catch {
+    throw new ContainerProviderError("conflict", "Docker volume inspect 返回了无效 JSON");
+  }
+}
+
 export function inspectContainer(id: string): ContainerInspection | null {
   const result = runDockerResult(["inspect", "--format", "{{json .}}", id]);
   if (result.status !== 0) {

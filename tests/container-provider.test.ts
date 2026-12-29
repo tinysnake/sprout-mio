@@ -24,7 +24,7 @@ const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
 const { createWorkspaceEnvironment } = await import("../src/domain/environment");
 const { getProjectProfile, updateProjectProfile } = await import("../src/domain/project-config");
-const { acquireLease, getLease, releaseLease, listWorkspaceLeases } =
+const { acquireLease, createLeaseCleanupPlan, getLease, releaseLease, listWorkspaceLeases } =
   await import("../src/server/lease");
 const { containerHealth, containerProcessList, destroyContainerTarget } =
   await import("../src/server/container-provider");
@@ -622,6 +622,127 @@ test("a failed first acquire removes the container and volume it created", () =>
       .state,
     "free",
   );
+});
+
+test("a nested acquire without a plan cleans up when the outer transaction rolls back", () => {
+  const value = seed("container-outer-rollback");
+  const containersBefore = dockerFileCount("containers");
+  const volumesBefore = dockerFileCount("volumes");
+  assert.throws(
+    () =>
+      sqlite
+        .transaction(() => {
+          acquire(value, 0);
+          throw new Error("outer rollback");
+        })
+        .immediate(),
+    /outer rollback/,
+  );
+  assert.equal(resource(value.environmentId), undefined);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+});
+
+test("a failed reopen stops a container whose start was reported as failed", () => {
+  const value = seed("container-start-reported-failure");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  const freed = release(value, first);
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  try {
+    process.env.SPROUT_FAKE_DOCKER_START_REPORT_FAILURE = "1";
+    assert.throws(() => acquire(value, freed), codeIs("conflict"));
+  } finally {
+    delete process.env.SPROUT_FAKE_DOCKER_START_REPORT_FAILURE;
+  }
+  assert.equal(resource(value.environmentId)!.state, "retained");
+  assert.equal(fakeContainer(ref.containerId).running, false);
+});
+
+test("a failed replacement acquire preserves the lost incarnation's volume", () => {
+  const value = seed("container-failed-replacement");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  fakeDocker(["rm", "-f", ref.containerId]);
+  const freed = release(value, first);
+  assert.equal(resource(value.environmentId)!.state, "lost");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+  const volumesBefore = dockerFileCount("volumes");
+  const containersBefore = dockerFileCount("containers");
+  sqlite.exec(
+    "CREATE TRIGGER fail_replacement_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected replacement failure'); END",
+  );
+  try {
+    assert.throws(() => acquire(value, freed), /injected replacement failure/);
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_replacement_receipt");
+  }
+  assert.equal(resource(value.environmentId)!.state, "lost");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+});
+
+test("a successful standalone acquire clears its cleanup plan", () => {
+  const value = seed("container-plan-reuse");
+  const plan = createLeaseCleanupPlan();
+  const first = acquireLease(
+    {
+      projectId: value.projectId,
+      environmentId: value.environmentId,
+      action: "acquire",
+      expectedGeneration: 0,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    value.ctx,
+    plan,
+  );
+  const ref = resourceRef(value.environmentId);
+  assert.equal(first.state, "completed");
+  assert.equal(plan.pending.length, 0);
+  assert.throws(
+    () =>
+      acquireLease(
+        {
+          projectId: value.projectId,
+          environmentId: value.environmentId,
+          action: "acquire",
+          expectedGeneration: 99,
+          requestId: newId(ID_PREFIXES.request),
+        },
+        value.ctx,
+        plan,
+      ),
+    codeIs("lease_stale_generation"),
+  );
+  assert.equal(fakeContainer(ref.containerId).running, true);
+  assert.equal(resource(value.environmentId)!.state, "ready");
+  release(value, first.completedGeneration!);
+});
+
+test("a nested acquire without a plan removes its own artifacts when it fails", () => {
+  const value = seed("container-nested-failure");
+  const containersBefore = dockerFileCount("containers");
+  const volumesBefore = dockerFileCount("volumes");
+  sqlite.exec(
+    "CREATE TRIGGER fail_nested_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected nested failure'); END",
+  );
+  try {
+    assert.throws(
+      () =>
+        sqlite
+          .transaction(() => {
+            acquire(value, 0);
+          })
+          .immediate(),
+      /injected nested failure/,
+    );
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_nested_receipt");
+  }
+  assert.equal(resource(value.environmentId), undefined);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
 });
 
 test("a failed reopen leaves the retained container stopped, not running", () => {

@@ -30,6 +30,7 @@ import {
   initializeVolumeOwnership,
   inspectContainer,
   inspectImage,
+  inspectVolumeLabels,
   removeContainer,
   removeVolume,
   startContainer,
@@ -437,10 +438,13 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
     const inspection = inspectContainer(ref.containerId);
     if (inspection) {
       assertRefIdentity(inspection, ref);
-      const started = !inspection.State.Running;
-      if (started) startContainer(ref.containerId);
       const nextRef = { ...ref, workDirectory };
+      let startAttempted = false;
       try {
+        if (!inspection.State.Running) {
+          startAttempted = true;
+          startContainer(ref.containerId);
+        }
         if (repository) prepareContainerRepository(ref, repository);
         claimBoundary(key, target.hostId, `container:${ref.containerId}`, now);
         db.update(environmentResource)
@@ -454,7 +458,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
           )
           .run();
       } catch (error) {
-        if (started) {
+        if (startAttempted) {
           try {
             stopContainer(ref.containerId);
           } catch {
@@ -472,15 +476,10 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
         providerRef: nextRef,
       };
     }
-    // Confirmed absence. The old boundary names the dead container and the old volume
-    // is unreachable; revoke both before opening the next incarnation.
+    // Confirmed absence. Keep the old volume for recovery; only explicit human
+    // destruction removes it. Revoke the boundary before opening the next incarnation.
     markResourceState(live, "lost", now);
     clearBoundary(key);
-    try {
-      removeVolume(ref.volumeName);
-    } catch {
-      // Best effort: an absent volume is already the desired state.
-    }
   } else if (live) {
     // A previous acquire never reached ready. Its boundary/resource cannot be inherited.
     markResourceState(live, "lost", now);
@@ -1056,6 +1055,20 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
   }
 }
 
+function removeVolumeIfOwnedBy(ref: ContainerProviderRef): void {
+  const labels = inspectVolumeLabels(ref.volumeName);
+  if (!labels) return;
+  const expected = labelsFor(
+    { projectId: ref.projectId, environmentId: ref.environmentId },
+    ref.incarnation,
+    ref.imageDigest,
+  );
+  for (const [name, value] of Object.entries(expected)) {
+    if (labels[name] !== value) return;
+  }
+  removeVolume(ref.volumeName);
+}
+
 /** Removes artifacts created by a failed acquire: only that new container and its volume. */
 export function discardProvisionedContainerArtifacts(ref: ContainerProviderRef): void {
   const inspection = inspectContainer(ref.containerId);
@@ -1064,7 +1077,7 @@ export function discardProvisionedContainerArtifacts(ref: ContainerProviderRef):
     stopContainer(ref.containerId);
     removeContainer(ref.containerId);
   }
-  removeVolume(ref.volumeName);
+  removeVolumeIfOwnedBy(ref);
 }
 
 /** Restores a reopened retained container to stopped after a failed acquire. */
@@ -1130,7 +1143,7 @@ export function destroyContainerTarget(key: TargetKey, now: Date): void {
       removeContainer(ref.containerId);
     }
     try {
-      removeVolume(ref.volumeName);
+      removeVolumeIfOwnedBy(ref);
     } catch (error) {
       if (!(error instanceof ContainerProviderError && error.code === "directory_unavailable")) {
         throw error;

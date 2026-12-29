@@ -30,7 +30,7 @@ import type {
 import type { AuthorityNow, ExecutionOrigin } from "../contracts/membership";
 import type { AppErrorCode } from "../contracts/result";
 import { WORKER_STALE_AFTER_MS } from "../contracts/worker";
-import { db, sqlite } from "../db";
+import { db, registerTransactionRollbackCleanup, sqlite } from "../db";
 import {
   delegation,
   agentInstance,
@@ -967,8 +967,42 @@ export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = tru
   resolveLeaseContention({ projectId: key.projectId, environmentId: key.environmentId, now });
   if (emitNotice) revokeNotice(completed, previousHolder, executions, "confirmed", now);
 }
-/** Provider cleanup that must run only after the enclosing SQLite transaction failed. */
-export type LeaseCleanupPlan = { run?: () => void };
+type LeaseCleanup = (afterRollback: boolean) => void;
+/** Provider cleanup registered by an acquire and run only when its transaction fails. */
+export type LeaseCleanupPlan = { pending: LeaseCleanup[] };
+
+export function createLeaseCleanupPlan(): LeaseCleanupPlan {
+  return { pending: [] };
+}
+
+/**
+ * Runs registered provider cleanups. After a real rollback the cleanups run inside an
+ * immediate transaction so no other process can acquire the artifact between the
+ * ownership check and the destructive action. During an active outer transaction the
+ * write lock is already held, so the cleanups run directly.
+ */
+export function runLeaseCleanup(plan: LeaseCleanupPlan): void {
+  const callbacks = plan.pending.splice(0);
+  if (callbacks.length === 0) return;
+  const run = (afterRollback: boolean) => {
+    for (const callback of callbacks) {
+      try {
+        callback(afterRollback);
+      } catch {
+        // Cleanup failure never masks the original error.
+      }
+    }
+  };
+  if (sqlite.inTransaction) {
+    run(false);
+    return;
+  }
+  try {
+    sqlite.transaction(() => run(true)).immediate();
+  } catch {
+    // SQLite unavailable: preserve the original caller error.
+  }
+}
 
 function mutate(
   raw: LeaseMutationInput,
@@ -976,22 +1010,24 @@ function mutate(
   cleanupPlan?: LeaseCleanupPlan,
 ): LeaseMutationView {
   const nested = sqlite.inTransaction;
-  const plan = cleanupPlan ?? {};
-  const runCleanup = () => {
-    const fn = plan.run;
-    plan.run = undefined;
-    if (!fn) return;
-    try {
-      fn();
-    } catch {
-      // Cleanup failure never masks the original error; the database transaction is rolled back.
-    }
-  };
+  const supplied = cleanupPlan !== undefined;
+  const plan = cleanupPlan ?? createLeaseCleanupPlan();
   try {
-    if (nested) return mutateLeaseInTransaction(raw, ctx, false, plan);
-    return sqlite.transaction(() => mutateLeaseInTransaction(raw, ctx, false, plan)).immediate();
+    if (nested) {
+      const result = mutateLeaseInTransaction(raw, ctx, false, plan);
+      if (!supplied) {
+        for (const cleanup of plan.pending) registerTransactionRollbackCleanup(cleanup);
+        plan.pending.length = 0;
+      }
+      return result;
+    }
+    const result = sqlite
+      .transaction(() => mutateLeaseInTransaction(raw, ctx, false, plan))
+      .immediate();
+    plan.pending.length = 0;
+    return result;
   } catch (error) {
-    if (!nested) runCleanup();
+    if (!nested || !supplied) runLeaseCleanup(plan);
     throw error;
   }
 }
@@ -1266,6 +1302,12 @@ function mutateLeaseInTransaction(
   const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
   const supervisorTarget =
     targetKind === "localmachine" || targetKind === "worktree" || targetKind === "container";
+  const leaseSnapshot = { generation: row.generation, state: row.state };
+  const leaseStillUnowned = (): boolean => {
+    const current = db.select().from(environmentLease).where(leaseWhere(key)).get();
+    if (!current) return true;
+    return current.generation === leaseSnapshot.generation && current.state === leaseSnapshot.state;
+  };
   const runBody = (): LeaseMutationView => {
     if (input.action === "acquire" && !noop) {
       // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
@@ -1276,22 +1318,30 @@ function mutateLeaseInTransaction(
             const provision = provisionContainerTarget(key, ctx.now);
             localIncarnation = provision.incarnation;
             const ref = provision.providerRef;
-            if (cleanupPlan)
-              cleanupPlan.run = provision.created
-                ? () => discardProvisionedContainerArtifacts(ref)
-                : () => restoreRetainedContainer(ref);
+            if (cleanupPlan) {
+              cleanupPlan.pending.push(
+                provision.created
+                  ? () => discardProvisionedContainerArtifacts(ref)
+                  : (afterRollback) => {
+                      if (afterRollback && !leaseStillUnowned()) return;
+                      restoreRetainedContainer(ref);
+                    },
+              );
+            }
           } else {
             const provision = provisionLocalTarget(key, ctx.now);
             localIncarnation = provision.incarnation;
             if (
               targetKind === "worktree" &&
-              provision.created &&
               provision.adopted === false &&
               provision.providerRef &&
               cleanupPlan
             ) {
               const ref = provision.providerRef;
-              cleanupPlan.run = () => discardProvisionedWorktree(key, ref);
+              cleanupPlan.pending.push((afterRollback) => {
+                if (afterRollback && !leaseStillUnowned()) return;
+                discardProvisionedWorktree(key, ref);
+              });
             }
           }
         } catch (error) {

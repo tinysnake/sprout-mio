@@ -260,9 +260,6 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   }
   const realRoot = realpathSync(root);
   if (kind === "worktree") assertInsideRoot(realBase, realRoot);
-  const hadLiveResource = latestResource(key).some(
-    (row) => row.state === "creating" || row.state === "ready" || row.state === "retained",
-  );
   const capturedRef = { ...providerExtra, root, realRoot };
   try {
     retirePreviousLocalRoot(key, realRoot, now);
@@ -278,7 +275,7 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
       providerRef: capturedRef,
     };
   } catch (error) {
-    if (kind === "worktree" && !hadLiveResource && adopted === false) {
+    if (kind === "worktree" && adopted === false) {
       try {
         releaseWorktree({
           projectId: key.projectId,
