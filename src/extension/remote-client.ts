@@ -554,8 +554,7 @@ export function createRemoteClient(
       const call = parsed.data.call;
       const requestTimeoutMs =
         call.type === "browser"
-          ? timeoutMs +
-            browserToolTimeoutMs(call.input.tool, call.input.input)
+          ? timeoutMs + browserToolTimeoutMs(call.input.tool, call.input.input)
           : call.type === "crew_mutate" && call.input.action === "dispatch"
             ? timeoutMs + clampDelegationStartBlockMs(call.input.blockMs)
             : call.type === "approval_mutate" && call.input.action === "await"

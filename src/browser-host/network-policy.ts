@@ -12,7 +12,12 @@ import {
 
 export type BrowserNetworkDecision =
   | { readonly allowed: true }
-  | { readonly allowed: false; readonly reason: string; readonly host: string; readonly address?: string };
+  | {
+      readonly allowed: false;
+      readonly reason: string;
+      readonly host: string;
+      readonly address?: string;
+    };
 
 const blockedAddress = (address: string): string | null => {
   const host = normalizeHostname(address);
@@ -34,7 +39,8 @@ const blockedAddress = (address: string): string | null => {
     if (first === 192 && parts[1] === 0 && parts[2] === 2) return "documentation address";
     if (first === 198 && parts[1] === 51 && parts[2] === 100) return "documentation address";
     if (first === 203 && parts[1] === 0 && parts[2] === 113) return "documentation address";
-    if (first === 198 && parts[1] === 18 && (parts[2] === 0 || parts[2] === 1)) return "benchmarking address";
+    if (first === 198 && parts[1] === 18 && (parts[2] === 0 || parts[2] === 1))
+      return "benchmarking address";
     if (first === 198 && parts[1] === 19) return "benchmarking address";
   }
   if (version === 6) {
@@ -44,8 +50,7 @@ const blockedAddress = (address: string): string | null => {
   return null;
 };
 
-const loopbackName = (host: string): boolean =>
-  host === "localhost" || host.endsWith(".localhost");
+const loopbackName = (host: string): boolean => host === "localhost" || host.endsWith(".localhost");
 
 /**
  * Network boundary for browser egress: loopback stays reachable for services
@@ -63,7 +68,8 @@ export async function checkBrowserNetworkUrl(rawUrl: string): Promise<BrowserNet
   if (url.protocol !== "http:" && url.protocol !== "https:") return { allowed: true };
   const host = normalizeHostname(url.hostname);
   if (host.length === 0) return { allowed: false, reason: "missing host", host };
-  if (isLocalLoopbackHost(host) || loopbackName(host) || isWildcardHost(host)) return { allowed: true };
+  if (isLocalLoopbackHost(host) || loopbackName(host) || isWildcardHost(host))
+    return { allowed: true };
   if (isIP(host) !== 0) {
     const reason = blockedAddress(host);
     return reason ? { allowed: false, reason, host, address: host } : { allowed: true };
@@ -79,7 +85,12 @@ export async function checkBrowserNetworkUrl(rawUrl: string): Promise<BrowserNet
     const reason = blockedAddress(entry.address);
     if (reason) return { allowed: false, reason, host, address: entry.address };
     if (isLocalLoopbackHost(normalizeHostname(entry.address))) {
-      return { allowed: false, reason: "hostname resolves to loopback", host, address: entry.address };
+      return {
+        allowed: false,
+        reason: "hostname resolves to loopback",
+        host,
+        address: entry.address,
+      };
     }
   }
   return { allowed: true };

@@ -348,9 +348,7 @@ export const projectProfile = sqliteTable(
     globalSkillsEnabled: integer("global_skills_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
-    browserEnabled: integer("browser_enabled", { mode: "boolean" })
-      .notNull()
-      .default(true),
+    browserEnabled: integer("browser_enabled", { mode: "boolean" }).notNull().default(true),
     environmentKind: text("environment_kind", { enum: ENVIRONMENT_KINDS })
       .notNull()
       .default("remote_machine"),

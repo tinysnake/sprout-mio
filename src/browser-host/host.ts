@@ -604,11 +604,7 @@ export class BrowserHost {
         const tabId = newId(ID_PREFIXES.browserTab);
         let details: OpenTabDetails & { readonly cdp: import("playwright-core").CDPSession };
         try {
-          details = await this.openPage(
-            request,
-            isolatedContext ? tabId : undefined,
-            profileId,
-          );
+          details = await this.openPage(request, isolatedContext ? tabId : undefined, profileId);
         } catch (cause) {
           releaseSlot();
           throw cause;
