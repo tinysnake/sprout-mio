@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -401,6 +401,8 @@ export function usesTargetRepository(profile: WorkspaceProfile): boolean {
   ) {
     return false;
   }
+  // container 工作空间在 acquire 时才创建，宿主不预置检出，仓库由容器按 Profile 准备。
+  if (profile.environmentKind === "container") return true;
   const target = db
     .select({ environmentId: projectEnvironment.environmentId })
     .from(projectEnvironment)
@@ -408,7 +410,6 @@ export function usesTargetRepository(profile: WorkspaceProfile): boolean {
       and(
         eq(projectEnvironment.projectId, profile.projectId),
         eq(projectEnvironment.kind, profile.environmentKind),
-        isNull(projectEnvironment.retiredAt),
       ),
     )
     .get();

@@ -1595,7 +1595,13 @@ function leasesForMachine(machineId: string) {
         eq(projectEnvironment.environmentId, environmentLease.environmentId),
       ),
     )
-    .innerJoin(environment, eq(environment.id, projectEnvironment.environmentId))
+    .innerJoin(
+      environment,
+      and(
+        eq(environment.projectId, projectEnvironment.projectId),
+        eq(environment.id, projectEnvironment.environmentId),
+      ),
+    )
     .innerJoin(
       environmentHost,
       and(

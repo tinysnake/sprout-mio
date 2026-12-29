@@ -7,7 +7,7 @@
 - `machine-enroll` 创建、显示与更新配对票据、首次配对和重连。
 - `machine-status` 查看连接状态、能力、shell 信息与诊断。
 - `machine-bindings` 设置根目录和项目绑定，刷新后保持，项目间相互隔离。
-- `lease-lifecycle` 分身经 Agent 工具获取、释放、移交租约；界面呈现持有者与待处理状态，人类只有可见性与强制收回。
+- `lease-lifecycle` 分身经 Agent 工具获取、释放、移交租约；界面呈现持有者与待处理状态，人类只有可见性与强制收回。`sprout_lease_acquire` 省略 `environmentId` 时新建一个当前环境类型的工作空间（`maxLeases` 默认 4，超出返回 `lease_limit`），带上已有句柄则重新打开保留的工作空间；`sprout_lease_list` 列出本 Project 的工作空间及其占用/资源状态。释放租约永远保留数据（worktree/localmachine 目录保留，container 停止并保留 volume）；只有人类显式释放资源（`keep`/`stop`/`remove`）才删除。
 - `lease-generation` 旧代次操作被拒绝，远端执行遵守当前租约。
 - `crew-resource` worker 提交绑定 delegation/attempt/run 的资源需求，当前 lead 批准后按 Project × Machine FIFO 获配；Crew 为 owner，grant 绑定实际执行者及目录/操作范围，获配前 queued run 不 admission。stop/终态冻结与排空、孤立 held 恢复、Human force reclaim 的未确认排空均持久化，详见 [Crew 核心](../crew-core.md#执行资源)。CR3 通过 `sprout_resource_*` 工具与 gateway 使用，CR4 UI 尚未实现；单测入口为 `tests/crew-resource.test.ts`。
 - `lease-entry` Machine 管理页与 Info Hub 事实及管理链接一致。

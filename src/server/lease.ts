@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { resolveLeaseContention } from "../domain/fault-store";
 import { assertCrewExecutionScope } from "../domain/crew-resource";
-import { and, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
+import { and, desc, eq, isNotNull, isNull, lte, or } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
   forceReclaimLeaseInputSchema,
@@ -9,6 +9,7 @@ import {
   leaseEscrowCancelInputSchema,
   leaseEscrowInputSchema,
   leaseMutationInputSchema,
+  leaseListInputSchema,
   leaseReadInputSchema,
 } from "../contracts/lease";
 import type {
@@ -21,6 +22,8 @@ import type {
   LeaseKey,
   LeaseMutationInput,
   LeaseMutationView,
+  LeaseListInput,
+  LeaseListResult,
   LeaseReadInput,
   LeaseView,
 } from "../contracts/lease";
@@ -44,6 +47,7 @@ import {
   machineConnection,
   machineConnectionCounter,
   environmentLease,
+  environmentResource,
   project,
   projectEnvironment,
   projectMachine,
@@ -56,7 +60,12 @@ import { leaseTimeoutFacts, projectLeaseTimeouts } from "../domain/lease-timeout
 import type { MachineContext } from "../domain/machine";
 import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } from "./membership";
 import { environmentTarget } from "./environment-target";
-import { ensureLocalEnvironment, localEnvironmentId } from "../domain/environment";
+import {
+  createWorkspaceEnvironment,
+  ensureLocalEnvironment,
+  localEnvironmentId,
+  localBinding,
+} from "../domain/environment";
 import { drainLocalTarget, provisionLocalTarget, releaseLocalTarget } from "./local-runtime";
 import {
   ContainerProviderError,
@@ -959,38 +968,98 @@ function mutate(
     ? mutateLeaseInTransaction(raw, ctx)
     : sqlite.transaction(() => mutateLeaseInTransaction(raw, ctx)).immediate();
 }
+const DEFAULT_MAX_LEASES = 4;
+
+/** Project 设置里的并发租约上限：默认 4，暂不进入 UI 表单。 */
+function maxLeasesFor(projectId: string): number {
+  const profile = db
+    .select({ settings: projectProfile.environmentSettingsJson })
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, projectId))
+    .get();
+  if (!profile) return DEFAULT_MAX_LEASES;
+  try {
+    const parsed = JSON.parse(profile.settings) as { maxLeases?: unknown };
+    return typeof parsed.maxLeases === "number" && parsed.maxLeases >= 1
+      ? Math.floor(parsed.maxLeases)
+      : DEFAULT_MAX_LEASES;
+  } catch {
+    return DEFAULT_MAX_LEASES;
+  }
+}
+
+/**
+ * Resolves the workspace handle for an acquire mutation: omitted id creates a fresh
+ * workspace, an unknown id creates one with that slug, an existing id reopens it.
+ * Returns the key to run the lease transaction against.
+ */
+function resolveAcquireWorkspace(
+  input: Extract<LeaseMutationInput, { action: "acquire" }>,
+  now: Date,
+): LeaseKey {
+  const profile = db
+    .select()
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, input.projectId))
+    .get();
+  if (!profile) throw new LeaseError("not_found");
+  const requested = input.environmentId;
+  if (requested !== undefined) {
+    const existing = localBinding(input.projectId, requested);
+    if (existing) return { projectId: input.projectId, environmentId: existing.environmentId };
+  }
+  if (profile.environmentKind === "remote_machine") {
+    // Remote workspaces come from Machine bindings; an unknown id is not creatable here.
+    throw new LeaseError("not_found");
+  }
+  if (profile.environmentKind === "localmachine") {
+    if (requested !== undefined && requested !== localEnvironmentId(input.projectId)) {
+      throw new LeaseError("conflict");
+    }
+    try {
+      const environmentId = ensureLocalEnvironment(input.projectId, now);
+      return { projectId: input.projectId, environmentId };
+    } catch (error) {
+      throw localLeaseError(error);
+    }
+  }
+  try {
+    const environmentId = createWorkspaceEnvironment({
+      projectId: input.projectId,
+      kind: profile.environmentKind,
+      ...(requested === undefined ? {} : { environmentId: requested }),
+      now,
+    });
+    return { projectId: input.projectId, environmentId };
+  } catch (error) {
+    throw localLeaseError(error);
+  }
+}
+
+/** Counts held/fencing workspaces in the project; a new hold beyond the limit is rejected. */
+function assertLeaseLimit(projectId: string): void {
+  const held = db
+    .select({ state: environmentLease.state })
+    .from(environmentLease)
+    .where(eq(environmentLease.projectId, projectId))
+    .all()
+    .filter((row: { state: string }) => row.state !== "free").length;
+  if (held >= maxLeasesFor(projectId)) throw new LeaseError("lease_limit");
+}
+
 function mutateLeaseInTransaction(
   raw: LeaseMutationInput,
   ctx: MachineContext | AgentRemoteContext,
   membershipRemoval = false,
 ): LeaseMutationView {
   const input = leaseMutationInputSchema.parse(raw);
-  if (input.action === "acquire") {
-    // 本机 target 的 Environment 行在 acquire 前就必须存在（它是 provider 的身份锚点），
-    // 而 acquire 是唯一会创建它的入口；先建身份行，再谈授权。
-    const profile = db
-      .select()
-      .from(projectProfile)
-      .where(eq(projectProfile.projectId, input.projectId))
-      .get();
-    if (profile?.environmentKind === "localmachine") {
-      if (input.environmentId !== localEnvironmentId(input.projectId)) {
-        throw new LeaseError("conflict");
-      }
-      try {
-        ensureLocalEnvironment({ projectId: input.projectId, now: ctx.now });
-      } catch (error) {
-        throw localLeaseError(error);
-      }
-    }
-  }
   if (input.action === "reclaim") {
     if ("instanceId" in ctx) throw new LeaseError("forbidden");
     assertRemoteAccess(input, ctx);
     assertActiveMembership(input);
   } else {
     if (!("instanceId" in ctx)) throw new LeaseError("forbidden");
-    assertAgentContext(input, ctx);
+    if (input.action !== "acquire") assertAgentContext(input, ctx);
   }
   const actorKind = input.action === "reclaim" ? "human" : "agent";
   const actorId = "instanceId" in ctx ? ctx.instanceId : ctx.userId;
@@ -1036,11 +1105,26 @@ function mutateLeaseInTransaction(
     if (existing.payloadHash !== hash) throw new LeaseError("remote_request_conflict");
     return mutationView(existing);
   }
-  const key = { projectId: input.projectId, environmentId: input.environmentId };
+  const key =
+    input.action === "acquire"
+      ? resolveAcquireWorkspace(input, ctx.now)
+      : { projectId: input.projectId, environmentId: input.environmentId };
+  if (input.action === "acquire") {
+    if (!("instanceId" in ctx)) throw new LeaseError("forbidden");
+    try {
+      assertAgentContext(key, ctx);
+    } catch (error) {
+      throw localLeaseError(error);
+    }
+  }
   const row = ensureLease(key, ctx.now);
   const executions = affectedExecutions(key, row.generation);
   expireExecutions(key, ctx.now, ctx.bootId);
-  if (row.generation !== input.expectedGeneration) throw new LeaseError("lease_stale_generation");
+  const expectedGeneration =
+    input.action === "acquire"
+      ? (input.expectedGeneration ?? row.generation)
+      : input.expectedGeneration;
+  if (row.generation !== expectedGeneration) throw new LeaseError("lease_stale_generation");
   if (row.state === "fencing") throw new LeaseError("lease_fencing");
   if (row.generation >= Number.MAX_SAFE_INTEGER) throw new LeaseError("conflict");
   // 挂靠期间 machine_lease 仍是 held、holder 仍是发起者，所以这里必须显式拦住：
@@ -1130,6 +1214,9 @@ function mutateLeaseInTransaction(
   }
   const id = newId(ID_PREFIXES.leaseMutation);
   const noop = input.action === "acquire" && row.state === "held";
+  if (input.action === "acquire" && row.state !== "held") {
+    assertLeaseLimit(input.projectId);
+  }
   const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
   const supervisorTarget =
     targetKind === "localmachine" || targetKind === "worktree" || targetKind === "container";
@@ -1506,12 +1593,7 @@ export function listProjectLeases(input: { projectId: string }, ctx: MachineCont
       return db
         .select()
         .from(projectEnvironment)
-        .where(
-          and(
-            eq(projectEnvironment.projectId, input.projectId),
-            isNull(projectEnvironment.retiredAt),
-          ),
-        )
+        .where(eq(projectEnvironment.projectId, input.projectId))
         .all()
         .map((binding: typeof projectEnvironment.$inferSelect) => {
           const key = { projectId: binding.projectId, environmentId: binding.environmentId };
@@ -1519,6 +1601,58 @@ export function listProjectLeases(input: { projectId: string }, ctx: MachineCont
           expireExecutions(key, ctx.now, ctx.bootId);
           return leaseView(ensureLease(key, ctx.now));
         });
+    })
+    .immediate();
+}
+
+/** Agent-facing workspace discovery: same facts without creating leases or running side effects. */
+export function listWorkspaceLeases(raw: LeaseListInput, ctx: AgentRemoteContext): LeaseListResult {
+  const input = leaseListInputSchema.parse(raw);
+  return sqlite
+    .transaction(() => {
+      if (!ctx.userId) throw new LeaseError("unauthorized");
+      if (
+        !db
+          .select()
+          .from(project)
+          .where(and(eq(project.id, input.projectId), eq(project.createdBy, ctx.userId)))
+          .get()
+      )
+        throw new LeaseError("not_found");
+      const bindings = db
+        .select()
+        .from(projectEnvironment)
+        .where(eq(projectEnvironment.projectId, input.projectId))
+        .all();
+      const workspaces = bindings.map((binding: typeof projectEnvironment.$inferSelect) => {
+        const key = { projectId: binding.projectId, environmentId: binding.environmentId };
+        assertRunIdentity(key, ctx);
+        const lease = db.select().from(environmentLease).where(leaseWhere(key)).get();
+        const resource = db
+          .select()
+          .from(environmentResource)
+          .where(
+            and(
+              eq(environmentResource.projectId, binding.projectId),
+              eq(environmentResource.environmentId, binding.environmentId),
+            ),
+          )
+          .orderBy(desc(environmentResource.incarnation))
+          .get();
+        return {
+          projectId: binding.projectId,
+          environmentId: binding.environmentId,
+          kind: binding.kind,
+          description: binding.description,
+          generation: lease?.generation ?? 0,
+          state: lease?.state ?? "free",
+          holderInstanceId: lease?.holderInstanceId ?? null,
+          ownerKind: lease?.ownerKind ?? null,
+          changedAt: (lease?.changedAt ?? binding.attachedAt).toISOString(),
+          resourceState: resource?.state ?? null,
+        };
+      });
+      return { projectId: input.projectId, workspaces };
     })
     .immediate();
 }

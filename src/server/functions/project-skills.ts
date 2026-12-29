@@ -71,9 +71,11 @@ export async function listProjectSkillsBoundary(
     if (!parsed.success) return invalidInput(parsed.error, requestId);
     try {
       return ok(
-        await deps.listProjectSkills(parsed.data.projectId, context, {
-          ...(parsed.data.refresh !== undefined ? { refresh: parsed.data.refresh } : {}),
-        }),
+        await deps.listProjectSkills(
+          parsed.data.projectId,
+          context,
+          parsed.data.refresh !== undefined ? { refresh: parsed.data.refresh } : {},
+        ),
         requestId,
       );
     } catch (error) {

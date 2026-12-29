@@ -17,7 +17,6 @@ import {
   environmentLease,
   environmentResource,
   localExecution,
-  projectEnvironment,
   projectProfile,
 } from "../db/schema";
 import { environmentTarget } from "./environment-target";
@@ -48,8 +47,6 @@ const PROCESS_LIST_LIMIT = 200;
 const COMMAND_LIMIT = 1024;
 const FILE_CONTENT_LIMIT = 262_144;
 
-export type ContainerReleasePolicy = "keep" | "stop" | "remove";
-
 export type ContainerProviderRef = {
   kind: "container";
   projectId: string;
@@ -75,7 +72,6 @@ export type ContainerProvision = {
 };
 
 export type ContainerSettings = {
-  release: ContainerReleasePolicy;
   image: string | null;
   uid: number;
   gid: number;
@@ -86,7 +82,6 @@ export type ContainerSettings = {
 
 const containerSettingsSchema = z.object({
   kind: z.literal("container"),
-  release: z.enum(["keep", "stop", "remove"]).optional(),
   image: z
     .string()
     .regex(PINNED_CONTAINER_IMAGE, { message: PINNED_CONTAINER_IMAGE_MESSAGE })
@@ -155,7 +150,6 @@ export function readContainerSettings(projectId: string): ContainerSettings {
   const container = result.data.container;
   const workDirectory = containerRelativePath(container?.workDirectory ?? ".");
   return {
-    release: result.data.release ?? "stop",
     image: result.data.image ?? null,
     uid: container?.uid ?? 1000,
     gid: container?.gid ?? 1000,
@@ -165,17 +159,24 @@ export function readContainerSettings(projectId: string): ContainerSettings {
   };
 }
 
-function latestResource(environmentId: string): Resource[] {
+function latestResource(environmentId: string, projectId?: string): Resource[] {
   return db
     .select()
     .from(environmentResource)
-    .where(eq(environmentResource.environmentId, environmentId))
+    .where(
+      projectId === undefined
+        ? eq(environmentResource.environmentId, environmentId)
+        : and(
+            eq(environmentResource.projectId, projectId),
+            eq(environmentResource.environmentId, environmentId),
+          ),
+    )
     .orderBy(desc(environmentResource.incarnation))
     .all();
 }
 
-function liveResource(environmentId: string): Resource | undefined {
-  return latestResource(environmentId).find(
+function liveResource(environmentId: string, projectId?: string): Resource | undefined {
+  return latestResource(environmentId, projectId).find(
     (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
   );
 }
@@ -222,19 +223,6 @@ function targetFor(key: TargetKey) {
   if (target.hostScope !== "local") {
     throw new ContainerProviderError("conflict", "container provider 目前只支持本机 Docker");
   }
-  const binding = db
-    .select({ retiredAt: projectEnvironment.retiredAt })
-    .from(projectEnvironment)
-    .where(
-      and(
-        eq(projectEnvironment.projectId, key.projectId),
-        eq(projectEnvironment.environmentId, key.environmentId),
-      ),
-    )
-    .get();
-  if (!binding || binding.retiredAt !== null) {
-    throw new ContainerProviderError("conflict", "container target 已退役");
-  }
   return target;
 }
 
@@ -278,7 +266,12 @@ function claimBoundary(key: TargetKey, hostId: string, boundaryKey: string, now:
   const existing = db
     .select()
     .from(environmentBoundary)
-    .where(eq(environmentBoundary.environmentId, key.environmentId))
+    .where(
+      and(
+        eq(environmentBoundary.projectId, key.projectId),
+        eq(environmentBoundary.environmentId, key.environmentId),
+      ),
+    )
     .get();
   if (existing) {
     if (existing.hostId === hostId && existing.boundaryKey === boundaryKey) return;
@@ -286,15 +279,28 @@ function claimBoundary(key: TargetKey, hostId: string, boundaryKey: string, now:
   }
   try {
     db.insert(environmentBoundary)
-      .values({ environmentId: key.environmentId, hostId, boundaryKey, claimedAt: now })
+      .values({
+        projectId: key.projectId,
+        environmentId: key.environmentId,
+        hostId,
+        boundaryKey,
+        claimedAt: now,
+      })
       .run();
   } catch {
     throw new ContainerProviderError("conflict", "容器已被其它 environment 认领");
   }
 }
 
-function clearBoundary(environmentId: string): void {
-  db.delete(environmentBoundary).where(eq(environmentBoundary.environmentId, environmentId)).run();
+function clearBoundary(key: TargetKey): void {
+  db.delete(environmentBoundary)
+    .where(
+      and(
+        eq(environmentBoundary.projectId, key.projectId),
+        eq(environmentBoundary.environmentId, key.environmentId),
+      ),
+    )
+    .run();
 }
 
 function markResourceState(resource: Resource, state: Resource["state"], now: Date): void {
@@ -302,6 +308,7 @@ function markResourceState(resource: Resource, state: Resource["state"], now: Da
     .set({ state, changedAt: now })
     .where(
       and(
+        eq(environmentResource.projectId, resource.projectId),
         eq(environmentResource.environmentId, resource.environmentId),
         eq(environmentResource.incarnation, resource.incarnation),
       ),
@@ -411,7 +418,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
   if (actual !== digest) {
     throw new ContainerProviderError("conflict", "本机镜像 digest 与固定引用不一致");
   }
-  const rows = latestResource(key.environmentId);
+  const rows = latestResource(key.environmentId, key.projectId);
   const live = rows.find(
     (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
   );
@@ -422,7 +429,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
       assertRefBinding(ref, key, live.incarnation);
     } catch (error) {
       markResourceState(live, "lost", now);
-      clearBoundary(key.environmentId);
+      clearBoundary(key);
       throw error;
     }
     const inspection = inspectContainer(ref.containerId);
@@ -435,6 +442,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
         .set({ state: "ready", providerRef: { ...ref, workDirectory }, changedAt: now })
         .where(
           and(
+            eq(environmentResource.projectId, key.projectId),
             eq(environmentResource.environmentId, key.environmentId),
             eq(environmentResource.incarnation, live.incarnation),
           ),
@@ -450,7 +458,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
     // Confirmed absence. The old boundary names the dead container and the old volume
     // is unreachable; revoke both before opening the next incarnation.
     markResourceState(live, "lost", now);
-    clearBoundary(key.environmentId);
+    clearBoundary(key);
     try {
       removeVolume(ref.volumeName);
     } catch {
@@ -459,7 +467,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
   } else if (live) {
     // A previous acquire never reached ready. Its boundary/resource cannot be inherited.
     markResourceState(live, "lost", now);
-    clearBoundary(key.environmentId);
+    clearBoundary(key);
   }
 
   const incarnation = (rows[0]?.incarnation ?? 0) + 1;
@@ -514,13 +522,13 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
     claimBoundary(key, target.hostId, `container:${containerId}`, now);
     db.insert(environmentResource)
       .values({
+        projectId: key.projectId,
         environmentId: key.environmentId,
         incarnation,
         state: "ready",
         providerRef: { ...ref },
         settingsSnapshot: {
           kind: "container",
-          release: settings.release,
           container: {
             uid: settings.uid,
             gid: settings.gid,
@@ -552,8 +560,12 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
   }
 }
 
-export function containerHealth(environmentId: string): EnvironmentHealth {
-  const env = db.select().from(environment).where(eq(environment.id, environmentId)).get();
+export function containerHealth(projectId: string, environmentId: string): EnvironmentHealth {
+  const env = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, projectId), eq(environment.id, environmentId)))
+    .get();
   if (!env || env.kind !== "container") {
     return {
       environmentId: environmentId as EnvironmentHealth["environmentId"],
@@ -568,7 +580,7 @@ export function containerHealth(environmentId: string): EnvironmentHealth {
       detail: "container provider 目前只支持本机 Docker",
     };
   }
-  const resource = liveResource(environmentId);
+  const resource = liveResource(environmentId, projectId);
   if (!resource) {
     return {
       environmentId: environmentId as EnvironmentHealth["environmentId"],
@@ -632,7 +644,12 @@ export function containerHealth(environmentId: string): EnvironmentHealth {
   const boundary = db
     .select()
     .from(environmentBoundary)
-    .where(eq(environmentBoundary.environmentId, environmentId))
+    .where(
+      and(
+        eq(environmentBoundary.projectId, projectId),
+        eq(environmentBoundary.environmentId, environmentId),
+      ),
+    )
     .get();
   if (!boundary || boundary.boundaryKey !== `container:${ref.containerId}`) {
     return {
@@ -644,7 +661,12 @@ export function containerHealth(environmentId: string): EnvironmentHealth {
   const lease = db
     .select()
     .from(environmentLease)
-    .where(eq(environmentLease.environmentId, environmentId))
+    .where(
+      and(
+        eq(environmentLease.projectId, projectId),
+        eq(environmentLease.environmentId, environmentId),
+      ),
+    )
     .get();
   if (lease && lease.state !== "free" && lease.incarnation !== resource.incarnation) {
     return {
@@ -666,7 +688,7 @@ export function readyContainerTarget(key: TargetKey): {
   incarnation: number;
   workDirectory: string;
 } {
-  const health = containerHealth(key.environmentId);
+  const health = containerHealth(key.projectId, key.environmentId);
   if (health.state !== "ready") {
     throw new ContainerProviderError(
       health.state === "unreachable" ? "machine_unavailable" : "directory_unavailable",
@@ -684,7 +706,7 @@ export function readyContainerTarget(key: TargetKey): {
     )
     .get();
   if (!lease) throw new ContainerProviderError("directory_unavailable", "租约不存在");
-  const resource = liveResource(key.environmentId);
+  const resource = liveResource(key.environmentId, key.projectId);
   if (!resource || resource.incarnation !== lease.incarnation) {
     throw new ContainerProviderError(
       "directory_unavailable",
@@ -715,7 +737,7 @@ function workdirFor(workDirectory: string, path?: string): string {
 
 /** Container id for cancellation/drain plumbing; never falls back to the host. */
 export function containerIdForExecution(key: TargetKey): string | null {
-  const resource = liveResource(key.environmentId);
+  const resource = liveResource(key.environmentId, key.projectId);
   if (!resource) return null;
   try {
     const ref = readContainerRef(resource.providerRef);
@@ -926,7 +948,7 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
     .orderBy(localExecution.createdAt)
     .all();
   if (rows.length === 0) return;
-  const resource = liveResource(key.environmentId);
+  const resource = liveResource(key.environmentId, key.projectId);
   let containerId: string | null = null;
   if (resource) {
     try {
@@ -1012,17 +1034,12 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
 }
 
 /**
- * Release policies: keep the running container, stop it, or remove it with its exclusive
- * volume. Removal is only attempted after drain succeeded in the lease transaction.
+ * 租约释放永远停止容器并保留其独占 volume：数据留下，下次同一句柄 acquire 会重新启动。
+ * 只有人类显式销毁（destroyContainerTarget）才删除容器与 volume。
  */
-export function releaseContainerTarget(
-  key: TargetKey,
-  now: Date,
-  policyOverride?: ContainerReleasePolicy,
-): void {
-  const resource = liveResource(key.environmentId);
+export function releaseContainerTarget(key: TargetKey, now: Date): void {
+  const resource = liveResource(key.environmentId, key.projectId);
   if (!resource) return;
-  const policy = policyOverride ?? readContainerSettings(key.projectId).release;
   let ref: ContainerProviderRef;
   try {
     ref = readContainerRef(resource.providerRef);
@@ -1032,29 +1049,32 @@ export function releaseContainerTarget(
   }
   const inspection = inspectContainer(ref.containerId);
   if (!inspection) {
-    try {
-      if (policy === "remove") removeVolume(ref.volumeName);
-    } catch (error) {
-      if (!(error instanceof ContainerProviderError && error.code === "directory_unavailable")) {
-        throw error;
-      }
-    }
-    clearBoundary(key.environmentId);
-    markResourceState(resource, policy === "remove" ? "destroyed" : "lost", now);
+    clearBoundary(key);
+    markResourceState(resource, "lost", now);
     return;
   }
   assertRefIdentity(inspection, ref);
-  if (policy === "keep") {
-    markResourceState(resource, "retained", now);
-    return;
-  }
-  if (policy === "stop") {
-    stopContainer(ref.containerId);
-    markResourceState(resource, "retained", now);
-    return;
-  }
   stopContainer(ref.containerId);
-  removeContainer(ref.containerId);
+  markResourceState(resource, "retained", now);
+}
+
+/** 显式销毁：停止并删除容器与其独占 volume，下一次 acquire 从新 volume 开始。 */
+export function destroyContainerTarget(key: TargetKey, now: Date): void {
+  const resource = liveResource(key.environmentId, key.projectId);
+  if (!resource) return;
+  let ref: ContainerProviderRef;
+  try {
+    ref = readContainerRef(resource.providerRef);
+    assertRefBinding(ref, key, resource.incarnation);
+  } catch {
+    throw new ContainerProviderError("conflict", "container resource 无法识别，拒绝销毁");
+  }
+  const inspection = inspectContainer(ref.containerId);
+  if (inspection) {
+    assertRefIdentity(inspection, ref);
+    stopContainer(ref.containerId);
+    removeContainer(ref.containerId);
+  }
   try {
     removeVolume(ref.volumeName);
   } catch (error) {
@@ -1062,6 +1082,6 @@ export function releaseContainerTarget(
       throw error;
     }
   }
-  clearBoundary(key.environmentId);
+  clearBoundary(key);
   markResourceState(resource, "destroyed", now);
 }

@@ -73,6 +73,7 @@ import {
   claimLease,
   escrowLease,
   getLease,
+  listWorkspaceLeases,
   grantLease,
   handoffLease,
   releaseLease,
@@ -625,6 +626,16 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           }
           case "lease_get":
             return getLease(parsed.call.input, actorContext);
+          case "lease_list": {
+            const chatKind = db
+              .select({ kind: chat.kind })
+              .from(chat)
+              .where(eq(chat.id, actorContext.chatId))
+              .get()?.kind;
+            if (chatKind === "crew" || chatKind === "delegation")
+              throw new RemoteError("forbidden");
+            return listWorkspaceLeases(parsed.call.input, actorContext);
+          }
           case "execution_submit":
             return requestExecution(parsed.call.input, actorContext);
           case "execution_get":

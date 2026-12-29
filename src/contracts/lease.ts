@@ -1,7 +1,11 @@
 import { z } from "zod";
 import { agentProfileIdSchema } from "./agent";
 import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
-import { environmentIdSchema } from "./environment";
+import {
+  environmentIdSchema,
+  environmentKindSchema,
+  environmentResourceStateSchema,
+} from "./environment";
 import { positiveSafeIntegerSchema } from "./machine";
 import { leaseEscrowTimeoutSchema } from "./lease-timeout";
 
@@ -116,7 +120,9 @@ export const leaseMutationInputSchema = z.discriminatedUnion("action", [
   z.strictObject({
     ...mutationBase,
     action: z.literal("acquire"),
-    expectedGeneration: generationSchema,
+    /** 省略或新 slug 都表示创建一个新的工作空间；已有空闲工作空间则重新打开。 */
+    environmentId: environmentIdSchema.optional(),
+    expectedGeneration: generationSchema.optional(),
   }),
   z.strictObject({
     ...mutationBase,
@@ -246,6 +252,26 @@ export const leaseEscrowResultSchema = z.strictObject({
   lease: leaseViewSchema,
   escrow: leaseEscrowViewSchema,
 });
+/** 工作空间发现：Agent 用它在申请前找到可复用的工作空间句柄。 */
+export const workspaceLeaseViewSchema = z.strictObject({
+  ...leaseKeySchema.shape,
+  kind: environmentKindSchema,
+  description: z.string(),
+  generation: generationSchema,
+  state: z.enum(["free", "held", "fencing"]),
+  holderInstanceId: instanceIdSchema.nullable(),
+  ownerKind: z.enum(["instance", "crew"]).nullable(),
+  changedAt: timestampSchema,
+  resourceState: environmentResourceStateSchema.nullable(),
+});
+export type WorkspaceLeaseView = z.infer<typeof workspaceLeaseViewSchema>;
+export const leaseListInputSchema = z.strictObject({ projectId: projectIdSchema });
+export const leaseListResultSchema = z.strictObject({
+  projectId: projectIdSchema,
+  workspaces: z.array(workspaceLeaseViewSchema),
+});
+export type LeaseListInput = z.infer<typeof leaseListInputSchema>;
+export type LeaseListResult = z.infer<typeof leaseListResultSchema>;
 export type ForceReclaimLeaseInput = z.infer<typeof forceReclaimLeaseInputSchema>;
 export type LeaseKey = z.infer<typeof leaseKeySchema>;
 export type LeaseView = z.infer<typeof leaseViewSchema>;

@@ -15,10 +15,10 @@ const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
-const { ensureWorktreeEnvironment } = await import("../src/domain/environment");
+const { createWorkspaceEnvironment } = await import("../src/domain/environment");
 const { updateProjectProfile } = await import("../src/domain/project-config");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
-const { environmentHealth } = await import("../src/server/local-runtime");
+const { environmentHealth, destroyLocalTarget } = await import("../src/server/local-runtime");
 const { containmentStatus } = await import("../src/server/local-sandbox");
 const localAvailable = containmentStatus().available;
 function skipWithoutContainment(label: string): boolean {
@@ -162,7 +162,7 @@ function seed(name: string): Seed {
     )
     .run(chatId, projectId);
   const ctx = actor(projectId, chatId);
-  const environmentId = ensureWorktreeEnvironment({ projectId, now });
+  const environmentId = createWorkspaceEnvironment({ projectId, kind: "worktree", now });
   return {
     projectId,
     environmentId,
@@ -190,7 +190,12 @@ test("worktree 需要先配置 Git 仓库", () => {
 });
 
 function extraTarget(seed: Seed, slotKey: string): Focus {
-  const environmentId = ensureWorktreeEnvironment({ projectId: seed.projectId, now, slotKey });
+  const environmentId = createWorkspaceEnvironment({
+    projectId: seed.projectId,
+    kind: "worktree",
+    environmentId: slotKey,
+    now,
+  });
   return { projectId: seed.projectId, environmentId, ctx: seed.ctx };
 }
 
@@ -256,12 +261,6 @@ function resource(environmentId: string) {
       "SELECT incarnation,state,provider_ref AS providerRef FROM environment_resource WHERE environment_id=? ORDER BY incarnation DESC LIMIT 1",
     )
     .get(environmentId) as { incarnation: number; state: string; providerRef: string };
-}
-
-function setRelease(projectId: string, release: string): void {
-  sqlite
-    .prepare("UPDATE project_profile SET environment_settings_json=? WHERE project_id=?")
-    .run(JSON.stringify({ kind: "worktree", release }), projectId);
 }
 
 function codeIs(code: string) {
@@ -361,7 +360,7 @@ test("a retained dirty worktree reports dirty on the next acquire", async () => 
     true,
     "再次 acquire 必须看到 retained 的脏内容",
   );
-  assert.equal(environmentHealth(target.environmentId).state, "ready");
+  assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
   assert.ok(
     existsSync(join(worktreeRootFor(target.projectId, target.environmentId), "changed.txt")),
   );
@@ -391,7 +390,7 @@ test("an interrupted add or remove is repaired without leaving the broker lock h
   rmSync(root, { recursive: true, force: true });
   const again = acquire(target, released);
   assert.ok(existsSync(root), "acquire 必须 prune 孤立 admin 记录并重建 checkout");
-  assert.equal(environmentHealth(target.environmentId).state, "ready");
+  assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
   const branch = execFileSync(
     "git",
     ["-C", baseClonePath(target.projectId), "branch", "--list", "--format=%(refname:short)"],
@@ -453,14 +452,13 @@ test("a shell in worktree A cannot edit worktree B or the base Git metadata", as
   release(b, generationB);
 });
 
-test("worktree release policy keeps clean/dirty trees and removes when allowed", async () => {
+test("release keeps the worktree and explicit destroy removes it while preserving the branch", async () => {
   if (skipWithoutContainment("worktree release policy")) return;
   const seedValue = seed("worktree-release");
   const target = seedValue.target;
   const root = worktreeRootFor(target.projectId, target.environmentId);
   const base = baseClonePath(target.projectId);
 
-  setRelease(target.projectId, "remove_if_clean");
   const first = acquire(target, 0);
   const write = submit(
     target,
@@ -469,13 +467,14 @@ test("worktree release policy keeps clean/dirty trees and removes when allowed",
   );
   assert.equal((await waitForTerminal(target, write.executionId)).state, "succeeded");
   const afterFirst = release(target, first);
-  assert.equal(resource(target.environmentId).state, "retained", "dirty tree 不能静默删除");
+  assert.equal(resource(target.environmentId).state, "retained");
+  assert.equal(existsSync(root), true, "release 保留未提交改动");
   assert.equal(JSON.parse(resource(target.environmentId).providerRef).dirty, true);
 
+  // 重新打开已有工作空间继续之前的改动。
   const second = acquire(target, afterFirst);
-  const clean = submit(target, { kind: "shell", command: "rm -f dirty.txt", waitMs: 5000 }, second);
-  assert.equal((await waitForTerminal(target, clean.executionId)).state, "succeeded");
-  const afterSecond = release(target, second);
+  assert.equal(existsSync(join(root, "dirty.txt")), true);
+  destroyLocalTarget({ projectId: target.projectId, environmentId: target.environmentId }, now);
   assert.equal(resource(target.environmentId).state, "destroyed");
   assert.equal(existsSync(root), false);
   assert.ok(
@@ -489,27 +488,9 @@ test("worktree release policy keeps clean/dirty trees and removes when allowed",
         "--quiet",
         `refs/heads/sprout/${target.projectId}/${target.environmentId}`,
       ],
-      {
-        encoding: "utf8",
-      },
+      { encoding: "utf8" },
     ) === "",
     "移除 worktree 后分支引用仍在",
   );
-
-  const third = acquire(target, afterSecond);
-  assert.equal(resource(target.environmentId).incarnation, 2);
-  assert.equal(JSON.parse(resource(target.environmentId).providerRef).dirty, false);
-  const afterThird = release(target, third);
-
-  setRelease(target.projectId, "force_remove");
-  const fourth = acquire(target, afterThird);
-  const dirty = submit(
-    target,
-    { kind: "file_write", path: "force.txt", content: "x", mode: "overwrite" },
-    fourth,
-  );
-  assert.equal((await waitForTerminal(target, dirty.executionId)).state, "succeeded");
-  release(target, fourth);
-  assert.equal(resource(target.environmentId).state, "destroyed");
-  assert.equal(existsSync(root), false);
+  release(target, second);
 });

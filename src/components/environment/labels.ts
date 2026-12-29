@@ -51,14 +51,13 @@ export function releasePolicyOptions(kind: EnvironmentKind): { value: string; la
       ];
     case "worktree":
       return [
-        { value: "keep", label: "保留 worktree 与分支" },
-        { value: "remove_if_clean", label: "干净时删除 worktree" },
-        { value: "force_remove", label: "强制删除 worktree" },
+        { value: "keep", label: "保留 worktree（含未提交改动）" },
+        { value: "remove", label: "销毁 worktree（保留分支）" },
       ];
     case "localmachine":
       return [
         { value: "keep", label: "保留本机目录" },
-        { value: "remove", label: "删除本机目录" },
+        { value: "remove", label: "销毁本机目录" },
       ];
     case "remote_machine":
       return [];

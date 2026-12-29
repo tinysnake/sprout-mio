@@ -33,13 +33,13 @@ export function ensureTestEnvironment(
     .run(hostId, input.machineId, `machine:${input.machineId}`, now, now);
   sqlite
     .prepare(
-      "INSERT OR IGNORE INTO environment(id,kind,host_id,host_scope,created_at) VALUES (?,'remote_machine',?,'worker',?)",
+      "INSERT OR IGNORE INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES (?,?,'remote_machine',?,'worker',?)",
     )
-    .run(environmentId, hostId, now);
+    .run(input.projectId, environmentId, hostId, now);
   sqlite
     .prepare(
-      "INSERT OR IGNORE INTO project_environment(project_id,environment_id,kind,active_kind,slot_key,created_by,description,revision,config,attached_at,updated_at) VALUES (?,?,'remote_machine','remote_machine',?,?,'',1,'{}',?,?)",
+      "INSERT OR IGNORE INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at) VALUES (?,?,'remote_machine',?,'',1,'{}',?,?)",
     )
-    .run(input.projectId, environmentId, hostId, input.createdBy, now, now);
+    .run(input.projectId, environmentId, input.createdBy, now, now);
   return environmentId;
 }

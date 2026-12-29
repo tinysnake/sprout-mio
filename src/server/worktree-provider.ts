@@ -31,7 +31,7 @@ export type WorktreeProvision = {
   dirty: boolean;
 };
 
-export type WorktreeReleasePolicy = "keep" | "remove_if_clean" | "force_remove";
+export type WorktreeReleasePolicy = "keep" | "force_remove";
 
 export type WorktreeReleaseOutcome = {
   state: "retained" | "destroyed";
@@ -313,28 +313,9 @@ export function provisionWorktree(input: {
   });
 }
 
-/** Project settings choose the worktree release policy; worktree defaults to keep. */
-export function worktreeReleasePolicy(projectId: string): WorktreeReleasePolicy {
-  const profile = db
-    .select()
-    .from(projectProfile)
-    .where(eq(projectProfile.projectId, projectId))
-    .get();
-  if (!profile) return "keep";
-  try {
-    const settings = JSON.parse(profile.environmentSettingsJson) as { release?: unknown };
-    if (settings.release === "remove_if_clean" || settings.release === "force_remove") {
-      return settings.release;
-    }
-  } catch {
-    // Fall through to keep.
-  }
-  return "keep";
-}
-
 /**
- * Removal never touches the base clone or the branch ref. A dirty tree under
- * `remove_if_clean` is retained, so the next acquire can report `dirty: true`.
+ * Removal never touches the base clone or the branch ref. Release always keeps the
+ * checkout; only an explicit destroy forces removal of a dirty tree.
  */
 export function releaseWorktree(input: {
   projectId: string;
@@ -349,26 +330,17 @@ export function releaseWorktree(input: {
       ? ref.realRoot
       : worktreeRootFor(input.projectId, input.environmentId);
   if (!existsSync(join(base, "HEAD"))) {
-    // Without the base clone no Git check can attest a clean tree, so only force_remove may
-    // discard it; remove_if_clean keeps the checkout instead of guessing.
+    // Without the base clone no Git check can attest the tree, so release keeps it.
     const dirty = existsSync(root) ? worktreeDirty(root) : false;
-    if (input.policy === "keep" || (input.policy === "remove_if_clean" && dirty)) {
-      return { state: "retained", dirty };
-    }
+    if (input.policy === "keep") return { state: "retained", dirty };
     rmSync(root, { recursive: true, force: true });
     return { state: "destroyed", dirty: false };
   }
   return withGitBrokerLock(input.projectId, () => {
     const dirty = existsSync(root) ? worktreeDirty(root) : false;
     if (input.policy === "keep") return { state: "retained", dirty };
-    if (input.policy === "remove_if_clean" && dirty) return { state: "retained", dirty };
     if (existsSync(root)) {
-      const removed = gitResult(base, [
-        "worktree",
-        "remove",
-        ...(input.policy === "force_remove" ? ["--force"] : []),
-        root,
-      ]);
+      const removed = gitResult(base, ["worktree", "remove", "--force", root]);
       if (!removed.ok) {
         if (input.policy === "force_remove") {
           rmSync(root, { recursive: true, force: true });

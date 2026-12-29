@@ -346,8 +346,8 @@ export function readLocalExecutionLog(
     hasMore: false,
     workerOnline:
       environmentTarget(row.projectId, row.environmentId)?.kind === "container"
-        ? containerHealth(row.environmentId).state === "ready"
-        : environmentHealth(row.environmentId).state === "ready",
+        ? containerHealth(row.projectId, row.environmentId).state === "ready"
+        : environmentHealth(row.projectId, row.environmentId).state === "ready",
   };
 }
 

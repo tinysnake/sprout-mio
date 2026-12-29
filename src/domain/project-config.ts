@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import type { EnvironmentKind } from "../contracts/environment";
 import { isAbsolute, relative, resolve, sep } from "node:path";
 import { config } from "../lib/config";
@@ -15,14 +15,7 @@ import {
 } from "../db/schema";
 import { assertProjectAccess } from "./access";
 import type { ProjectContext } from "./access";
-import {
-  ensureContainerEnvironment,
-  ensureLocalEnvironment,
-  ensureRemoteEnvironment,
-  ensureWorktreeEnvironment,
-  EnvironmentError,
-  remoteEnvironmentId,
-} from "./environment";
+import { ensureRemoteEnvironment, EnvironmentError } from "./environment";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
 import { initializeProjectDirectory, inspectProjectSource } from "./project-source";
@@ -182,17 +175,29 @@ export function updateProjectProfile(
         if (activeLease) {
           throw new EnvironmentError(
             "lease_conflict",
-            "仍有环境持有租约，不能切换执行环境或项目来源。",
+            "仍有工作空间持有租约，不能切换执行环境或项目来源。",
           );
         }
       }
       if (kindChanged) {
-        db.update(projectEnvironment)
-          .set({ activeKind: null, retiredAt: updatedAt, updatedAt })
+        // 已有工作空间保持原 kind 与资源不动（切换只影响之后新建的工作空间）；
+        // 只有显式销毁后才能让旧资源彻底消失。
+        const liveResources = db
+          .select({ environmentId: environmentResource.environmentId })
+          .from(environmentResource)
           .where(
-            and(eq(projectEnvironment.projectId, projectId), isNull(projectEnvironment.retiredAt)),
+            and(
+              eq(environmentResource.projectId, projectId),
+              inArray(environmentResource.state, ["creating", "ready", "retained"]),
+            ),
           )
-          .run();
+          .all();
+        if (liveResources.length > 0) {
+          throw new EnvironmentError(
+            "lease_conflict",
+            "仍有未销毁的工作空间资源，请先显式销毁后再切换执行环境。",
+          );
+        }
       }
       if (sourceChanged || remoteBranchChanged) {
         db.update(repoCheckout)
@@ -210,11 +215,19 @@ export function updateProjectProfile(
           )
           .all();
         for (const { id } of targets) {
-          db.delete(environmentBoundary).where(eq(environmentBoundary.environmentId, id)).run();
+          db.delete(environmentBoundary)
+            .where(
+              and(
+                eq(environmentBoundary.projectId, projectId),
+                eq(environmentBoundary.environmentId, id),
+              ),
+            )
+            .run();
           db.update(environmentResource)
             .set({ state: "lost", changedAt: updatedAt })
             .where(
               and(
+                eq(environmentResource.projectId, projectId),
                 eq(environmentResource.environmentId, id),
                 inArray(environmentResource.state, ["ready", "retained", "creating"]),
               ),
@@ -246,15 +259,8 @@ export function updateProjectProfile(
         .onConflictDoUpdate({ target: projectProfile.projectId, set: patch })
         .returning()
         .get();
-      // 切到 localmachine / worktree / container 就建出首个 target；只建身份行，
-      // root / 容器与 resource 留给 acquire。
-      if (row.environmentKind === "localmachine") {
-        ensureLocalEnvironment({ projectId, now: updatedAt });
-      } else if (row.environmentKind === "worktree") {
-        ensureWorktreeEnvironment({ projectId, now: updatedAt });
-      } else if (row.environmentKind === "container") {
-        ensureContainerEnvironment({ projectId, now: updatedAt });
-      } else if (row.environmentKind === "remote_machine") {
+      // 工作空间在 acquire 时按参数新建；切环境类型只改变之后新建工作空间的 kind。
+      if (row.environmentKind === "remote_machine") {
         const machines = db
           .select({ machineId: projectMachine.machineId, description: projectMachine.description })
           .from(projectMachine)
@@ -268,18 +274,6 @@ export function updateProjectProfile(
             description: machine.description,
             now: updatedAt,
           });
-          db.update(projectEnvironment)
-            .set({ activeKind: "remote_machine", retiredAt: null, updatedAt })
-            .where(
-              and(
-                eq(projectEnvironment.projectId, projectId),
-                eq(
-                  projectEnvironment.environmentId,
-                  remoteEnvironmentId(projectId, machine.machineId),
-                ),
-              ),
-            )
-            .run();
         }
       }
       if (selection?.kind === "needs_init") {

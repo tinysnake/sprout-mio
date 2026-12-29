@@ -94,7 +94,6 @@ export function EnvironmentDetail({
               label: "环境 ID",
               value: <span className="font-mono">{environment.environmentId}</span>,
             },
-            { label: "Slot", value: environment.slotKey },
             { label: "Host", value: `${environment.hostId} (${environment.hostScope})` },
             {
               label: "说明",

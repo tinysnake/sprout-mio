@@ -144,7 +144,13 @@ export function collectProjectMemberRemovalBlockers(
         eq(projectEnvironment.environmentId, environmentLease.environmentId),
       ),
     )
-    .innerJoin(environment, eq(environment.id, environmentLease.environmentId))
+    .innerJoin(
+      environment,
+      and(
+        eq(environment.projectId, environmentLease.projectId),
+        eq(environment.id, environmentLease.environmentId),
+      ),
+    )
     .innerJoin(
       environmentHost,
       and(

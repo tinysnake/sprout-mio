@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
+import { environmentIdSchema } from "./environment";
 import { workerSessionSchema } from "./worker-session";
 
 export const MCP_MAX_MESSAGE_BYTES = 131072;
@@ -188,7 +189,7 @@ export const mcpServerProcessSchema = z
   );
 const sessionIdentity = {
   ...projectMachine,
-  environmentId: id(ID_PREFIXES.environment),
+  environmentId: environmentIdSchema,
   authorizationGeneration: natural,
   holderInstanceId: id(ID_PREFIXES.instance),
   processId: mcpProcessIdSchema,
@@ -198,7 +199,7 @@ export const mcpSessionSchema = z
   .strictObject({
     id: mcpSessionIdSchema,
     ...projectMachine,
-    environmentId: id(ID_PREFIXES.environment),
+    environmentId: environmentIdSchema,
     processId: mcpProcessIdSchema,
     registrationId: mcpRegistrationIdSchema,
     registrationRevision: positive,
@@ -306,7 +307,7 @@ export const mcpFrameSchema = z
   );
 const leaseInput = {
   projectId: id(ID_PREFIXES.project),
-  environmentId: id(ID_PREFIXES.environment),
+  environmentId: environmentIdSchema,
   authorizationGeneration: natural,
 };
 export const mcpCatalogGetInputSchema = z.strictObject(leaseInput);
@@ -362,7 +363,7 @@ export const mcpCatalogViewSchema = z.strictObject({
         registrationId: mcpRegistrationIdSchema,
         registrationRevision: positive,
         ...projectMachine,
-        environmentId: id(ID_PREFIXES.environment),
+        environmentId: environmentIdSchema,
         name: z.string().regex(/^[a-z][a-z0-9_-]{0,63}$/),
         transport,
         configHash: hash,
