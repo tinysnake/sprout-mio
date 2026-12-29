@@ -64,7 +64,7 @@ class BrowserHostProcess {
     }
   >();
   private readonly helloPromise: Promise<{
-    hello: BrowserHostHello;
+    hello: BrowserHostHello | null;
     setup: BrowserHostSetup | null;
   }>;
   private exited = false;
@@ -114,7 +114,8 @@ class BrowserHostProcess {
     });
     this.helloPromise = new Promise((resolveHelloValue, rejectHelloValue) => {
       this.resolveHello = () => {
-        if (!this.hello || this.helloResolved) return;
+        if (this.helloResolved) return;
+        if (this.hello === null && this.setup === null) return;
         this.helloResolved = true;
         resolveHelloValue({ hello: this.hello, setup: this.setup });
       };
@@ -174,7 +175,7 @@ class BrowserHostProcess {
     }
   }
 
-  async start(): Promise<{ hello: BrowserHostHello; setup: BrowserHostSetup | null }> {
+  async start(): Promise<{ hello: BrowserHostHello | null; setup: BrowserHostSetup | null }> {
     return this.helloPromise;
   }
 
