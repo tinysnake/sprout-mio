@@ -44,13 +44,14 @@ const descriptions: Record<ToolName, string> = {
   sprout_collab_send:
     "在当前 Agent 协作会话里回复另一方；必须给出 collabChatId（即你当前运行的协作会话）与消息正文。默认只记录，显式 wake=true 才唤醒对方。权限与身份由服务端 run 上下文确定。",
   sprout_resource_request:
-    "提交绑定原 run 的 Crew Machine 资源需求，等 lead 批准；目录范围校验≠文件系统沙箱。先读 sprout_info_hub 当前 Crew 上下文；crewChatId=所属 Crew 对话 ID，非委派子对话 ID；crewEpoch=当前 Crew epoch。",
-  sprout_resource_approve:
-    "当前 Crew lead 按 epoch/revision 批准请求内的 Machine、目录与操作范围。",
-  sprout_resource_revoke: "当前 Crew lead 撤销请求并冻结新写；远端排空后归还。",
+    "提交绑定原 run 的 Crew 工作空间需求，等 lead 批准；environmentId 省略时按 Project 当前环境类型新建工作空间，给已有句柄时重新打开该工作空间；目录范围校验≠文件系统沙箱。先读 sprout_info_hub 当前 Crew 上下文；crewChatId=所属 Crew 对话 ID，非委派子对话 ID；crewEpoch=当前 Crew epoch。",
+  sprout_resource_list:
+    "列出当前 Project 内全部工作空间句柄、类型、租约与资源状态，用于发现并重新打开已释放保留的工作空间；不申请租约、不创建资源、不改变任何状态。",
+  sprout_resource_approve: "当前 Crew lead 按 epoch/revision 批准请求内的工作空间与操作范围。",
+  sprout_resource_revoke: "当前 Crew lead 撤销请求并冻结新写；写入排空后归还，工作空间数据保留。",
   sprout_resource_release: "原 worker/lead run 提交资源归还意图；排空前保持占槽。",
   sprout_resource_takeover:
-    "当前 Crew lead 在不经原 worker 同意的情况下把 Machine 资源改派给自己或另一名同 Crew 运行中的 worker。旧授权先冻结，待远端执行排空后新目标才获得授权；重复调用按 clientRequestId 去重。",
+    "当前 Crew lead 在不经原 worker 同意的情况下把工作空间资源改派给自己或另一名同 Crew 运行中的 worker。旧授权先冻结，待旧执行排空后新目标才获得授权；重复调用按 clientRequestId 去重。",
   sprout_lease_acquire:
     "申请当前 Project 内工作空间的租约。worktree / container 省略 environmentId 或给未知句柄会新建一个工作空间，沿用已有工作空间的 environmentId 会重新打开它；localmachine 每个 Project 只有一个由 Project id 决定的固定句柄，省略或给出它的句柄都申请同一个本机工作空间，给其他未知句柄会冲突；已知工作空间句柄仍按其创建时的类型打开。expectedGeneration 省略时按当前代次。空闲分身也可持有。",
   sprout_lease_list:
@@ -74,15 +75,15 @@ const descriptions: Record<ToolName, string> = {
   sprout_lease_wait:
     "阻塞等待显式指定的远端 Machine 租约变可用：environmentId 必填；waitMs=愿意等多久（建议 300000，上限 3600000）。等待只反复读租约：不抢占/不释放/不通知持有者，对其完全不可见。ok=已可继续；到点返回 failed+reason=timed_out；同一身份并发等待返回 reason=identity_busy。",
   sprout_remote_shell:
-    "在显式指定的远端 Machine 执行 shell，绝非宿主 shell。environmentId+当前租约 authorizationGeneration 必填；以 Worker 用户权限执行，cwd 不是安全边界；省略 cwd 用已确认的项目目录。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "在显式指定的工作空间执行 shell，绝非宿主 shell。environmentId+当前租约 authorizationGeneration 必填；路径在 remote_machine 是绝对路径，在其余工作空间是根目录相对路径；以工作空间边界执行，cwd 不是安全边界；省略 cwd 用工作空间目录。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_file_read:
-    "读取显式指定的远端 Machine 上的绝对路径文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration+maxBytes 必填。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，读取未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "读取显式指定的工作空间文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration+maxBytes 必填；路径规则同工作空间执行。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，读取未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_file_write:
-    "写入显式指定的远端 Machine 上的绝对路径文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration 必填；mode=overwrite/append；requestId 相同=同一次请求。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，写入未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "写入显式指定的工作空间文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration 必填；路径规则同工作空间执行；mode=overwrite/append；requestId 相同=同一次请求。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，写入未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_process_list:
-    "列出显式指定的远端 Machine 上的进程，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；limit 限制返回条数。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "列出显式指定的工作空间上的进程，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；limit 限制返回条数。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_process_signal:
-    "向显式指定的远端 Machine 上的 pid 发 TERM/INT/KILL，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；租约释放/交接不会自动调用。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，信号未被撤销，绝不重发，继续等用 sprout_remote_execution_wait。",
+    "向显式指定的工作空间上的 pid 发 TERM/INT/KILL，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；租约释放/交接不会自动调用。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，信号未被撤销，绝不重发，继续等用 sprout_remote_execution_wait。",
   sprout_remote_execution_wait: `对已存在的执行续等：environmentId+executionId 必填。默认续等 ${EXECUTION_WAIT_DEFAULT_MS / 60_000} 分钟，最多 ${EXECUTION_WAIT_MAX_MS / 60_000} 分钟，blockMs=愿意等多久，不足 1 秒按 1 秒算；data=最后一次读到的 ExecutionView。timed_out 分两种：带 requestedMs+waitedMs 的是自己等待预算到点、执行可能仍在跑、未被取消，不要据此重试有副作用的操作；只带 requestId 的是 execution 自身以 timed_out 终态结束。等待期间可用取消中断。`,
   sprout_remote_execution_get:
     "查询显式指定的远端 Machine 上一次 executionId 的当前快照，立刻读一次，不等待。environmentId 必填。queued/dispatched/running/draining≠执行成功；unknown≠没有执行，勿自动重试有副作用的操作。要继续等用 sprout_remote_execution_wait。",

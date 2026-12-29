@@ -398,6 +398,7 @@ export async function runTask({
       assert(membership, "fixture Machine must have active project membership");
       const scope = {
         machineId,
+        environmentId: `env_${machineId.slice(4, 12)}${project.id.slice(4, 12)}`,
         membershipEpoch: membership.epoch,
         directoryRealPath: readyMachine.bindings[0].observation.fact.result.realPath,
         directoryRevision: readyMachine.machine.rootRevision,
@@ -448,7 +449,7 @@ export async function runTask({
             ? `Team responsibilities: ${JSON.stringify(members.map((member, index) => ({ ...member, profileId: agents[index + 1].id })))}\n`
             : "") +
           `The writable repositories are on the Crew Machines. Local host tools are read-only. ` +
-          `The fixture coordinator registers and approves the assigned Machine scope for each worker profile: ${JSON.stringify(row.machineScopes)}. Use the scope assigned to that workerProfileId (a null profile permits any worker), include its directoryRealPath and resource scope in the worker request. Each machine has an independent clone of the same fixture. ` +
+          `The fixture coordinator registers and approves the assigned environment scope for each worker profile: ${JSON.stringify(row.machineScopes)}. Use the scope assigned to that workerProfileId (a null profile permits any worker), include its environmentId and resource scope in the worker request. Each workspace has an independent clone of the same fixture. ` +
           "The worker must use the approved Crew resource authorization from info_hub to run remote file/shell tools; never use sprout_lease_acquire, handoff or grant. If authorization is not active yet, inspect resource status before running. Use relative file paths within the approved directory. " +
           "For work kept by the lead, request and approve a lead_run resource through sprout_resource_request and sprout_resource_approve.";
     writeFileSync(join(directory, "task-prompt.txt"), prompt);

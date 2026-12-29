@@ -9,7 +9,7 @@
 - `machine-bindings` 设置根目录和项目绑定，刷新后保持，项目间相互隔离。
 - `lease-lifecycle` 分身经 Agent 工具获取、释放、移交租约；界面呈现持有者与待处理状态，人类只有可见性与强制收回。`sprout_lease_acquire` 省略 `environmentId` 时新建一个当前环境类型的工作空间（`maxLeases` 默认 4，超出返回 `lease_limit`），带上已有句柄则重新打开保留的工作空间；`sprout_lease_list` 列出本 Project 的工作空间及其占用/资源状态。释放租约永远保留数据（worktree/localmachine 目录保留，container 停止并保留 volume）；只有人类显式释放资源（`keep`/`stop`/`remove`）才删除。
 - `lease-generation` 旧代次操作被拒绝，远端执行遵守当前租约。
-- `crew-resource` worker 提交绑定 delegation/attempt/run 的资源需求，当前 lead 批准后按 Project × Machine FIFO 获配；Crew 为 owner，grant 绑定实际执行者及目录/操作范围，获配前 queued run 不 admission。stop/终态冻结与排空、孤立 held 恢复、Human force reclaim 的未确认排空均持久化，详见 [Crew 核心](../crew-core.md#执行资源)。CR3 通过 `sprout_resource_*` 工具与 gateway 使用，CR4 UI 尚未实现；单测入口为 `tests/crew-resource.test.ts`。
+- `crew-resource` worker 提交绑定 delegation/attempt/run 的工作空间需求：可重新打开已有 `environmentId`，或省略后按 Project 当前环境类型新建工作空间；当前 lead 批准后按 Project × 工作空间 FIFO 获配并受 Project 级 `maxLeases` 容量约束。Crew 为 owner，grant 绑定实际执行者、incarnation/generation 与操作范围，获配前 queued run 不 admission。`sprout_resource_list` 发现并重新打开保留的工作空间；释放/撤销/接管先冻结排空，worktree/localmachine/container 释放保留数据（只有 Human 显式销毁才删除），remote_machine 维持绑定槽位与目录 observation。stop/终态冻结与排空、孤立 held 恢复、Human force reclaim 的未确认排空均持久化，详见 [Crew 核心](../crew-core.md#执行资源)。CR3 通过 `sprout_resource_*` 工具与 gateway 使用，Crew 会话仍不暴露 `sprout_lease_*`；CR4 UI 尚未实现；单测入口为 `tests/crew-resource.test.ts`。
 - `lease-entry` Machine 管理页与 Info Hub 事实及管理链接一致。
 - `lease-escrow` 分身把租约原地挂靠到 Crew、由 Crew 内分身领取、发起者撤销；人类只有可见性与强制收回。
 - `lease-wait` 分身申请租约遇阻时在工具里阻塞等待（`sprout_lease_wait`），到点拿到失败与原因自行决定是否结束当前 run。等待对持有者完全不可见，既不抢占也不释放。
@@ -52,7 +52,7 @@ Y 脚本自己启动 dev server，默认端口 3099，可用 `SPROUT_LEASE_SCENE
 - 强制收回前有确认复选框（`lease-reclaim-confirm`），收回结果在 `lease-reclaim-receipt`；租约变更不走界面时，真实验收用 Chat 消息驱动分身。
 - 仅截图持有者文本不能证明旧 generation 被拒绝。涉及代次、强制移交和执行中止时，要核对真实链路响应与副作用。
 - 挂靠、领取、撤销挂靠没有人类入口。三条命令只由分身通过 `sprout_lease_escrow`、`sprout_lease_claim`、`sprout_lease_escrow_cancel` 发起，人类只有可见性与强制收回；界面不需要为它们增加按钮。
-- CR3 起 Crew 会话不注册旧的 `sprout_lease_*` 工具，Crew 资源由协调器经 `sprout_resource_*` 分配；`sprout_lease_claim` 只在挂靠目标 Crew 的会话里有意义，因此当前只能验证它的拒绝一侧。恢复领取入口需要协调器侧的新命令，不能重新打开 Crew 的旧租约工具。
+- CR3 起 Crew 会话不注册旧的 `sprout_lease_*` 工具，Crew 资源由协调器经 `sprout_resource_*`（含 `sprout_resource_list`）分配；`sprout_lease_claim` 只在挂靠目标 Crew 的会话里有意义，因此当前只能验证它的拒绝一侧。恢复领取入口需要协调器侧的新命令，不能重新打开 Crew 的旧租约工具。
 - 超时提醒、升级与等待都不改变占用事实：它们只加只读的超时标记，绝不释放租约，也绝不向持有者发送任何资源请求；系统里不存在「协调请求」这个实体或通道。
 - Run 注意力是独立于租约的 30 分钟 + 30 分钟阶梯，既不结束 run 也不释放资源。验证入口为 `bash scripts/verify/run-attention.sh`；测试必须经 `createScheduler().advance()`，不得直接调用 `sweepRunAttention`。run 注意力与其他扫描一起常驻，不受已移除的对话接续影响。
 - 验证挂靠超时不要直接调 `sweepLeaseEscrowTimeouts`：真实驱动路径是 `createScheduler` 的 `advance()`。时限用 Project 级 `runtime_policy.leaseTimeouts` 压缩（默认 30 分钟 / 2 小时，最小 1 秒），产品代码读的是同一个配置，不是测试替身。

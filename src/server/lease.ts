@@ -229,6 +229,7 @@ export function assertExecutionWrite(
   key: LeaseKey,
   generation: number,
   ctx: MachineContext | AgentRemoteContext,
+  operation?: { kind: string; cwd?: string; path?: string },
 ): AuthorityNow {
   assertRemoteScope(key, ctx);
   assertActiveMembership(key);
@@ -247,7 +248,7 @@ export function assertExecutionWrite(
   // 人类取消/停止（MachineContext）保留在途执行控制权，不套 Crew grant 范围。
   if ("instanceId" in ctx) {
     try {
-      assertCrewExecutionScope(key, generation, ctx);
+      assertCrewExecutionScope(key, generation, ctx, operation);
     } catch {
       throw new LeaseError("forbidden");
     }
@@ -1099,6 +1100,159 @@ function resolveAcquireWorkspace(
   }
 }
 
+/** Resolves a Crew request workspace: reuse a known handle, or create current-kind workspace. */
+export function resolveCrewWorkspace(
+  projectId: string,
+  environmentId: string | undefined,
+  now: Date,
+): LeaseKey {
+  const profile = db
+    .select()
+    .from(projectProfile)
+    .where(eq(projectProfile.projectId, projectId))
+    .get();
+  if (!profile) throw new LeaseError("not_found");
+  if (environmentId !== undefined) {
+    const existing = localBinding(projectId, environmentId);
+    if (existing) return { projectId, environmentId: existing.environmentId };
+  }
+  if (profile.environmentKind === "remote_machine") throw new LeaseError("not_found");
+  if (profile.environmentKind === "localmachine") {
+    if (environmentId !== undefined && environmentId !== localEnvironmentId(projectId))
+      throw new LeaseError("conflict");
+    try {
+      return { projectId, environmentId: ensureLocalEnvironment(projectId, now) };
+    } catch (error) {
+      throw localLeaseError(error);
+    }
+  }
+  try {
+    const resolved = createWorkspaceEnvironment({
+      projectId,
+      kind: profile.environmentKind,
+      ...(environmentId === undefined ? {} : { environmentId }),
+      now,
+    });
+    return { projectId, environmentId: resolved };
+  } catch (error) {
+    throw localLeaseError(error);
+  }
+}
+
+/** Provisions a supervisor target inside the caller transaction; remote targets have no provider resource. */
+export function provisionWorkspaceTarget(
+  key: LeaseKey,
+  now: Date,
+  cleanupPlan?: LeaseCleanupPlan,
+): number {
+  const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
+  if (targetKind !== "localmachine" && targetKind !== "worktree" && targetKind !== "container") {
+    return ensureLease(key, now).incarnation;
+  }
+  const leaseSnapshot = (() => {
+    const row = db.select().from(environmentLease).where(leaseWhere(key)).get();
+    return row ? { generation: row.generation, state: row.state } : null;
+  })();
+  const leaseStillUnowned = (): boolean => {
+    if (!leaseSnapshot) return true;
+    const current = db.select().from(environmentLease).where(leaseWhere(key)).get();
+    return (
+      !current ||
+      (current.generation === leaseSnapshot.generation && current.state === leaseSnapshot.state)
+    );
+  };
+  try {
+    if (targetKind === "container") {
+      const provision = provisionContainerTarget(key, now);
+      const ref = provision.providerRef;
+      cleanupPlan?.pending.push(
+        provision.created
+          ? () => discardProvisionedContainerArtifacts(ref)
+          : (afterRollback) => {
+              if (afterRollback && !leaseStillUnowned()) return;
+              restoreRetainedContainer(ref);
+            },
+      );
+      return provision.incarnation;
+    }
+    const provision = provisionLocalTarget(key, now);
+    if (
+      targetKind === "worktree" &&
+      provision.adopted === false &&
+      provision.providerRef &&
+      cleanupPlan
+    ) {
+      const ref = provision.providerRef;
+      cleanupPlan.pending.push((afterRollback) => {
+        if (afterRollback && !leaseStillUnowned()) return;
+        discardProvisionedWorktree(key, ref);
+      });
+    }
+    return provision.incarnation;
+  } catch (error) {
+    throw localLeaseError(error);
+  }
+}
+
+/** Drains admitted writers before a Crew fence can complete. */
+export function drainWorkspaceTarget(key: LeaseKey, now: Date): void {
+  const kind = environmentTarget(key.projectId, key.environmentId)?.kind;
+  try {
+    if (kind === "container") drainContainerTarget(key, now);
+    else if (kind === "localmachine" || kind === "worktree") drainLocalTarget(key, now);
+  } catch (error) {
+    throw localLeaseError(error);
+  }
+}
+
+/** Retains workspace data after a Crew lease becomes free (only explicit human destroy removes it). */
+export function releaseWorkspaceTarget(key: LeaseKey, now: Date): void {
+  const kind = environmentTarget(key.projectId, key.environmentId)?.kind;
+  try {
+    if (kind === "container") releaseContainerTarget(key, now);
+    else if (kind === "localmachine" || kind === "worktree") releaseLocalTarget(key, now);
+  } catch (error) {
+    throw localLeaseError(error);
+  }
+}
+
+/** Workspace discovery facts; caller decides which actor may see them. */
+export function listWorkspaceFacts(projectId: string): LeaseListResult {
+  const bindings = db
+    .select()
+    .from(projectEnvironment)
+    .where(eq(projectEnvironment.projectId, projectId))
+    .all();
+  const workspaces = bindings.map((binding: typeof projectEnvironment.$inferSelect) => {
+    const key = { projectId: binding.projectId, environmentId: binding.environmentId };
+    const lease = db.select().from(environmentLease).where(leaseWhere(key)).get();
+    const resource = db
+      .select()
+      .from(environmentResource)
+      .where(
+        and(
+          eq(environmentResource.projectId, binding.projectId),
+          eq(environmentResource.environmentId, binding.environmentId),
+        ),
+      )
+      .orderBy(desc(environmentResource.incarnation))
+      .get();
+    return {
+      projectId: binding.projectId,
+      environmentId: binding.environmentId,
+      kind: binding.kind,
+      description: binding.description,
+      generation: lease?.generation ?? 0,
+      state: lease?.state ?? "free",
+      holderInstanceId: lease?.holderInstanceId ?? null,
+      ownerKind: lease?.ownerKind ?? null,
+      changedAt: (lease?.changedAt ?? binding.attachedAt).toISOString(),
+      resourceState: resource?.state ?? null,
+    };
+  });
+  return { projectId, workspaces };
+}
+
 /** Counts held/fencing workspaces in the project; a new hold beyond the limit is rejected. */
 function heldLeaseCount(projectId: string): number {
   return db
@@ -1742,35 +1896,13 @@ export function listWorkspaceLeases(raw: LeaseListInput, ctx: AgentRemoteContext
         .from(projectEnvironment)
         .where(eq(projectEnvironment.projectId, input.projectId))
         .all();
-      const workspaces = bindings.map((binding: typeof projectEnvironment.$inferSelect) => {
-        const key = { projectId: binding.projectId, environmentId: binding.environmentId };
-        assertRunIdentity(key, ctx);
-        const lease = db.select().from(environmentLease).where(leaseWhere(key)).get();
-        const resource = db
-          .select()
-          .from(environmentResource)
-          .where(
-            and(
-              eq(environmentResource.projectId, binding.projectId),
-              eq(environmentResource.environmentId, binding.environmentId),
-            ),
-          )
-          .orderBy(desc(environmentResource.incarnation))
-          .get();
-        return {
-          projectId: binding.projectId,
-          environmentId: binding.environmentId,
-          kind: binding.kind,
-          description: binding.description,
-          generation: lease?.generation ?? 0,
-          state: lease?.state ?? "free",
-          holderInstanceId: lease?.holderInstanceId ?? null,
-          ownerKind: lease?.ownerKind ?? null,
-          changedAt: (lease?.changedAt ?? binding.attachedAt).toISOString(),
-          resourceState: resource?.state ?? null,
-        };
-      });
-      return { projectId: input.projectId, workspaces };
+      for (const binding of bindings) {
+        assertRunIdentity(
+          { projectId: binding.projectId, environmentId: binding.environmentId },
+          ctx,
+        );
+      }
+      return listWorkspaceFacts(input.projectId);
     })
     .immediate();
 }

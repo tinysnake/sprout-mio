@@ -7,6 +7,7 @@ import {
   requestCrewResource,
   revokeCrewResource,
   takeoverCrewResource,
+  listCrewResources,
   type CrewResourceActor,
 } from "../domain/crew-resource";
 
@@ -14,6 +15,8 @@ import {
 export function coordinateCrewResource(command: unknown, actor: CrewResourceActor) {
   const call = crewResourceCallSchema.parse(command);
   switch (call.op) {
+    case "list":
+      return listCrewResources(actor);
     case "request":
       return requestCrewResource(call.input, actor);
     case "approve":

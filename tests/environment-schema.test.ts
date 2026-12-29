@@ -99,6 +99,77 @@ describe("environment target schema", () => {
     }
   });
 
+  it("maps an existing active Crew resource request onto its environment lease incarnation", () => {
+    const directory = mkdtempSync(join(tmpdir(), "environment-crew-migration-"));
+    const file = join(directory, "upgrade.sqlite");
+    try {
+      const oldFolder = createOldMigrations(directory, 92);
+      migrateDatabase(file, oldFolder);
+      const old = openDatabase(file);
+      try {
+        old.sqlite.exec(`
+          INSERT INTO user(id,name,email,email_verified,created_at,updated_at)
+            VALUES ('human','Human','crew-migration@test',0,1,1);
+          INSERT INTO project(id,name,created_by)
+            VALUES ('prj_00000001','Project','human');
+          INSERT INTO project_profile(project_id,default_branch,environment_kind,environment_settings_json,environment_revision,updated_at)
+            VALUES ('prj_00000001','main','remote_machine','{"kind":"remote_machine"}',1,1);
+          INSERT INTO machine(id,name,root_directory,created_by,created_at,updated_at)
+            VALUES ('mch_00000001','Machine','/tmp/root','human',1,1);
+          INSERT INTO project_machine(project_id,machine_id,created_by,description,revision,created_at,updated_at)
+            VALUES ('prj_00000001','mch_00000001','human','',1,1,1);
+          INSERT INTO project_machine_membership(project_id,machine_id,epoch,state,joined_at)
+            VALUES ('prj_00000001','mch_00000001',1,'active',1);
+          INSERT INTO environment_host(id,scope,machine_id,identity_key,created_at,updated_at)
+            VALUES ('eh_00000001','worker','mch_00000001','machine:mch_00000001',1,1);
+          INSERT INTO environment(project_id,id,kind,host_id,host_scope,created_at)
+            VALUES ('prj_00000001','env_0000000100000001','remote_machine','eh_00000001','worker',1);
+          INSERT INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at)
+            VALUES ('prj_00000001','env_0000000100000001','remote_machine','human','',1,'{}',1,1);
+          INSERT INTO agent_profile(id,name,created_by) VALUES ('apf_00000001','Lead','human');
+          INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,lead_profile_id)
+            VALUES ('cht_00000001','prj_00000001','crew','human','human','human','apf_00000001');
+          INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id)
+            VALUES ('ins_00000001','apf_00000001','cht_00000001','prj_00000001');
+          INSERT INTO agent_run(id,instance_id,project_id,chat_id,request_id,status,started_at,session_id)
+            VALUES ('run_00000001','ins_00000001','prj_00000001','cht_00000001','req_run','running',1,'session');
+          INSERT INTO environment_lease(project_id,environment_id,incarnation,generation,state,holder_instance_id,owner_kind,holder_crew_chat_id,changed_at)
+            VALUES ('prj_00000001','env_0000000100000001',3,1,'held',NULL,'crew','cht_00000001',1);
+          INSERT INTO lease_authorization(project_id,environment_id,generation,holder_instance_id,owner_kind,owner_crew_chat_id,state,issued_at,reason)
+            VALUES ('prj_00000001','env_0000000100000001',1,'ins_00000001','crew','cht_00000001','active',1,'grant');
+          INSERT INTO lease_grant(id,project_id,environment_id,generation,crew_chat_id,crew_epoch,subject_kind,delegation_id,attempt,expires_at,grantor_instance_id,grantee_instance_id,grantee_run_id,state,request_id,issued_at)
+            VALUES ('lgr_00000001','prj_00000001','env_0000000100000001',1,'cht_00000001',0,'lead_run',NULL,NULL,1000,'ins_00000001','ins_00000001','run_00000001','active','req_grant',10);
+          INSERT INTO crew_resource_request(id,project_id,crew_chat_id,crew_epoch,revision,subject_kind,delegation_id,attempt,run_id,instance_id,chat_id,machine_id,membership_epoch,directory_real_path,directory_revision,operations_json,client_request_id,payload_hash,approval,approved_by_profile_id,approved_by_instance_id,state,mutation_id,grant_id,generation,created_at,updated_at,released_at,reason)
+            VALUES ('crq_00000001','prj_00000001','cht_00000001',0,0,'lead_run',NULL,NULL,'run_00000001','ins_00000001','cht_00000001','mch_00000001',1,'/tmp/root',1,'["shell"]','client-1','${"a".repeat(64)}','approved','apf_00000001','ins_00000001','active',NULL,'lgr_00000001',1,1,1,NULL,NULL);
+        `);
+      } finally {
+        old.sqlite.close();
+      }
+      migrateDatabase(file);
+      const { sqlite } = openDatabase(file);
+      try {
+        expect(
+          sqlite
+            .prepare(
+              "SELECT environment_id, incarnation, state, generation, grant_id FROM crew_resource_request WHERE id='crq_00000001'",
+            )
+            .get(),
+        ).toEqual({
+          environment_id: "env_0000000100000001",
+          incarnation: 3,
+          state: "active",
+          generation: 1,
+          grant_id: "lgr_00000001",
+        });
+        expect(sqlite.pragma("foreign_key_check")).toEqual([]);
+      } finally {
+        sqlite.close();
+      }
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
   it("rejects a localmachine target on a worker host and allows several workspaces per Project", () => {
     const directory = mkdtempSync(join(tmpdir(), "environment-schema-"));
     const file = join(directory, "constraints.sqlite");

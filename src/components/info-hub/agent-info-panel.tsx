@@ -31,7 +31,7 @@ export function AgentInfoPanel({ view }: { view: AgentInfoView }) {
               </p>
             ) : (
               instance.leases.map((lease) => (
-                <LeaseSummaryFact key={lease.machineId} lease={lease} />
+                <LeaseSummaryFact key={lease.environmentId} lease={lease} />
               ))
             )}
           </div>
