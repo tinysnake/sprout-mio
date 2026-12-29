@@ -146,7 +146,7 @@ export class LocalBrowserHostClient {
     if (this.options.hostVersion !== undefined)
       args.push("--host-version", this.options.hostVersion);
     if (this.options.autoInstall === false) args.push("--no-install");
-    const env = { ...process.env, ...(this.options.env ?? {}) };
+    const env = { ...process.env, ...this.options.env };
     if (this.options.sandboxDisabled) env.SPROUT_BROWSER_SANDBOX = "0";
     if (this.options.executablePath !== undefined)
       env.SPROUT_BROWSER_HOST_EXECUTABLE = this.options.executablePath;

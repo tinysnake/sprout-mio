@@ -72,9 +72,10 @@ export function browserHostForEnvironment(environmentId: string): BrowserHostCli
   }
   if (target?.kind === "container") {
     const serverEpoch = runtimeSnapshot().bootId;
-    return containerBrowserHostForEnvironment(environmentId, {
-      ...(serverEpoch === null ? {} : { serverEpoch }),
-    });
+    return containerBrowserHostForEnvironment(
+      environmentId,
+      serverEpoch === null ? {} : { serverEpoch },
+    );
   }
   return localBrowserHostForEnvironment(environmentId);
 }

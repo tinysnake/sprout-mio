@@ -151,7 +151,7 @@ export class WorkerBrowserHostClient {
       this.options.hostVersion,
       "--no-install",
     ];
-    const env: NodeJS.ProcessEnv = { ...process.env, ...(this.options.env ?? {}) };
+    const env: NodeJS.ProcessEnv = { ...process.env, ...this.options.env };
     if (env.SPROUT_BROWSER_SANDBOX === "0") args.push("--sandbox-disable");
     const spawnImpl = this.options.spawn ?? spawn;
     return spawnImpl(process.execPath, args, {

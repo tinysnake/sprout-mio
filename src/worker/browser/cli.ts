@@ -120,7 +120,7 @@ async function writeInstallError(
   const message = error instanceof Error ? error.message : String(error);
   const probe = await probeBrowserHost({
     stateDir,
-    ...(probeOptions ?? {}),
+    ...probeOptions,
   }).catch(() => null);
   if (probe?.capability.state !== "ready")
     await recordBrowserInstallFailure(stateDir, reason, message);
@@ -138,7 +138,7 @@ export async function runBrowserCommand(
   const io = options.io ?? defaultIo();
   const probeOptions: BrowserHostProbeOptions = {
     stateDir: options.stateDir,
-    ...(options.probeOptions ?? {}),
+    ...options.probeOptions,
     ...(options.platform ? { platform: options.platform } : {}),
     ...(options.arch ? { arch: options.arch } : {}),
     ...(options.now ? { now: options.now } : {}),
@@ -267,7 +267,7 @@ export async function maybeInstallBrowserAfterInit(
   const output = options.output ?? io.stdout;
   const probeOptions: BrowserHostProbeOptions = {
     stateDir: options.stateDir,
-    ...(options.probeOptions ?? {}),
+    ...options.probeOptions,
     ...(options.env ? { env: options.env } : {}),
     ...(options.platform ? { platform: options.platform } : {}),
     ...(options.arch ? { arch: options.arch } : {}),

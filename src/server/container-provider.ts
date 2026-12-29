@@ -884,7 +884,10 @@ function containerArch(containerId: string): string | null {
   return machine;
 }
 
-export function containerBrowserCapability(projectId: string, environmentId: string): ContainerBrowserCapability {
+export function containerBrowserCapability(
+  projectId: string,
+  environmentId: string,
+): ContainerBrowserCapability {
   const health = containerHealth(projectId, environmentId);
   if (health.state !== "ready") {
     return browserUnavailable(
@@ -1499,7 +1502,8 @@ export function destroyContainerTarget(key: TargetKey, now: Date): void {
     const inspection = inspectContainer(ref.containerId);
     if (inspection) {
       assertRefIdentity(inspection, ref);
-      if (inspection.State.Running) stopContainerBrowserHostSync(key.environmentId, ref.containerId);
+      if (inspection.State.Running)
+        stopContainerBrowserHostSync(key.environmentId, ref.containerId);
       else disposeContainerBrowserHostSync(key.environmentId);
       stopContainer(ref.containerId);
       removeContainer(ref.containerId);

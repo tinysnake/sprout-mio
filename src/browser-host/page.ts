@@ -1797,7 +1797,7 @@ export class BrowserTab {
           .catch(() => undefined);
       }
     }
-    await Promise.all([...recording.framesInFlight]);
+    await Promise.all(recording.framesInFlight);
     if (recording.pendingFrame) {
       const pending = recording.pendingFrame;
       recording.pendingFrame = null;

@@ -263,7 +263,7 @@ function findExistingHeadlessShell(): string | null {
     for (const revision of revisions) {
       const base = join(browsersPath, revision);
       const platformDirectories = readdirSync(base).filter((name) =>
-        /^chrome-headless-shell-/.test(name),
+        name.startsWith("chrome-headless-shell-"),
       );
       for (const platformDirectory of platformDirectories) {
         const candidate = join(base, platformDirectory, browserExecutableName(process.platform));

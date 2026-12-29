@@ -20,7 +20,6 @@ export const ENVIRONMENT_KINDS = [
 export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
 export const environmentKindSchema = z.enum(ENVIRONMENT_KINDS);
 
-
 export function isEnvironmentId(value: string): value is EnvironmentId {
   return ENVIRONMENT_ID_SLUG.test(value);
 }

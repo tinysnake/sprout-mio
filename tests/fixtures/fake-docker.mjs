@@ -206,7 +206,7 @@ if (command === "volume") {
     const name = rest[0];
     if (!name) fail("volume name is required");
     const existing = resolveVolume(name);
-    const labels = { ...(existing?.Labels ?? {}) };
+    const labels = { ...existing?.Labels };
     for (const label of labelValues) {
       const [key, ...value] = label.split("=");
       labels[key] = value.join("=");

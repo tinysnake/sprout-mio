@@ -381,7 +381,7 @@ export class WorkerBrowserRuntime {
       stateDir: this.options.stateDir,
       ...(this.options.env ? { env: this.options.env } : {}),
       ...(this.options.now ? { now: this.options.now } : {}),
-      ...(this.options.probeOptions ?? {}),
+      ...this.options.probeOptions,
     };
   }
 

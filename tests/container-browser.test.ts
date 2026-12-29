@@ -721,7 +721,10 @@ test("missing image and invalid or missing browser volumes are rejected or unava
   const imageValue = seed("container-browser-missing-image");
   const imageGeneration = acquire(imageValue, 0);
   writeLayout(imageRoot, { environmentId: imageValue.environmentId });
-  assert.equal(containerBrowserCapability(imageValue.projectId, imageValue.environmentId).state, "ready");
+  assert.equal(
+    containerBrowserCapability(imageValue.projectId, imageValue.environmentId).state,
+    "ready",
+  );
   try {
     process.env.SPROUT_FAKE_DOCKER_MISSING_IMAGE = "1";
     const missingImage = containerBrowserCapability(imageValue.projectId, imageValue.environmentId);
@@ -740,10 +743,16 @@ test("missing image and invalid or missing browser volumes are rejected or unava
   const volumeLayout = join(dockerState, "volumes", volumeName);
   createBrowserVolume(volumeName, volumeValue.environmentId);
   const volumeGeneration = acquire(volumeValue, 0);
-  assert.equal(containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId).state, "ready");
+  assert.equal(
+    containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId).state,
+    "ready",
+  );
 
   fakeDocker(["volume", "rm", volumeName]);
-  const missingVolume = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
+  const missingVolume = containerBrowserCapability(
+    volumeValue.projectId,
+    volumeValue.environmentId,
+  );
   assert.equal(missingVolume.state, "unavailable");
   if (missingVolume.state === "unavailable") {
     assert.equal(missingVolume.reason, "not_installed");
@@ -752,7 +761,10 @@ test("missing image and invalid or missing browser volumes are rejected or unava
 
   fakeDocker(["volume", "create", volumeName]);
   writeLayout(volumeLayout, { environmentId: volumeValue.environmentId });
-  const missingLabels = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
+  const missingLabels = containerBrowserCapability(
+    volumeValue.projectId,
+    volumeValue.environmentId,
+  );
   assert.equal(missingLabels.state, "unavailable");
   if (missingLabels.state === "unavailable") {
     assert.equal(missingLabels.reason, "start_failed");
@@ -786,14 +798,20 @@ test("missing image and invalid or missing browser volumes are rejected or unava
     Mountpoint: volumeLayout,
   });
   chmodSync(join(volumeLayout, "metadata.json"), 0o000);
-  const unreadableVolume = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
+  const unreadableVolume = containerBrowserCapability(
+    volumeValue.projectId,
+    volumeValue.environmentId,
+  );
   assert.equal(unreadableVolume.state, "unavailable");
   if (unreadableVolume.state === "unavailable") {
     assert.equal(unreadableVolume.reason, "start_failed");
     assert.match(unreadableVolume.message, /not readable/);
   }
   chmodSync(join(volumeLayout, "metadata.json"), 0o644);
-  assert.equal(containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId).state, "ready");
+  assert.equal(
+    containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId).state,
+    "ready",
+  );
   release(volumeValue, volumeGeneration);
 
   const unsafeValue = seed("container-browser-unsafe-setting");
@@ -909,15 +927,9 @@ test("container release stops BrowserHost and cleans runtime roots without orpha
   assert.equal(client.running, false);
   assert.deepEqual(fakeProcessFiles(ref.containerId), []);
   assert.equal(existsSync(runtimeRootHostPath(ref.containerId, value.environmentId)), false);
-  assert.equal(
-    existsSync(join(dockerState, "containers", `${ref.containerId}.json`)),
-    true,
-  );
+  assert.equal(existsSync(join(dockerState, "containers", `${ref.containerId}.json`)), true);
   assert.equal(fakeContainer(ref.containerId).running, false);
-  assert.equal(
-    existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)),
-    true,
-  );
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
   assert.equal(resource(value.environmentId)!.state, "retained");
 });
 
