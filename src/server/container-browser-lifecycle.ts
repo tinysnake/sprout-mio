@@ -117,10 +117,15 @@ function signalContainerProcess(containerId: string, pid: number, signal: "TERM"
   ]);
 }
 
-function waitForPidsGone(containerId: string, pids: number[], timeoutMs: number): number[] {
-  const deadline = Date.now() + timeoutMs;
+function waitForPidsGone(
+  containerId: string,
+  pids: number[],
+  timeoutMs: number,
+  now: () => number = Date.now,
+): number[] {
+  const deadline = now() + timeoutMs;
   let alive = [...pids];
-  while (Date.now() < deadline) {
+  while (now() < deadline) {
     alive = alive.filter((pid) => containerProcessAlive(containerId, pid));
     if (alive.length === 0) return [];
     sleepSync(50);

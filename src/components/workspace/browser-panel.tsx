@@ -238,9 +238,10 @@ export function BrowserPanel({
       setElapsed(0);
       return;
     }
-    if (recordStartedAt === null) setRecordStartedAt(Date.now());
+    if (recordStartedAt === null) setRecordStartedAt(performance.now());
     const timer = setInterval(
-      () => setElapsed(Math.floor((Date.now() - (recordStartedAt ?? Date.now())) / 1000)),
+      () =>
+        setElapsed(Math.floor((performance.now() - (recordStartedAt ?? performance.now())) / 1000)),
       1000,
     );
     return () => clearInterval(timer);
@@ -282,7 +283,7 @@ export function BrowserPanel({
           setViewer(parsed);
           setStatusError(null);
           if (parsed.status.recording) {
-            setRecordStartedAt((current) => current ?? Date.now());
+            setRecordStartedAt((current) => current ?? performance.now());
           }
           const downloads = parsed.status.downloads ?? [];
           const latest = downloads[downloads.length - 1];
@@ -688,7 +689,7 @@ export function BrowserPanel({
     }
     const result = await runAction("recordingStart", {});
     if (result?.ok) {
-      setRecordStartedAt(Date.now());
+      setRecordStartedAt(performance.now());
       setNotice("开始录制浏览器");
     }
   }, [canControl, recording, runAction]);
@@ -968,9 +969,11 @@ export function BrowserPanel({
                     data-testid="browser-viewport-mode"
                     value={viewportMode}
                     disabled={!canControl}
-                    onChange={(event) =>
-                      setViewportMode(event.target.value as "fill" | "preset" | "freeform")
-                    }
+                    onChange={(event) => {
+                      const next = event.target.value as "fill" | "preset" | "freeform";
+                      setViewportMode(next);
+                      if (next === "fill") void runAction("resize", { mode: "fill" });
+                    }}
                     className="min-h-6 rounded-[var(--control-radius)] border border-border bg-background px-1.5 text-[11px] text-foreground disabled:opacity-50 max-desktop:min-h-11"
                   >
                     <option value="fill">自适应</option>

@@ -3,7 +3,6 @@ import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { createInterface, type Interface } from "node:readline";
 import { rm } from "node:fs/promises";
 import { join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Context, Effect, Layer, Scope } from "effect";
 import {
   browserAutomationResponseSchema,
@@ -16,6 +15,7 @@ import {
   type BrowserHostSetup,
 } from "../contracts/browser-host.ts";
 import { environmentRootBase } from "./environment-root";
+import { browserHostArtifactPath } from "./browser-host-artifacts";
 import { parseBrowserHostHostMessage } from "../browser-host/protocol";
 
 export class BrowserHostSetupRequiredError extends Error {
@@ -68,7 +68,7 @@ interface PendingRequest {
 }
 
 export function defaultBrowserHostEntryPath(): string {
-  return fileURLToPath(new URL("../../dist/browser-host/main.js", import.meta.url));
+  return browserHostArtifactPath("main.js");
 }
 
 export function browserHostRuntimeRoot(environmentId: string): string {

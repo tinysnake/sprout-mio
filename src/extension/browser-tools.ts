@@ -45,7 +45,7 @@ function screenshotSiteSlug(rawUrl: unknown): string {
 async function saveScreenshot(url: unknown, data: string): Promise<string> {
   const directory =
     process.env.SPROUT_BROWSER_ARTIFACTS_DIR ?? join(tmpdir(), "sprout-browser-artifacts");
-  const fileName = `browser-screenshot-${screenshotSiteSlug(url)}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}.png`;
+  const fileName = `browser-screenshot-${screenshotSiteSlug(url)}-${randomBytes(6).toString("hex")}.png`;
   const screenshotPath = join(directory, fileName);
   try {
     await mkdir(directory, { recursive: true });

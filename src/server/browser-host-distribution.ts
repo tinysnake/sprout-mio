@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 import {
   BROWSER_HOST_ARCHS,
   BROWSER_HOST_PLATFORMS,
@@ -10,10 +9,9 @@ import {
 } from "../contracts/browser-host";
 import { APP_VERSION } from "../contracts/version";
 import { browserRelease } from "../browser-host/release";
+import { browserHostArtifactPath } from "./browser-host-artifacts";
 
-export const HOST_ARTIFACT_PATH = fileURLToPath(
-  new URL("../../dist/browser-host/host.zip", import.meta.url),
-);
+export const HOST_ARTIFACT_PATH = browserHostArtifactPath("host.zip");
 
 export async function browserHostManifestForOrigin(
   origin: string,
