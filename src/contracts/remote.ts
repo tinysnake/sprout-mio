@@ -52,6 +52,7 @@ import {
   leaseEscrowCommandInputSchema,
   leaseKeySchema,
   leaseMutationInputSchema,
+  leaseListInputSchema,
   leaseReadInputSchema,
 } from "./lease";
 import {
@@ -98,10 +99,10 @@ const shellFields = z.strictObject({
 });
 /**
  * 工具输入不能带线协议的 `waitMs`（那是 worker 快照窗口），改用共享的 `blockMs`。
- * Agent 工具只面向 remote_machine，路径仍是绝对路径：放宽 root-relative 只发生在
- * 服务端按 target kind 分支之后。
+ * 工具同时服务四类工作空间：只校验路径形状；remote_machine 在服务端要求绝对路径，
+ * localmachine/worktree/container 在服务端要求工作空间根目录相对路径。
  */
-const shellToolFields = { command: bytes(65536), cwd: absolutePathSchema.optional() };
+const shellToolFields = { command: bytes(65536), cwd: remotePathSchema.optional() };
 const fileReadFields = {
   path: remotePathSchema,
   maxBytes: positiveSafeIntegerSchema.max(262144).default(65536),
@@ -111,8 +112,8 @@ const fileWriteFields = {
   content: bytes(262144),
   mode: z.enum(["overwrite", "append"]).default("overwrite"),
 };
-const fileReadToolFields = { ...fileReadFields, path: absolutePathSchema };
-const fileWriteToolFields = { ...fileWriteFields, path: absolutePathSchema };
+const fileReadToolFields = { ...fileReadFields };
+const fileWriteToolFields = { ...fileWriteFields };
 const processListFields = { limit: positiveSafeIntegerSchema.max(200).default(100) };
 const processSignalFields = {
   pid: positiveSafeIntegerSchema,
@@ -131,8 +132,8 @@ export const remoteOperationSchema = z.discriminatedUnion("kind", [
 ]);
 export const remoteMachineOperationSchema = z.discriminatedUnion("kind", [
   shellOperationSchema.extend({ cwd: absolutePathSchema.optional() }),
-  z.strictObject({ kind: z.literal("file_read"), ...fileReadToolFields }),
-  z.strictObject({ kind: z.literal("file_write"), ...fileWriteToolFields }),
+  z.strictObject({ kind: z.literal("file_read"), ...fileReadFields, path: absolutePathSchema }),
+  z.strictObject({ kind: z.literal("file_write"), ...fileWriteFields, path: absolutePathSchema }),
   z.strictObject({ kind: z.literal("process_list"), ...processListFields }),
   z.strictObject({ kind: z.literal("process_signal"), ...processSignalFields }),
 ]);
@@ -804,6 +805,7 @@ export const remoteAgentRequestSchema = z.strictObject({
     }),
     z.strictObject({ type: z.literal("lease_mutate"), input: agentMutationInputSchema }),
     z.strictObject({ type: z.literal("lease_get"), input: leaseReadInputSchema }),
+    z.strictObject({ type: z.literal("lease_list"), input: leaseListInputSchema }),
     z.strictObject({ type: z.literal("execution_submit"), input: executionSubmitInputSchema }),
     z.strictObject({ type: z.literal("execution_get"), input: executionReadInputSchema }),
     z.strictObject({ type: z.literal("execution_list"), input: holderExecutionListRequestSchema }),
@@ -883,14 +885,17 @@ const blockMsField = (fallbackMs: number) => ({
 export const remoteToolInputSchemas = {
   sprout_retrospect: retrospectCallInputSchema.omit({ projectId: true }),
   sprout_resource_request: crewResourceRequestSchema,
+  sprout_resource_list: z.strictObject({}),
   sprout_resource_approve: crewResourceDecisionSchema,
   sprout_resource_revoke: crewResourceDecisionSchema,
   sprout_resource_release: crewResourceReleaseSchema,
   sprout_resource_takeover: crewResourceTakeoverSchema,
   sprout_lease_acquire: z.strictObject({
-    ...toolMutationBase,
-    expectedGeneration: nonnegativeSafeIntegerSchema,
+    environmentId: leaseKeySchema.shape.environmentId.optional(),
+    requestId: requestIdSchema,
+    expectedGeneration: nonnegativeSafeIntegerSchema.optional(),
   }),
+  sprout_lease_list: z.strictObject({}),
   sprout_lease_release: z.strictObject({
     ...toolMutationBase,
     expectedGeneration: positiveSafeIntegerSchema,

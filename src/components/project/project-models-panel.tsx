@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState } from "react";
+import { Menu } from "@base-ui/react/menu";
 import {
   AlertTriangle,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   KeyRound,
   Pencil,
   Plus,
@@ -57,7 +60,38 @@ function expiryLabel(expiresAt: number | undefined): string | undefined {
   return `${date.toLocaleDateString("zh-CN")} 前后过期`;
 }
 
-function ProviderCard({
+type UnifiedProvider =
+  | { kind: "builtin"; connected: boolean; provider: PiProvider }
+  | { kind: "custom"; connected: boolean; provider: PiCustomProvider };
+
+const providerRowClass = "flex flex-wrap items-start justify-between gap-3 py-3.5";
+const providerTitleClass = "flex flex-wrap items-center gap-2";
+const providerNameClass = "text-xs font-semibold";
+const providerIdClass =
+  "rounded-sm bg-code-background px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground";
+const providerMetaClass = "mt-1 text-[11px] leading-5 text-muted-foreground";
+const providerRowActionsClass = "flex flex-wrap items-center justify-end gap-1.5";
+const providerAuthBadgeClass =
+  "inline-flex min-h-5 items-center rounded-full border border-border bg-background px-1.5 font-mono text-[10px] leading-none text-muted-foreground";
+const providerTagBadgeClass =
+  "inline-flex min-h-5 items-center rounded-full border border-border bg-background px-1.5 text-[10px] leading-none text-muted-foreground";
+
+function ConnectionBadge({ connected }: { connected: boolean }) {
+  return (
+    <span
+      className={`inline-flex min-h-5 items-center gap-1 rounded-full border px-1.5 text-[10.5px] leading-none ${
+        connected
+          ? "border-status-success/40 bg-status-success/10 text-status-success"
+          : "border-status-warning/40 bg-status-warning/10 text-status-warning"
+      }`}
+    >
+      {connected && <Icon as={CheckCircle2} size={11} />}
+      {connected ? "已连接" : "未连接"}
+    </span>
+  );
+}
+
+function BuiltinProviderRow({
   provider,
   validation,
   validating,
@@ -76,121 +110,337 @@ function ProviderCard({
 }) {
   const credential = provider.credential;
   return (
-    <article
-      data-testid={`pi-provider-card-${provider.id}`}
-      className="min-w-0 rounded-container border border-border bg-card p-3.5 text-card-foreground"
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h3 className="text-xs font-semibold">{provider.name}</h3>
-            <code className="rounded-sm bg-code-background px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-              {provider.id}
-            </code>
-          </div>
-          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <span
-              className={`inline-flex min-h-5 items-center gap-1 rounded-full border px-1.5 text-[10.5px] leading-none ${
-                provider.status.configured
-                  ? "border-status-success/40 bg-status-success/10 text-status-success"
-                  : "border-border bg-background text-muted-foreground"
-              }`}
-            >
-              {provider.status.configured && <Icon as={CheckCircle2} size={11} />}
-              {provider.status.configured ? "已连接" : "未连接"}
-            </span>
-            {provider.authTypes.map((authType) => (
-              <span
-                key={authType}
-                className="inline-flex min-h-5 items-center rounded-full border border-border bg-background px-1.5 font-mono text-[10px] leading-none text-muted-foreground"
-              >
-                {authType === "api_key" ? "api_key" : "oauth"}
-              </span>
-            ))}
-          </div>
-          {(provider.status.label || provider.status.source) && (
-            <p className="mt-1.5 text-[11px] leading-5 text-muted-foreground">
-              {provider.status.label ?? "凭据来源"} ·{" "}
-              <span className="font-mono">{provider.status.source}</span>
-            </p>
-          )}
-          {credential && (
-            <p
-              data-testid={`pi-provider-credential-${provider.id}`}
-              className="mt-1 text-[11px] leading-5 text-muted-foreground"
-            >
-              {credential.account ? `${credential.account} · ` : ""}
-              <span className="font-mono">{credential.masked}</span>
-              {credential.expiresAt ? ` · ${expiryLabel(credential.expiresAt)}` : ""}
-            </p>
-          )}
-          {provider.status.configured && !provider.hasStoredCredential && (
-            <p className="mt-1 text-[11px] leading-5 text-muted-foreground">
-              当前 Project 没有单独保存的登录凭据；凭据可能来自 Project
-              配置或宿主环境，本页不会读取或移除外部的密钥。
-            </p>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5">
+    <article data-testid={`pi-provider-card-${provider.id}`} className={providerRowClass}>
+      <div className="min-w-0 flex-1">
+        <div className={providerTitleClass}>
+          <h3 className={providerNameClass}>{provider.name}</h3>
+          <code className={providerIdClass}>{provider.id}</code>
+          <ConnectionBadge connected={provider.status.configured} />
           {provider.authTypes.map((authType) => (
-            <Button
-              key={authType}
-              type="button"
-              variant={authType === provider.authTypes[0] ? "default" : "secondary"}
-              size="sm"
-              disabled={loggingOut}
-              onClick={() => onLogin(authType)}
-              data-testid={`pi-provider-login-${provider.id}-${authType}`}
-            >
-              <Icon as={KeyRound} size={12} />
-              {authTypeLabel(provider, authType)}
-            </Button>
+            <span key={authType} className={providerAuthBadgeClass}>
+              {authType === "api_key" ? "api_key" : "oauth"}
+            </span>
           ))}
+        </div>
+        {(provider.status.label || provider.status.source) && (
+          <p className={providerMetaClass}>
+            {provider.status.label ?? "凭据来源"} ·{" "}
+            <span className="font-mono">{provider.status.source}</span>
+          </p>
+        )}
+        {credential && (
+          <p data-testid={`pi-provider-credential-${provider.id}`} className={providerMetaClass}>
+            {credential.account ? `${credential.account} · ` : ""}
+            <span className="font-mono">{credential.masked}</span>
+            {credential.expiresAt ? ` · ${expiryLabel(credential.expiresAt)}` : ""}
+          </p>
+        )}
+        {provider.status.configured && !provider.hasStoredCredential && (
+          <p className={providerMetaClass}>
+            当前 Project 没有单独保存的登录凭据；凭据可能来自 Project
+            配置或宿主环境，本页不会读取或移除外部的密钥。
+          </p>
+        )}
+        {validation?.status === "ok" && (
+          <p
+            role="status"
+            data-testid={`pi-provider-validation-${provider.id}`}
+            className="mt-2.5 text-[11px] leading-5 text-status-success"
+          >
+            {validation.data.configured ? "状态正常" : "尚未配置凭据"}
+            {validation.data.credential?.masked ? ` · ${validation.data.credential.masked}` : ""}
+            {" · "}
+            {validation.data.modelCount} 个可用模型
+          </p>
+        )}
+        {validation?.status === "error" && (
+          <div className="mt-2.5">
+            <ResultError
+              error={validation.error}
+              testId={`pi-provider-validation-error-${provider.id}`}
+            />
+          </div>
+        )}
+      </div>
+      <div className={providerRowActionsClass}>
+        {provider.authTypes.map((authType) => (
+          <Button
+            key={authType}
+            type="button"
+            variant={authType === provider.authTypes[0] ? "default" : "secondary"}
+            size="sm"
+            disabled={loggingOut}
+            onClick={() => onLogin(authType)}
+            data-testid={`pi-provider-login-${provider.id}-${authType}`}
+          >
+            <Icon as={KeyRound} size={12} />
+            {authTypeLabel(provider, authType)}
+          </Button>
+        ))}
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          loading={validating}
+          onClick={onValidate}
+          data-testid={`pi-provider-validate-${provider.id}`}
+        >
+          验证状态
+        </Button>
+        {provider.hasStoredCredential && (
           <Button
             type="button"
-            variant="secondary"
+            variant="ghost"
             size="sm"
-            loading={validating}
-            onClick={onValidate}
-            data-testid={`pi-provider-validate-${provider.id}`}
+            disabled={loggingOut}
+            onClick={onLogout}
+            data-testid={`pi-provider-logout-${provider.id}`}
           >
-            验证状态
+            退出登录
           </Button>
-          {provider.hasStoredCredential && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={loggingOut}
-              onClick={onLogout}
-              data-testid={`pi-provider-logout-${provider.id}`}
-            >
-              退出登录
-            </Button>
-          )}
-        </div>
+        )}
       </div>
-      {validation?.status === "ok" && (
-        <p
-          role="status"
-          data-testid={`pi-provider-validation-${provider.id}`}
-          className="mt-2.5 text-[11px] leading-5 text-status-success"
-        >
-          {validation.data.configured ? "状态正常" : "尚未配置凭据"}
-          {validation.data.credential?.masked ? ` · ${validation.data.credential.masked}` : ""}
-          {" · "}
-          {validation.data.modelCount} 个可用模型
-        </p>
-      )}
-      {validation?.status === "error" && (
-        <div className="mt-2.5">
-          <ResultError
-            error={validation.error}
-            testId={`pi-provider-validation-error-${provider.id}`}
-          />
-        </div>
-      )}
     </article>
+  );
+}
+
+function CustomProviderRow({
+  provider,
+  removing,
+  onEdit,
+  onRemove,
+}: {
+  provider: PiCustomProvider;
+  removing: boolean;
+  onEdit: () => void;
+  onRemove: () => void;
+}) {
+  const apiLabel = customProviderApiLabel(provider.api);
+  return (
+    <article data-testid={`pi-custom-provider-card-${provider.id}`} className={providerRowClass}>
+      <div className="min-w-0 flex-1">
+        <div className={providerTitleClass}>
+          <h3 className={providerNameClass}>{provider.name}</h3>
+          <code className={providerIdClass}>{provider.id}</code>
+          <ConnectionBadge connected={provider.configured} />
+          <span className={providerTagBadgeClass}>自定义</span>
+        </div>
+        <p className={`${providerMetaClass} break-all`}>
+          <span className="font-mono">{provider.baseUrl}</span> · API · {apiLabel}
+          {!provider.hasApiKey && " · 缺少 API Key"}
+          {provider.hasApiKey && provider.credential?.masked && (
+            <>
+              {" · API Key · "}
+              <span className="font-mono">{provider.credential.masked}</span>
+            </>
+          )}
+        </p>
+        <ul
+          className="mt-2.5 flex flex-wrap gap-1.5"
+          data-testid={`pi-custom-models-${provider.id}`}
+        >
+          {provider.models.slice(0, 5).map((model) => (
+            <li
+              key={model.id}
+              className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[10.5px] leading-5"
+            >
+              <span className="font-mono">{model.id}</span>
+              {model.name && <span className="text-muted-foreground">{model.name}</span>}
+              {model.contextWindow && (
+                <span className="text-muted-foreground">· {model.contextWindow} ctx</span>
+              )}
+              {model.reasoning && <span className="text-muted-foreground">· reasoning</span>}
+            </li>
+          ))}
+          {provider.models.length > 5 && (
+            <li className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[10.5px] leading-5 text-muted-foreground">
+              +{provider.models.length - 5}
+            </li>
+          )}
+        </ul>
+      </div>
+      <div className={providerRowActionsClass}>
+        <Button
+          type="button"
+          variant="secondary"
+          size="sm"
+          disabled={removing}
+          onClick={onEdit}
+          data-testid={`pi-custom-provider-edit-${provider.id}`}
+        >
+          <Icon as={Pencil} size={12} />
+          编辑
+        </Button>
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          disabled={removing}
+          onClick={onRemove}
+          data-testid={`pi-custom-provider-remove-${provider.id}`}
+        >
+          <Icon as={Trash2} size={13} />
+          删除
+        </Button>
+      </div>
+    </article>
+  );
+}
+
+const menuPopupClass =
+  "max-h-[min(28rem,70dvh)] w-80 max-w-[calc(100vw-3rem)] overflow-y-auto rounded-container border border-border bg-popover p-1.5 text-popover-foreground shadow-lg outline-none";
+const menuSearchClass =
+  "min-h-9.5 w-full min-w-0 rounded-control border border-input bg-background py-2 pr-2.75 pl-8 text-[13px] text-foreground placeholder:text-muted-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring max-desktop:min-h-11";
+const menuItemClass =
+  "flex min-h-9 cursor-pointer items-start justify-between gap-2 rounded-control px-2 py-1.5 outline-hidden select-none hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring data-highlighted:bg-selected data-disabled:cursor-not-allowed data-disabled:opacity-50 max-desktop:min-h-11";
+const menuGroupLabelClass = "px-2.5 py-1.5 text-[10px] text-muted-foreground";
+
+function AddProviderItemLabel({ provider }: { provider: PiProvider }) {
+  return (
+    <span className="flex min-w-0 flex-col gap-0.5">
+      <span className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs font-medium">{provider.name}</span>
+        <code className={providerIdClass}>{provider.id}</code>
+      </span>
+      <span className="font-mono text-[10px] leading-5 text-muted-foreground">
+        {provider.authTypes.length > 0 ? provider.authTypes.join(" / ") : "暂无登录方式"}
+      </span>
+    </span>
+  );
+}
+
+function providerMenuFilter(text: string, query: string): boolean {
+  if (query.trim().length === 0) return true;
+  return text.split("\n").some((part) => fuzzySubsequenceMatch(query, part));
+}
+
+function AddProviderMenu({
+  providers,
+  onLogin,
+  onAddCustom,
+}: {
+  providers: PiProvider[];
+  onLogin: (provider: PiProvider, authType: PiAuthType) => void;
+  onAddCustom: () => void;
+}) {
+  return (
+    <Menu.FilterProvider filter={providerMenuFilter}>
+      <Menu.Root>
+        <Menu.Trigger
+          render={<Button type="button" size="sm" data-testid="project-models-add-provider" />}
+        >
+          <Icon as={Plus} size={13} />
+          添加 Provider
+          <Icon as={ChevronDown} size={13} />
+        </Menu.Trigger>
+        <Menu.Portal>
+          <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-50">
+            <Menu.Popup data-testid="project-models-add-provider-menu" className={menuPopupClass}>
+              <div className="relative mb-1.5">
+                <Icon
+                  as={Search}
+                  size={13}
+                  className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+                />
+                <Menu.Input
+                  aria-label="搜索 Provider 名称或 ID"
+                  placeholder="搜索 Provider 名称或 ID"
+                  data-testid="project-models-add-provider-search"
+                  className={menuSearchClass}
+                />
+              </div>
+              <Menu.Empty className="px-2.5 py-5 text-center text-xs text-muted-foreground">
+                没有匹配的 Provider。
+              </Menu.Empty>
+              <Menu.List>
+                {providers.length > 0 && (
+                  <Menu.Group>
+                    <Menu.GroupLabel className={menuGroupLabelClass}>
+                      尚未连接的 Provider
+                    </Menu.GroupLabel>
+                    {providers.map((provider) => {
+                      if (provider.authTypes.length > 1) {
+                        return (
+                          <Menu.SubmenuRoot key={provider.id}>
+                            <Menu.SubmenuTrigger
+                              label={`${provider.name}\n${provider.id}`}
+                              data-testid={`pi-provider-add-${provider.id}`}
+                              className={menuItemClass}
+                            >
+                              <AddProviderItemLabel provider={provider} />
+                              <Icon
+                                as={ChevronRight}
+                                size={13}
+                                className="mt-0.5 shrink-0 text-muted-foreground"
+                              />
+                            </Menu.SubmenuTrigger>
+                            <Menu.Portal>
+                              <Menu.Positioner className="z-50">
+                                <Menu.Popup className={menuPopupClass}>
+                                  <Menu.Group>
+                                    <Menu.GroupLabel className={menuGroupLabelClass}>
+                                      选择登录方式
+                                    </Menu.GroupLabel>
+                                    {provider.authTypes.map((authType) => (
+                                      <Menu.Item
+                                        key={authType}
+                                        data-testid={`pi-provider-add-${provider.id}-${authType}`}
+                                        className={menuItemClass}
+                                        onClick={() => onLogin(provider, authType)}
+                                      >
+                                        <span className="text-xs">
+                                          {authTypeLabel(provider, authType)}
+                                        </span>
+                                      </Menu.Item>
+                                    ))}
+                                  </Menu.Group>
+                                </Menu.Popup>
+                              </Menu.Positioner>
+                            </Menu.Portal>
+                          </Menu.SubmenuRoot>
+                        );
+                      }
+                      const authType = provider.authTypes[0];
+                      return (
+                        <Menu.Item
+                          key={provider.id}
+                          label={`${provider.name}\n${provider.id}`}
+                          data-testid={`pi-provider-add-${provider.id}`}
+                          data-auth-type={authType}
+                          disabled={!authType}
+                          className={menuItemClass}
+                          onClick={() => {
+                            if (authType) onLogin(provider, authType);
+                          }}
+                        >
+                          <AddProviderItemLabel provider={provider} />
+                        </Menu.Item>
+                      );
+                    })}
+                  </Menu.Group>
+                )}
+                <Menu.Item
+                  label={"自定义 Provider\ncustom"}
+                  data-testid="project-models-add-custom"
+                  className={`${menuItemClass} mt-1`}
+                  onClick={onAddCustom}
+                >
+                  <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="flex items-center gap-1.5 text-xs font-medium">
+                      <Icon as={Plus} size={13} className="text-muted-foreground" />
+                      自定义 Provider
+                    </span>
+                    <span className="text-[10.5px] leading-5 text-muted-foreground">
+                      配置 API、Base URL 与模型
+                    </span>
+                  </span>
+                </Menu.Item>
+              </Menu.List>
+            </Menu.Popup>
+          </Menu.Positioner>
+        </Menu.Portal>
+      </Menu.Root>
+    </Menu.FilterProvider>
   );
 }
 
@@ -333,12 +583,30 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
   const ready = listResult?.ok && listResult.data.state === "ready" ? listResult.data : null;
   const unavailable =
     listResult?.ok && listResult.data.state === "unavailable" ? listResult.data : null;
-  const filteredProviders = ready
-    ? ready.providers.filter(
-        (provider) =>
-          fuzzySubsequenceMatch(providerQuery, provider.name) ||
-          fuzzySubsequenceMatch(providerQuery, provider.id),
+  const unifiedProviders: UnifiedProvider[] = ready
+    ? [
+        ...ready.providers
+          .filter((provider) => provider.status.configured)
+          .map((provider): UnifiedProvider => ({ kind: "builtin", connected: true, provider })),
+        ...ready.customProviders.map((provider): UnifiedProvider => ({
+          kind: "custom",
+          connected: provider.configured,
+          provider,
+        })),
+      ].sort(
+        (left, right) =>
+          Number(right.connected) - Number(left.connected) ||
+          left.provider.name.localeCompare(right.provider.name) ||
+          left.provider.id.localeCompare(right.provider.id),
       )
+    : [];
+  const filteredProviders = unifiedProviders.filter(
+    (entry) =>
+      fuzzySubsequenceMatch(providerQuery, entry.provider.name) ||
+      fuzzySubsequenceMatch(providerQuery, entry.provider.id),
+  );
+  const addableProviders = ready
+    ? ready.providers.filter((provider) => !provider.status.configured)
     : [];
 
   return (
@@ -348,17 +616,26 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
       testId="project-models-section"
       divided={false}
       actions={
-        <Button
-          type="button"
-          variant="secondary"
-          size="sm"
-          loading={loading}
-          onClick={() => void load()}
-          data-testid="project-models-refresh"
-        >
-          <Icon as={RefreshCw} size={13} />
-          刷新
-        </Button>
+        <>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            loading={loading}
+            onClick={() => void load()}
+            data-testid="project-models-refresh"
+          >
+            <Icon as={RefreshCw} size={13} />
+            刷新
+          </Button>
+          {ready && (
+            <AddProviderMenu
+              providers={addableProviders}
+              onLogin={(provider, authType) => setLoginTarget({ provider, authType })}
+              onAddCustom={() => openCustomDialog(null)}
+            />
+          )}
+        </>
       }
     >
       {loading && listResult === null && (
@@ -376,7 +653,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
       )}
 
       {ready && (
-        <div className="flex flex-col gap-8">
+        <div className="flex flex-col gap-5">
           <div
             role="note"
             data-testid="project-models-isolation-note"
@@ -402,26 +679,9 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
 
           {actionError && <ResultError error={actionError} testId="project-models-action-error" />}
 
-          <section data-testid="project-models-builtin">
-            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <h3 className="text-xs font-medium">Provider 账户</h3>
-                <p className="mt-0.5 text-xs text-muted-foreground">
-                  内置 Provider 的登录状态与账号管理。验证状态在本地读取 Project
-                  profile，不会发起付费模型调用。
-                </p>
-              </div>
-              <span
-                className="font-mono text-[11px] text-muted-foreground"
-                data-testid="project-models-provider-count"
-              >
-                {ready.providers.length > 0 && providerQuery.trim()
-                  ? `${filteredProviders.length} / ${ready.providers.length} 个 Provider`
-                  : `${ready.providers.length} 个 Provider`}
-              </span>
-            </div>
-            {ready.providers.length > 0 && (
-              <div className="mb-3 flex items-center gap-2">
+          <section data-testid="project-models-providers">
+            <div className="mb-2 flex flex-wrap items-center gap-2">
+              {unifiedProviders.length > 0 && (
                 <div className="relative min-w-0 flex-1">
                   <Icon
                     as={Search}
@@ -437,22 +697,35 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                     data-testid="project-models-provider-search"
                   />
                 </div>
-                {providerQuery.length > 0 && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => setProviderQuery("")}
-                    data-testid="project-models-provider-clear-search"
-                  >
-                    清除
-                  </Button>
-                )}
-              </div>
-            )}
-            {ready.providers.length === 0 ? (
-              <div className="rounded-container border border-dashed border-border px-4 py-6 text-xs text-muted-foreground">
-                Pi 运行时没有返回内置 Provider。
+              )}
+              {providerQuery.length > 0 && unifiedProviders.length > 0 && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setProviderQuery("")}
+                  data-testid="project-models-provider-clear-search"
+                >
+                  清除
+                </Button>
+              )}
+              <span
+                className={`font-mono text-[11px] text-muted-foreground ${
+                  unifiedProviders.length > 0 ? "" : "ml-auto"
+                }`}
+                data-testid="project-models-provider-count"
+              >
+                {unifiedProviders.length > 0 && providerQuery.trim()
+                  ? `${filteredProviders.length} / ${unifiedProviders.length} 个 Provider`
+                  : `${unifiedProviders.length} 个 Provider`}
+              </span>
+            </div>
+            {unifiedProviders.length === 0 ? (
+              <div
+                data-testid="project-models-empty"
+                className="rounded-container border border-dashed border-border px-4 py-6 text-xs text-muted-foreground"
+              >
+                还没有已连接的 Provider。使用「添加 Provider」添加内置 Provider 或自定义 Provider。
               </div>
             ) : filteredProviders.length === 0 ? (
               <div
@@ -471,149 +744,38 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                 </Button>
               </div>
             ) : (
-              <ul className="flex flex-col gap-3" data-testid="project-models-provider-list">
-                {filteredProviders.map((provider) => (
-                  <li key={provider.id} className="min-w-0">
-                    <ProviderCard
-                      provider={provider}
-                      validation={validations[provider.id]}
-                      validating={validatingId === provider.id}
-                      loggingOut={loggingOut && logoutTarget?.id === provider.id}
-                      onLogin={(authType) => setLoginTarget({ provider, authType })}
-                      onValidate={() => void validateProvider(provider.id)}
-                      onLogout={() => {
-                        setLogoutError(null);
-                        setLogoutTarget(provider);
-                      }}
-                    />
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section className="border-t border-border pt-6" data-testid="project-models-custom">
-            <div className="mb-2.5 flex flex-wrap items-start justify-between gap-3">
-              <div>
-                <h3 className="text-xs font-medium">自定义 Provider</h3>
-                <p className="mt-0.5 text-xs leading-6 text-muted-foreground">
-                  添加第三方网关或支持常见 API 协议的服务。模型清单写入当前 Project 的
-                  models.json，API Key 写入 Project 的 auth.json。
-                </p>
-              </div>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => openCustomDialog(null)}
-                data-testid="project-models-add-custom"
-              >
-                <Icon as={Plus} size={13} />
-                添加 Provider
-              </Button>
-            </div>
-            {ready.customProviders.length === 0 ? (
-              <div
-                data-testid="project-models-custom-empty"
-                className="rounded-container border border-dashed border-border px-4 py-8 text-center text-xs leading-6 text-muted-foreground"
-              >
-                还没有自定义 Provider。添加后，它的模型会出现在当前 Project 的 Pi 模型目录中。
-              </div>
-            ) : (
-              <ul className="flex flex-col gap-3" data-testid="project-models-custom-list">
-                {ready.customProviders.map((provider) => (
-                  <li key={provider.id} className="min-w-0">
-                    <article
-                      data-testid={`pi-custom-provider-card-${provider.id}`}
-                      className="rounded-container border border-border bg-card p-3.5 text-card-foreground"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-3">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <h4 className="text-xs font-semibold">{provider.name}</h4>
-                            <code className="rounded-sm bg-code-background px-1 py-0.5 font-mono text-[10.5px] text-muted-foreground">
-                              {provider.id}
-                            </code>
-                            <span
-                              className={`inline-flex min-h-5 items-center rounded-full border px-1.5 text-[10.5px] leading-none ${
-                                provider.hasApiKey
-                                  ? "border-status-success/40 bg-status-success/10 text-status-success"
-                                  : "border-status-warning/40 bg-status-warning/10 text-status-warning"
-                              }`}
-                            >
-                              {provider.hasApiKey ? "已保存 API Key" : "缺少 API Key"}
-                            </span>
-                          </div>
-                          <p className="mt-1.5 font-mono text-[11px] leading-5 break-all text-muted-foreground">
-                            {provider.baseUrl}
-                          </p>
-                          <p className="mt-0.5 text-[11px] leading-5 text-muted-foreground">
-                            API · {customProviderApiLabel(provider.api)}
-                          </p>
-                          {provider.credential?.masked && (
-                            <p className="mt-0.5 text-[11px] text-muted-foreground">
-                              API Key ·{" "}
-                              <span className="font-mono">{provider.credential.masked}</span>
-                            </p>
-                          )}
-                        </div>
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <Button
-                            type="button"
-                            variant="secondary"
-                            size="sm"
-                            disabled={removing}
-                            onClick={() => openCustomDialog(provider)}
-                            data-testid={`pi-custom-provider-edit-${provider.id}`}
-                          >
-                            <Icon as={Pencil} size={12} />
-                            编辑
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={removing}
-                            onClick={() => {
-                              setRemoveError(null);
-                              setRemoveTarget(provider);
-                            }}
-                            data-testid={`pi-custom-provider-remove-${provider.id}`}
-                          >
-                            <Icon as={Trash2} size={13} />
-                            删除
-                          </Button>
-                        </div>
-                      </div>
-                      <ul
-                        className="mt-3 flex flex-wrap gap-1.5"
-                        data-testid={`pi-custom-models-${provider.id}`}
-                      >
-                        {provider.models.slice(0, 5).map((model) => (
-                          <li
-                            key={model.id}
-                            className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[10.5px] leading-5"
-                          >
-                            <span className="font-mono">{model.id}</span>
-                            {model.name && (
-                              <span className="text-muted-foreground">{model.name}</span>
-                            )}
-                            {model.contextWindow && (
-                              <span className="text-muted-foreground">
-                                · {model.contextWindow} ctx
-                              </span>
-                            )}
-                            {model.reasoning && (
-                              <span className="text-muted-foreground">· reasoning</span>
-                            )}
-                          </li>
-                        ))}
-                        {provider.models.length > 5 && (
-                          <li className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[10.5px] leading-5 text-muted-foreground">
-                            +{provider.models.length - 5}
-                          </li>
-                        )}
-                      </ul>
-                    </article>
+              <ul className="flex flex-col" data-testid="project-models-provider-list">
+                {filteredProviders.map((entry) => (
+                  <li
+                    key={`${entry.kind}:${entry.provider.id}`}
+                    className="min-w-0 border-t border-border first:border-t-0"
+                  >
+                    {entry.kind === "builtin" ? (
+                      <BuiltinProviderRow
+                        provider={entry.provider}
+                        validation={validations[entry.provider.id]}
+                        validating={validatingId === entry.provider.id}
+                        loggingOut={loggingOut && logoutTarget?.id === entry.provider.id}
+                        onLogin={(authType) =>
+                          setLoginTarget({ provider: entry.provider, authType })
+                        }
+                        onValidate={() => void validateProvider(entry.provider.id)}
+                        onLogout={() => {
+                          setLogoutError(null);
+                          setLogoutTarget(entry.provider);
+                        }}
+                      />
+                    ) : (
+                      <CustomProviderRow
+                        provider={entry.provider}
+                        removing={removing}
+                        onEdit={() => openCustomDialog(entry.provider)}
+                        onRemove={() => {
+                          setRemoveError(null);
+                          setRemoveTarget(entry.provider);
+                        }}
+                      />
+                    )}
                   </li>
                 ))}
               </ul>

@@ -2117,15 +2117,21 @@ export const environmentHost = sqliteTable(
 export const environment = sqliteTable(
   "environment",
   {
-    id: text("id").primaryKey().notNull(),
+    projectId: text("project_id").notNull(),
+    id: text("id").notNull(),
     kind: text("kind", { enum: ENVIRONMENT_KINDS }).notNull(),
     hostId: text("host_id").notNull(),
     hostScope: text("host_scope", { enum: ["local", "worker"] }).notNull(),
     createdAt: integer("created_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
-    uniqueIndex("environment_id_kind_unique").on(t.id, t.kind),
-    uniqueIndex("environment_id_host_unique").on(t.id, t.hostId),
+    primaryKey({ columns: [t.projectId, t.id] }),
+    uniqueIndex("environment_project_id_kind_unique").on(t.projectId, t.id, t.kind),
+    uniqueIndex("environment_project_id_host_unique").on(t.projectId, t.id, t.hostId),
+    foreignKey({
+      columns: [t.projectId],
+      foreignColumns: [project.id],
+    }),
     foreignKey({
       columns: [t.hostId, t.hostScope],
       foreignColumns: [environmentHost.id, environmentHost.scope],
@@ -2143,42 +2149,26 @@ export const projectEnvironment = sqliteTable(
     projectId: text("project_id").notNull(),
     environmentId: text("environment_id").notNull(),
     kind: text("kind", { enum: ENVIRONMENT_KINDS }).notNull(),
-    activeKind: text("active_kind", { enum: ENVIRONMENT_KINDS }),
-    slotKey: text("slot_key").notNull(),
     createdBy: text("created_by").notNull(),
     description: text("description").notNull().default(""),
     revision: integer("revision").notNull(),
     config: text("config", { mode: "json" }).$type<Record<string, unknown>>().notNull().default({}),
     attachedAt: integer("attached_at", { mode: "timestamp_ms" }).notNull(),
-    retiredAt: integer("retired_at", { mode: "timestamp_ms" }),
     updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
     primaryKey({ columns: [t.projectId, t.environmentId] }),
-    uniqueIndex("project_environment_environment_unique").on(t.environmentId),
-    uniqueIndex("project_environment_project_slot_unique")
-      .on(t.projectId, t.slotKey)
-      .where(sql`${t.retiredAt} IS NULL`),
     foreignKey({
       columns: [t.projectId, t.createdBy],
       foreignColumns: [project.id, project.createdBy],
     }),
     foreignKey({
-      columns: [t.environmentId, t.kind],
-      foreignColumns: [environment.id, environment.kind],
+      columns: [t.projectId, t.environmentId, t.kind],
+      foreignColumns: [environment.projectId, environment.id, environment.kind],
     }),
-    foreignKey({
-      columns: [t.projectId, t.activeKind],
-      foreignColumns: [projectProfile.projectId, projectProfile.environmentKind],
-    }),
-    check("project_environment_slot_check", sql`length(trim(${t.slotKey})) > 0`),
     check(
       "project_environment_revision_check",
       sql`typeof(${t.revision}) = 'integer' AND ${t.revision} BETWEEN 1 AND 9007199254740991`,
-    ),
-    check(
-      "project_environment_active_check",
-      sql`(${t.retiredAt} IS NULL AND ${t.activeKind} IS NOT NULL AND ${t.activeKind} = ${t.kind}) OR (${t.retiredAt} IS NOT NULL AND ${t.activeKind} IS NULL)`,
     ),
   ],
 );
@@ -2186,16 +2176,18 @@ export const projectEnvironment = sqliteTable(
 export const environmentBoundary = sqliteTable(
   "environment_boundary",
   {
-    environmentId: text("environment_id").primaryKey().notNull(),
+    projectId: text("project_id").notNull(),
+    environmentId: text("environment_id").notNull(),
     hostId: text("host_id").notNull(),
     boundaryKey: text("boundary_key").notNull(),
     claimedAt: integer("claimed_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
+    primaryKey({ columns: [t.projectId, t.environmentId] }),
     uniqueIndex("environment_boundary_host_key_unique").on(t.hostId, t.boundaryKey),
     foreignKey({
-      columns: [t.environmentId, t.hostId],
-      foreignColumns: [environment.id, environment.hostId],
+      columns: [t.projectId, t.environmentId, t.hostId],
+      foreignColumns: [environment.projectId, environment.id, environment.hostId],
     }),
     check("environment_boundary_key_check", sql`length(trim(${t.boundaryKey})) > 0`),
   ],
@@ -2204,6 +2196,7 @@ export const environmentBoundary = sqliteTable(
 export const environmentResource = sqliteTable(
   "environment_resource",
   {
+    projectId: text("project_id").notNull(),
     environmentId: text("environment_id").notNull(),
     incarnation: integer("incarnation").notNull(),
     state: text("state", {
@@ -2216,11 +2209,14 @@ export const environmentResource = sqliteTable(
     changedAt: integer("changed_at", { mode: "timestamp_ms" }).notNull(),
   },
   (t) => [
-    primaryKey({ columns: [t.environmentId, t.incarnation] }),
+    primaryKey({ columns: [t.projectId, t.environmentId, t.incarnation] }),
     uniqueIndex("environment_resource_live_unique")
-      .on(t.environmentId)
+      .on(t.projectId, t.environmentId)
       .where(sql`${t.state} IN ('creating', 'ready', 'retained')`),
-    foreignKey({ columns: [t.environmentId], foreignColumns: [environment.id] }),
+    foreignKey({
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [environment.projectId, environment.id],
+    }),
     check(
       "environment_resource_incarnation_check",
       sql`typeof(${t.incarnation}) = 'integer' AND ${t.incarnation} >= 1`,
@@ -2789,10 +2785,8 @@ export const crewResourceRequest = sqliteTable(
     runId: text("run_id").notNull(),
     instanceId: text("instance_id").notNull(),
     chatId: text("chat_id").notNull(),
-    machineId: text("machine_id").notNull(),
-    membershipEpoch: integer("membership_epoch").notNull(),
-    directoryRealPath: text("directory_real_path").notNull(),
-    directoryRevision: integer("directory_revision").notNull(),
+    environmentId: text("environment_id").notNull(),
+    incarnation: integer("incarnation"),
     operationsJson: text("operations_json").notNull(),
     clientRequestId: text("client_request_id").notNull(),
     payloadHash: text("payload_hash").notNull(),
@@ -2812,11 +2806,11 @@ export const crewResourceRequest = sqliteTable(
   },
   (t) => [
     uniqueIndex("crew_resource_client_unique").on(t.crewChatId, t.clientRequestId),
-    uniqueIndex("crew_resource_subject_machine_unique")
-      .on(t.runId, t.machineId)
+    uniqueIndex("crew_resource_subject_environment_unique")
+      .on(t.runId, t.environmentId)
       .where(sql`state != 'released'`),
-    uniqueIndex("crew_resource_machine_slot")
-      .on(t.projectId, t.machineId)
+    uniqueIndex("crew_resource_environment_slot")
+      .on(t.projectId, t.environmentId)
       .where(sql`state IN ('allocated','active','releasing','held')`),
     foreignKey({ columns: [t.crewChatId, t.projectId], foreignColumns: [chat.id, chat.projectId] }),
     foreignKey({ columns: [t.chatId, t.projectId], foreignColumns: [chat.id, chat.projectId] }),
@@ -2825,12 +2819,8 @@ export const crewResourceRequest = sqliteTable(
       foreignColumns: [agentRun.id, agentRun.instanceId, agentRun.projectId, agentRun.chatId],
     }),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.membershipEpoch],
-      foreignColumns: [
-        projectMachineMembership.projectId,
-        projectMachineMembership.machineId,
-        projectMachineMembership.epoch,
-      ],
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [projectEnvironment.projectId, projectEnvironment.environmentId],
     }),
     check(
       "crew_resource_subject_check",
@@ -2841,8 +2831,16 @@ export const crewResourceRequest = sqliteTable(
       sql`state IN ('queued','allocated','active','releasing','released','held','attention') AND approval IN ('pending','approved','revoked') AND crew_epoch>=0 AND revision>=0`,
     ),
     check(
+      "crew_resource_incarnation_check",
+      sql`incarnation IS NULL OR (typeof(incarnation)='integer' AND incarnation>=1)`,
+    ),
+    check(
       "crew_resource_active_check",
-      sql`state!='active' OR (grant_id IS NOT NULL AND generation IS NOT NULL AND approval='approved')`,
+      sql`state!='active' OR (grant_id IS NOT NULL AND generation IS NOT NULL AND incarnation IS NOT NULL AND approval='approved')`,
+    ),
+    check(
+      "crew_resource_occupied_incarnation_check",
+      sql`state NOT IN ('allocated','active','releasing','held') OR incarnation IS NOT NULL`,
     ),
     check("crew_resource_released_check", sql`state!='released' OR released_at IS NOT NULL`),
   ],
@@ -3267,8 +3265,12 @@ export const localExecution = sqliteTable(
       foreignColumns: [projectEnvironment.projectId, projectEnvironment.environmentId],
     }),
     foreignKey({
-      columns: [t.environmentId, t.incarnation],
-      foreignColumns: [environmentResource.environmentId, environmentResource.incarnation],
+      columns: [t.projectId, t.environmentId, t.incarnation],
+      foreignColumns: [
+        environmentResource.projectId,
+        environmentResource.environmentId,
+        environmentResource.incarnation,
+      ],
     }),
     foreignKey({
       columns: [t.runId, t.holderInstanceId, t.projectId, t.chatId],

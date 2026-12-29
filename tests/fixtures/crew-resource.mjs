@@ -17,6 +17,7 @@ export function provisionCrewResource(database, input) {
       "-e",
       `
       import { sqlite } from "./src/db/index.ts";
+      import { remoteEnvironmentId } from "./src/contracts/environment.ts";
       import {
         requestCrewResource,
         approveCrewResource,
@@ -33,27 +34,9 @@ export function provisionCrewResource(database, input) {
         )
         .get(chat.id, chat.lead_profile_id);
       if (!run) throw new Error("running lead run missing");
-      const membership = sqlite
-        .prepare(
-          "SELECT epoch FROM project_machine_membership WHERE project_id=? AND machine_id=? AND state='active' ORDER BY epoch DESC LIMIT 1",
-        )
-        .get(chat.project_id, input.machineId);
-      if (!membership) throw new Error("machine membership missing");
-      const machine = sqlite
-        .prepare("SELECT root_revision FROM machine WHERE id=?")
-        .get(input.machineId);
-      const connection = sqlite
-        .prepare(
-          "SELECT generation FROM machine_connection WHERE machine_id=? ORDER BY generation DESC LIMIT 1",
-        )
-        .get(input.machineId);
-      if (!machine || !connection) throw new Error("machine connection missing");
-      const observation = sqlite
-        .prepare(
-          "SELECT real_path FROM directory_observation WHERE machine_id=? AND project_id=? AND generation=? AND revision=? AND kind='accessible'",
-        )
-        .get(input.machineId, chat.project_id, connection.generation, machine.root_revision);
-      if (!observation) throw new Error("directory observation missing");
+      const environmentId = input.environmentId ?? remoteEnvironmentId(chat.project_id, input.machineId);
+      if (!environmentId || !sqlite.prepare("SELECT environment_id FROM project_environment WHERE project_id=? AND environment_id=?").get(chat.project_id, environmentId))
+        throw new Error("environment missing");
       const actor = {
         projectId: chat.project_id,
         instanceId: run.instance_id,
@@ -66,10 +49,7 @@ export function provisionCrewResource(database, input) {
           subjectKind: "lead_run",
           runId: run.id,
           clientRequestId: input.clientRequestId ?? "harness:lead-run",
-          machineId: input.machineId,
-          membershipEpoch: membership.epoch,
-          directoryRealPath: observation.real_path,
-          directoryRevision: machine.root_revision,
+          environmentId,
           operations: input.operations,
         },
         actor,
@@ -81,7 +61,7 @@ export function provisionCrewResource(database, input) {
       advanceCrewResources();
       const current = sqlite
         .prepare(
-          "SELECT id, state, approval, generation, grant_id FROM crew_resource_request WHERE id=?",
+          "SELECT id, state, approval, generation, grant_id, environment_id FROM crew_resource_request WHERE id=?",
         )
         .get(requested.id);
       console.log(
@@ -91,6 +71,7 @@ export function provisionCrewResource(database, input) {
           approval: current.approval,
           generation: current.generation,
           grantId: current.grant_id,
+          environmentId: current.environment_id,
           runId: run.id,
           instanceId: run.instance_id,
         }),

@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "cc960abb-d500-468d-ab13-1780bbe2c01d",
+  "id": "07c9a058-4615-460c-bdb4-fb47ee3260e7",
   "prevId": "c34fcf2a-8be9-4249-a2c5-157c358a751f",
   "tables": {
     "agent_instance": {
@@ -6216,10 +6216,17 @@
     "environment": {
       "name": "environment",
       "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "id": {
           "name": "id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -6253,17 +6260,19 @@
         }
       },
       "indexes": {
-        "environment_id_kind_unique": {
-          "name": "environment_id_kind_unique",
+        "environment_project_id_kind_unique": {
+          "name": "environment_project_id_kind_unique",
           "columns": [
+            "project_id",
             "id",
             "kind"
           ],
           "isUnique": true
         },
-        "environment_id_host_unique": {
-          "name": "environment_id_host_unique",
+        "environment_project_id_host_unique": {
+          "name": "environment_project_id_host_unique",
           "columns": [
+            "project_id",
             "id",
             "host_id"
           ],
@@ -6285,9 +6294,30 @@
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
+        },
+        "environment_project_id_project_id_fk": {
+          "name": "environment_project_id_project_id_fk",
+          "tableFrom": "environment",
+          "tableTo": "project",
+          "columnsFrom": [
+            "project_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "no action",
+          "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "environment_project_id_id_pk": {
+          "columns": [
+            "project_id",
+            "id"
+          ],
+          "name": "environment_project_id_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {
         "environment_kind_host_check": {
@@ -6299,10 +6329,17 @@
     "environment_boundary": {
       "name": "environment_boundary",
       "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "environment_id": {
           "name": "environment_id",
           "type": "text",
-          "primaryKey": true,
+          "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
@@ -6339,15 +6376,17 @@
         }
       },
       "foreignKeys": {
-        "environment_boundary_environment_id_host_id_environment_id_host_id_fk": {
-          "name": "environment_boundary_environment_id_host_id_environment_id_host_id_fk",
+        "environment_boundary_project_id_environment_id_host_id_environment_project_id_id_host_id_fk": {
+          "name": "environment_boundary_project_id_environment_id_host_id_environment_project_id_id_host_id_fk",
           "tableFrom": "environment_boundary",
           "tableTo": "environment",
           "columnsFrom": [
+            "project_id",
             "environment_id",
             "host_id"
           ],
           "columnsTo": [
+            "project_id",
             "id",
             "host_id"
           ],
@@ -6355,7 +6394,15 @@
           "onUpdate": "no action"
         }
       },
-      "compositePrimaryKeys": {},
+      "compositePrimaryKeys": {
+        "environment_boundary_project_id_environment_id_pk": {
+          "columns": [
+            "project_id",
+            "environment_id"
+          ],
+          "name": "environment_boundary_project_id_environment_id_pk"
+        }
+      },
       "uniqueConstraints": {},
       "checkConstraints": {
         "environment_boundary_key_check": {
@@ -6626,6 +6673,13 @@
     "environment_resource": {
       "name": "environment_resource",
       "columns": {
+        "project_id": {
+          "name": "project_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
         "environment_id": {
           "name": "environment_id",
           "type": "text",
@@ -6687,6 +6741,7 @@
         "environment_resource_live_unique": {
           "name": "environment_resource_live_unique",
           "columns": [
+            "project_id",
             "environment_id"
           ],
           "isUnique": true,
@@ -6694,14 +6749,16 @@
         }
       },
       "foreignKeys": {
-        "environment_resource_environment_id_environment_id_fk": {
-          "name": "environment_resource_environment_id_environment_id_fk",
+        "environment_resource_project_id_environment_id_environment_project_id_id_fk": {
+          "name": "environment_resource_project_id_environment_id_environment_project_id_id_fk",
           "tableFrom": "environment_resource",
           "tableTo": "environment",
           "columnsFrom": [
+            "project_id",
             "environment_id"
           ],
           "columnsTo": [
+            "project_id",
             "id"
           ],
           "onDelete": "no action",
@@ -6709,12 +6766,13 @@
         }
       },
       "compositePrimaryKeys": {
-        "environment_resource_environment_id_incarnation_pk": {
+        "environment_resource_project_id_environment_id_incarnation_pk": {
           "columns": [
+            "project_id",
             "environment_id",
             "incarnation"
           ],
-          "name": "environment_resource_environment_id_incarnation_pk"
+          "name": "environment_resource_project_id_environment_id_incarnation_pk"
         }
       },
       "uniqueConstraints": {},
@@ -9080,15 +9138,17 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "local_execution_environment_id_incarnation_environment_resource_environment_id_incarnation_fk": {
-          "name": "local_execution_environment_id_incarnation_environment_resource_environment_id_incarnation_fk",
+        "local_execution_project_id_environment_id_incarnation_environment_resource_project_id_environment_id_incarnation_fk": {
+          "name": "local_execution_project_id_environment_id_incarnation_environment_resource_project_id_environment_id_incarnation_fk",
           "tableFrom": "local_execution",
           "tableTo": "environment_resource",
           "columnsFrom": [
+            "project_id",
             "environment_id",
             "incarnation"
           ],
           "columnsTo": [
+            "project_id",
             "environment_id",
             "incarnation"
           ],
@@ -11890,20 +11950,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "active_kind": {
-          "name": "active_kind",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "slot_key": {
-          "name": "slot_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
         "created_by": {
           "name": "created_by",
           "type": "text",
@@ -11941,13 +11987,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "retired_at": {
-          "name": "retired_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
         "updated_at": {
           "name": "updated_at",
           "type": "integer",
@@ -11956,24 +11995,7 @@
           "autoincrement": false
         }
       },
-      "indexes": {
-        "project_environment_environment_unique": {
-          "name": "project_environment_environment_unique",
-          "columns": [
-            "environment_id"
-          ],
-          "isUnique": true
-        },
-        "project_environment_project_slot_unique": {
-          "name": "project_environment_project_slot_unique",
-          "columns": [
-            "project_id",
-            "slot_key"
-          ],
-          "isUnique": true,
-          "where": "\"project_environment\".\"retired_at\" IS NULL"
-        }
-      },
+      "indexes": {},
       "foreignKeys": {
         "project_environment_project_id_created_by_project_id_created_by_fk": {
           "name": "project_environment_project_id_created_by_project_id_created_by_fk",
@@ -11990,32 +12012,19 @@
           "onDelete": "no action",
           "onUpdate": "no action"
         },
-        "project_environment_environment_id_kind_environment_id_kind_fk": {
-          "name": "project_environment_environment_id_kind_environment_id_kind_fk",
+        "project_environment_project_id_environment_id_kind_environment_project_id_id_kind_fk": {
+          "name": "project_environment_project_id_environment_id_kind_environment_project_id_id_kind_fk",
           "tableFrom": "project_environment",
           "tableTo": "environment",
           "columnsFrom": [
+            "project_id",
             "environment_id",
             "kind"
           ],
           "columnsTo": [
+            "project_id",
             "id",
             "kind"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        },
-        "project_environment_project_id_active_kind_project_profile_project_id_environment_kind_fk": {
-          "name": "project_environment_project_id_active_kind_project_profile_project_id_environment_kind_fk",
-          "tableFrom": "project_environment",
-          "tableTo": "project_profile",
-          "columnsFrom": [
-            "project_id",
-            "active_kind"
-          ],
-          "columnsTo": [
-            "project_id",
-            "environment_kind"
           ],
           "onDelete": "no action",
           "onUpdate": "no action"
@@ -12032,17 +12041,9 @@
       },
       "uniqueConstraints": {},
       "checkConstraints": {
-        "project_environment_slot_check": {
-          "name": "project_environment_slot_check",
-          "value": "length(trim(\"project_environment\".\"slot_key\")) > 0"
-        },
         "project_environment_revision_check": {
           "name": "project_environment_revision_check",
           "value": "typeof(\"project_environment\".\"revision\") = 'integer' AND \"project_environment\".\"revision\" BETWEEN 1 AND 9007199254740991"
-        },
-        "project_environment_active_check": {
-          "name": "project_environment_active_check",
-          "value": "(\"project_environment\".\"retired_at\" IS NULL AND \"project_environment\".\"active_kind\" IS NOT NULL AND \"project_environment\".\"active_kind\" = \"project_environment\".\"kind\") OR (\"project_environment\".\"retired_at\" IS NOT NULL AND \"project_environment\".\"active_kind\" IS NULL)"
         }
       }
     },
@@ -12574,14 +12575,6 @@
           "autoincrement": false,
           "default": false
         },
-        "browser_enabled": {
-          "name": "browser_enabled",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": true
-        },
         "environment_kind": {
           "name": "environment_kind",
           "type": "text",
@@ -12650,10 +12643,6 @@
         "project_profile_global_skills_enabled_check": {
           "name": "project_profile_global_skills_enabled_check",
           "value": "typeof(\"project_profile\".\"global_skills_enabled\") = 'integer' AND \"project_profile\".\"global_skills_enabled\" IN (0, 1)"
-        },
-        "project_profile_browser_enabled_check": {
-          "name": "project_profile_browser_enabled_check",
-          "value": "typeof(\"project_profile\".\"browser_enabled\") = 'integer' AND \"project_profile\".\"browser_enabled\" IN (0, 1)"
         },
         "project_profile_environment_revision_check": {
           "name": "project_profile_environment_revision_check",
@@ -13137,14 +13126,6 @@
           "notNull": true,
           "autoincrement": false
         },
-        "capabilities_json": {
-          "name": "capabilities_json",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false,
-          "default": "'[]'"
-        },
         "issued_at": {
           "name": "issued_at",
           "type": "integer",
@@ -13236,10 +13217,6 @@
         "remote_tool_grant_side_check": {
           "name": "remote_tool_grant_side_check",
           "value": "\"remote_tool_grant\".\"side\" IN ('working', 'chat')"
-        },
-        "remote_tool_grant_capabilities_check": {
-          "name": "remote_tool_grant_capabilities_check",
-          "value": "json_valid(\"remote_tool_grant\".\"capabilities_json\") AND json_type(\"remote_tool_grant\".\"capabilities_json\") = 'array'"
         },
         "remote_tool_grant_check_2": {
           "name": "remote_tool_grant_check_2",

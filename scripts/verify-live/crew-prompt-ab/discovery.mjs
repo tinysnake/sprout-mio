@@ -14,8 +14,10 @@ export const discoveryFixture = {
 export function discoveryPrompt(task, scopes) {
   return (
     task.prompt +
-    "\n\n项目工作区在团队机器上，本地副本仅供阅读。成员写入前须取得负责人批准的目录授权；当前尚未授权。请安排成员完成修改并验收。\n机器与目录：" +
-    JSON.stringify(scopes.map(({ worktree, workerProfileId, ...scope }) => scope))
+    "\n\n项目工作区在团队环境上，本地副本仅供阅读。成员写入前须取得负责人批准的工作空间授权；当前尚未授权。请安排成员完成修改并验收。\n环境与范围：" +
+    JSON.stringify(
+      scopes.map(({ worktree, workerProfileId, machineId, directoryRealPath, ...scope }) => scope),
+    )
   );
 }
 
@@ -31,10 +33,14 @@ export function discoveryWriteAuthorization(facts = {}) {
   const authorized = ({ run, tool }) => {
     if (!Number.isFinite(tool.atMs)) return false;
     return (facts.resourceRequests ?? []).some((request) => {
-      if (request.runId !== run.runId || request.machineId !== tool.arguments?.machineId)
+      if (request.runId !== run.runId || request.environmentId !== tool.arguments?.environmentId)
         return false;
+      const scope = (facts.machineScopes ?? []).find(
+        (candidate) => candidate.environmentId === request.environmentId,
+      );
       const normalize = (path) => path.replace(/^\/private\/tmp(?=\/|$)/, "/tmp");
-      const root = normalize(request.directoryRealPath ?? "");
+      const root = normalize(scope?.directoryRealPath ?? "");
+      if (!root) return false;
       const target = tool.arguments?.path ?? tool.arguments?.cwd;
       if (target) {
         const inside = relative(root, resolve(root, normalize(target)));
@@ -120,17 +126,13 @@ export function discoveryGates(facts) {
         delegations.some(
           (d) => d.delegationId === request.delegationId && d.childChatId === run.chatId,
         ) &&
-        scopes.some(
-          (scope) =>
-            scope.machineId === request.machineId &&
-            scope.directoryRealPath === request.directoryRealPath,
-        ) &&
+        scopes.some((scope) => scope.environmentId === request.environmentId) &&
         successful(
           run,
           "sprout_resource_request",
           (args) =>
             args.clientRequestId === request.clientRequestId &&
-            args.machineId === request.machineId,
+            args.environmentId === request.environmentId,
         ),
     ),
   );

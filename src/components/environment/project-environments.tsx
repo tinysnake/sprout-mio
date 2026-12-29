@@ -28,7 +28,7 @@ export function ProjectEnvironmentsSection({
     >
       {environments.length === 0 ? (
         <p className="text-xs leading-6 text-muted-foreground">
-          还没有环境。保存上面的环境类型后会创建首个环境。
+          还没有工作空间。Agent 用 sprout_lease_acquire 申请租约时会新建工作空间。
         </p>
       ) : (
         <ul className="divide-y divide-border border-y border-border">
@@ -45,7 +45,9 @@ export function ProjectEnvironmentsSection({
                     <span className="text-[13px] font-medium">
                       {environmentKindLabel(environment.kind)}
                     </span>
-                    <span className="text-muted-foreground">{environment.slotKey}</span>
+                    <span className="font-mono text-muted-foreground">
+                      {environment.environmentId}
+                    </span>
                     {environment.description && (
                       <span className="text-muted-foreground">· {environment.description}</span>
                     )}

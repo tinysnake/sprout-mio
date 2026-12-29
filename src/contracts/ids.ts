@@ -6,6 +6,7 @@ export const ID_PREFIXES = {
   projectExtension: "pex",
   machine: "mch",
   environment: "env",
+  workspace: "ws",
   environmentHost: "eh",
   execution: "exe",
   run: "run",
@@ -73,8 +74,13 @@ export function appIdSource(prefix: IdPrefix): string {
 export function appIdPattern(prefix: IdPrefix): RegExp {
   return new RegExp(`^${appIdSource(prefix)}$`);
 }
-export type EnvironmentId = `${typeof ID_PREFIXES.environment}_${string}`;
-export const environmentIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environment));
+export type EnvironmentId = string;
+/** 工作空间句柄：Project 内唯一 slug，兼容旧版 `env_<hex>`。 */
+export const ENVIRONMENT_ID_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const environmentIdSchema = z
+  .string()
+  .regex(ENVIRONMENT_ID_SLUG, "工作空间名只能包含小写字母、数字、- 和 _，且以字母或数字开头");
+export const workspaceIdPrefix = "ws";
 /** 一般 Chat 引用可指向普通会话或协作会话；专指 DM/Crew 的入口仍用 appIdPattern(chat)。 */
 export function appIdRefPattern(...prefixes: IdPrefix[]): RegExp {
   return new RegExp(`^(?:${prefixes.map(appIdSource).join("|")})$`);

@@ -9,10 +9,15 @@ import { request as httpsRequest } from "node:https";
 import { z } from "zod";
 import {
   leaseEscrowResultSchema,
+  leaseListResultSchema,
   leaseMutationViewSchema,
   leaseViewSchema,
 } from "../contracts/lease";
 import { infoHubViewSchema } from "../contracts/info-hub-query";
+import {
+  crewResourceRequestViewSchema,
+  type CrewResourceRequestView,
+} from "../contracts/crew-resource";
 import { retrospectResponseSchema, type RetrospectResponse } from "../contracts/retrospect";
 import {
   approvalAwaitResponseSchema,
@@ -94,6 +99,8 @@ type RemoteData =
   | z.infer<typeof leaseMutationViewSchema>
   | z.infer<typeof leaseEscrowResultSchema>
   | z.infer<typeof leaseReadSchema>
+  | z.infer<typeof leaseListResultSchema>
+  | CrewResourceRequestView
   | z.infer<typeof mcpCatalogViewSchema>
   | z.infer<typeof mcpSessionOpenOutputSchema>
   | z.infer<typeof mcpSessionExchangeOutputSchema>
@@ -161,6 +168,48 @@ function readResponse(
           result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },
         }
       : { outcome: "unknown", reason: "invalid_response" };
+  }
+  if (call.type === "crew_resource") {
+    const { projectId, command } = call.input;
+    const bad: RemoteToolResponse = { outcome: "unknown", reason: "invalid_response" };
+    const ok = (data: RemoteData): RemoteToolResponse => ({
+      outcome: "response",
+      result: { ok: true, data, requestId: envelope.data.requestId },
+    });
+    if (command.op === "list") {
+      const parsed = leaseListResultSchema.safeParse(envelope.data.data);
+      if (
+        !parsed.success ||
+        parsed.data.projectId !== projectId ||
+        parsed.data.workspaces.some((view) => view.projectId !== projectId)
+      )
+        return bad;
+      return ok(parsed.data);
+    }
+    const parsed = crewResourceRequestViewSchema.safeParse(envelope.data.data);
+    if (!parsed.success || parsed.data.projectId !== projectId) return bad;
+    const row = parsed.data;
+    if (command.op === "request") {
+      const input = command.input;
+      if (
+        row.crewChatId !== input.crewChatId ||
+        row.crewEpoch !== input.crewEpoch ||
+        row.runId !== input.runId ||
+        row.clientRequestId !== input.clientRequestId ||
+        (input.environmentId !== undefined && row.environmentId !== input.environmentId)
+      )
+        return bad;
+    } else if (command.op === "approve" || command.op === "revoke") {
+      if (row.id !== command.input.resourceRequestId || row.crewEpoch !== command.input.crewEpoch)
+        return bad;
+    } else if (command.op === "release") {
+      if (row.id !== command.input.resourceRequestId) return bad;
+    } else if (command.op === "takeover") {
+      // takeover 可能返回新目标的新行（id 不同），也可能返回 source 或去重命中行；
+      // 因此只能确认服务端确实落到了目标 run 上。
+      if (row.runId !== command.input.target.runId) return bad;
+    }
+    return ok(row);
   }
   if (call.type === "info_hub_get")
     return (
@@ -310,7 +359,26 @@ function readResponse(
       return ok(parsed.data);
     }
     const parsed = leaseMutationViewSchema.safeParse(raw);
-    if (!parsed.success || !sameBinding(parsed.data)) return bad;
+    if (!parsed.success) return bad;
+    // acquire 可省略 environmentId（新建工作空间），此时只校验 Project 绑定；
+    // 其余动作与其余情况都必须与请求的 environmentId 一致。
+    const acquireWithoutTarget =
+      call.input.action === "acquire" && call.input.environmentId === undefined;
+    if (acquireWithoutTarget) {
+      if (parsed.data.projectId !== input.projectId) return bad;
+    } else if (!sameBinding(parsed.data)) {
+      return bad;
+    }
+    return ok(parsed.data);
+  }
+  if (call.type === "lease_list") {
+    const parsed = leaseListResultSchema.safeParse(raw);
+    if (
+      !parsed.success ||
+      parsed.data.projectId !== input.projectId ||
+      parsed.data.workspaces.some((view) => view.projectId !== input.projectId)
+    )
+      return bad;
     return ok(parsed.data);
   }
   if (call.type === "execution_list") {

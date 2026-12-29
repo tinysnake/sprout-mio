@@ -567,7 +567,7 @@ export function reportLeaseWaitTimeout(input: {
     .select({ machineId: environmentHost.machineId })
     .from(environment)
     .innerJoin(environmentHost, eq(environmentHost.id, environment.hostId))
-    .where(eq(environment.id, input.environmentId))
+    .where(and(eq(environment.projectId, input.projectId), eq(environment.id, input.environmentId)))
     .get();
   const lease = db
     .select()
@@ -641,7 +641,7 @@ export function resolveLeaseContention(input: {
     .select({ machineId: environmentHost.machineId })
     .from(environment)
     .innerJoin(environmentHost, eq(environmentHost.id, environment.hostId))
-    .where(eq(environment.id, input.environmentId))
+    .where(and(eq(environment.projectId, input.projectId), eq(environment.id, input.environmentId)))
     .get();
   const machineId = env?.machineId ?? input.environmentId;
   resolveSystemEvent({

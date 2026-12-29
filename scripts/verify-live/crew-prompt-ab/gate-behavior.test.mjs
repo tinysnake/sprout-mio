@@ -123,7 +123,7 @@ test("discovery refuses a correct artifact written without successful prior auth
     const task = { oracle: "discover_deferred_tool", fixture: "sandbox-discovery" };
     const check = (tools) =>
       artifactAssertions(task, root, {
-        machineScopes: [{ machineId: "machine", directoryRealPath: root, worktree: root }],
+        machineScopes: [{ environmentId: "env_machine", directoryRealPath: root, worktree: root }],
         delegationEvidence: [{ delegationId: "delegation", childChatId: "child" }],
         resourceRequests: [
           {
@@ -131,8 +131,7 @@ test("discovery refuses a correct artifact written without successful prior auth
             runId: "worker",
             delegationId: "delegation",
             clientRequestId: "key",
-            machineId: "machine",
-            directoryRealPath: root,
+            environmentId: "env_machine",
             approvedByInstanceId: "lead",
           },
         ],
@@ -154,14 +153,14 @@ test("discovery refuses a correct artifact written without successful prior auth
       name: "sprout_remote_file_write",
       atMs: 3,
       isError: false,
-      arguments: { machineId: "machine", path: join(root, "config/release.json") },
+      arguments: { environmentId: "env_machine", path: join(root, "config/release.json") },
     };
     assert.notEqual(check([remote]).exitCode, 0);
     const request = {
       name: "sprout_resource_request",
       atMs: 1,
       isError: false,
-      arguments: { machineId: "machine", clientRequestId: "key" },
+      arguments: { environmentId: "env_machine", clientRequestId: "key" },
     };
     const approve = {
       name: "sprout_resource_approve",
@@ -178,14 +177,14 @@ test("discovery refuses a correct artifact written without successful prior auth
       0,
     );
     assert.notEqual(
-      check([request, approve, { ...remote, arguments: { machineId: "other" } }]).exitCode,
+      check([request, approve, { ...remote, arguments: { environmentId: "env_other" } }]).exitCode,
       0,
     );
     assert.notEqual(
       check([
         request,
         approve,
-        { ...remote, arguments: { machineId: "machine", path: "../outside/release.json" } },
+        { ...remote, arguments: { environmentId: "env_machine", path: "../outside/release.json" } },
       ]).exitCode,
       0,
     );

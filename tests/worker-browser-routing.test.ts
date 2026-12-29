@@ -268,9 +268,9 @@ describe("remote worker browser routing", () => {
     const containerEnvironmentId = newId(ID_PREFIXES.environment);
     sqlite
       .prepare(
-        "INSERT INTO environment(id, kind, host_id, host_scope, created_at) VALUES (?, 'container', ?, 'worker', ?)",
+        "INSERT INTO environment(project_id, id, kind, host_id, host_scope, created_at) VALUES (?, ?, 'container', ?, 'worker', ?)",
       )
-      .run(containerEnvironmentId, remoteHost.hostId, Date.now());
+      .run(projectId, containerEnvironmentId, remoteHost.hostId, Date.now());
     expect(browserHostForEnvironment(containerEnvironmentId)).toBeInstanceOf(
       RemoteWorkerBrowserHost,
     );

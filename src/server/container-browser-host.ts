@@ -16,6 +16,9 @@ import {
   BrowserHostUnavailableError,
 } from "./browser-host-supervisor";
 import { containerBrowserCapability } from "./container-provider";
+import { db } from "../db";
+import { projectEnvironment } from "../db/schema";
+import { eq } from "drizzle-orm";
 import { spawnContainerExecInteractive } from "./container-runtime";
 import {
   bindContainerBrowserHost,
@@ -92,7 +95,19 @@ export class ContainerBrowserHostClient
   }
 
   private capability(): ContainerBrowserCapability {
-    return containerBrowserCapability(this.environmentId);
+    const projectId = db
+      .select({ projectId: projectEnvironment.projectId })
+      .from(projectEnvironment)
+      .where(eq(projectEnvironment.environmentId, this.environmentId))
+      .get()?.projectId;
+    if (!projectId) {
+      return {
+        state: "unavailable",
+        reason: "start_failed",
+        message: "The container environment project binding is missing.",
+      };
+    }
+    return containerBrowserCapability(projectId, this.environmentId);
   }
 
   private spawnHost(capability: Extract<ContainerBrowserCapability, { state: "ready" }>) {

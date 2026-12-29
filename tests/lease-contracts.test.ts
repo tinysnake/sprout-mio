@@ -21,6 +21,7 @@ import {
   remoteAgentRequestSchema,
   remoteCommandSchema,
   remoteExchangeOutputSchema,
+  remoteMachineOperationSchema,
   remoteReportSchema,
   remoteResultPayloadSchema,
   remoteToolGrantSchema,
@@ -77,7 +78,17 @@ describe("P4b shared contracts", () => {
   it("requires explicit targets/generations and distinguishes reclaim from Agent actions", () => {
     const acquire = { ...key, action: "acquire", requestId, expectedGeneration: 0 };
     expect(leaseMutationInputSchema.safeParse(acquire).success).toBe(true);
-    const { environmentId: _environment, ...missingTarget } = acquire;
+    // acquire 可省略 environmentId 和 expectedGeneration：服务端新建工作空间或重新打开已有工作空间。
+    const { environmentId: _environment, ...newWorkspaceAcquire } = acquire;
+    expect(leaseMutationInputSchema.safeParse(newWorkspaceAcquire).success).toBe(true);
+    const { expectedGeneration: _generation, ...noGenerationAcquire } = acquire;
+    expect(leaseMutationInputSchema.safeParse(noGenerationAcquire).success).toBe(true);
+    const { environmentId: _releaseEnv, ...missingTarget } = {
+      ...key,
+      action: "release",
+      requestId,
+      expectedGeneration: 1,
+    };
     expect(leaseMutationInputSchema.safeParse(missingTarget).success).toBe(false);
     for (const expectedGeneration of [0, -1, 1.5, 9007199254740992, undefined]) {
       expect(
@@ -102,11 +113,13 @@ describe("P4b shared contracts", () => {
       }).success,
     ).toBe(false);
     for (const [name, schema] of Object.entries(remoteToolInputSchemas))
-      expect(schema.safeParse({}).success, name).toBe(false);
+      if (name === "sprout_lease_list" || name === "sprout_resource_list")
+        expect(schema.safeParse({}).success, name).toBe(true);
+      else expect(schema.safeParse({}).success, name).toBe(false);
     // 码表数量写死：新增码必须同步改这里，并写明属于哪个阶段（I-P5b 五个 Task 码、
     // I-P6b info_hub_cursor_stale / turn_context_unavailable、
     // I-P6c project_member_removal_blocked）。同时守「无重复」与「与 APP_ERROR_CODES 逐项一致」。
-    expect(humanContracts.APP_ERROR_CODES).toHaveLength(37);
+    expect(humanContracts.APP_ERROR_CODES).toHaveLength(38);
     expect(new Set(REMOTE_ERROR_CODES).size).toBe(REMOTE_ERROR_CODES.length);
     expect(REMOTE_ERROR_CODES).toContain("project_member_removal_blocked");
     expect([...REMOTE_ERROR_CODES]).toEqual([...humanContracts.APP_ERROR_CODES]);
@@ -296,6 +309,7 @@ describe("P4b shared contracts", () => {
       expect(
         remoteToolInputSchemas.sprout_remote_shell.safeParse({ ...shell, command }).success,
       ).toBe(false);
+    // 工具契约同时服务四类工作空间；remote_machine 的绝对路径约束在服务端裁决。
     expect(
       remoteToolInputSchemas.sprout_remote_file_read.safeParse({
         environmentId: key.environmentId,
@@ -303,6 +317,9 @@ describe("P4b shared contracts", () => {
         authorizationGeneration: 1,
         path: "relative",
       }).success,
+    ).toBe(true);
+    expect(
+      remoteMachineOperationSchema.safeParse({ kind: "file_read", path: "relative" }).success,
     ).toBe(false);
     expect(capabilitySnapshotSchema.safeParse(capability).success).toBe(true);
     expect(

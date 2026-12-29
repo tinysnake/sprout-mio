@@ -12,12 +12,16 @@ import {
   environmentLease,
   environmentResource,
   localExecution,
-  projectEnvironment,
   projectProfile,
   repoCheckout,
 } from "../db/schema";
 import { projectHostWorkspace } from "../domain/repository";
-import { ensureLocalEnvironment, ensureLocalHost, localEnvironmentId } from "../domain/environment";
+import {
+  ensureLocalEnvironment,
+  ensureLocalHost,
+  localEnvironmentId,
+  localBinding,
+} from "../domain/environment";
 import { environmentRootBase } from "./environment-root";
 import { environmentTarget } from "./environment-target";
 import {
@@ -34,8 +38,8 @@ import {
 import {
   provisionWorktree,
   releaseWorktree,
+  worktreeDirty,
   worktreeHealthState,
-  worktreeReleasePolicy,
 } from "./worktree-provider";
 
 export type TargetKey = { projectId: string; environmentId: string };
@@ -60,28 +64,22 @@ function ensureLocalTarget(key: TargetKey, now: Date, kind: LocalKind): { hostId
     .from(projectProfile)
     .where(eq(projectProfile.projectId, key.projectId))
     .get();
-  if (!profile || profile.environmentKind !== kind) {
-    throw new LocalProviderError("forbidden", `Project 当前环境类型不是 ${kind}`);
+  if (!profile) {
+    throw new LocalProviderError("forbidden", `Project 不存在`);
   }
   if (kind === "localmachine") {
     if (key.environmentId !== localEnvironmentId(key.projectId)) {
       throw new LocalProviderError("conflict", "environment 不是本机 target 的确定性 id");
     }
-    ensureLocalEnvironment({ projectId: key.projectId, now });
+    ensureLocalEnvironment(key.projectId, now);
   }
-  const bound = db
-    .select()
-    .from(projectEnvironment)
-    .where(
-      and(
-        eq(projectEnvironment.projectId, key.projectId),
-        eq(projectEnvironment.environmentId, key.environmentId),
-      ),
-    )
-    .get();
+  const bound = localBinding(key.projectId, key.environmentId);
   if (!bound) throw new LocalProviderError("not_found");
-  if (bound.retiredAt !== null) throw new LocalProviderError("conflict", "environment 已退役");
-  const env = db.select().from(environment).where(eq(environment.id, key.environmentId)).get();
+  const env = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, key.projectId), eq(environment.id, key.environmentId)))
+    .get();
   if (
     !env ||
     env.kind !== kind ||
@@ -93,11 +91,16 @@ function ensureLocalTarget(key: TargetKey, now: Date, kind: LocalKind): { hostId
   return { hostId: env.hostId };
 }
 
-function latestResource(environmentId: string): Array<typeof environmentResource.$inferSelect> {
+function latestResource(key: TargetKey): Array<typeof environmentResource.$inferSelect> {
   return db
     .select()
     .from(environmentResource)
-    .where(eq(environmentResource.environmentId, environmentId))
+    .where(
+      and(
+        eq(environmentResource.projectId, key.projectId),
+        eq(environmentResource.environmentId, key.environmentId),
+      ),
+    )
     .orderBy(desc(environmentResource.incarnation))
     .all();
 }
@@ -107,32 +110,22 @@ function resourceRealRoot(row: typeof environmentResource.$inferSelect): string 
   return ref && typeof ref.realRoot === "string" ? ref.realRoot : null;
 }
 
-function releasePolicyFor(projectId: string): "retain" | "destroy" {
-  const profile = db
-    .select()
-    .from(projectProfile)
-    .where(eq(projectProfile.projectId, projectId))
-    .get();
-  if (!profile) return "retain";
-  try {
-    const settings = JSON.parse(profile.environmentSettingsJson) as { release?: unknown };
-    return settings.release === "destroy" ? "destroy" : "retain";
-  } catch {
-    return "retain";
-  }
-}
-
 /**
  * 健康判定不猜：能读到 root 且 containment 可用才是 ready；权限或事实冲突是 ambiguous；
  * 确认不存在才是 missing。confirmed missing 之后不允许继承上一次授权。
  */
-export function environmentHealth(environmentId: string): EnvironmentHealth {
+export function environmentHealth(projectId: string, environmentId: string): EnvironmentHealth {
+  const key: TargetKey = { projectId, environmentId };
   const missing = (detail: string): EnvironmentHealth => ({
     environmentId,
     state: "missing",
     detail,
   });
-  const env = db.select().from(environment).where(eq(environment.id, environmentId)).get();
+  const env = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, projectId), eq(environment.id, environmentId)))
+    .get();
   if (!env) return missing("environment 不存在");
   if (!isLocalKind(env.kind) || env.hostScope !== "local") {
     return { environmentId, state: "ambiguous", detail: "environment 不是本机 target" };
@@ -140,10 +133,15 @@ export function environmentHealth(environmentId: string): EnvironmentHealth {
   const boundary = db
     .select()
     .from(environmentBoundary)
-    .where(eq(environmentBoundary.environmentId, environmentId))
+    .where(
+      and(
+        eq(environmentBoundary.projectId, projectId),
+        eq(environmentBoundary.environmentId, environmentId),
+      ),
+    )
     .get();
   if (!boundary) return missing("未登记 environment_boundary");
-  const resources = latestResource(environmentId);
+  const resources = latestResource(key);
   const current = resources.find(
     (row) => row.state === "creating" || row.state === "ready" || row.state === "retained",
   );
@@ -181,8 +179,14 @@ export type LocalProvision = {
   root: string;
   realRoot: string;
   incarnation: number;
+  /** True when this acquire created a new resource instead of reopening a retained one. */
+  created: boolean;
   /** Worktree only: retained content in the checkout that the next acquire must see. */
   dirty?: boolean;
+  /** Worktree only: true when an existing valid checkout was adopted rather than created. */
+  adopted?: boolean;
+  /** Captured provider ref for rollback cleanup without consulting rolled-back rows. */
+  providerRef?: Record<string, unknown>;
 };
 
 /**
@@ -204,10 +208,12 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   let root: string;
   let providerExtra: Record<string, unknown> | undefined;
   let dirty: boolean | undefined;
+  let adopted: boolean | undefined;
   if (kind === "worktree") {
     const prepared = provisionWorktree(key);
     root = prepared.root;
     dirty = prepared.dirty;
+    adopted = prepared.adopted;
     providerExtra = {
       kind: "worktree",
       projectId: key.projectId,
@@ -254,21 +260,71 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   }
   const realRoot = realpathSync(root);
   if (kind === "worktree") assertInsideRoot(realBase, realRoot);
-  retirePreviousLocalRoot(key.environmentId, realRoot, now);
-  claimBoundary(key.environmentId, hostId, realRoot, now);
-  const resource = claimResource(key, root, realRoot, now, providerExtra);
-  return { root, realRoot, incarnation: resource.incarnation, dirty };
+  const capturedRef = { ...providerExtra, root, realRoot };
+  try {
+    retirePreviousLocalRoot(key, realRoot, now);
+    claimBoundary(key, hostId, realRoot, now);
+    const resource = claimResource(key, root, realRoot, now, providerExtra);
+    return {
+      root,
+      realRoot,
+      incarnation: resource.incarnation,
+      created: resource.created,
+      dirty,
+      ...(adopted === undefined ? {} : { adopted }),
+      providerRef: capturedRef,
+    };
+  } catch (error) {
+    if (kind === "worktree" && adopted === false) {
+      try {
+        releaseWorktree({
+          projectId: key.projectId,
+          environmentId: key.environmentId,
+          policy: "force_remove",
+          providerRef: capturedRef,
+        });
+      } catch {
+        // Preserve the original failure; the database transaction rolls back.
+      }
+    }
+    throw error;
+  }
 }
 
-function retirePreviousLocalRoot(environmentId: string, realRoot: string, now: Date): void {
+/** Removes a checkout this acquire created; never called for an adopted checkout. */
+export function discardProvisionedWorktree(
+  key: TargetKey,
+  providerRef: Record<string, unknown>,
+): void {
+  releaseWorktree({
+    projectId: key.projectId,
+    environmentId: key.environmentId,
+    policy: "force_remove",
+    providerRef,
+  });
+}
+
+function retirePreviousLocalRoot(key: TargetKey, realRoot: string, now: Date): void {
   const boundary = db
     .select()
     .from(environmentBoundary)
-    .where(eq(environmentBoundary.environmentId, environmentId))
+    .where(
+      and(
+        eq(environmentBoundary.projectId, key.projectId),
+        eq(environmentBoundary.environmentId, key.environmentId),
+      ),
+    )
     .get();
   if (!boundary || boundary.boundaryKey === realRoot) return;
-  db.delete(environmentBoundary).where(eq(environmentBoundary.environmentId, environmentId)).run();
-  const previous = latestResource(environmentId).find(
+  db.delete(environmentBoundary)
+    .where(
+      and(
+        eq(environmentBoundary.projectId, key.projectId),
+        eq(environmentBoundary.environmentId, key.environmentId),
+      ),
+    )
+    .run();
+  const previous = latestResource(key).find(
     (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
   );
   if (previous)
@@ -276,18 +332,24 @@ function retirePreviousLocalRoot(environmentId: string, realRoot: string, now: D
       .set({ state: "lost", changedAt: now })
       .where(
         and(
-          eq(environmentResource.environmentId, environmentId),
+          eq(environmentResource.projectId, key.projectId),
+          eq(environmentResource.environmentId, key.environmentId),
           eq(environmentResource.incarnation, previous.incarnation),
         ),
       )
       .run();
 }
 
-function claimBoundary(environmentId: string, hostId: string, realRoot: string, now: Date): void {
+function claimBoundary(key: TargetKey, hostId: string, realRoot: string, now: Date): void {
   const existing = db
     .select()
     .from(environmentBoundary)
-    .where(eq(environmentBoundary.environmentId, environmentId))
+    .where(
+      and(
+        eq(environmentBoundary.projectId, key.projectId),
+        eq(environmentBoundary.environmentId, key.environmentId),
+      ),
+    )
     .get();
   if (existing) {
     if (existing.hostId !== hostId || existing.boundaryKey !== realRoot) {
@@ -297,7 +359,13 @@ function claimBoundary(environmentId: string, hostId: string, realRoot: string, 
   }
   try {
     db.insert(environmentBoundary)
-      .values({ environmentId, hostId, boundaryKey: realRoot, claimedAt: now })
+      .values({
+        projectId: key.projectId,
+        environmentId: key.environmentId,
+        hostId,
+        boundaryKey: realRoot,
+        claimedAt: now,
+      })
       .run();
   } catch {
     throw new LocalProviderError("conflict", "目录已被其它 environment 认领");
@@ -310,8 +378,8 @@ function claimResource(
   realRoot: string,
   now: Date,
   providerExtra?: Record<string, unknown>,
-): { incarnation: number; profileRevision: number } {
-  const rows = latestResource(key.environmentId);
+): { incarnation: number; profileRevision: number; created: boolean } {
+  const rows = latestResource(key);
   const live = rows.find(
     (row) => row.state === "creating" || row.state === "ready" || row.state === "retained",
   );
@@ -328,13 +396,14 @@ function claimResource(
         })
         .where(
           and(
+            eq(environmentResource.projectId, key.projectId),
             eq(environmentResource.environmentId, key.environmentId),
             eq(environmentResource.incarnation, live.incarnation),
           ),
         )
         .run();
     }
-    return { incarnation: live.incarnation, profileRevision: live.profileRevision };
+    return { incarnation: live.incarnation, profileRevision: live.profileRevision, created: false };
   }
   if (live) {
     // 上次 acquire 没走完：creating 不能被继承，标 lost 后开新 incarnation。
@@ -342,6 +411,7 @@ function claimResource(
       .set({ state: "lost", changedAt: now })
       .where(
         and(
+          eq(environmentResource.projectId, key.projectId),
           eq(environmentResource.environmentId, key.environmentId),
           eq(environmentResource.incarnation, live.incarnation),
         ),
@@ -356,27 +426,23 @@ function claimResource(
   const incarnation = (rows[0]?.incarnation ?? 0) + 1;
   db.insert(environmentResource)
     .values({
+      projectId: key.projectId,
       environmentId: key.environmentId,
       incarnation,
       state: "ready",
       providerRef: { root, realRoot, ...providerExtra },
-      settingsSnapshot: {
-        release:
-          environmentTarget(key.projectId, key.environmentId)?.kind === "worktree"
-            ? worktreeReleasePolicy(key.projectId)
-            : releasePolicyFor(key.projectId),
-      },
+      settingsSnapshot: {},
       profileRevision: profile?.environmentRevision ?? 1,
       createdAt: now,
       changedAt: now,
     })
     .run();
-  return { incarnation, profileRevision: profile?.environmentRevision ?? 1 };
+  return { incarnation, profileRevision: profile?.environmentRevision ?? 1, created: true };
 }
 
 /** 执行前的检查：lease 的 incarnation 必须对上当前 live resource，否则 fail closed。 */
 export function readyLocalRoot(key: TargetKey): { realRoot: string; incarnation: number } {
-  const health = environmentHealth(key.environmentId);
+  const health = environmentHealth(key.projectId, key.environmentId);
   if (health.state !== "ready") {
     throw new LocalProviderError("directory_unavailable", health.detail ?? health.state);
   }
@@ -391,7 +457,7 @@ export function readyLocalRoot(key: TargetKey): { realRoot: string; incarnation:
     )
     .get();
   if (!lease) throw new LocalProviderError("not_found");
-  const resources = latestResource(key.environmentId);
+  const resources = latestResource(key);
   const current = resources.find((row) => row.state === "ready" || row.state === "retained");
   const realRoot = current ? resourceRealRoot(current) : null;
   if (!current || !realRoot || current.incarnation !== lease.incarnation) {
@@ -496,17 +562,35 @@ export function drainLocalTarget(key: TargetKey, now: Date): void {
 }
 
 /**
- * 释放策略：retain 保留目录，destroy 删除。两都只在 drain 成功之后执行；
- * destroy 同时删掉 boundary 行，避免下一次 acquire 悄悄继承旧路径的认领。
+ * 租约释放永远保留目录：worktree 保留检出与未提交改动，localmachine 保留 Project 目录。
+ * 只有人类显式销毁（destroyLocalTarget）才删除数据；销毁 worktree 时保留分支与 base clone。
  */
-export type LocalReleasePolicy = "keep" | "remove_if_clean" | "force_remove" | "remove";
+export function releaseLocalTarget(key: TargetKey, now: Date): void {
+  const resources = latestResource(key);
+  const live = resources.find(
+    (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
+  );
+  if (!live) return;
+  const realRoot = resourceRealRoot(live);
+  const providerRef =
+    live.providerRef?.kind === "worktree" && realRoot && existsSync(realRoot)
+      ? { ...live.providerRef, dirty: worktreeDirty(realRoot) }
+      : live.providerRef;
+  db.update(environmentResource)
+    .set({ state: "retained", providerRef, changedAt: now })
+    .where(
+      and(
+        eq(environmentResource.projectId, key.projectId),
+        eq(environmentResource.environmentId, key.environmentId),
+        eq(environmentResource.incarnation, live.incarnation),
+      ),
+    )
+    .run();
+}
 
-export function releaseLocalTarget(
-  key: TargetKey,
-  now: Date,
-  policyOverride?: LocalReleasePolicy,
-): void {
-  const resources = latestResource(key.environmentId);
+/** 显式销毁：删除 worktree 检出（分支与 base clone 保留）或本机目录；Project 自身目录不动。 */
+export function destroyLocalTarget(key: TargetKey, now: Date): void {
+  const resources = latestResource(key);
   const live = resources.find(
     (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
   );
@@ -516,26 +600,26 @@ export function releaseLocalTarget(
     environmentTarget(key.projectId, key.environmentId)?.kind === "worktree" ||
     live.providerRef?.kind === "worktree";
   if (worktreeResource) {
-    const policy =
-      policyOverride === "keep" ||
-      policyOverride === "remove_if_clean" ||
-      policyOverride === "force_remove"
-        ? policyOverride
-        : worktreeReleasePolicy(key.projectId);
     const outcome = releaseWorktree({
       projectId: key.projectId,
       environmentId: key.environmentId,
-      policy,
+      policy: "force_remove",
       providerRef: live.providerRef,
     });
     if (outcome.state === "destroyed") {
       db.delete(environmentBoundary)
-        .where(eq(environmentBoundary.environmentId, key.environmentId))
+        .where(
+          and(
+            eq(environmentBoundary.projectId, key.projectId),
+            eq(environmentBoundary.environmentId, key.environmentId),
+          ),
+        )
         .run();
       db.update(environmentResource)
         .set({ state: "destroyed", changedAt: now })
         .where(
           and(
+            eq(environmentResource.projectId, key.projectId),
             eq(environmentResource.environmentId, key.environmentId),
             eq(environmentResource.incarnation, live.incarnation),
           ),
@@ -543,48 +627,27 @@ export function releaseLocalTarget(
         .run();
       return;
     }
-    db.update(environmentResource)
-      .set({
-        state: "retained",
-        changedAt: now,
-        providerRef: { ...live.providerRef, dirty: outcome.dirty },
-      })
-      .where(
-        and(
-          eq(environmentResource.environmentId, key.environmentId),
-          eq(environmentResource.incarnation, live.incarnation),
-        ),
-      )
-      .run();
-    return;
   }
-  const destroy =
-    policyOverride === "remove" ||
-    (!policyOverride && releasePolicyFor(key.projectId) === "destroy");
-  if (destroy && live.providerRef?.kind !== "project_workspace") {
+  if (live.providerRef?.kind !== "project_workspace") {
     if (realRoot) {
       const base = localRootBase();
       if (existsSync(base)) assertInsideRoot(realpathSync(base), realRoot);
       rmSync(realRoot, { recursive: true, force: true });
     }
     db.delete(environmentBoundary)
-      .where(eq(environmentBoundary.environmentId, key.environmentId))
-      .run();
-    db.update(environmentResource)
-      .set({ state: "destroyed", changedAt: now })
       .where(
         and(
-          eq(environmentResource.environmentId, key.environmentId),
-          eq(environmentResource.incarnation, live.incarnation),
+          eq(environmentBoundary.projectId, key.projectId),
+          eq(environmentBoundary.environmentId, key.environmentId),
         ),
       )
       .run();
-    return;
   }
   db.update(environmentResource)
-    .set({ state: "retained", changedAt: now })
+    .set({ state: "destroyed", changedAt: now })
     .where(
       and(
+        eq(environmentResource.projectId, key.projectId),
         eq(environmentResource.environmentId, key.environmentId),
         eq(environmentResource.incarnation, live.incarnation),
       ),
@@ -592,6 +655,6 @@ export function releaseLocalTarget(
     .run();
 }
 
-export function liveLocalProcesses(environmentId: string) {
-  return liveProcessesFor(environmentId);
+export function liveLocalProcesses(projectId: string, environmentId: string) {
+  return liveProcessesFor(projectId, environmentId);
 }

@@ -1022,7 +1022,7 @@ describe("browser contracts", () => {
         ...hello,
         supportedOperations: Array(BROWSER_AUTOMATION_SERVER_OPERATIONS.length + 1).fill("status"),
       },
-      { ...hello, environmentId: "bad" },
+      { ...hello, environmentId: "bad id" },
       { ...hello, extra: true },
     ]) {
       expect(() => browserHostHelloSchema.parse(invalid), JSON.stringify(invalid)).toThrow();

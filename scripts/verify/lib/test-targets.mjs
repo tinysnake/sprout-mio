@@ -115,6 +115,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/verify-ah-groups.test.ts",
     "tests/verify-preparation.test.ts",
     "tests/tooling.test.ts",
+    "tests/tool-surface-project-id.test.ts",
     "tests/verify-runner.test.ts",
     "tests/verify-sandbox.test.ts",
     "tests/verify-targets.test.ts",
@@ -127,6 +128,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/container-browser.test.ts",
     "tests/workspace-fence.test.ts",
     "tests/workspace-root.test.ts",
+    "tests/local-process-registry.test.ts",
     "tests/stray-processes.test.ts",
   ],
   local: [

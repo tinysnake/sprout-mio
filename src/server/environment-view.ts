@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import {
   releaseEnvironmentInputSchema,
   type EnvironmentProviderRef,
@@ -17,11 +17,11 @@ import { assertProjectAccess, ProjectAccessError } from "../domain/access";
 import type { ProjectContext } from "../domain/access";
 import { EnvironmentError } from "../domain/environment";
 import {
+  destroyContainerTarget,
   drainContainerTarget,
   releaseContainerTarget,
-  type ContainerReleasePolicy,
 } from "./container-provider";
-import { drainLocalTarget, releaseLocalTarget, type LocalReleasePolicy } from "./local-runtime";
+import { destroyLocalTarget, drainLocalTarget, releaseLocalTarget } from "./local-runtime";
 
 type Binding = typeof projectEnvironment.$inferSelect;
 type EnvironmentRow = typeof environment.$inferSelect;
@@ -70,15 +70,18 @@ function toView(binding: Binding, env: EnvironmentRow): ProjectEnvironmentView {
   const resource = db
     .select()
     .from(environmentResource)
-    .where(eq(environmentResource.environmentId, binding.environmentId))
+    .where(
+      and(
+        eq(environmentResource.projectId, binding.projectId),
+        eq(environmentResource.environmentId, binding.environmentId),
+      ),
+    )
     .orderBy(desc(environmentResource.incarnation))
     .get();
   return {
     projectId: binding.projectId,
     environmentId: binding.environmentId,
     kind: binding.kind,
-    activeKind: binding.activeKind,
-    slotKey: binding.slotKey,
     description: binding.description,
     revision: binding.revision,
     attachedAt: binding.attachedAt.toISOString(),
@@ -111,11 +114,12 @@ function listBindings(projectId: string): { binding: Binding; env: EnvironmentRo
     .innerJoin(
       environment,
       and(
+        eq(environment.projectId, projectEnvironment.projectId),
         eq(environment.id, projectEnvironment.environmentId),
         eq(environment.kind, projectEnvironment.kind),
       ),
     )
-    .where(and(eq(projectEnvironment.projectId, projectId), isNull(projectEnvironment.retiredAt)))
+    .where(eq(projectEnvironment.projectId, projectId))
     .orderBy(desc(projectEnvironment.attachedAt))
     .all();
 }
@@ -148,19 +152,10 @@ function assertPolicy(kind: EnvironmentRow["kind"], policy: EnvironmentReleasePo
       "远程 Machine 的资源由 Worker 管理，界面不提供释放。",
     );
   }
-  if (kind === "container") {
-    if (policy === "keep" || policy === "stop" || policy === "remove") return;
-    throw new EnvironmentError("validation_failed", "容器环境只支持 keep、stop 或 remove。");
-  }
-  if (kind === "worktree") {
-    if (policy === "keep" || policy === "remove_if_clean" || policy === "force_remove") return;
-    throw new EnvironmentError(
-      "validation_failed",
-      "Worktree 环境只支持 keep、remove_if_clean 或 force_remove。",
-    );
-  }
+  if (kind === "container") return;
+  // worktree 与 localmachine：keep 保留，remove 就是显式销毁（worktree 分支仍保留）。
   if (policy === "keep" || policy === "remove") return;
-  throw new EnvironmentError("validation_failed", "本机环境只支持 keep 或 remove。");
+  throw new EnvironmentError("validation_failed", "此环境只支持 keep 或 remove。");
 }
 
 export function releaseProjectEnvironment(
@@ -196,10 +191,13 @@ export function releaseProjectEnvironment(
     }
     if (env.kind === "container") {
       drainContainerTarget(key, now);
-      releaseContainerTarget(key, now, input.policy as ContainerReleasePolicy);
+      if (input.policy === "keep") return;
+      if (input.policy === "stop") releaseContainerTarget(key, now);
+      else destroyContainerTarget(key, now);
     } else {
       drainLocalTarget(key, now);
-      releaseLocalTarget(key, now, input.policy as LocalReleasePolicy);
+      if (input.policy === "keep") releaseLocalTarget(key, now);
+      else if (input.policy === "remove") destroyLocalTarget(key, now);
     }
   });
   return {

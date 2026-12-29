@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
@@ -22,10 +22,12 @@ const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
-const { ensureContainerEnvironment } = await import("../src/domain/environment");
+const { createWorkspaceEnvironment } = await import("../src/domain/environment");
 const { getProjectProfile, updateProjectProfile } = await import("../src/domain/project-config");
-const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
-const { containerHealth, containerProcessList } = await import("../src/server/container-provider");
+const { acquireLease, createLeaseCleanupPlan, getLease, releaseLease, listWorkspaceLeases } =
+  await import("../src/server/lease");
+const { containerHealth, containerProcessList, destroyContainerTarget } =
+  await import("../src/server/container-provider");
 const { getExecution, requestExecution } = await import("../src/server/remote");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
 
@@ -106,7 +108,6 @@ function actor(projectId: string, chatId: string): AgentRemoteContext {
 
 function settingsJson(
   overrides: {
-    release?: "keep" | "stop" | "remove";
     uid?: number;
     gid?: number;
     pidsLimit?: number;
@@ -116,7 +117,6 @@ function settingsJson(
 ): string {
   return JSON.stringify({
     kind: "container",
-    release: overrides.release ?? "stop",
     container: {
       uid: overrides.uid ?? 1000,
       gid: overrides.gid ?? 1000,
@@ -130,7 +130,7 @@ function settingsJson(
 type Focus = { projectId: string; environmentId: string; ctx: AgentRemoteContext };
 type Seed = Focus & { chatId: string };
 
-function seed(name: string): Seed {
+function seedProject(name: string): { projectId: string; chatId: string; ctx: AgentRemoteContext } {
   const projectId = newId(ID_PREFIXES.project);
   sqlite
     .prepare("INSERT INTO project(id,name,created_by) VALUES (?,?,'owner')")
@@ -147,15 +147,25 @@ function seed(name: string): Seed {
     )
     .run(chatId, projectId);
   const ctx = actor(projectId, chatId);
-  const environmentId = ensureContainerEnvironment({ projectId, now });
-  return { projectId, environmentId, chatId, ctx };
+  return { projectId, chatId, ctx };
+}
+
+function seed(name: string): Seed {
+  const base = seedProject(name);
+  const environmentId = createWorkspaceEnvironment({
+    projectId: base.projectId,
+    kind: "container",
+    now,
+  });
+  return { ...base, environmentId };
 }
 
 function extraTarget(value: Seed, slotKey: string): Focus {
-  const environmentId = ensureContainerEnvironment({
+  const environmentId = createWorkspaceEnvironment({
     projectId: value.projectId,
+    kind: "container",
+    environmentId: slotKey,
     now,
-    slotKey,
   });
   return { projectId: value.projectId, environmentId, ctx: value.ctx };
 }
@@ -260,12 +270,6 @@ function boundaryKey(environmentId: string): string | undefined {
   return row?.boundaryKey;
 }
 
-function setSettings(projectId: string, overrides: Parameters<typeof settingsJson>[0]): void {
-  sqlite
-    .prepare("UPDATE project_profile SET environment_settings_json=? WHERE project_id=?")
-    .run(settingsJson(overrides), projectId);
-}
-
 function fakeDocker(args: string[], env: Record<string, string> = {}): string {
   return execFileSync(process.env.SPROUT_DOCKER_BIN!, args, {
     encoding: "utf8",
@@ -348,8 +352,8 @@ test("two container targets of one Project run and write in parallel", async () 
   assert.notEqual(refA.volumeName, refB.volumeName);
   assert.equal(refA.incarnation, 1);
   assert.equal(refB.incarnation, 1);
-  assert.equal(containerHealth(a.environmentId).state, "ready");
-  assert.equal(containerHealth(b.environmentId).state, "ready");
+  assert.equal(containerHealth(a.projectId, a.environmentId).state, "ready");
+  assert.equal(containerHealth(b.projectId, b.environmentId).state, "ready");
 
   release(a, generationA);
   release(b, generationB);
@@ -483,7 +487,7 @@ test("a missing container is fenced, then the next acquire creates incarnation 2
   const ref = resourceRef(value.environmentId);
   fakeDocker(["rm", "-f", ref.containerId]);
 
-  assert.equal(containerHealth(value.environmentId).state, "missing");
+  assert.equal(containerHealth(value.projectId, value.environmentId).state, "missing");
   assert.throws(
     () =>
       submit(value, { kind: "file_write", path: "a.txt", content: "x", mode: "overwrite" }, first),
@@ -512,38 +516,302 @@ test("a missing container is fenced, then the next acquire creates incarnation 2
   release(value, second);
 });
 
-test("release keep and stop retain the container for the next acquire", () => {
-  const keepValue = seed("container-keep");
-  setSettings(keepValue.projectId, { release: "keep" });
-  const keepFirst = acquire(keepValue, 0);
-  const keepRef = resourceRef(keepValue.environmentId);
-  const keepFreed = release(keepValue, keepFirst);
-  assert.equal(resource(keepValue.environmentId)!.state, "retained");
-  assert.equal(fakeContainer(keepRef.containerId).running, true);
-  const keepSecond = acquire(keepValue, keepFreed);
-  assert.equal(resource(keepValue.environmentId)!.incarnation, 1);
-  assert.equal(resourceRef(keepValue.environmentId).containerId, keepRef.containerId);
-  release(keepValue, keepSecond);
-
-  const stopValue = seed("container-stop");
-  setSettings(stopValue.projectId, { release: "stop" });
-  const stopFirst = acquire(stopValue, 0);
-  const stopRef = resourceRef(stopValue.environmentId);
-  const stopFreed = release(stopValue, stopFirst);
-  assert.equal(resource(stopValue.environmentId)!.state, "retained");
-  assert.equal(fakeContainer(stopRef.containerId).running, false);
-  const stopSecond = acquire(stopValue, stopFreed);
-  assert.equal(resourceRef(stopValue.environmentId).containerId, stopRef.containerId);
-  assert.equal(fakeContainer(stopRef.containerId).running, true);
-  release(stopValue, stopSecond);
-});
-
-test("release remove destroys the container and its exclusive volume", () => {
-  const value = seed("container-remove");
-  setSettings(value.projectId, { release: "remove" });
+test("release stops and retains the container for the next acquire", () => {
+  const value = seed("container-retain");
   const first = acquire(value, 0);
   const ref = resourceRef(value.environmentId);
   const freed = release(value, first);
+  assert.equal(resource(value.environmentId)!.state, "retained");
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+
+  const second = acquire(value, freed);
+  assert.equal(resource(value.environmentId)!.incarnation, 1);
+  assert.equal(resourceRef(value.environmentId).containerId, ref.containerId);
+  assert.equal(fakeContainer(ref.containerId).running, true);
+  release(value, second);
+});
+
+test("acquire without environmentId creates a workspace, release retains it, a later acquire reopens it by handle", () => {
+  const { projectId, ctx } = seedProject("container-new-workspace");
+  const created = acquireLease(
+    { projectId, action: "acquire", requestId: newId(ID_PREFIXES.request) },
+    ctx,
+  );
+  assert.equal(created.state, "completed");
+  const firstId = created.environmentId;
+  assert.match(firstId, /^ws_[0-9a-f]+$/);
+  const first = created.completedGeneration!;
+  const ref = resourceRef(firstId);
+
+  const listed = listWorkspaceLeases({ projectId }, ctx);
+  assert.deepEqual(
+    listed.workspaces.map((workspace) => ({
+      environmentId: workspace.environmentId,
+      state: workspace.state,
+      resourceState: workspace.resourceState,
+    })),
+    [{ environmentId: firstId, state: "held", resourceState: "ready" }],
+  );
+
+  const freed = releaseLease(
+    {
+      projectId,
+      environmentId: firstId,
+      action: "release",
+      expectedGeneration: first,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    ctx,
+  ).completedGeneration!;
+  assert.equal(resource(firstId)!.state, "retained");
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  assert.deepEqual(
+    listWorkspaceLeases({ projectId }, ctx).workspaces.map((workspace) => workspace.state),
+    ["free"],
+  );
+
+  const reopened = acquireLease(
+    {
+      projectId,
+      environmentId: firstId,
+      action: "acquire",
+      expectedGeneration: freed,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    ctx,
+  );
+  assert.equal(reopened.state, "completed");
+  assert.equal(reopened.completedGeneration, freed + 1);
+  assert.equal(resource(firstId)!.incarnation, 1);
+  assert.equal(resourceRef(firstId).containerId, ref.containerId);
+  assert.equal(fakeContainer(ref.containerId).running, true);
+  releaseLease(
+    {
+      projectId,
+      environmentId: firstId,
+      action: "release",
+      expectedGeneration: reopened.completedGeneration!,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    ctx,
+  );
+});
+
+function dockerFileCount(directory: "containers" | "volumes"): number {
+  return readdirSync(join(dockerState, directory)).filter((name) => name.endsWith(".json")).length;
+}
+
+test("a failed first acquire removes the container and volume it created", () => {
+  const value = seed("container-failed-first-acquire");
+  const containersBefore = dockerFileCount("containers");
+  const volumesBefore = dockerFileCount("volumes");
+  sqlite.exec(
+    "CREATE TRIGGER fail_acquire_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected acquire receipt failure'); END",
+  );
+  try {
+    assert.throws(() => acquire(value, 0), /injected acquire receipt failure/);
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_acquire_receipt");
+  }
+  assert.equal(resource(value.environmentId), undefined);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+  assert.equal(
+    getLease({ projectId: value.projectId, environmentId: value.environmentId }, value.ctx).lease
+      .state,
+    "free",
+  );
+});
+
+test("a nested acquire without a plan cleans up when the outer transaction rolls back", () => {
+  const value = seed("container-outer-rollback");
+  const containersBefore = dockerFileCount("containers");
+  const volumesBefore = dockerFileCount("volumes");
+  assert.throws(
+    () =>
+      sqlite
+        .transaction(() => {
+          acquire(value, 0);
+          throw new Error("outer rollback");
+        })
+        .immediate(),
+    /outer rollback/,
+  );
+  assert.equal(resource(value.environmentId), undefined);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+});
+
+test("a failed reopen stops a container whose start was reported as failed", () => {
+  const value = seed("container-start-reported-failure");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  const freed = release(value, first);
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  try {
+    process.env.SPROUT_FAKE_DOCKER_START_REPORT_FAILURE = "1";
+    assert.throws(() => acquire(value, freed), codeIs("conflict"));
+  } finally {
+    delete process.env.SPROUT_FAKE_DOCKER_START_REPORT_FAILURE;
+  }
+  assert.equal(resource(value.environmentId)!.state, "retained");
+  assert.equal(fakeContainer(ref.containerId).running, false);
+});
+
+test("a failed replacement acquire preserves the lost incarnation's volume", () => {
+  const value = seed("container-failed-replacement");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  fakeDocker(["rm", "-f", ref.containerId]);
+  const freed = release(value, first);
+  assert.equal(resource(value.environmentId)!.state, "lost");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+  const volumesBefore = dockerFileCount("volumes");
+  const containersBefore = dockerFileCount("containers");
+  sqlite.exec(
+    "CREATE TRIGGER fail_replacement_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected replacement failure'); END",
+  );
+  try {
+    assert.throws(() => acquire(value, freed), /injected replacement failure/);
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_replacement_receipt");
+  }
+  assert.equal(resource(value.environmentId)!.state, "lost");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+});
+
+test("a successful standalone acquire clears its cleanup plan", () => {
+  const value = seed("container-plan-reuse");
+  const plan = createLeaseCleanupPlan();
+  const first = acquireLease(
+    {
+      projectId: value.projectId,
+      environmentId: value.environmentId,
+      action: "acquire",
+      expectedGeneration: 0,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    value.ctx,
+    plan,
+  );
+  const ref = resourceRef(value.environmentId);
+  assert.equal(first.state, "completed");
+  assert.equal(plan.pending.length, 0);
+  assert.throws(
+    () =>
+      acquireLease(
+        {
+          projectId: value.projectId,
+          environmentId: value.environmentId,
+          action: "acquire",
+          expectedGeneration: 99,
+          requestId: newId(ID_PREFIXES.request),
+        },
+        value.ctx,
+        plan,
+      ),
+    codeIs("lease_stale_generation"),
+  );
+  assert.equal(fakeContainer(ref.containerId).running, true);
+  assert.equal(resource(value.environmentId)!.state, "ready");
+  release(value, first.completedGeneration!);
+});
+
+test("a nested acquire without a plan removes its own artifacts when it fails", () => {
+  const value = seed("container-nested-failure");
+  const containersBefore = dockerFileCount("containers");
+  const volumesBefore = dockerFileCount("volumes");
+  sqlite.exec(
+    "CREATE TRIGGER fail_nested_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected nested failure'); END",
+  );
+  try {
+    assert.throws(
+      () =>
+        sqlite
+          .transaction(() => {
+            acquire(value, 0);
+          })
+          .immediate(),
+      /injected nested failure/,
+    );
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_nested_receipt");
+  }
+  assert.equal(resource(value.environmentId), undefined);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+});
+
+test("a failed reopen leaves the retained container stopped, not running", () => {
+  const value = seed("container-failed-reopen");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  const freed = release(value, first);
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  sqlite.exec(
+    "CREATE TRIGGER fail_reopen_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected reopen receipt failure'); END",
+  );
+  try {
+    assert.throws(() => acquire(value, freed), /injected reopen receipt failure/);
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_reopen_receipt");
+  }
+  assert.equal(resource(value.environmentId)!.state, "retained");
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+});
+
+test("explicit destroy removes the volume left by a lost container", () => {
+  const value = seed("container-lost-volume");
+  const generation = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  fakeDocker(["rm", "-f", ref.containerId]);
+  release(value, generation);
+  assert.equal(resource(value.environmentId)!.state, "lost");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+
+  destroyContainerTarget({ projectId: value.projectId, environmentId: value.environmentId }, now);
+  assert.equal(resource(value.environmentId)!.state, "destroyed");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), false);
+});
+
+test("a new hold beyond maxLeases returns lease_limit and leaves no workspace behind", () => {
+  const { projectId, ctx } = seedProject("container-limit");
+  sqlite
+    .prepare("UPDATE project_profile SET environment_settings_json=? WHERE project_id=?")
+    .run(JSON.stringify({ kind: "container", maxLeases: 1, container: {} }), projectId);
+  const first = acquireLease(
+    { projectId, action: "acquire", requestId: newId(ID_PREFIXES.request) },
+    ctx,
+  );
+  assert.equal(first.state, "completed");
+  assert.throws(
+    () =>
+      acquireLease({ projectId, action: "acquire", requestId: newId(ID_PREFIXES.request) }, ctx),
+    (error: unknown) => (error as { code?: string }).code === "lease_limit",
+  );
+  assert.equal(listWorkspaceLeases({ projectId }, ctx).workspaces.length, 1);
+  releaseLease(
+    {
+      projectId,
+      environmentId: first.environmentId,
+      action: "release",
+      expectedGeneration: first.completedGeneration!,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    ctx,
+  );
+});
+
+test("explicit destroy removes the container and its exclusive volume", () => {
+  const value = seed("container-destroy");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  const freed = release(value, first);
+  destroyContainerTarget({ projectId: value.projectId, environmentId: value.environmentId }, now);
 
   assert.equal(resource(value.environmentId)!.state, "destroyed");
   assert.equal(existsSync(join(dockerState, "containers", `${ref.containerId}.json`)), false);
@@ -556,9 +824,8 @@ test("release remove destroys the container and its exclusive volume", () => {
   release(value, second);
 });
 
-test("release drains an admitted shell before removing the container", async () => {
+test("explicit destroy drains an admitted shell before removing the container", async () => {
   const value = seed("container-drain");
-  setSettings(value.projectId, { release: "remove" });
   const generation = acquire(value, 0);
   const running = submit(
     value,
@@ -573,6 +840,7 @@ test("release drains an admitted shell before removing the container", async () 
     .get(running.executionId) as { state: string; failureReason: string | null };
   assert.equal(drained.state, "failed");
   assert.equal(drained.failureReason, "cancelled");
+  destroyContainerTarget({ projectId: value.projectId, environmentId: value.environmentId }, now);
   assert.equal(resource(value.environmentId)!.state, "destroyed");
 
   const again = acquire(value, freed);

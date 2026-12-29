@@ -8,9 +8,22 @@ import {
   type CrewResourceDecisionInput,
   type CrewResourceTakeoverInput,
 } from "../contracts/crew-resource";
-import { db, sqlite } from "../db";
-import { environmentTarget, environmentTargetForMachine } from "../server/environment-target";
-import { LeaseError } from "../server/lease";
+import { db, registerTransactionRollbackCleanup, sqlite } from "../db";
+import { environmentTarget } from "../server/environment-target";
+import {
+  completeLeaseMutation,
+  createLeaseCleanupPlan,
+  drainWorkspaceTarget,
+  ensureLease,
+  hasLeaseCapacity,
+  LeaseError,
+  listWorkspaceFacts,
+  provisionWorkspaceTarget,
+  releaseWorkspaceTarget,
+  resolveCrewWorkspace,
+  runLeaseCleanup,
+} from "../server/lease";
+import type { LeaseListResult } from "../contracts/lease";
 import {
   agentInstance,
   agentRun,
@@ -27,6 +40,7 @@ import {
   leaseGrant,
   leaseMutation,
   environmentLease,
+  localExecution,
   projectMachineMembership,
   remoteExecution,
 } from "../db/schema";
@@ -34,7 +48,6 @@ import { attachDelegationInput } from "./agent-run";
 import { ensureInstance } from "./chat";
 import { resolveProjectAssistantLead } from "./lead-state";
 import { agentRunInput, message, project } from "../db/schema";
-import { completeLeaseMutation, ensureLease } from "../server/lease";
 
 type Request = typeof crewResourceRequest.$inferSelect;
 export type CrewResourceActor = { projectId: string; instanceId: string; runId: string };
@@ -163,46 +176,99 @@ function eligibility(r: Request): string | null {
       return "delegation_invalid";
   } else if (instance.agentProfileId !== crewLead || instance.chatId !== c.id)
     return "lead_changed";
-  const member = db
-    .select()
-    .from(projectMachineMembership)
-    .where(
-      and(
-        eq(projectMachineMembership.projectId, r.projectId),
-        eq(projectMachineMembership.machineId, r.machineId),
-        eq(projectMachineMembership.epoch, r.membershipEpoch),
-      ),
-    )
-    .get();
-  if (member?.state !== "active") return "machine_membership_changed";
-  const currentMachine = db.select().from(machine).where(eq(machine.id, r.machineId)).get();
+  const target = environmentTarget(r.projectId, r.environmentId);
+  if (!target) return "environment_missing";
+  if (target.machineId) {
+    const member = db
+      .select()
+      .from(projectMachineMembership)
+      .where(
+        and(
+          eq(projectMachineMembership.projectId, r.projectId),
+          eq(projectMachineMembership.machineId, target.machineId),
+        ),
+      )
+      .orderBy(desc(projectMachineMembership.epoch))
+      .get();
+    if (member?.state !== "active") return "machine_membership_changed";
+    const currentMachine = db.select().from(machine).where(eq(machine.id, target.machineId)).get();
+    const currentConnection = db
+      .select()
+      .from(machineConnection)
+      .where(eq(machineConnection.machineId, target.machineId))
+      .orderBy(desc(machineConnection.generation))
+      .get();
+    if (!currentMachine || !currentConnection) return "directory_changed";
+    const observation = db
+      .select()
+      .from(directoryObservation)
+      .where(
+        and(
+          eq(directoryObservation.machineId, target.machineId),
+          eq(directoryObservation.projectId, r.projectId),
+          eq(directoryObservation.generation, currentConnection.generation),
+          eq(directoryObservation.revision, currentMachine.rootRevision),
+        ),
+      )
+      .get();
+    if (!observation || observation.kind !== "accessible") return "directory_changed";
+  }
+  return null;
+}
+function remoteWorkspaceRoot(key: { projectId: string; environmentId: string }): string | null {
+  const target = environmentTarget(key.projectId, key.environmentId);
+  if (!target?.machineId) return null;
+  const currentMachine = db.select().from(machine).where(eq(machine.id, target.machineId)).get();
   const currentConnection = db
     .select()
     .from(machineConnection)
-    .where(eq(machineConnection.machineId, r.machineId))
+    .where(eq(machineConnection.machineId, target.machineId))
     .orderBy(desc(machineConnection.generation))
     .get();
-  if (currentMachine?.rootRevision !== r.directoryRevision || !currentConnection)
-    return "directory_changed";
+  if (!currentMachine || !currentConnection) return null;
   const observation = db
     .select()
     .from(directoryObservation)
     .where(
       and(
-        eq(directoryObservation.machineId, r.machineId),
-        eq(directoryObservation.projectId, r.projectId),
+        eq(directoryObservation.machineId, target.machineId),
+        eq(directoryObservation.projectId, key.projectId),
         eq(directoryObservation.generation, currentConnection.generation),
-        eq(directoryObservation.revision, r.directoryRevision),
+        eq(directoryObservation.revision, currentMachine.rootRevision),
       ),
     )
     .get();
-  if (
-    !observation ||
-    observation.kind !== "accessible" ||
-    observation.realPath !== r.directoryRealPath
-  )
-    return "directory_changed";
-  return null;
+  return observation?.kind === "accessible" && observation.realPath ? observation.realPath : null;
+}
+function hasUndrainedWork(
+  key: { projectId: string; environmentId: string },
+  generation: number,
+): boolean {
+  return (
+    !!db
+      .select()
+      .from(remoteExecution)
+      .where(
+        and(
+          eq(remoteExecution.projectId, key.projectId),
+          eq(remoteExecution.environmentId, key.environmentId),
+          sql`${remoteExecution.authorizationGeneration}<=${generation} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
+        ),
+      )
+      .get() ||
+    !!db
+      .select()
+      .from(localExecution)
+      .where(
+        and(
+          eq(localExecution.projectId, key.projectId),
+          eq(localExecution.environmentId, key.environmentId),
+          sql`${localExecution.authorizationGeneration}<=${generation}`,
+          sql`${localExecution.terminalAt} IS NULL`,
+        ),
+      )
+      .get()
+  );
 }
 function event(r: Request, kind: string, audience: "worker" | "lead" | "human" = "worker") {
   db.insert(crewResourceEvent)
@@ -225,10 +291,9 @@ function event(r: Request, kind: string, audience: "worker" | "lead" | "human" =
         attempt: r.attempt,
         runId: r.runId,
         instanceId: r.instanceId,
-        machineId: r.machineId,
-        membershipEpoch: r.membershipEpoch,
-        directoryRealPath: r.directoryRealPath,
-        directoryRevision: r.directoryRevision,
+        environmentId: r.environmentId,
+        incarnation: r.incarnation,
+        generation: r.generation,
         operations: JSON.parse(r.operationsJson),
         approval: r.approval,
       }),
@@ -245,11 +310,6 @@ function update(r: Request, patch: Partial<Request>, kind: string) {
   event(current, kind);
   if (current.state === "attention") event(current, kind, "human");
   return current;
-}
-function leaseKeyFor(projectId: string, machineId: string) {
-  const target = environmentTargetForMachine(projectId, machineId);
-  if (!target) throw new LeaseError("not_found");
-  return { projectId, environmentId: target.environmentId };
 }
 
 export function requestCrewResource(
@@ -298,10 +358,8 @@ export function requestCrewResource(
       runId: run.id,
       instanceId: run.instanceId,
       chatId: run.chatId,
-      machineId: parsed.machineId,
-      membershipEpoch: parsed.membershipEpoch,
-      directoryRealPath: parsed.directoryRealPath,
-      directoryRevision: parsed.directoryRevision,
+      environmentId: "__pending__",
+      incarnation: null,
       operationsJson: JSON.stringify(canonical.operations),
       clientRequestId: parsed.clientRequestId,
       payloadHash: hash,
@@ -322,6 +380,25 @@ export function requestCrewResource(
       (r.subjectKind === "lead_run" && (r.delegationId || r.attempt))
     )
       fail("资源主体无效");
+    const identityReason = eligibility(r);
+    if (identityReason && identityReason !== "environment_missing") fail(identityReason);
+    let key: { projectId: string; environmentId: string };
+    try {
+      key = resolveCrewWorkspace(actor.projectId, parsed.environmentId, now);
+    } catch (error) {
+      if (error instanceof LeaseError) {
+        throw new CrewResourceError(
+          error.code === "not_found"
+            ? "not_found"
+            : error.code === "conflict"
+              ? "conflict"
+              : "invalid",
+          error.message,
+        );
+      }
+      throw error;
+    }
+    r.environmentId = key.environmentId;
     const reason = eligibility(r);
     if (reason) fail(reason);
     db.insert(crewResourceRequest).values(r).run();
@@ -361,7 +438,7 @@ function freeze(r: Request, reason: string): Request {
       { approval: "revoked", state: "released", releasedAt: new Date(), reason },
       "released",
     );
-  const key = leaseKeyFor(r.projectId, r.machineId);
+  const key = { projectId: r.projectId, environmentId: r.environmentId };
   const lease = ensureLease(key, new Date());
   if (
     lease.ownerKind !== "crew" ||
@@ -373,19 +450,7 @@ function freeze(r: Request, reason: string): Request {
       {
         approval: "revoked",
         state: "attention",
-        reason: db
-          .select()
-          .from(remoteExecution)
-          .where(
-            and(
-              eq(remoteExecution.projectId, r.projectId),
-              eq(remoteExecution.environmentId, key.environmentId),
-              sql`${remoteExecution.authorizationGeneration}<=${r.generation ?? 0} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
-            ),
-          )
-          .get()
-          ? "drain_unconfirmed"
-          : "owner_conflict",
+        reason: hasUndrainedWork(key, r.generation ?? 0) ? "drain_unconfirmed" : "owner_conflict",
       },
       "attention",
     );
@@ -534,10 +599,7 @@ export function takeoverCrewResource(
         delegationId: target.delegationId,
         attempt: target.attempt,
         runId: target.runId,
-        machineId: source.machineId,
-        membershipEpoch: source.membershipEpoch,
-        directoryRealPath: source.directoryRealPath,
-        directoryRevision: source.directoryRevision,
+        environmentId: source.environmentId,
         operations: JSON.parse(source.operationsJson) as CrewResourceRequestInput["operations"],
         clientRequestId: input.clientRequestId,
       },
@@ -580,7 +642,9 @@ export function freezeCrewResources(
   });
 }
 export function advanceCrewResources(): number {
-  return atomic(() => {
+  const nested = sqlite.inTransaction;
+  const plan = createLeaseCleanupPlan();
+  const body = (): number => {
     let count = 0;
     const queue = db
       .select()
@@ -600,16 +664,21 @@ export function advanceCrewResources(): number {
         continue;
       }
       const now = new Date();
-      const key = leaseKeyFor(r.projectId, r.machineId);
+      const key = { projectId: r.projectId, environmentId: r.environmentId };
+      if (!environmentTarget(r.projectId, r.environmentId)) {
+        freeze(r, "environment_missing");
+        continue;
+      }
       const lease = ensureLease(key, now);
       if (lease.state !== "free") continue;
+      if (!hasLeaseCapacity(r.projectId)) continue;
       const occupied = db
         .select()
         .from(crewResourceRequest)
         .where(
           and(
             eq(crewResourceRequest.projectId, r.projectId),
-            eq(crewResourceRequest.machineId, r.machineId),
+            eq(crewResourceRequest.environmentId, r.environmentId),
             sql`${crewResourceRequest.id}!=${r.id}`,
             inArray(crewResourceRequest.state, [
               "allocated",
@@ -623,7 +692,9 @@ export function advanceCrewResources(): number {
         .get();
       if (occupied) continue;
       if (lease.generation >= Number.MAX_SAFE_INTEGER) continue;
-      if (r.state !== "allocated") update(r, { state: "allocated" }, "allocated");
+      const incarnation = provisionWorkspaceTarget(key, now, plan);
+      if (r.state !== "allocated") update(r, { state: "allocated", incarnation }, "allocated");
+      else if (r.incarnation !== incarnation) update(r, { incarnation }, "allocated");
       const generation = lease.generation + 1;
       const grantId = newId(ID_PREFIXES.leaseGrant);
       const mutationId = newId(ID_PREFIXES.leaseMutation);
@@ -652,6 +723,7 @@ export function advanceCrewResources(): number {
       db.update(environmentLease)
         .set({
           generation,
+          incarnation,
           state: "held",
           holderInstanceId: null,
           ownerKind: "crew",
@@ -704,12 +776,36 @@ export function advanceCrewResources(): number {
           completedAt: now,
         })
         .run();
-      update(read(r.id), { state: "active", grantId, generation, mutationId }, "active");
+      update(
+        read(r.id),
+        { state: "active", grantId, generation, mutationId, incarnation },
+        "active",
+      );
       count++;
     }
     return count;
-  });
+  };
+  if (nested) {
+    try {
+      const result = body();
+      for (const cleanup of plan.pending) registerTransactionRollbackCleanup(cleanup);
+      plan.pending.length = 0;
+      return result;
+    } catch (error) {
+      runLeaseCleanup(plan);
+      throw error;
+    }
+  }
+  try {
+    const result = sqlite.transaction(body).immediate();
+    plan.pending.length = 0;
+    return result;
+  } catch (error) {
+    runLeaseCleanup(plan);
+    throw error;
+  }
 }
+
 export function reconcileCrewResources(now: Date = new Date()): number {
   return atomic(() => {
     let count = 0;
@@ -718,8 +814,8 @@ export function reconcileCrewResources(now: Date = new Date()): number {
       .from(crewResourceRequest)
       .where(sql`${crewResourceRequest.state} != 'released'`)
       .all()) {
+      const key = { projectId: r.projectId, environmentId: r.environmentId };
       const reason = eligibility(r);
-      const key = leaseKeyFor(r.projectId, r.machineId);
       const grant = r.grantId
         ? db.select().from(leaseGrant).where(eq(leaseGrant.id, r.grantId)).get()
         : null;
@@ -745,8 +841,6 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         const activeGrant = current.grantId
           ? db.select().from(leaseGrant).where(eq(leaseGrant.id, current.grantId)).get()
           : null;
-        // 外部（例如 Human force reclaim）已经收回/替换了 lease：请求不能继续
-        // 显示 active，否则会永久占槽；未确认排空仍须转 attention。
         if (
           !activeGrant ||
           activeGrant.state !== "active" ||
@@ -754,29 +848,28 @@ export function reconcileCrewResources(now: Date = new Date()): number {
           leaseNow.state === "free" ||
           leaseNow.generation !== current.generation ||
           leaseNow.ownerKind !== "crew" ||
-          leaseNow.holderCrewChatId !== current.crewChatId
+          leaseNow.holderCrewChatId !== current.crewChatId ||
+          leaseNow.incarnation !== current.incarnation
         ) {
           const forced = current.mutationId
             ? db.select().from(leaseMutation).where(eq(leaseMutation.id, current.mutationId)).get()
             : null;
-          const undrained = db
-            .select()
-            .from(remoteExecution)
-            .where(
-              and(
-                eq(remoteExecution.projectId, r.projectId),
-                eq(remoteExecution.environmentId, key.environmentId),
-                sql`${remoteExecution.authorizationGeneration}<=${current.generation} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
-              ),
-            )
-            .get();
-          if (undrained) {
+          if (hasUndrainedWork(key, current.generation)) {
             update(current, { state: "attention", reason: "drain_unconfirmed" }, "attention");
             count++;
           } else if (forced?.requestId.startsWith("force-reclaim:")) {
             update(current, { state: "attention", reason: "force_reclaimed" }, "attention");
             count++;
           } else {
+            if (leaseNow?.state === "free") {
+              try {
+                releaseWorkspaceTarget(key, now);
+              } catch {
+                update(current, { state: "attention", reason: "drain_unconfirmed" }, "attention");
+                count++;
+                continue;
+              }
+            }
             update(current, { state: "released", releasedAt: new Date() }, "released");
             count++;
           }
@@ -801,20 +894,10 @@ export function reconcileCrewResources(now: Date = new Date()): number {
           leaseNow?.state !== "free" &&
           leaseNow?.generation === current.generation &&
           leaseNow?.ownerKind === "crew" &&
-          leaseNow?.holderCrewChatId === current.crewChatId;
+          leaseNow?.holderCrewChatId === current.crewChatId &&
+          leaseNow?.incarnation === current.incarnation;
         if (!stillOurs) {
-          const undrained = db
-            .select()
-            .from(remoteExecution)
-            .where(
-              and(
-                eq(remoteExecution.projectId, r.projectId),
-                eq(remoteExecution.environmentId, key.environmentId),
-                sql`${remoteExecution.authorizationGeneration}<=${current.generation ?? 0} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
-              ),
-            )
-            .get();
-          if (!undrained) {
+          if (!hasUndrainedWork(key, current.generation ?? 0)) {
             update(current, { state: "released", releasedAt: new Date() }, "released");
             count++;
           }
@@ -822,26 +905,39 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         continue;
       }
       if (current.state === "releasing") {
-        completeLeaseMutation(leaseKeyFor(r.projectId, r.machineId), new Date());
+        const actionNow = new Date();
+        try {
+          drainWorkspaceTarget(key, actionNow);
+        } catch {
+          continue;
+        }
+        completeLeaseMutation(key, actionNow);
         const mutation = current.mutationId
           ? db.select().from(leaseMutation).where(eq(leaseMutation.id, current.mutationId)).get()
           : null;
         if (mutation?.state === "completed") {
-          const undrained = db
-            .select()
-            .from(remoteExecution)
-            .where(
-              and(
-                eq(remoteExecution.projectId, r.projectId),
-                eq(remoteExecution.environmentId, key.environmentId),
-                sql`${remoteExecution.authorizationGeneration}<=${r.generation ?? mutation.expectedGeneration} AND ${remoteExecution.dispatchConnectionGeneration} IS NOT NULL AND ${remoteExecution.drainedAt} IS NULL`,
-              ),
-            )
-            .get();
-          if (undrained)
+          if (hasUndrainedWork(key, r.generation ?? mutation.expectedGeneration)) {
             update(current, { state: "attention", reason: "drain_unconfirmed" }, "attention");
-          else {
-            update(current, { state: "released", releasedAt: new Date() }, "released");
+          } else {
+            const leaseNow = db
+              .select()
+              .from(environmentLease)
+              .where(
+                and(
+                  eq(environmentLease.projectId, r.projectId),
+                  eq(environmentLease.environmentId, key.environmentId),
+                ),
+              )
+              .get();
+            if (leaseNow?.state === "free") {
+              try {
+                releaseWorkspaceTarget(key, actionNow);
+              } catch {
+                update(current, { state: "attention", reason: "drain_unconfirmed" }, "attention");
+                continue;
+              }
+            }
+            update(current, { state: "released", releasedAt: actionNow }, "released");
             count++;
           }
         }
@@ -852,15 +948,14 @@ export function reconcileCrewResources(now: Date = new Date()): number {
       .from(environmentLease)
       .where(eq(environmentLease.ownerKind, "crew"))
       .all()) {
-      const machineId = environmentTarget(lease.projectId, lease.environmentId)?.machineId;
-      if (!machineId) continue;
+      if (!environmentTarget(lease.projectId, lease.environmentId)) continue;
       const owned = db
         .select()
         .from(crewResourceRequest)
         .where(
           and(
             eq(crewResourceRequest.projectId, lease.projectId),
-            eq(crewResourceRequest.machineId, machineId),
+            eq(crewResourceRequest.environmentId, lease.environmentId),
             inArray(crewResourceRequest.state, [
               "active",
               "allocated",
@@ -873,7 +968,6 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         .get();
       if (owned) continue;
       const key = { projectId: lease.projectId, environmentId: lease.environmentId };
-      const now = new Date();
       const auth = db
         .select()
         .from(leaseAuthorization)
@@ -886,6 +980,11 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         )
         .get();
       if (!auth?.holderInstanceId) continue;
+      try {
+        drainWorkspaceTarget(key, now);
+      } catch {
+        continue;
+      }
       let pending = db
         .select()
         .from(leaseMutation)
@@ -955,6 +1054,23 @@ export function reconcileCrewResources(now: Date = new Date()): number {
         )
         .run();
       completeLeaseMutation(key, now);
+      const settled = db
+        .select()
+        .from(environmentLease)
+        .where(
+          and(
+            eq(environmentLease.projectId, key.projectId),
+            eq(environmentLease.environmentId, key.environmentId),
+          ),
+        )
+        .get();
+      if (settled?.state === "free") {
+        try {
+          releaseWorkspaceTarget(key, now);
+        } catch {
+          // A failed retain stays free for the next reconciliation retry.
+        }
+      }
     }
     return count;
   });
@@ -973,7 +1089,6 @@ export function crewResourcesReady(runId: string, now: Date = new Date()): boole
   if (current.length === 0) return false;
   return current.every((r: Request) => {
     if (r.state !== "active" || r.approval !== "approved" || eligibility(r) !== null) return false;
-    const key = leaseKeyFor(r.projectId, r.machineId);
     return (
       !!db
         .select()
@@ -981,10 +1096,11 @@ export function crewResourcesReady(runId: string, now: Date = new Date()): boole
         .where(
           and(
             eq(environmentLease.projectId, r.projectId),
-            eq(environmentLease.environmentId, key.environmentId),
+            eq(environmentLease.environmentId, r.environmentId),
             eq(environmentLease.ownerKind, "crew"),
             eq(environmentLease.holderCrewChatId, r.crewChatId),
             eq(environmentLease.generation, r.generation ?? -1),
+            eq(environmentLease.incarnation, r.incarnation ?? -1),
             eq(environmentLease.state, "held"),
           ),
         )
@@ -995,7 +1111,7 @@ export function crewResourcesReady(runId: string, now: Date = new Date()): boole
         .where(
           and(
             eq(leaseAuthorization.projectId, r.projectId),
-            eq(leaseAuthorization.environmentId, key.environmentId),
+            eq(leaseAuthorization.environmentId, r.environmentId),
             eq(leaseAuthorization.generation, r.generation ?? -1),
             eq(leaseAuthorization.state, "active"),
             eq(leaseAuthorization.holderInstanceId, r.instanceId),
@@ -1228,6 +1344,8 @@ export function assertCrewExecutionScope(
     .get();
   if (
     !r ||
+    r.environmentId !== key.environmentId ||
+    r.incarnation !== lease.incarnation ||
     r.state !== "active" ||
     r.approval !== "approved" ||
     r.crewEpoch !== grant.crewEpoch ||
@@ -1242,15 +1360,50 @@ export function assertCrewExecutionScope(
   )
     fail("Crew 授权已冻结");
   if (operation) {
-    if (
-      !JSON.parse(r.operationsJson).includes(operation.kind) ||
-      (directoryRevision != null && directoryRevision !== r.directoryRevision)
-    )
-      fail("操作或目录 revision 超出批准范围");
-    const path = operation.path ?? operation.cwd ?? r.directoryRealPath;
-    const normalized = posix.normalize(path);
-    const root = posix.normalize(r.directoryRealPath).replace(/\/$/, "") || "/";
-    if (normalized !== root && !normalized.startsWith(root === "/" ? "/" : root + "/"))
-      fail("目录超出批准范围");
+    if (!JSON.parse(r.operationsJson).includes(operation.kind)) fail("操作超出批准范围");
+    const target = environmentTarget(r.projectId, r.environmentId);
+    const path = operation.path ?? operation.cwd;
+    if (target?.machineId) {
+      const root = remoteWorkspaceRoot(key);
+      if (!root) fail("目录不可用");
+      if (directoryRevision != null) {
+        const machineRow = db.select().from(machine).where(eq(machine.id, target.machineId)).get();
+        if (!machineRow || machineRow.rootRevision !== directoryRevision)
+          fail("目录 revision 超出批准范围");
+      }
+      if (path) {
+        const normalized = posix.normalize(path);
+        const normalizedRoot = posix.normalize(root!).replace(/\/$/, "") || "/";
+        if (
+          !normalized.startsWith("/") ||
+          (normalized !== normalizedRoot &&
+            !normalized.startsWith(normalizedRoot === "/" ? "/" : normalizedRoot + "/"))
+        )
+          fail("目录超出批准范围");
+      }
+    } else if (path) {
+      if (posix.isAbsolute(path) || path.includes("\0") || /[\r\n]/.test(path))
+        fail("目录超出批准范围");
+      const normalized = posix.normalize(path);
+      if (
+        path.split("/").includes("..") ||
+        normalized === ".." ||
+        normalized.startsWith("../") ||
+        normalized.startsWith("/")
+      )
+        fail("目录超出批准范围");
+    }
   }
+}
+
+export function listCrewResources(actor: CrewResourceActor): LeaseListResult {
+  const run = db.select().from(agentRun).where(eq(agentRun.id, actor.runId)).get();
+  if (
+    !run ||
+    run.projectId !== actor.projectId ||
+    run.instanceId !== actor.instanceId ||
+    !["queued", "running"].includes(run.status)
+  )
+    fail("需要本 Project 的有效 run 才能列出工作空间");
+  return listWorkspaceFacts(actor.projectId);
 }

@@ -687,14 +687,16 @@ export function completedReceipt(
   createdAt = "2026-10-18T07:30:00.000Z",
   completedAt = "2026-10-18T07:31:00.000Z",
 ): LeaseMutationView {
+  const expectedGeneration =
+    input.action === "acquire" ? (input.expectedGeneration ?? 0) : input.expectedGeneration;
   return {
     projectId: input.projectId,
-    environmentId: input.environmentId,
+    environmentId: input.environmentId ?? "ws_demo",
     mutationId: newId(ID_PREFIXES.leaseMutation),
     action: input.action,
     state: "completed",
-    expectedGeneration: input.expectedGeneration,
-    completedGeneration: input.expectedGeneration + 1,
+    expectedGeneration,
+    completedGeneration: expectedGeneration + 1,
     targetInstanceId: input.action === "handoff" ? input.targetInstanceId : null,
     createdAt,
     completedAt,

@@ -30,7 +30,7 @@ const { ID_PREFIXES, newId } = await import("../src/contracts/ids");
 const { sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
-const { ensureContainerEnvironment } = await import("../src/domain/environment");
+const { createWorkspaceEnvironment } = await import("../src/domain/environment");
 const { acquireLease, releaseLease } = await import("../src/server/lease");
 const { containerBrowserCapability, containerHealth } =
   await import("../src/server/container-provider");
@@ -131,7 +131,6 @@ function actor(projectId: string, chatId: string): AgentRemoteContext {
 }
 
 type SettingsOverrides = {
-  release?: "keep" | "stop" | "remove";
   network?: "none" | "egress";
   browserVolume?: string;
 };
@@ -139,7 +138,6 @@ type SettingsOverrides = {
 function settingsJson(overrides: SettingsOverrides = {}): string {
   return JSON.stringify({
     kind: "container",
-    release: overrides.release ?? "stop",
     container: {
       uid: 1000,
       gid: 1000,
@@ -170,7 +168,7 @@ function seed(name: string, overrides: SettingsOverrides = {}): Focus {
     )
     .run(chatId, projectId);
   const ctx = actor(projectId, chatId);
-  const environmentId = ensureContainerEnvironment({ projectId, now });
+  const environmentId = createWorkspaceEnvironment({ projectId, kind: "container", now });
   return { projectId, environmentId, chatId, ctx };
 }
 
@@ -474,7 +472,7 @@ test("fixed digest image BrowserHost runs in container and resolves localhost de
   writeLayout(imageRoot, { environmentId: value.environmentId });
   const ref = resourceRef(value.environmentId);
 
-  const capability = containerBrowserCapability(value.environmentId);
+  const capability = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(capability.state, "ready");
   if (capability.state !== "ready") return;
   assert.equal(capability.containerId, ref.containerId);
@@ -561,7 +559,7 @@ test("preloaded read-only browser volume works with network none and no host mou
   const generation = acquire(value, 0);
   const ref = resourceRef(value.environmentId);
   assert.equal(ref.browserVolume, volumeName);
-  const cap = containerBrowserCapability(value.environmentId);
+  const cap = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(cap.state, "ready");
 
   const call = createCall(ref.containerName);
@@ -634,7 +632,7 @@ test("missing browser layer reports unavailable and browser requests do not laun
   const generation = acquire(value, 0);
   const ref = resourceRef(value.environmentId);
 
-  const capability = containerBrowserCapability(value.environmentId);
+  const capability = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(capability.state, "unavailable");
   if (capability.state !== "unavailable") return;
   assert.equal(capability.reason, "not_installed");
@@ -667,7 +665,7 @@ test("capability validates metadata protocol platform arch version and file acce
   const generation = acquire(value, 0);
   writeLayout(imageRoot, { environmentId: value.environmentId });
   const ref = resourceRef(value.environmentId);
-  assert.equal(containerBrowserCapability(value.environmentId).state, "ready");
+  assert.equal(containerBrowserCapability(value.projectId, value.environmentId).state, "ready");
 
   const metadataPath = join(imageRoot, "metadata.json");
   const cases: Array<[Record<string, unknown>, string]> = [
@@ -679,13 +677,13 @@ test("capability validates metadata protocol platform arch version and file acce
   ];
   for (const [override, reason] of cases) {
     writeJson(metadataPath, metadataFor(override));
-    const capability = containerBrowserCapability(value.environmentId);
+    const capability = containerBrowserCapability(value.projectId, value.environmentId);
     assert.equal(capability.state, "unavailable");
     if (capability.state === "unavailable") assert.equal(capability.reason, reason);
   }
   writeJson(metadataPath, metadataFor());
   chmodSync(metadataPath, 0o000);
-  const unreadable = containerBrowserCapability(value.environmentId);
+  const unreadable = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(unreadable.state, "unavailable");
   if (unreadable.state === "unavailable") {
     assert.equal(unreadable.reason, "start_failed");
@@ -694,13 +692,13 @@ test("capability validates metadata protocol platform arch version and file acce
   chmodSync(metadataPath, 0o644);
 
   rmSync(join(imageRoot, "dist", "browser-host", "main.js"));
-  const missingEntry = containerBrowserCapability(value.environmentId);
+  const missingEntry = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(missingEntry.state, "unavailable");
   if (missingEntry.state === "unavailable") assert.equal(missingEntry.reason, "not_installed");
 
   writeLayout(imageRoot, { environmentId: value.environmentId });
   rmSync(join(imageRoot, "node_modules"), { recursive: true, force: true });
-  const missingDependency = containerBrowserCapability(value.environmentId);
+  const missingDependency = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(missingDependency.state, "unavailable");
   if (missingDependency.state === "unavailable") {
     assert.equal(missingDependency.reason, "not_installed");
@@ -708,12 +706,12 @@ test("capability validates metadata protocol platform arch version and file acce
   }
   writeLayout(imageRoot, { environmentId: value.environmentId });
   rmSync(join(imageRoot, "chrome", "chrome-headless-shell"));
-  const missingExecutable = containerBrowserCapability(value.environmentId);
+  const missingExecutable = containerBrowserCapability(value.projectId, value.environmentId);
   assert.equal(missingExecutable.state, "unavailable");
   if (missingExecutable.state === "unavailable") {
     assert.equal(missingExecutable.reason, "not_installed");
   }
-  assert.equal(containerHealth(value.environmentId).state, "ready");
+  assert.equal(containerHealth(value.projectId, value.environmentId).state, "ready");
   assert.ok(ref.containerId);
   release(value, generation);
 });
@@ -723,10 +721,10 @@ test("missing image and invalid or missing browser volumes are rejected or unava
   const imageValue = seed("container-browser-missing-image");
   const imageGeneration = acquire(imageValue, 0);
   writeLayout(imageRoot, { environmentId: imageValue.environmentId });
-  assert.equal(containerBrowserCapability(imageValue.environmentId).state, "ready");
+  assert.equal(containerBrowserCapability(imageValue.projectId, imageValue.environmentId).state, "ready");
   try {
     process.env.SPROUT_FAKE_DOCKER_MISSING_IMAGE = "1";
-    const missingImage = containerBrowserCapability(imageValue.environmentId);
+    const missingImage = containerBrowserCapability(imageValue.projectId, imageValue.environmentId);
     assert.equal(missingImage.state, "unavailable");
     if (missingImage.state === "unavailable") {
       assert.equal(missingImage.reason, "not_installed");
@@ -742,10 +740,10 @@ test("missing image and invalid or missing browser volumes are rejected or unava
   const volumeLayout = join(dockerState, "volumes", volumeName);
   createBrowserVolume(volumeName, volumeValue.environmentId);
   const volumeGeneration = acquire(volumeValue, 0);
-  assert.equal(containerBrowserCapability(volumeValue.environmentId).state, "ready");
+  assert.equal(containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId).state, "ready");
 
   fakeDocker(["volume", "rm", volumeName]);
-  const missingVolume = containerBrowserCapability(volumeValue.environmentId);
+  const missingVolume = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
   assert.equal(missingVolume.state, "unavailable");
   if (missingVolume.state === "unavailable") {
     assert.equal(missingVolume.reason, "not_installed");
@@ -754,7 +752,7 @@ test("missing image and invalid or missing browser volumes are rejected or unava
 
   fakeDocker(["volume", "create", volumeName]);
   writeLayout(volumeLayout, { environmentId: volumeValue.environmentId });
-  const missingLabels = containerBrowserCapability(volumeValue.environmentId);
+  const missingLabels = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
   assert.equal(missingLabels.state, "unavailable");
   if (missingLabels.state === "unavailable") {
     assert.equal(missingLabels.reason, "start_failed");
@@ -771,7 +769,7 @@ test("missing image and invalid or missing browser volumes are rejected or unava
     },
     Mountpoint: volumeLayout,
   });
-  const wrongDriver = containerBrowserCapability(volumeValue.environmentId);
+  const wrongDriver = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
   assert.equal(wrongDriver.state, "unavailable");
   if (wrongDriver.state === "unavailable") {
     assert.equal(wrongDriver.reason, "start_failed");
@@ -788,14 +786,14 @@ test("missing image and invalid or missing browser volumes are rejected or unava
     Mountpoint: volumeLayout,
   });
   chmodSync(join(volumeLayout, "metadata.json"), 0o000);
-  const unreadableVolume = containerBrowserCapability(volumeValue.environmentId);
+  const unreadableVolume = containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId);
   assert.equal(unreadableVolume.state, "unavailable");
   if (unreadableVolume.state === "unavailable") {
     assert.equal(unreadableVolume.reason, "start_failed");
     assert.match(unreadableVolume.message, /not readable/);
   }
   chmodSync(join(volumeLayout, "metadata.json"), 0o644);
-  assert.equal(containerBrowserCapability(volumeValue.environmentId).state, "ready");
+  assert.equal(containerBrowserCapability(volumeValue.projectId, volumeValue.environmentId).state, "ready");
   release(volumeValue, volumeGeneration);
 
   const unsafeValue = seed("container-browser-unsafe-setting");
@@ -893,39 +891,34 @@ test("container BrowserHost maps setup, unavailable and remote errors consistent
   release(value, generation);
 });
 
-test("container release policies stop BrowserHost and clean runtime roots without orphans", async () => {
+test("container release stops BrowserHost and cleans runtime roots without orphans", async () => {
   rmSync(imageRoot, { recursive: true, force: true });
-  for (const policy of ["keep", "stop", "remove"] as const) {
-    const value = seed(`container-browser-release-${policy}`, { release: policy });
-    const generation = acquire(value, 0);
-    writeLayout(imageRoot, { environmentId: value.environmentId });
-    const ref = resourceRef(value.environmentId);
-    const client = browserHostForEnvironment(value.environmentId);
-    assert.ok(client instanceof ContainerBrowserHostClient);
-    const result = (await client.request(browserRequest(value))) as { resolvedUrl: string };
-    assert.equal(result.resolvedUrl, "http://localhost:3000/api");
-    assert.equal(client.running, true);
-    assert.equal(existsSync(runtimeRootHostPath(ref.containerId, value.environmentId)), true);
-    assert.ok(fakeProcessFiles(ref.containerId).length > 0);
+  const value = seed("container-browser-release");
+  const generation = acquire(value, 0);
+  writeLayout(imageRoot, { environmentId: value.environmentId });
+  const ref = resourceRef(value.environmentId);
+  const client = browserHostForEnvironment(value.environmentId);
+  assert.ok(client instanceof ContainerBrowserHostClient);
+  const result = (await client.request(browserRequest(value))) as { resolvedUrl: string };
+  assert.equal(result.resolvedUrl, "http://localhost:3000/api");
+  assert.equal(client.running, true);
+  assert.equal(existsSync(runtimeRootHostPath(ref.containerId, value.environmentId)), true);
+  assert.ok(fakeProcessFiles(ref.containerId).length > 0);
 
-    release(value, generation);
-    assert.equal(client.running, false);
-    assert.deepEqual(fakeProcessFiles(ref.containerId), []);
-    assert.equal(existsSync(runtimeRootHostPath(ref.containerId, value.environmentId)), false);
-    const containerExists = existsSync(join(dockerState, "containers", `${ref.containerId}.json`));
-    assert.equal(containerExists, policy !== "remove");
-    if (containerExists) {
-      assert.equal(fakeContainer(ref.containerId).running, policy === "keep");
-    }
-    assert.equal(
-      existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)),
-      policy !== "remove",
-    );
-    assert.equal(
-      resource(value.environmentId)!.state,
-      policy === "remove" ? "destroyed" : "retained",
-    );
-  }
+  release(value, generation);
+  assert.equal(client.running, false);
+  assert.deepEqual(fakeProcessFiles(ref.containerId), []);
+  assert.equal(existsSync(runtimeRootHostPath(ref.containerId, value.environmentId)), false);
+  assert.equal(
+    existsSync(join(dockerState, "containers", `${ref.containerId}.json`)),
+    true,
+  );
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  assert.equal(
+    existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)),
+    true,
+  );
+  assert.equal(resource(value.environmentId)!.state, "retained");
 });
 
 test("broker and server close hooks stop container BrowserHost clients", async () => {
@@ -990,7 +983,7 @@ test("legacy provider refs default browserVolume to null and cleanup ignores sta
       "UPDATE environment_resource SET provider_ref=? WHERE environment_id=? AND state!='destroyed'",
     )
     .run(JSON.stringify(legacy), value.environmentId);
-  assert.equal(containerBrowserCapability(value.environmentId).state, "ready");
+  assert.equal(containerBrowserCapability(value.projectId, value.environmentId).state, "ready");
 
   const runtimeRoot = runtimeRootHostPath(ref.containerId, value.environmentId);
   mkdirSync(runtimeRoot, { recursive: true });

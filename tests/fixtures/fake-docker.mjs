@@ -189,12 +189,25 @@ if (command === "image" && argv[1] === "inspect") {
 if (command === "volume") {
   const sub = argv[1];
   if (sub === "create") {
-    const { allValues, rest } = parseFlags(argv.slice(2), new Set(["--label"]), new Set());
+    const args = argv.slice(2);
+    const rest = [];
+    const labelValues = [];
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index];
+      if (arg === "--label") {
+        labelValues.push(args[index + 1] ?? "");
+        index += 1;
+      } else if (arg.startsWith("--label=")) {
+        labelValues.push(arg.slice(8));
+      } else {
+        rest.push(arg);
+      }
+    }
     const name = rest[0];
     if (!name) fail("volume name is required");
     const existing = resolveVolume(name);
     const labels = { ...(existing?.Labels ?? {}) };
-    for (const label of allValues.get("--label") ?? []) {
+    for (const label of labelValues) {
       const [key, ...value] = label.split("=");
       labels[key] = value.join("=");
     }
@@ -563,6 +576,9 @@ if (command === "create" || containerSub === "create") {
 }
 if (command === "start" || containerSub === "start") {
   startContainer(effective[0]);
+  if (process.env.SPROUT_FAKE_DOCKER_START_REPORT_FAILURE === "1") {
+    fail("Error response from daemon: simulated start failure after start");
+  }
   process.exit(0);
 }
 if (command === "stop" || containerSub === "stop") {

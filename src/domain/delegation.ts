@@ -246,33 +246,37 @@ export function dispatchDelegation(
           .filter((r: typeof crewResourceRequest.$inferSelect) =>
             r.clientRequestId.startsWith(`dispatch:${clientRequestId}:`),
           );
-        const canonical = (
-          rows: {
-            machineId: string;
-            membershipEpoch: number;
-            directoryRealPath: string;
-            directoryRevision: number;
-            operations: string[];
-          }[],
-        ) =>
-          JSON.stringify(
-            rows
-              .map((r) => ({
-                machineId: r.machineId,
-                membershipEpoch: r.membershipEpoch,
-                directoryRealPath: r.directoryRealPath,
-                directoryRevision: r.directoryRevision,
-                operations: [...new Set(r.operations)].sort(),
-              }))
-              .sort((a, b) => a.machineId.localeCompare(b.machineId)),
-          );
+        const canonical = (rows: { environmentId: string | null; operations: string[] }[]) =>
+          rows
+            .map((r) => ({
+              environmentId: r.environmentId,
+              operations: [...new Set(r.operations)].sort(),
+            }))
+            .sort(
+              (a, b) =>
+                a.operations.join(",").localeCompare(b.operations.join(",")) ||
+                (a.environmentId ?? "").localeCompare(b.environmentId ?? ""),
+            );
+        const previousCanonical = canonical(
+          previous.map((r: typeof crewResourceRequest.$inferSelect) => ({
+            environmentId: r.environmentId,
+            operations: JSON.parse(r.operationsJson) as string[],
+          })),
+        );
+        const inputCanonical = canonical(
+          (input.resources ?? []).map((r) => ({
+            environmentId: r.environmentId ?? null,
+            operations: r.operations,
+          })),
+        );
         if (
-          canonical(
-            previous.map((r: typeof crewResourceRequest.$inferSelect) => ({
-              ...r,
-              operations: JSON.parse(r.operationsJson) as string[],
-            })),
-          ) !== canonical(input.resources ?? [])
+          previousCanonical.length !== inputCanonical.length ||
+          inputCanonical.some(
+            (row, index) =>
+              row.operations.join(",") !== previousCanonical[index]!.operations.join(",") ||
+              (row.environmentId !== null &&
+                row.environmentId !== previousCanonical[index]!.environmentId),
+          )
         )
           throw new DelegationError("conflict", "同一 dispatch key 的资源 payload 不一致");
         return {
@@ -347,7 +351,7 @@ export function dispatchDelegation(
           instanceId: ctx.agent.instanceId,
           runId: ctx.agent.runId,
         };
-        for (const scope of input.resources) {
+        for (const [index, scope] of input.resources.entries()) {
           const request = requestCrewResource(
             {
               ...scope,
@@ -357,7 +361,7 @@ export function dispatchDelegation(
               delegationId,
               attempt: 1,
               runId: workerRunId,
-              clientRequestId: `dispatch:${clientRequestId}:${scope.machineId}`,
+              clientRequestId: `dispatch:${clientRequestId}:${scope.environmentId ?? "new"}:${index}`,
             },
             resourceActor,
           );
