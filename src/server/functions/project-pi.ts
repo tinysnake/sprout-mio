@@ -4,16 +4,19 @@ import { getRequestHeaders } from "@tanstack/react-start/server";
 import { fieldErrorsFrom } from "../../contracts/agent";
 import {
   answerProjectPiLoginPromptInput,
+  fetchProjectPiModelsInput,
   listProjectPiStateInput,
   logoutProjectPiProviderInput,
   piLoginLookupInput,
   piLoginSnapshotSchema,
   piProviderValidationSchema,
+  projectPiFetchedModelsSchema,
   projectPiStateSchema,
   removeProjectPiCustomProviderInput,
   saveProjectPiCustomProviderInput,
   startProjectPiLoginInput,
   validateProjectPiProviderInput,
+  type PiFetchedModel,
   type PiLoginSnapshot,
   type PiProviderValidation,
   type ProjectPiResult,
@@ -117,6 +120,27 @@ export async function validateProjectPiProviderBoundary(
       requestId,
     });
     return ok(piProviderValidationSchema.parse(result), requestId);
+  } catch (error) {
+    return safeFailure(error, requestId);
+  }
+}
+
+export async function fetchProjectPiModelsBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ProjectPiResult<PiFetchedModel[]>> {
+  try {
+    const parsed = fetchProjectPiModelsInput.safeParse(raw);
+    if (!parsed.success) return parseFailure(parsed, requestId);
+    const auth = await requireProjectUser(headers, parsed.data.projectId, requestId);
+    if (!auth.ok) return auth.result;
+    const { fetchProjectPiCustomProviderModels } = await import("../pi-host/project-pi");
+    const models = await fetchProjectPiCustomProviderModels(parsed.data, {
+      userId: auth.owner.userId,
+      requestId,
+    });
+    return ok(projectPiFetchedModelsSchema.parse(models), requestId);
   } catch (error) {
     return safeFailure(error, requestId);
   }
@@ -267,6 +291,12 @@ export const validateProjectPiProviderFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)
   .handler(async ({ data }) =>
     validateProjectPiProviderBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
+
+export const fetchProjectPiModelsFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    fetchProjectPiModelsBoundary(data, getRequestHeaders(), getRequestContext().requestId),
   );
 
 export const saveProjectPiCustomProviderFn = createServerFn({ method: "POST" })

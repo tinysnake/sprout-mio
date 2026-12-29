@@ -96,6 +96,7 @@ type RuntimeModule = {
     profileDir: string;
     writable?: boolean;
   }): Promise<PiCredentialStore>;
+  hasConfiguredMagpieProvider(profileDir: string): boolean;
 };
 
 async function runtimeModule(): Promise<RuntimeModule> {
@@ -118,6 +119,11 @@ export async function createProjectPiRuntime(
 export async function readProjectPiBuiltinProviderIds(): Promise<string[]> {
   const module = await runtimeModule();
   return module.readPiBuiltinProviderIds(resolveHostAgentDir());
+}
+
+export async function hasProjectPiMagpieProvider(projectId: string): Promise<boolean> {
+  const module = await runtimeModule();
+  return module.hasConfiguredMagpieProvider(projectPiProfileDirectory(projectId));
 }
 
 export async function openProjectPiCredentialStore(

@@ -1,7 +1,9 @@
 import {
   piProviderValidationSchema,
   projectPiStateSchema,
+  type FetchProjectPiModelsData,
   type PiCustomProvider,
+  type PiFetchedModel,
   type PiProvider,
   type PiProviderValidation,
   type ProjectPiState,
@@ -20,9 +22,11 @@ import {
   withoutCustomProvider,
   writeProjectPiModelsConfig,
 } from "../../domain/project-pi";
+import { discoverProviderModels } from "./provider-models";
 import type { PiBaseRuntime, PiCredentialLike, PiCredentialStore } from "./provider-runtime";
 import {
   createProjectPiRuntime,
+  hasProjectPiMagpieProvider,
   openProjectPiCredentialStore,
   readProjectPiBuiltinProviderIds,
   sanitizeCredentialSummary,
@@ -31,9 +35,11 @@ import {
 
 type ProjectInput = { projectId: string };
 
-async function reservedProviderIds(): Promise<Set<string>> {
+async function reservedProviderIds(projectId: string): Promise<Set<string>> {
   const builtin = await readProjectPiBuiltinProviderIds();
-  return new Set([...builtin, "magpie"]);
+  const reserved = new Set(builtin);
+  if (await hasProjectPiMagpieProvider(projectId)) reserved.add("magpie");
+  return reserved;
 }
 
 async function storedCredentialIds(credentials: PiCredentialStore): Promise<Set<string>> {
@@ -62,7 +68,8 @@ async function buildState(
   base: PiBaseRuntime,
 ): Promise<ProjectPiState> {
   const inspect = inspectProjectPiModelsConfig(projectId, ctx);
-  const reserved = new Set([...base.builtinProviderIds, "magpie"]);
+  const reserved = new Set(base.builtinProviderIds);
+  if (await hasProjectPiMagpieProvider(projectId)) reserved.add("magpie");
   const storedIds = await storedCredentialIds(base.credentials);
   const builtinIds = new Set(base.builtinProviderIds);
 
@@ -218,12 +225,40 @@ function credentialHasApiKey(credential: PiCredentialLike | undefined): boolean 
   );
 }
 
+export async function fetchProjectPiCustomProviderModels(
+  input: FetchProjectPiModelsData,
+  ctx: ProjectContext,
+): Promise<PiFetchedModel[]> {
+  getProjectProfile(input.projectId, ctx);
+  let apiKey = input.apiKey?.trim();
+  if (!apiKey && input.providerId) {
+    const reserved = await reservedProviderIds(input.projectId);
+    const inspect = inspectProjectPiModelsConfig(input.projectId, ctx);
+    const customProvider = listStoredCustomProviders(inspect.providers, reserved).some(
+      (provider) => provider.id === input.providerId,
+    );
+    if (!customProvider) {
+      throw new ProjectPiError(
+        "validation_failed",
+        "自定义 Provider 不存在，无法使用已保存的 API Key。",
+      );
+    }
+    const credentials = await openProjectPiCredentialStore(input.projectId, { writable: false });
+    const stored = await readCredential(credentials, input.providerId);
+    if (credentialHasApiKey(stored) && typeof stored?.key === "string") apiKey = stored.key;
+  }
+  if (!apiKey) {
+    throw new ProjectPiError("validation_failed", "请先填写 API Key 再获取模型。");
+  }
+  return discoverProviderModels({ api: input.api, baseUrl: input.baseUrl, apiKey });
+}
+
 export async function saveProjectPiCustomProvider(
   input: SaveProjectPiCustomProviderData,
   ctx: ProjectContext,
 ): Promise<ProjectPiState> {
   getProjectProfile(input.projectId, ctx);
-  const reserved = await reservedProviderIds();
+  const reserved = await reservedProviderIds(input.projectId);
   const current = readProjectPiModelsConfig(input.projectId, ctx);
   const built = buildCustomProviderEntry(input, current, reserved);
   const credentials = await openProjectPiCredentialStore(input.projectId, { writable: true });
@@ -259,7 +294,7 @@ export async function removeProjectPiCustomProvider(
   ctx: ProjectContext,
 ): Promise<ProjectPiState> {
   getProjectProfile(input.projectId, ctx);
-  const reserved = await reservedProviderIds();
+  const reserved = await reservedProviderIds(input.projectId);
   const current = readProjectPiModelsConfig(input.projectId, ctx);
   if (reserved.has(input.providerId) || current.providers[input.providerId] === undefined) {
     throw new ProjectPiError("not_found", "自定义 Provider 不存在。");

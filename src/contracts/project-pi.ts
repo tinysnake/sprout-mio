@@ -8,6 +8,18 @@ export const PI_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 /** 模型 id 允许厂商常见的 `/`、`:`、`@`、`+` 等字符，但不允许空白与控制字符。 */
 export const PI_MODEL_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$/;
 
+/** 自定义 Provider 支持的 Pi API 协议。 */
+export const PI_CUSTOM_PROVIDER_APIS = [
+  "openai-completions",
+  "openai-responses",
+  "anthropic-messages",
+  "google-generative-ai",
+] as const;
+export const piCustomProviderApiSchema = z.enum(PI_CUSTOM_PROVIDER_APIS);
+export type PiCustomProviderApi = z.infer<typeof piCustomProviderApiSchema>;
+
+export const PROJECT_PI_CUSTOM_MODEL_LIMIT = 2000;
+
 export const piAuthTypeSchema = z.enum(["api_key", "oauth"]);
 export type PiAuthType = z.infer<typeof piAuthTypeSchema>;
 
@@ -35,6 +47,18 @@ const optionalText = (max: number, message: string) =>
     (value) => (value === "" || value === null ? undefined : value),
     z.string().trim().max(max, message).optional(),
   );
+
+const piBaseUrlSchema = z
+  .string()
+  .trim()
+  .min(1, "API Base URL 不能为空")
+  .max(2048, "API Base URL 最多 2048 字")
+  .refine(isValidPiBaseUrl, "请输入有效的 http 或 https API Base URL（不能包含账号或密码）");
+
+const optionalPiApiKeySchema = z.preprocess(
+  (value) => (value === "" || value === null ? undefined : value),
+  z.string().trim().min(1, "API Key 不能为空").max(4096, "API Key 过长").optional(),
+);
 
 const optionalPositiveInt = (message: string) =>
   z.preprocess(
@@ -75,26 +99,29 @@ export const projectPiCustomModelSchema = z.object({
 });
 export type ProjectPiCustomModel = z.infer<typeof projectPiCustomModelSchema>;
 
+export const piFetchedModelSchema = z.object({
+  id: projectPiCustomModelInputSchema.shape.id,
+  name: z.string().max(120).optional(),
+});
+export type PiFetchedModel = z.infer<typeof piFetchedModelSchema>;
+
+export const projectPiFetchedModelsSchema = z
+  .array(piFetchedModelSchema)
+  .max(PROJECT_PI_CUSTOM_MODEL_LIMIT, `模型数量不能超过 ${PROJECT_PI_CUSTOM_MODEL_LIMIT} 个`);
+
 export const saveProjectPiCustomProviderInput = z
   .object({
     projectId: projectIdInput.shape.projectId,
     previousProviderId: piProviderIdSchema.optional(),
     id: piProviderIdSchema,
     name: z.string().trim().min(1, "显示名称不能为空").max(80, "显示名称最多 80 字"),
-    baseUrl: z
-      .string()
-      .trim()
-      .min(1, "API Base URL 不能为空")
-      .max(2048, "API Base URL 最多 2048 字")
-      .refine(isValidPiBaseUrl, "请输入有效的 http 或 https API Base URL（不能包含账号或密码）"),
-    apiKey: z.preprocess(
-      (value) => (value === "" || value === null ? undefined : value),
-      z.string().trim().min(1, "API Key 不能为空").max(4096, "API Key 过长").optional(),
-    ),
+    api: piCustomProviderApiSchema.default("openai-completions"),
+    baseUrl: piBaseUrlSchema,
+    apiKey: optionalPiApiKeySchema,
     models: z
       .array(projectPiCustomModelInputSchema)
       .min(1, "至少添加一个模型")
-      .max(50, "最多添加 50 个模型"),
+      .max(PROJECT_PI_CUSTOM_MODEL_LIMIT, `最多添加 ${PROJECT_PI_CUSTOM_MODEL_LIMIT} 个模型`),
   })
   .superRefine((value, ctx) => {
     if (value.previousProviderId !== undefined && value.previousProviderId !== value.id) {
@@ -127,6 +154,16 @@ export const removeProjectPiCustomProviderInput = z.object({
 });
 export type RemoveProjectPiCustomProviderInput = z.input<typeof removeProjectPiCustomProviderInput>;
 
+export const fetchProjectPiModelsInput = z.object({
+  projectId: projectIdInput.shape.projectId,
+  providerId: piProviderIdSchema.optional(),
+  api: piCustomProviderApiSchema.default("openai-completions"),
+  baseUrl: piBaseUrlSchema,
+  apiKey: optionalPiApiKeySchema,
+});
+export type FetchProjectPiModelsInput = z.input<typeof fetchProjectPiModelsInput>;
+export type FetchProjectPiModelsData = z.output<typeof fetchProjectPiModelsInput>;
+
 export const piCredentialSummarySchema = z.object({
   type: piAuthTypeSchema,
   masked: z.string().min(1),
@@ -156,6 +193,7 @@ export type PiProvider = z.infer<typeof piProviderSchema>;
 export const piCustomProviderSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
+  api: piCustomProviderApiSchema,
   baseUrl: z.string().min(1),
   models: z.array(projectPiCustomModelSchema),
   hasApiKey: z.boolean(),

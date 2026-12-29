@@ -6,6 +6,7 @@ import {
   Pencil,
   Plus,
   RefreshCw,
+  Search,
   Trash2,
 } from "lucide-react";
 import type {
@@ -17,6 +18,7 @@ import type {
 } from "../../contracts/project-pi";
 import type { ProjectPiResult } from "../../contracts/project-pi";
 import type { AppError } from "../../contracts/result";
+import { fuzzySubsequenceMatch } from "../../lib/fuzzy-match";
 import {
   listProjectPiStateFn,
   logoutProjectPiProviderFn,
@@ -26,8 +28,10 @@ import {
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Icon } from "../ui/icon";
+import { Input } from "../ui/input";
 import { CustomProviderDialog } from "./custom-provider-dialog";
 import { PiLoginDialog } from "./pi-login-dialog";
+import { customProviderApiLabel } from "./pi-provider-api";
 import { ResultError } from "./result-error";
 import { SettingsSection } from "./settings-section";
 
@@ -194,6 +198,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
   const [listResult, setListResult] = useState<ProjectPiResult<ProjectPiState> | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<AppError | null>(null);
+  const [providerQuery, setProviderQuery] = useState("");
   const [loginTarget, setLoginTarget] = useState<LoginTarget | null>(null);
   const [logoutTarget, setLogoutTarget] = useState<PiProvider | null>(null);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -224,6 +229,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
 
   useEffect(() => {
     let cancelled = false;
+    setProviderQuery("");
     setLoading(true);
     setListResult(null);
     void (async () => {
@@ -327,11 +333,18 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
   const ready = listResult?.ok && listResult.data.state === "ready" ? listResult.data : null;
   const unavailable =
     listResult?.ok && listResult.data.state === "unavailable" ? listResult.data : null;
+  const filteredProviders = ready
+    ? ready.providers.filter(
+        (provider) =>
+          fuzzySubsequenceMatch(providerQuery, provider.name) ||
+          fuzzySubsequenceMatch(providerQuery, provider.id),
+      )
+    : [];
 
   return (
     <SettingsSection
       title="Pi 模型"
-      description="管理当前 Project 的 Provider 登录与自定义 OpenAI-compatible 模型。登录凭据写入当前 Project 的 Pi profile，不会修改宿主配置。"
+      description="管理当前 Project 的 Provider 登录与自定义模型。登录凭据写入当前 Project 的 Pi profile，不会修改宿主配置。"
       testId="project-models-section"
       divided={false}
       actions={
@@ -398,17 +411,68 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                   profile，不会发起付费模型调用。
                 </p>
               </div>
-              <span className="font-mono text-[11px] text-muted-foreground">
-                {ready.providers.length} 个 Provider
+              <span
+                className="font-mono text-[11px] text-muted-foreground"
+                data-testid="project-models-provider-count"
+              >
+                {ready.providers.length > 0 && providerQuery.trim()
+                  ? `${filteredProviders.length} / ${ready.providers.length} 个 Provider`
+                  : `${ready.providers.length} 个 Provider`}
               </span>
             </div>
+            {ready.providers.length > 0 && (
+              <div className="mb-3 flex items-center gap-2">
+                <div className="relative min-w-0 flex-1">
+                  <Icon
+                    as={Search}
+                    size={14}
+                    className="pointer-events-none absolute top-1/2 left-2.5 -translate-y-1/2 text-muted-foreground"
+                  />
+                  <Input
+                    value={providerQuery}
+                    onChange={(event) => setProviderQuery(event.target.value)}
+                    placeholder="搜索 Provider 名称或 ID"
+                    aria-label="搜索 Provider 名称或 ID"
+                    className="pl-8"
+                    data-testid="project-models-provider-search"
+                  />
+                </div>
+                {providerQuery.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setProviderQuery("")}
+                    data-testid="project-models-provider-clear-search"
+                  >
+                    清除
+                  </Button>
+                )}
+              </div>
+            )}
             {ready.providers.length === 0 ? (
               <div className="rounded-container border border-dashed border-border px-4 py-6 text-xs text-muted-foreground">
                 Pi 运行时没有返回内置 Provider。
               </div>
+            ) : filteredProviders.length === 0 ? (
+              <div
+                data-testid="project-models-provider-search-empty"
+                className="flex flex-col items-center gap-2 rounded-container border border-dashed border-border px-4 py-6 text-xs text-muted-foreground"
+              >
+                <p>没有匹配的 Provider。</p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setProviderQuery("")}
+                  data-testid="project-models-provider-search-reset"
+                >
+                  清除搜索
+                </Button>
+              </div>
             ) : (
               <ul className="flex flex-col gap-3" data-testid="project-models-provider-list">
-                {ready.providers.map((provider) => (
+                {filteredProviders.map((provider) => (
                   <li key={provider.id} className="min-w-0">
                     <ProviderCard
                       provider={provider}
@@ -431,9 +495,9 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
           <section className="border-t border-border pt-6" data-testid="project-models-custom">
             <div className="mb-2.5 flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="text-xs font-medium">自定义 OpenAI-compatible Provider</h3>
+                <h3 className="text-xs font-medium">自定义 Provider</h3>
                 <p className="mt-0.5 text-xs leading-6 text-muted-foreground">
-                  添加第三方网关或兼容 OpenAI API 的服务。模型清单写入当前 Project 的
+                  添加第三方网关或支持常见 API 协议的服务。模型清单写入当前 Project 的
                   models.json，API Key 写入 Project 的 auth.json。
                 </p>
               </div>
@@ -482,6 +546,9 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                           <p className="mt-1.5 font-mono text-[11px] leading-5 break-all text-muted-foreground">
                             {provider.baseUrl}
                           </p>
+                          <p className="mt-0.5 text-[11px] leading-5 text-muted-foreground">
+                            API · {customProviderApiLabel(provider.api)}
+                          </p>
                           {provider.credential?.masked && (
                             <p className="mt-0.5 text-[11px] text-muted-foreground">
                               API Key ·{" "}
@@ -521,7 +588,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                         className="mt-3 flex flex-wrap gap-1.5"
                         data-testid={`pi-custom-models-${provider.id}`}
                       >
-                        {provider.models.map((model) => (
+                        {provider.models.slice(0, 5).map((model) => (
                           <li
                             key={model.id}
                             className="inline-flex flex-wrap items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[10.5px] leading-5"
@@ -540,6 +607,11 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                             )}
                           </li>
                         ))}
+                        {provider.models.length > 5 && (
+                          <li className="inline-flex items-center rounded-full border border-border bg-background px-2 py-0.5 text-[10.5px] leading-5 text-muted-foreground">
+                            +{provider.models.length - 5}
+                          </li>
+                        )}
                       </ul>
                     </article>
                   </li>

@@ -41,6 +41,15 @@ function magpieConfig(profileDir) {
   return jsonFile(join(profileDir, "pi-magpie.json"), {});
 }
 
+/** Project profile 是否配置了可加载的 native pi-magpie provider。 */
+export function hasConfiguredMagpieProvider(profileDir) {
+  const providerRoot = configuredMagpieRoot(
+    profileDir,
+    jsonFile(join(profileDir, "settings.json"), {}),
+  );
+  return Boolean(providerRoot && existsSync(join(providerRoot, "provider.ts")));
+}
+
 const MAGPIE_MISSING =
   "magpie 需要在 Project profile 安装 pi-magpie package（npm:pi-magpie 或本地路径）；测试/开发可用 SPROUT_PI_PROVIDER_ROOT 指向 provider.ts 所在目录";
 
@@ -174,12 +183,6 @@ export async function createPiModelRuntime(config) {
     const { provider, modelId } = resolvePiModelSource(config.profile.model, defaults);
     if (!provider || !modelId)
       throw new Error("Agent profile 或 Pi settings.json 必须指定 provider 与 model");
-    if (provider === "magpie") {
-      const providerRoot = configuredMagpieRoot(config.profileDir, defaults);
-      if (!providerRoot || !existsSync(join(providerRoot, "provider.ts"))) {
-        throw new Error(MAGPIE_MISSING);
-      }
-    }
     const model = runtime.getModel(provider, modelId);
     if (!model || model.provider !== provider || model.id !== modelId)
       throw new Error("指定的 Pi model 不存在，检查 Agent profile 的 provider/model");
