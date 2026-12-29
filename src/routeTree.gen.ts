@@ -30,6 +30,7 @@ import { Route as AuthedProjectsIndexRouteImport } from './routes/_authed/projec
 import { Route as AuthedProjectsProjectIdRouteImport } from './routes/_authed/projects.$projectId'
 import { Route as ApiAttachmentsAttachmentIdRouteImport } from './routes/api/attachments.$attachmentId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiBrowserEventsRouteImport } from './routes/api/browser/events'
 import { Route as ApiMachineFileRouteImport } from './routes/api/machine/file'
 import { Route as ApiMachineTreeRouteImport } from './routes/api/machine/tree'
 import { Route as ApiPiAuthCallbackRouteImport } from './routes/api/pi-auth/callback'
@@ -168,6 +169,11 @@ const ApiAttachmentsAttachmentIdRoute =
 const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   id: '/api/auth/$',
   path: '/api/auth/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBrowserEventsRoute = ApiBrowserEventsRouteImport.update({
+  id: '/api/browser/events',
+  path: '/api/browser/events',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiMachineFileRoute = ApiMachineFileRouteImport.update({
@@ -376,6 +382,7 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId': typeof AuthedProjectsProjectIdRouteWithChildren
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/browser/events': typeof ApiBrowserEventsRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
   '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
@@ -427,6 +434,7 @@ export interface FileRoutesByTo {
   '/agents/$agentProfileId': typeof AuthedAgentsAgentProfileIdRoute
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/browser/events': typeof ApiBrowserEventsRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
   '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
@@ -480,6 +488,7 @@ export interface FileRoutesById {
   '/_authed/projects/$projectId': typeof AuthedProjectsProjectIdRouteWithChildren
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/browser/events': typeof ApiBrowserEventsRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
   '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
@@ -537,6 +546,7 @@ export interface FileRouteTypes {
     | '/projects/$projectId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
+    | '/api/browser/events'
     | '/api/machine/file'
     | '/api/machine/tree'
     | '/api/pi-auth/callback'
@@ -588,6 +598,7 @@ export interface FileRouteTypes {
     | '/agents/$agentProfileId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
+    | '/api/browser/events'
     | '/api/machine/file'
     | '/api/machine/tree'
     | '/api/pi-auth/callback'
@@ -640,6 +651,7 @@ export interface FileRouteTypes {
     | '/_authed/projects/$projectId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
+    | '/api/browser/events'
     | '/api/machine/file'
     | '/api/machine/tree'
     | '/api/pi-auth/callback'
@@ -690,6 +702,7 @@ export interface RootRouteChildren {
   ApiEventsRoute: typeof ApiEventsRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiBrowserEventsRoute: typeof ApiBrowserEventsRoute
   ApiMachineFileRoute: typeof ApiMachineFileRoute
   ApiMachineTreeRoute: typeof ApiMachineTreeRoute
   ApiPiAuthCallbackRoute: typeof ApiPiAuthCallbackRoute
@@ -850,6 +863,13 @@ declare module '@tanstack/react-router' {
       path: '/api/auth/$'
       fullPath: '/api/auth/$'
       preLoaderRoute: typeof ApiAuthSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/browser/events': {
+      id: '/api/browser/events'
+      path: '/api/browser/events'
+      fullPath: '/api/browser/events'
+      preLoaderRoute: typeof ApiBrowserEventsRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/machine/file': {
@@ -1302,6 +1322,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiEventsRoute: ApiEventsRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiBrowserEventsRoute: ApiBrowserEventsRoute,
   ApiMachineFileRoute: ApiMachineFileRoute,
   ApiMachineTreeRoute: ApiMachineTreeRoute,
   ApiPiAuthCallbackRoute: ApiPiAuthCallbackRoute,

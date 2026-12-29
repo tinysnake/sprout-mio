@@ -85,7 +85,9 @@ export async function releaseProjectEnvironmentBoundary(
     (domain, input, ctx) => domain.releaseProjectEnvironment(input, ctx),
   );
   if (result.ok) {
-    const { cleanupLocalBrowserHost, stopLocalBrowserHost } = await import("../runtime");
+    const [{ closeBrowserBrokerEnvironment }, { cleanupLocalBrowserHost, stopLocalBrowserHost }] =
+      await Promise.all([import("../browser/service"), import("../runtime")]);
+    await closeBrowserBrokerEnvironment(result.data.environmentId);
     if (result.data.policy === "remove") {
       await cleanupLocalBrowserHost(result.data.environmentId);
     } else {

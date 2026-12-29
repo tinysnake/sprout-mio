@@ -369,6 +369,7 @@ function stopFeishu(): void {
 
 async function stopPiHostOnce(): Promise<void> {
   stopFeishu();
+  await (await import("./browser/service")).closeAllBrowserBrokers();
   await stopAllLocalBrowserHosts();
   const { stopActiveProjectExtensionInstalls } = await import("../domain/project-extension");
   stopActiveProjectExtensionInstalls();

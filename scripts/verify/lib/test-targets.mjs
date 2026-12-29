@@ -8,6 +8,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/browser-url.test.ts",
     "tests/browser-host-core.test.ts",
     "tests/browser-host.integration.test.ts",
+    "tests/browser-broker.test.ts",
     "tests/attachment.test.ts",
     "tests/assistant-core.test.ts",
     "tests/assistant-brain-migration.test.ts",
