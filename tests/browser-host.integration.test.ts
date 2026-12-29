@@ -130,6 +130,11 @@ class BrowserHostProcess {
           pending.reject(new Error(`Browser host exited (${code ?? signal ?? "unknown"}).`));
         }
         this.pending.clear();
+        // A setup diagnosis is a complete answer, not a failed startup.
+        if (this.setup !== null) {
+          this.resolveHello();
+          return;
+        }
         this.rejectHello(new Error(`Browser host exited before hello: ${this.stderr}`));
       });
     });

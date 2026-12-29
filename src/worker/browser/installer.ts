@@ -432,6 +432,8 @@ export interface InstallBrowserHostOptions {
   readonly fetch?: typeof fetch;
   readonly now?: () => number;
   readonly isProcessAlive?: (pid: number) => boolean;
+  readonly sandboxBlocked?: () => boolean;
+  readonly missingLibraries?: (executable: string) => Promise<ReadonlyArray<string>>;
 }
 
 export async function installBrowserHost(
@@ -638,6 +640,8 @@ export async function repairBrowserHost(options: InstallBrowserHostOptions): Pro
     ...(options.arch ? { arch: options.arch } : {}),
     ...(options.isProcessAlive ? { isProcessAlive: options.isProcessAlive } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.sandboxBlocked ? { sandboxBlocked: options.sandboxBlocked } : {}),
+    ...(options.missingLibraries ? { missingLibraries: options.missingLibraries } : {}),
   });
   if (probe.capability.reason === "install_failed" && probe.installed) {
     await rm(paths.hostVersionDir(probe.installed.hostPackage.version), {
@@ -669,6 +673,8 @@ export async function repairBrowserHost(options: InstallBrowserHostOptions): Pro
     ...(options.arch ? { arch: options.arch } : {}),
     ...(options.isProcessAlive ? { isProcessAlive: options.isProcessAlive } : {}),
     ...(options.now ? { now: options.now } : {}),
+    ...(options.sandboxBlocked ? { sandboxBlocked: options.sandboxBlocked } : {}),
+    ...(options.missingLibraries ? { missingLibraries: options.missingLibraries } : {}),
   });
   return { metadata, probe: next };
 }

@@ -441,6 +441,7 @@ describe("worker BrowserHost installer", () => {
       manifest,
       platform: "linux",
       arch: "x64",
+      ...safeProbeOptions(),
     });
     expect(repaired.metadata.hostPackage.version).toBe("1.0.0");
     expect(repaired.probe.capability.state).toBe("ready");
