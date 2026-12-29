@@ -39,6 +39,7 @@ import { useSearch } from "@tanstack/react-router";
 import { SidePaneTabs } from "../../components/workspace/side-pane-tabs";
 import { WorkspaceSidePanel } from "../../components/workspace/workspace-side-panel";
 import { WorkspacePreviewPane } from "../../components/workspace/workspace-preview-pane";
+import { BrowserPanel } from "../../components/workspace/browser-panel";
 import type { ChatDetailLoaderData, ChatsLoaderData } from "../../components/chat/chat-loader";
 import { CrewRail } from "../../components/chat/crew-rail";
 import { ChatDetails } from "../../components/chat/chat-details";
@@ -109,6 +110,7 @@ function ChatsLayout() {
   const { filesOpen, toggleFiles } = useChatFilesEntry(projectId, chatId);
   const { pane, setPane } = useChatSidePane(projectId, chatId);
   const search = useSearch({ from: CHATS_ROUTE_ID });
+  const browserMaximized = pane === "browser" && search.browserMax === 1;
   const profiles = loader.profiles.ok ? loader.profiles.data : [];
   const members = loader.members.ok ? loader.members.data : [];
   const chat = detail?.loaderData as ChatDetailLoaderData | undefined;
@@ -174,6 +176,7 @@ function ChatsLayout() {
             <ChatWorkspace
               selected={Boolean(chatId)}
               inspectorOpen={!diagnostic && open}
+              inspectorMaximized={browserMaximized}
               inspectorPersistent
               list={
                 <>
@@ -235,7 +238,14 @@ function ChatsLayout() {
                 )
               }
               inspector={
-                selected && !diagnostic && chatId && search.pane === "files" ? (
+                selected && !diagnostic && chatId && pane === "browser" ? (
+                  <BrowserPanel
+                    key={`${projectId}:${chatId}`}
+                    projectId={projectId}
+                    chatId={chatId}
+                    onClose={() => setOpen(false)}
+                  />
+                ) : selected && !diagnostic && chatId && search.pane === "files" ? (
                   <WorkspaceSidePanel
                     projectId={projectId}
                     chatId={chatId}

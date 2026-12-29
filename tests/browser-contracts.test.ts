@@ -45,6 +45,7 @@ import {
   browserAutomationSnapshotMetadataSchema,
   browserAutomationSnapshotSchema,
   browserAutomationStatusSchema,
+  browserAutomationUploadInputSchema,
   browserAutomationStreamEventSchema,
   browserAutomationTargetNotEditableErrorSchema,
   browserAutomationTimeoutErrorSchema,
@@ -1036,5 +1037,30 @@ describe("browser contracts", () => {
     });
     expect(() => browserHostSetupSchema.parse({ need: "unknown", command: "x" })).toThrow();
     expect(() => browserHostSetupSchema.parse({ need: "libraries", command: 42 })).toThrow();
+  });
+});
+
+describe("browser upload input", () => {
+  it("accepts either environment paths or file payloads, but not both", () => {
+    expect(browserAutomationUploadInputSchema.parse({ paths: ["/tmp/a.txt"] })).toMatchObject({
+      paths: ["/tmp/a.txt"],
+    });
+    expect(
+      browserAutomationUploadInputSchema.parse({
+        files: [{ name: "a.txt", mimeType: "text/plain", dataBase64: "YQ==" }],
+      }),
+    ).toMatchObject({ files: [{ name: "a.txt" }] });
+    expect(browserAutomationUploadInputSchema.safeParse({}).success).toBe(false);
+    expect(
+      browserAutomationUploadInputSchema.safeParse({
+        paths: ["/tmp/a.txt"],
+        files: [{ name: "a.txt", dataBase64: "YQ==" }],
+      }).success,
+    ).toBe(false);
+    expect(
+      browserAutomationUploadInputSchema.safeParse({
+        files: [{ name: "a.txt", dataBase64: "not-base64!" }],
+      }).success,
+    ).toBe(false);
   });
 });

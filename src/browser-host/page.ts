@@ -1045,6 +1045,8 @@ export class BrowserTab {
         : null,
       viewportSetting: this.viewportSetting,
       viewport,
+      colorScheme: this.colorScheme,
+      recording: this.recording !== null,
       fileChooser: this.pendingFileChooser
         ? {
             multiple: this.pendingFileChooser.chooser.isMultiple(),
@@ -1201,44 +1203,40 @@ export class BrowserTab {
       const framesBefore = this.page.frames();
       const before = await this.readMaskedValues(framesBefore);
       if (before.unread) throw frameUnanswered();
-      const screenshotPromise = (
-        metadataOnly
-          ? captureViewport(this.cdp, { format: "jpeg", quality: 10, timeoutMs: 3_000 }).then(
-              async (data) => ({
-                metadata: scaledSize(jpegSize(data), scale),
-                data: undefined as string | undefined,
-                full: undefined as { data: string; width: number; height: number } | undefined,
-                mimeType: "image/jpeg" as const,
-              }),
-            )
-          : captureViewport(this.cdp, { format: "png", timeoutMs: 3_000 }).then(async (full) => {
-              const fullSize = pngSize(full);
-              if (scale < 1) {
-                const data = await shrinkPng(this.page, full, scale);
-                return {
-                  metadata: pngSize(data),
-                  data,
-                  full: input.fullScreenshot ? { data: full, ...fullSize } : undefined,
-                  mimeType: "image/png" as const,
-                };
-              }
+      const screenshotPromise = metadataOnly
+        ? captureViewport(this.cdp, { format: "jpeg", quality: 10, timeoutMs: 3_000 }).then(
+            async (data) => ({
+              metadata: scaledSize(jpegSize(data), scale),
+              data: undefined as string | undefined,
+              full: undefined as { data: string; width: number; height: number } | undefined,
+              mimeType: "image/jpeg" as const,
+            }),
+          )
+        : captureViewport(this.cdp, { format: "png", timeoutMs: 3_000 }).then(async (full) => {
+            const fullSize = pngSize(full);
+            if (scale < 1) {
+              const data = await shrinkPng(this.page, full, scale);
               return {
-                metadata: fullSize,
-                data: full,
-                full: undefined,
+                metadata: pngSize(data),
+                data,
+                full: input.fullScreenshot ? { data: full, ...fullSize } : undefined,
                 mimeType: "image/png" as const,
               };
-            })
-      );
+            }
+            return {
+              metadata: fullSize,
+              data: full,
+              full: undefined,
+              mimeType: "image/png" as const,
+            };
+          });
       void screenshotPromise.catch(() => undefined);
-      const pageState = (
-        this.page.evaluate(SNAPSHOT_SCRIPT) as Promise<{
-          url: string;
-          title: string;
-          loading: boolean;
-          visibleText: string;
-        }>
-      );
+      const pageState = this.page.evaluate(SNAPSHOT_SCRIPT) as Promise<{
+        url: string;
+        title: string;
+        loading: boolean;
+        visibleText: string;
+      }>;
       void pageState.catch(() => undefined);
       const tree = await Promise.race([
         this.page.ariaSnapshot({
@@ -1560,17 +1558,25 @@ export class BrowserTab {
 
   async upload(input: BrowserAutomationUploadInput, timeoutMs: number): Promise<void> {
     this.assertNoDialogPending();
-    const relative = input.paths.find((path) => !isAbsolute(path));
+    const paths = input.paths ?? [];
+    const relative = paths.find((path) => !isAbsolute(path));
     if (relative !== undefined) {
       throw new BrowserHostOperationError({
         tag: "BrowserAutomationExecutionError",
         message: `Upload paths must be absolute: ${relative}`,
       });
     }
+    const filePayloads = (input.files ?? []).map((file) => ({
+      name: file.name,
+      mimeType: file.mimeType ?? "application/octet-stream",
+      buffer: Buffer.from(file.dataBase64, "base64"),
+    }));
+    const uploadTarget =
+      filePayloads.length > 0 ? filePayloads : paths.length > 0 ? [...paths] : [];
     const locator = targetLocator(this.page, input);
     const timeout = Math.min(input.timeoutMs ?? timeoutMs, 60_000);
     if (locator !== null) {
-      await locator.setInputFiles(input.paths, { timeout });
+      await locator.setInputFiles(uploadTarget, { timeout });
       this.touch();
       return;
     }
@@ -1582,13 +1588,13 @@ export class BrowserTab {
           "No file picker is open. Click the page's upload control first, or pass the file input's locator.",
       });
     }
-    if (input.paths.length > 1 && !open.chooser.isMultiple()) {
+    if (uploadTarget.length > 1 && !open.chooser.isMultiple()) {
       throw new BrowserHostOperationError({
         tag: "BrowserAutomationExecutionError",
         message: "This file picker accepts one file.",
       });
     }
-    if (input.paths.length > 0) await open.chooser.setFiles([...input.paths], { timeout });
+    if (uploadTarget.length > 0) await open.chooser.setFiles(uploadTarget, { timeout });
     if (this.pendingFileChooser?.chooser === open.chooser) this.pendingFileChooser = null;
     this.touch();
   }

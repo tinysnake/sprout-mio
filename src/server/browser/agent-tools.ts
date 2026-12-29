@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { z } from "zod";
 import {
   BROWSER_AUTOMATION_ERROR_TAGS,
@@ -22,8 +22,8 @@ import {
   type BrowserToolCallInput,
 } from "../../contracts/browser-tools";
 import { db } from "../../db";
-import { projectEnvironment, projectProfile } from "../../db/schema";
-import { localEnvironmentId } from "../../domain/environment";
+import { projectProfile } from "../../db/schema";
+import { currentBrowserEnvironmentId } from "./environment";
 import { ID_PREFIXES, newId } from "../../contracts/ids";
 import type { AgentRemoteContext } from "../lease";
 import {
@@ -45,30 +45,6 @@ function parseInput<T extends z.ZodType>(schema: T, input: unknown, operation: s
     "validation_failed",
     `Invalid input for ${operation}: ${issue?.message ?? parsed.error.message}`,
   );
-}
-
-function currentEnvironmentId(projectId: string): string {
-  type BindingSummary = { environmentId: string; kind: string; activeKind: string | null };
-  const bindings: BindingSummary[] = db
-    .select({
-      environmentId: projectEnvironment.environmentId,
-      kind: projectEnvironment.kind,
-      activeKind: projectEnvironment.activeKind,
-    })
-    .from(projectEnvironment)
-    .where(and(eq(projectEnvironment.projectId, projectId), isNull(projectEnvironment.retiredAt)))
-    .all();
-  const preferred =
-    db
-      .select({ environmentKind: projectProfile.environmentKind })
-      .from(projectProfile)
-      .where(eq(projectProfile.projectId, projectId))
-      .get()?.environmentKind ?? "remote_machine";
-  const binding =
-    bindings.find((candidate) => candidate.activeKind === preferred) ??
-    bindings.find((candidate) => candidate.kind === preferred) ??
-    bindings[0];
-  return binding?.environmentId ?? localEnvironmentId(projectId);
 }
 
 function brokerErrorRemoteError(error: BrowserBrokerError): RemoteError {
@@ -258,7 +234,7 @@ export async function executeBrowserToolCall(
 ): Promise<unknown> {
   if (call.projectId !== context.projectId) throw new RemoteError("forbidden");
   const broker = options.broker ?? (await import("./service")).browserBroker();
-  const environmentId = currentEnvironmentId(context.projectId);
+  const environmentId = currentBrowserEnvironmentId(context.projectId);
   const chatId = context.chatId;
   const scope = { environmentId, chatId };
   const serverEpoch = broker.serverEpoch();

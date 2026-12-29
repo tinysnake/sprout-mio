@@ -132,6 +132,8 @@ export const browserAutomationStatusSchema = z.strictObject({
     .optional(),
   viewportSetting: browserViewportSettingSchema.optional(),
   viewport: browserRenderedViewportSizeSchema.optional(),
+  colorScheme: browserAppearancePreferenceSchema.optional(),
+  recording: z.boolean().optional(),
   fileChooser: z.strictObject({ multiple: z.boolean(), accept: z.string() }).nullable().optional(),
   downloads: z
     .array(
@@ -397,10 +399,21 @@ export const browserAutomationDragInputSchema = z.strictObject({
 });
 export type BrowserAutomationDragInput = z.infer<typeof browserAutomationDragInputSchema>;
 
+export const BROWSER_UPLOAD_MAX_FILES = 20;
+export const BROWSER_UPLOAD_MAX_BASE64_LENGTH = 11_000_000;
+
+export const browserAutomationUploadFileSchema = z.strictObject({
+  name: z.string().trim().min(1).max(255),
+  mimeType: z.string().trim().min(1).max(255).optional(),
+  dataBase64: z.base64().min(1).max(BROWSER_UPLOAD_MAX_BASE64_LENGTH),
+});
+export type BrowserAutomationUploadFile = z.infer<typeof browserAutomationUploadFileSchema>;
+
 export const browserAutomationUploadInputSchema = z
   .strictObject({
     ...browserAutomationTabTargetFields,
-    paths: z.array(z.string().min(1)).max(20),
+    paths: z.array(z.string().min(1)).max(BROWSER_UPLOAD_MAX_FILES).optional(),
+    files: z.array(browserAutomationUploadFileSchema).max(BROWSER_UPLOAD_MAX_FILES).optional(),
     selector: legacySelectorSchema.optional(),
     locator: locatorSchema
       .optional()
@@ -410,7 +423,21 @@ export const browserAutomationUploadInputSchema = z
   .refine(
     (input) => !(input.selector !== undefined && input.locator !== undefined),
     "Provide at most one of selector or locator.",
-  );
+  )
+  .superRefine((input, ctx) => {
+    if ((input.paths === undefined) === (input.files === undefined)) {
+      ctx.addIssue({ code: "custom", message: "Provide exactly one of paths or files." });
+    }
+    if (input.files !== undefined) {
+      const total = input.files.reduce((sum, file) => sum + file.dataBase64.length, 0);
+      if (total > BROWSER_UPLOAD_MAX_BASE64_LENGTH) {
+        ctx.addIssue({
+          code: "custom",
+          message: "Files are too large to upload in one operation.",
+        });
+      }
+    }
+  });
 export type BrowserAutomationUploadInput = z.infer<typeof browserAutomationUploadInputSchema>;
 
 export const browserAutomationTypeInputSchema = z

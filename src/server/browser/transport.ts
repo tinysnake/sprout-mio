@@ -1,5 +1,6 @@
 import { z } from "zod";
 import {
+  browserAutomationOpenInputSchema,
   browserAutomationOperationSchema,
   type BrowserAutomationOperation,
 } from "../../contracts/browser-automation";
@@ -45,6 +46,16 @@ export const browserChannelCommandSchema = z.discriminatedUnion("action", [
     ...scopeShape,
     tabId: browserTabIdSchema,
     action: z.literal("release"),
+  }),
+  z.strictObject({
+    ...scopeShape,
+    tabId: browserTabIdSchema,
+    action: z.literal("status"),
+  }),
+  z.strictObject({
+    ...scopeShape,
+    action: z.literal("open"),
+    input: browserAutomationOpenInputSchema.optional(),
   }),
   z.strictObject({
     ...scopeShape,
@@ -111,11 +122,10 @@ function failureResponse(requestId: string, result: AppResult<never>, status?: n
 async function defaultAuthorize(
   input: BrowserChannelAuthorizeInput,
 ): Promise<BrowserChannelAuthorizeResult> {
-  const [runtime, { requireSession }, { getChat }, { getProjectEnvironment }] = await Promise.all([
+  const [runtime, { requireSession }, { getChat }] = await Promise.all([
     import("../runtime"),
     import("../session"),
     import("../../domain/chat"),
-    import("../environment-view"),
   ]);
   await runtime.runtimeReady;
   const session = await requireSession(input.request.headers, input.requestId);
@@ -123,7 +133,16 @@ async function defaultAuthorize(
   const ctx = { userId: session.data.userId, requestId: input.requestId };
   try {
     const chat = getChat(input.scope.chatId, ctx);
-    getProjectEnvironment(chat.projectId, input.scope.environmentId, ctx);
+    const [{ getProjectEnvironment }, { localEnvironmentId }] = await Promise.all([
+      import("../environment-view"),
+      import("../../domain/environment"),
+    ]);
+    try {
+      getProjectEnvironment(chat.projectId, input.scope.environmentId, ctx);
+    } catch (error) {
+      // Projects without a persisted environment binding use the implicit local environment.
+      if (input.scope.environmentId !== localEnvironmentId(chat.projectId)) throw error;
+    }
     return { ok: true, viewerId: session.data.userId };
   } catch (error) {
     const { toDomainAppError } = await import("../functions/domain-errors");
@@ -479,6 +498,24 @@ export async function browserCommandResponse(
         viewerId,
       });
       return Response.json(ok(snapshot, requestId), { headers: responseHeaders(requestId) });
+    }
+    if (command.action === "status") {
+      const result = await broker.viewerStatus({
+        environmentId: command.environmentId,
+        chatId: command.chatId,
+        tabId: command.tabId,
+        viewerId,
+      });
+      return Response.json(ok(result, requestId), { headers: responseHeaders(requestId) });
+    }
+    if (command.action === "open") {
+      const result = await broker.viewerOpen({
+        environmentId: command.environmentId,
+        chatId: command.chatId,
+        viewerId,
+        ...(command.input === undefined ? {} : { input: command.input }),
+      });
+      return Response.json(ok(result, requestId), { headers: responseHeaders(requestId) });
     }
     const result = await broker.humanAction({
       environmentId: command.environmentId,

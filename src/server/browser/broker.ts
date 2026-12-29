@@ -51,6 +51,21 @@ export interface BrowserChannelScope {
   readonly chatId: string;
 }
 
+export interface BrowserViewerStatusInput extends BrowserChannelScope {
+  readonly tabId: string;
+  readonly viewerId: string;
+}
+
+export interface BrowserViewerStatusResult {
+  readonly status: BrowserAutomationStatus;
+  readonly controller: "agent" | "you" | "other" | "idle";
+}
+
+export interface BrowserViewerOpenInput extends BrowserChannelScope {
+  readonly viewerId: string;
+  readonly input?: unknown;
+}
+
 export interface BrowserTakeInput extends BrowserChannelScope {
   readonly tabId: string;
   readonly viewerId: string;
@@ -751,10 +766,9 @@ export class BrowserBroker {
         return result;
       }
       case "snapshot": {
-        const snapshot = z.union([
-          browserAutomationSnapshotSchema,
-          browserAutomationSnapshotMetadataSchema,
-        ]).parse(result);
+        const snapshot = z
+          .union([browserAutomationSnapshotSchema, browserAutomationSnapshotMetadataSchema])
+          .parse(result);
         this.applySnapshot(tab, snapshot);
         return result;
       }
@@ -1005,6 +1019,133 @@ export class BrowserBroker {
       });
     }
     return { chat, tab };
+  }
+
+  async viewerStatus(input: BrowserViewerStatusInput): Promise<BrowserViewerStatusResult> {
+    const epoch = this.syncEpoch();
+    const chat = this.chatState(input.environmentId, input.chatId);
+    const tab = chat.tabs.get(input.tabId);
+    if (!tab || tab.closing) {
+      throw new BrowserBrokerError(
+        {
+          operation: "status",
+          environmentId: input.environmentId,
+          chatId: input.chatId,
+          agentSessionId: input.viewerId,
+          generation: 0,
+          serverEpoch: epoch,
+          requestId: newId(ID_PREFIXES.request),
+          timeoutMs: HUMAN_ACTION_TIMEOUT_MS,
+          tabId: input.tabId,
+        },
+        {
+          tag: "BrowserAutomationTabNotFoundError",
+          message: `Browser tab ${input.tabId} was not found for status.`,
+        },
+      );
+    }
+    const hostAgent = tab.agentSessionId ?? `viewer:${input.viewerId}`;
+    const request: BrowserAutomationRequest = {
+      requestId: newId(ID_PREFIXES.request),
+      environmentId: tab.environmentId,
+      chatId: tab.chatId,
+      tabId: tab.tabId,
+      agentSessionId: hostAgent,
+      generation: tab.control.generation,
+      serverEpoch: epoch,
+      operation: "status",
+      input: {},
+      timeoutMs: SNAPSHOT_FRAME_TIMEOUT_MS,
+    };
+    const raw = await tab.control.observe(() =>
+      this.invokeHost(tab, request, {
+        operation: "status",
+        input: {},
+        agentSessionId: hostAgent,
+        tabId: tab.tabId,
+      }),
+    );
+    const status = browserAutomationStatusSchema.parse(raw);
+    await this.syncTabs(chat, status, tab.tabId);
+    tab.navStatus = navStatusFromStatus(status);
+    if (status.viewportSetting !== undefined) tab.viewport = status.viewportSetting;
+    if (status.colorScheme !== undefined) tab.colorScheme = status.colorScheme;
+    const summary = status.tabs?.find((candidate) => candidate.tabId === tab.tabId);
+    if (summary?.profileId !== undefined) tab.profileId = summary.profileId;
+    if (summary?.isolationKey !== undefined) tab.isolationKey = summary.isolationKey;
+    if (summary?.openerTabId !== undefined) tab.openerTabId = summary.openerTabId;
+    return {
+      status,
+      controller:
+        tab.control.controller === input.viewerId
+          ? "you"
+          : tab.control.controller === null
+            ? tab.agentSessionId?.startsWith("viewer:")
+              ? "idle"
+              : "agent"
+            : "other",
+    };
+  }
+
+  async viewerOpen(input: BrowserViewerOpenInput): Promise<BrowserViewerStatusResult> {
+    const epoch = this.syncEpoch();
+    const chat = this.chatState(input.environmentId, input.chatId);
+    const openInput = browserAutomationOpenInputSchema.parse(input.input ?? {});
+    const hostAgent = `viewer:${input.viewerId}`;
+    const request: BrowserAutomationRequest = {
+      requestId: newId(ID_PREFIXES.request),
+      environmentId: input.environmentId,
+      chatId: input.chatId,
+      ...(openInput.tabId === undefined ? {} : { tabId: openInput.tabId }),
+      agentSessionId: hostAgent,
+      generation: 0,
+      serverEpoch: epoch,
+      operation: "open",
+      input: openInput,
+      timeoutMs: HUMAN_ACTION_TIMEOUT_MS,
+    };
+    const raw = await this.invokeHostPlain(request, {
+      operation: "open",
+      input: openInput,
+      generation: 0,
+      ...(openInput.tabId === undefined ? {} : { tabId: openInput.tabId }),
+    });
+    const status = browserAutomationStatusSchema.parse(raw);
+    if (!status.tabId) {
+      throw new BrowserBrokerError(errorScopeFromRequest(request), {
+        tag: "BrowserAutomationTabNotFoundError",
+        message: "No browser tab was opened.",
+      });
+    }
+    const summary = status.tabs?.find((candidate) => candidate.tabId === status.tabId);
+    let tab = chat.tabs.get(status.tabId);
+    if (!tab) {
+      tab = this.addTab(chat, {
+        tabId: status.tabId,
+        agentSessionId: hostAgent,
+        serverEpoch: epoch,
+        navStatus: navStatusFromStatus(status),
+        ...(summary?.openerTabId === undefined ? {} : { openerTabId: summary.openerTabId }),
+        ...(status.viewportSetting === undefined ? {} : { viewport: status.viewportSetting }),
+        profileId: summary?.profileId ?? "default",
+        ...(summary?.isolationKey === undefined ? {} : { isolationKey: summary.isolationKey }),
+      });
+      this.touch(tab);
+      this.publishOpened(chat, tab);
+    } else {
+      this.applyStatus(tab, status);
+      this.publishNavigated(chat, tab);
+    }
+    await this.syncTabs(chat, status, tab.tabId);
+    return {
+      status,
+      controller:
+        tab.control.controller === input.viewerId
+          ? "you"
+          : tab.control.controller === null
+            ? "idle"
+            : "other",
+    };
   }
 
   async take(input: BrowserTakeInput): Promise<BrowserSessionSnapshot> {

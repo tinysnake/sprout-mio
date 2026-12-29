@@ -173,6 +173,8 @@ type ChatWorkspaceProps = {
   inspectorPersistent?: boolean;
   /** 详情屏开关；缺省按 inspector 是否提供判断，兼容开发 fixture。 */
   inspectorOpen?: boolean;
+  /** 桌面隐藏中栏聊天，让 inspector 占满列表右侧的主区域。 */
+  inspectorMaximized?: boolean;
   testId?: string;
 };
 
@@ -183,6 +185,7 @@ export function ChatWorkspace({
   selected,
   inspectorPersistent = false,
   inspectorOpen: inspectorOpenProp,
+  inspectorMaximized = false,
   testId = "chat-workspace",
 }: ChatWorkspaceProps) {
   const viewport = useViewportWidth();
@@ -200,6 +203,7 @@ export function ChatWorkspace({
     inspectorPreferred: preferred,
   });
   const showInspector = effectiveOpen;
+  const maximized = inspectorMaximized && effectiveOpen && !layout.split;
   const style = {
     "--chat-list-width": `${layout.listWidth}px`,
     "--chat-inspector-width": `${layout.inspectorWidth ?? 0}px`,
@@ -211,13 +215,16 @@ export function ChatWorkspace({
         data-testid={testId}
         data-layout={layout.split ? "split" : "columns"}
         data-inspector-open={effectiveOpen || undefined}
+        data-inspector-maximized={maximized || undefined}
         style={style}
         className={cn(
           "flex min-h-0 min-w-0 flex-1 overflow-hidden bg-background",
           !layout.split && "grid",
           !layout.split &&
             (effectiveOpen
-              ? "grid-cols-[var(--chat-list-width)_minmax(0,1fr)_var(--chat-inspector-width)]"
+              ? maximized
+                ? "grid-cols-[var(--chat-list-width)_minmax(0,1fr)]"
+                : "grid-cols-[var(--chat-list-width)_minmax(0,1fr)_var(--chat-inspector-width)]"
               : "grid-cols-[var(--chat-list-width)_minmax(0,1fr)]"),
         )}
       >
@@ -237,6 +244,7 @@ export function ChatWorkspace({
             "flex min-h-0 min-w-0 flex-col max-desktop:flex-1",
             !selected && "max-desktop:hidden",
             effectiveOpen && "max-desktop:hidden",
+            maximized && "hidden",
           )}
         >
           {chat}
@@ -245,10 +253,10 @@ export function ChatWorkspace({
           <aside
             id="info-hub"
             data-testid="chat-inspector"
-            aria-label="会话详情"
+            aria-label={maximized ? "浏览器" : "会话详情"}
             className="relative flex min-h-0 min-w-0 flex-col border-border bg-secondary max-desktop:flex-1 desktop:border-l"
           >
-            {!layout.split && layout.inspectorWidth !== null && (
+            {!layout.split && !maximized && layout.inspectorWidth !== null && (
               <InspectorResizeHandle
                 width={layout.inspectorWidth}
                 max={layout.inspectorMax}

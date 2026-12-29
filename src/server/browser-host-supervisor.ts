@@ -164,7 +164,7 @@ export class LocalBrowserHostClient {
     if (this.starting) return this.starting;
     if (this.closed)
       return Promise.reject(new BrowserHostUnavailableError("The browser host client is closed."));
-    const startupTimeoutMs = this.options.startupTimeoutMs ?? 15_000;
+    const startupTimeoutMs = this.options.startupTimeoutMs ?? 120_000;
     const starting = new Promise<BrowserHostHello>((resolveStart, rejectStart) => {
       let settled = false;
       let child: ChildProcessWithoutNullStreams;
@@ -266,9 +266,7 @@ export class LocalBrowserHostClient {
           }
           if (hello.environmentId !== this.options.environmentId) {
             failConnection(
-              new BrowserHostUnavailableError(
-                "The browser host reported a different environment.",
-              ),
+              new BrowserHostUnavailableError("The browser host reported a different environment."),
             );
             return;
           }
@@ -288,7 +286,9 @@ export class LocalBrowserHostClient {
             hello.serverEpoch !== this.options.serverEpoch
           ) {
             failConnection(
-              new BrowserHostUnavailableError("The browser host reported a different server epoch."),
+              new BrowserHostUnavailableError(
+                "The browser host reported a different server epoch.",
+              ),
             );
             return;
           }

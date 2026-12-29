@@ -840,4 +840,40 @@ describe("Browser channel transport", () => {
     expect(released.ok).toBe(true);
     expect(released.data.generation).toBe(2);
   });
+
+  it("reads viewer status without taking control and reports the controller", async () => {
+    const { broker, open } = harness();
+    const tabId = tabIdOf(await open());
+    const command = (action: string) =>
+      new Request("http://localhost/api/browser/events", {
+        method: "POST",
+        headers: {
+          [REQUEST_ID_HEADER]: "req-status",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify({ environmentId, chatId, tabId, action }),
+      });
+    const options = {
+      broker,
+      authorize: async () => ({ ok: true as const, viewerId: "viewer-a" }),
+      requireTrustedOrigin: false,
+    };
+
+    const before = await browserCommandResponse(command("status"), options);
+    const beforeBody = await before.json();
+    expect(before.status).toBe(200);
+    expect(beforeBody.ok).toBe(true);
+    expect(beforeBody.data).toMatchObject({
+      controller: "agent",
+      status: { tabId, url: "https://example.com/" },
+    });
+
+    await browserCommandResponse(command("take"), options);
+    const taken = await (await browserCommandResponse(command("status"), options)).json();
+    expect(taken.data).toMatchObject({ controller: "you", status: { tabId } });
+
+    await browserCommandResponse(command("release"), options);
+    const released = await (await browserCommandResponse(command("status"), options)).json();
+    expect(released.data).toMatchObject({ controller: "agent", status: { tabId } });
+  });
 });

@@ -245,8 +245,7 @@ function signalGroup(pid: number, signal: NodeJS.Signals) {
   } catch {
     try {
       process.kill(pid, signal);
-    } catch {
-    }
+    } catch {}
   }
 }
 
@@ -270,8 +269,7 @@ function findExistingHeadlessShell(): string | null {
         const candidate = join(base, platformDirectory, browserExecutableName(process.platform));
         try {
           if (statSync(candidate).isFile()) return candidate;
-        } catch {
-        }
+        } catch {}
       }
     }
   }
@@ -629,6 +627,35 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       ),
     ).toBe("upload-me.txt");
 
+    await host.request(
+      "upload",
+      {
+        locator: "#file",
+        files: [
+          {
+            name: "remote-upload.txt",
+            mimeType: "text/plain",
+            dataBase64: Buffer.from("remote-content").toString("base64"),
+          },
+        ],
+      },
+      { tabId },
+    );
+    expect(
+      await host.request(
+        "evaluate",
+        { expression: "document.querySelector('#file').files[0]?.name" },
+        { tabId },
+      ),
+    ).toBe("remote-upload.txt");
+    expect(
+      await host.request(
+        "evaluate",
+        { expression: "document.querySelector('#file').files[0]?.text()" },
+        { tabId },
+      ),
+    ).toBe("remote-content");
+
     await host.request("click", { locator: "#file" }, { tabId });
     const chooserStatus = browserAutomationStatusSchema.parse(
       await poll(
@@ -638,7 +665,25 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       ),
     );
     expect(chooserStatus.fileChooser).toMatchObject({ multiple: true });
-    await host.request("upload", { paths: [uploadPath] }, { tabId });
+    await host.request(
+      "upload",
+      {
+        files: [
+          {
+            name: "chooser-upload.txt",
+            dataBase64: Buffer.from("chooser-content").toString("base64"),
+          },
+        ],
+      },
+      { tabId },
+    );
+    expect(
+      await host.request(
+        "evaluate",
+        { expression: "document.querySelector('#file').files[0]?.name" },
+        { tabId },
+      ),
+    ).toBe("chooser-upload.txt");
 
     await host.request("click", { locator: "#download" }, { tabId });
     const downloadStatus = browserAutomationStatusSchema.parse(
@@ -889,8 +934,7 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       () => Promise.resolve(host.groupAlive()),
       (alive) => !alive,
       5_000,
-    ).catch(() => {
-    });
+    ).catch(() => {});
     expect(host.groupAlive()).toBe(false);
 
     expect(existsSync(join(runtimeRoot, "downloads"))).toBe(false);
