@@ -52,7 +52,7 @@ const descriptions: Record<ToolName, string> = {
   sprout_resource_takeover:
     "当前 Crew lead 在不经原 worker 同意的情况下把 Machine 资源改派给自己或另一名同 Crew 运行中的 worker。旧授权先冻结，待远端执行排空后新目标才获得授权；重复调用按 clientRequestId 去重。",
   sprout_lease_acquire:
-    "申请当前 Project 内工作空间的租约。省略 environmentId 会新建一个工作空间（worktree / container / localmachine），沿用已有空闲工作空间的 environmentId 会重新打开它；expectedGeneration 省略时按当前代次。空闲分身也可持有。",
+    "申请当前 Project 内工作空间的租约。worktree / container 省略 environmentId 会新建一个工作空间，沿用已有空闲工作空间的 environmentId 会重新打开它；localmachine 每个 Project 只有一个固定句柄，省略或给出它的句柄都申请同一个本机工作空间，给别的句柄会冲突。expectedGeneration 省略时按当前代次。空闲分身也可持有。",
   sprout_lease_list:
     "列出当前 Project 内全部工作空间：environmentId 句柄、kind、租约状态与持有者、资源状态。用来找到之前 Agent 留下的工作空间并用同一 environmentId 再次 acquire。不申请租约、不创建资源。",
   sprout_lease_release:

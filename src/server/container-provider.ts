@@ -70,6 +70,7 @@ export type ContainerProvision = {
   containerId: string;
   volumeName: string;
   workDirectory: string;
+  providerRef: ContainerProviderRef;
 };
 
 export type ContainerSettings = {
@@ -436,25 +437,39 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
     const inspection = inspectContainer(ref.containerId);
     if (inspection) {
       assertRefIdentity(inspection, ref);
-      if (!inspection.State.Running) startContainer(ref.containerId);
-      if (repository) prepareContainerRepository(ref, repository);
-      claimBoundary(key, target.hostId, `container:${ref.containerId}`, now);
-      db.update(environmentResource)
-        .set({ state: "ready", providerRef: { ...ref, workDirectory }, changedAt: now })
-        .where(
-          and(
-            eq(environmentResource.projectId, key.projectId),
-            eq(environmentResource.environmentId, key.environmentId),
-            eq(environmentResource.incarnation, live.incarnation),
-          ),
-        )
-        .run();
+      const started = !inspection.State.Running;
+      if (started) startContainer(ref.containerId);
+      const nextRef = { ...ref, workDirectory };
+      try {
+        if (repository) prepareContainerRepository(ref, repository);
+        claimBoundary(key, target.hostId, `container:${ref.containerId}`, now);
+        db.update(environmentResource)
+          .set({ state: "ready", providerRef: nextRef, changedAt: now })
+          .where(
+            and(
+              eq(environmentResource.projectId, key.projectId),
+              eq(environmentResource.environmentId, key.environmentId),
+              eq(environmentResource.incarnation, live.incarnation),
+            ),
+          )
+          .run();
+      } catch (error) {
+        if (started) {
+          try {
+            stopContainer(ref.containerId);
+          } catch {
+            // Preserve the original failure.
+          }
+        }
+        throw error;
+      }
       return {
         incarnation: live.incarnation,
         created: false,
         containerId: ref.containerId,
         volumeName: ref.volumeName,
         workDirectory,
+        providerRef: nextRef,
       };
     }
     // Confirmed absence. The old boundary names the dead container and the old volume
@@ -544,7 +559,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
         changedAt: now,
       })
       .run();
-    return { incarnation, created: true, containerId, volumeName, workDirectory };
+    return { incarnation, created: true, containerId, volumeName, workDirectory, providerRef: ref };
   } catch (error) {
     if (containerId !== null) {
       try {
@@ -1039,6 +1054,30 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
       .where(and(eq(localExecution.id, entry.id), isNull(localExecution.terminalAt)))
       .run();
   }
+}
+
+/** Removes artifacts created by a failed acquire: only that new container and its volume. */
+export function discardProvisionedContainerArtifacts(ref: ContainerProviderRef): void {
+  const inspection = inspectContainer(ref.containerId);
+  if (inspection) {
+    assertRefIdentity(inspection, ref);
+    stopContainer(ref.containerId);
+    removeContainer(ref.containerId);
+  }
+  removeVolume(ref.volumeName);
+}
+
+/** Restores a reopened retained container to stopped after a failed acquire. */
+export function restoreRetainedContainer(ref: ContainerProviderRef): void {
+  let inspection: ContainerInspection | null;
+  try {
+    inspection = inspectContainer(ref.containerId);
+  } catch {
+    return;
+  }
+  if (!inspection) return;
+  assertRefIdentity(inspection, ref);
+  if (inspection.State.Running) stopContainer(ref.containerId);
 }
 
 /**

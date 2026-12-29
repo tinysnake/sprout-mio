@@ -31,15 +31,47 @@ export function ensureTestEnvironment(
       "INSERT OR IGNORE INTO environment_host(id,scope,machine_id,identity_key,created_at,updated_at) VALUES (?,'worker',?,?,?,?)",
     )
     .run(hostId, input.machineId, `machine:${input.machineId}`, now, now);
-  sqlite
-    .prepare(
-      "INSERT OR IGNORE INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES (?,?,'remote_machine',?,'worker',?)",
-    )
-    .run(input.projectId, environmentId, hostId, now);
-  sqlite
-    .prepare(
-      "INSERT OR IGNORE INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at) VALUES (?,?,'remote_machine',?,'',1,'{}',?,?)",
-    )
-    .run(input.projectId, environmentId, input.createdBy, now, now);
+  const environmentHasProject =
+    (
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM pragma_table_info('environment') WHERE name='project_id'",
+        )
+        .get() as { n: number }
+    ).n > 0;
+  if (environmentHasProject) {
+    sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES (?,?,'remote_machine',?,'worker',?)",
+      )
+      .run(input.projectId, environmentId, hostId, now);
+  } else {
+    sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO environment(id,kind,host_id,host_scope,created_at) VALUES (?,'remote_machine',?,'worker',?)",
+      )
+      .run(environmentId, hostId, now);
+  }
+  const oldProjectEnvironment =
+    (
+      sqlite
+        .prepare(
+          "SELECT COUNT(*) AS n FROM pragma_table_info('project_environment') WHERE name='active_kind'",
+        )
+        .get() as { n: number }
+    ).n > 0;
+  if (oldProjectEnvironment) {
+    sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO project_environment(project_id,environment_id,kind,active_kind,slot_key,created_by,description,revision,config,attached_at,retired_at,updated_at) VALUES (?,?,'remote_machine','remote_machine',?,?,'',1,'{}',?,NULL,?)",
+      )
+      .run(input.projectId, environmentId, input.machineId, input.createdBy, now, now);
+  } else {
+    sqlite
+      .prepare(
+        "INSERT OR IGNORE INTO project_environment(project_id,environment_id,kind,created_by,description,revision,config,attached_at,updated_at) VALUES (?,?,'remote_machine',?,'',1,'{}',?,?)",
+      )
+      .run(input.projectId, environmentId, input.createdBy, now, now);
+  }
   return environmentId;
 }

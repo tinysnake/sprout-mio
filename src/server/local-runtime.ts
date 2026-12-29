@@ -183,6 +183,10 @@ export type LocalProvision = {
   created: boolean;
   /** Worktree only: retained content in the checkout that the next acquire must see. */
   dirty?: boolean;
+  /** Worktree only: true when an existing valid checkout was adopted rather than created. */
+  adopted?: boolean;
+  /** Captured provider ref for rollback cleanup without consulting rolled-back rows. */
+  providerRef?: Record<string, unknown>;
 };
 
 /**
@@ -204,10 +208,12 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   let root: string;
   let providerExtra: Record<string, unknown> | undefined;
   let dirty: boolean | undefined;
+  let adopted: boolean | undefined;
   if (kind === "worktree") {
     const prepared = provisionWorktree(key);
     root = prepared.root;
     dirty = prepared.dirty;
+    adopted = prepared.adopted;
     providerExtra = {
       kind: "worktree",
       projectId: key.projectId,
@@ -257,19 +263,28 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   const hadLiveResource = latestResource(key).some(
     (row) => row.state === "creating" || row.state === "ready" || row.state === "retained",
   );
+  const capturedRef = { ...providerExtra, root, realRoot };
   try {
     retirePreviousLocalRoot(key, realRoot, now);
     claimBoundary(key, hostId, realRoot, now);
     const resource = claimResource(key, root, realRoot, now, providerExtra);
-    return { root, realRoot, incarnation: resource.incarnation, created: resource.created, dirty };
+    return {
+      root,
+      realRoot,
+      incarnation: resource.incarnation,
+      created: resource.created,
+      dirty,
+      ...(adopted === undefined ? {} : { adopted }),
+      providerRef: capturedRef,
+    };
   } catch (error) {
-    if (kind === "worktree" && !hadLiveResource) {
+    if (kind === "worktree" && !hadLiveResource && adopted === false) {
       try {
         releaseWorktree({
           projectId: key.projectId,
           environmentId: key.environmentId,
           policy: "force_remove",
-          providerRef: { ...providerExtra, realRoot },
+          providerRef: capturedRef,
         });
       } catch {
         // Preserve the original failure; the database transaction rolls back.
@@ -277,6 +292,19 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
     }
     throw error;
   }
+}
+
+/** Removes a checkout this acquire created; never called for an adopted checkout. */
+export function discardProvisionedWorktree(
+  key: TargetKey,
+  providerRef: Record<string, unknown>,
+): void {
+  releaseWorktree({
+    projectId: key.projectId,
+    environmentId: key.environmentId,
+    policy: "force_remove",
+    providerRef,
+  });
 }
 
 function retirePreviousLocalRoot(key: TargetKey, realRoot: string, now: Date): void {

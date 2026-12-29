@@ -29,6 +29,8 @@ export type WorktreeProvision = {
   branch: string;
   sourceCommonDir: string;
   dirty: boolean;
+  /** True when an existing valid checkout was adopted instead of created by this call. */
+  adopted: boolean;
 };
 
 export type WorktreeReleasePolicy = "keep" | "force_remove";
@@ -220,7 +222,7 @@ function reconcileWorktree(input: {
   root: string;
   branch: string;
   commit: string;
-}): void {
+}): boolean {
   git(input.base, ["worktree", "prune"]);
   const entry = listWorktrees(input.base).find(
     (candidate) => canonicalPath(candidate.path) === canonicalPath(input.root),
@@ -239,7 +241,7 @@ function reconcileWorktree(input: {
     if (branch !== input.branch) {
       throw new LocalProviderError("conflict", `worktree 检出的分支不是 ${input.branch}`);
     }
-    return;
+    return true;
   }
   if (existsSync(input.root)) {
     // A pruned admin record can still be rebuilt from the linked tree's own `.git` file.
@@ -247,7 +249,7 @@ function reconcileWorktree(input: {
     const repaired = listWorktrees(input.base).find(
       (candidate) => canonicalPath(candidate.path) === canonicalPath(input.root),
     );
-    if (repaired && isValidWorktree(input.root, input.base)) return;
+    if (repaired && isValidWorktree(input.root, input.base)) return true;
     if (!isEmptyDirectory(input.root)) {
       throw new LocalProviderError("conflict", "worktree 目录存在但不是有效的 linked worktree");
     }
@@ -259,6 +261,7 @@ function reconcileWorktree(input: {
   } else {
     git(input.base, ["worktree", "add", "-b", input.branch, input.root, input.commit]);
   }
+  return false;
 }
 
 /** Dirty means tracked, staged, untracked or ignored content exists; all of it blocks removal. */
@@ -299,7 +302,7 @@ export function provisionWorktree(input: {
         ? worktreeRootFor(input.projectId, input.environmentId)
         : join(projectRoot, `source-${revision}`, input.environmentId, "worktree");
     const branch = worktreeBranchFor(input.projectId, input.environmentId);
-    reconcileWorktree({ base, root, branch, commit: checkout.commit });
+    const adopted = reconcileWorktree({ base, root, branch, commit: checkout.commit });
     const realRoot = canonicalPath(root);
     return {
       projectId: input.projectId,
@@ -309,6 +312,7 @@ export function provisionWorktree(input: {
       branch,
       sourceCommonDir: commonDir,
       dirty: worktreeDirty(root),
+      adopted,
     };
   });
 }

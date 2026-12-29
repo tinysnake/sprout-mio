@@ -67,17 +67,18 @@ import {
   localBinding,
 } from "../domain/environment";
 import {
-  destroyLocalTarget,
+  discardProvisionedWorktree,
   drainLocalTarget,
   provisionLocalTarget,
   releaseLocalTarget,
 } from "./local-runtime";
 import {
   ContainerProviderError,
-  destroyContainerTarget,
+  discardProvisionedContainerArtifacts,
   drainContainerTarget,
   provisionContainerTarget,
   releaseContainerTarget,
+  restoreRetainedContainer,
 } from "./container-provider";
 import { LocalProviderError } from "./local-sandbox";
 import { hasNoticeCause, insertRevokeNotice } from "./notices";
@@ -966,13 +967,33 @@ export function completeLeaseMutation(key: LeaseKey, now: Date, emitNotice = tru
   resolveLeaseContention({ projectId: key.projectId, environmentId: key.environmentId, now });
   if (emitNotice) revokeNotice(completed, previousHolder, executions, "confirmed", now);
 }
+/** Provider cleanup that must run only after the enclosing SQLite transaction failed. */
+export type LeaseCleanupPlan = { run?: () => void };
+
 function mutate(
   raw: LeaseMutationInput,
   ctx: MachineContext | AgentRemoteContext,
+  cleanupPlan?: LeaseCleanupPlan,
 ): LeaseMutationView {
-  return sqlite.inTransaction
-    ? mutateLeaseInTransaction(raw, ctx)
-    : sqlite.transaction(() => mutateLeaseInTransaction(raw, ctx)).immediate();
+  const nested = sqlite.inTransaction;
+  const plan = cleanupPlan ?? {};
+  const runCleanup = () => {
+    const fn = plan.run;
+    plan.run = undefined;
+    if (!fn) return;
+    try {
+      fn();
+    } catch {
+      // Cleanup failure never masks the original error; the database transaction is rolled back.
+    }
+  };
+  try {
+    if (nested) return mutateLeaseInTransaction(raw, ctx, false, plan);
+    return sqlite.transaction(() => mutateLeaseInTransaction(raw, ctx, false, plan)).immediate();
+  } catch (error) {
+    if (!nested) runCleanup();
+    throw error;
+  }
 }
 const DEFAULT_MAX_LEASES = 4;
 
@@ -1064,6 +1085,7 @@ function mutateLeaseInTransaction(
   raw: LeaseMutationInput,
   ctx: MachineContext | AgentRemoteContext,
   membershipRemoval = false,
+  cleanupPlan?: LeaseCleanupPlan,
 ): LeaseMutationView {
   const input = leaseMutationInputSchema.parse(raw);
   if (input.action === "reclaim") {
@@ -1244,22 +1266,34 @@ function mutateLeaseInTransaction(
   const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
   const supervisorTarget =
     targetKind === "localmachine" || targetKind === "worktree" || targetKind === "container";
-  let provisioned: {
-    targetKind: "localmachine" | "worktree" | "container";
-    created: boolean;
-  } | null = null;
-  try {
+  const runBody = (): LeaseMutationView => {
     if (input.action === "acquire" && !noop) {
       // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
       let localIncarnation: number | null = null;
       if (supervisorTarget) {
         try {
-          const provision =
-            targetKind === "container"
-              ? provisionContainerTarget(key, ctx.now)
-              : provisionLocalTarget(key, ctx.now);
-          localIncarnation = provision.incarnation;
-          provisioned = { targetKind, created: provision.created };
+          if (targetKind === "container") {
+            const provision = provisionContainerTarget(key, ctx.now);
+            localIncarnation = provision.incarnation;
+            const ref = provision.providerRef;
+            if (cleanupPlan)
+              cleanupPlan.run = provision.created
+                ? () => discardProvisionedContainerArtifacts(ref)
+                : () => restoreRetainedContainer(ref);
+          } else {
+            const provision = provisionLocalTarget(key, ctx.now);
+            localIncarnation = provision.incarnation;
+            if (
+              targetKind === "worktree" &&
+              provision.created &&
+              provision.adopted === false &&
+              provision.providerRef &&
+              cleanupPlan
+            ) {
+              const ref = provision.providerRef;
+              cleanupPlan.run = () => discardProvisionedWorktree(key, ref);
+            }
+          }
         } catch (error) {
           throw localLeaseError(error);
         }
@@ -1403,26 +1437,14 @@ function mutateLeaseInTransaction(
       })
       .run();
     return mutationView(db.select().from(leaseMutation).where(eq(leaseMutation.id, id)).get()!);
-  } catch (error) {
-    if (provisioned) {
-      try {
-        if (provisioned.targetKind === "container") {
-          if (provisioned.created) destroyContainerTarget(key, ctx.now);
-          else releaseContainerTarget(key, ctx.now);
-        } else if (provisioned.targetKind === "worktree" && provisioned.created) {
-          destroyLocalTarget(key, ctx.now);
-        }
-      } catch {
-        // 清理失败不覆盖原始错误；事务回滚仍会还原数据库记录。
-      }
-    }
-    throw error;
-  }
+  };
+  return runBody();
 }
 export const acquireLease = (
   input: Extract<LeaseMutationInput, { action: "acquire" }>,
   ctx: AgentRemoteContext,
-) => mutate(input, ctx);
+  cleanupPlan?: LeaseCleanupPlan,
+) => mutate(input, ctx, cleanupPlan);
 export const releaseLease = (
   input: Extract<LeaseMutationInput, { action: "release" }>,
   ctx: AgentRemoteContext,

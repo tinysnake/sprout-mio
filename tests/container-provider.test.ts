@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
@@ -596,6 +596,51 @@ test("acquire without environmentId creates a workspace, release retains it, a l
     },
     ctx,
   );
+});
+
+function dockerFileCount(directory: "containers" | "volumes"): number {
+  return readdirSync(join(dockerState, directory)).filter((name) => name.endsWith(".json")).length;
+}
+
+test("a failed first acquire removes the container and volume it created", () => {
+  const value = seed("container-failed-first-acquire");
+  const containersBefore = dockerFileCount("containers");
+  const volumesBefore = dockerFileCount("volumes");
+  sqlite.exec(
+    "CREATE TRIGGER fail_acquire_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected acquire receipt failure'); END",
+  );
+  try {
+    assert.throws(() => acquire(value, 0), /injected acquire receipt failure/);
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_acquire_receipt");
+  }
+  assert.equal(resource(value.environmentId), undefined);
+  assert.equal(dockerFileCount("containers"), containersBefore);
+  assert.equal(dockerFileCount("volumes"), volumesBefore);
+  assert.equal(
+    getLease({ projectId: value.projectId, environmentId: value.environmentId }, value.ctx).lease
+      .state,
+    "free",
+  );
+});
+
+test("a failed reopen leaves the retained container stopped, not running", () => {
+  const value = seed("container-failed-reopen");
+  const first = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  const freed = release(value, first);
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  sqlite.exec(
+    "CREATE TRIGGER fail_reopen_receipt BEFORE INSERT ON lease_mutation WHEN NEW.action='acquire' BEGIN SELECT RAISE(ABORT,'injected reopen receipt failure'); END",
+  );
+  try {
+    assert.throws(() => acquire(value, freed), /injected reopen receipt failure/);
+  } finally {
+    sqlite.exec("DROP TRIGGER fail_reopen_receipt");
+  }
+  assert.equal(resource(value.environmentId)!.state, "retained");
+  assert.equal(fakeContainer(ref.containerId).running, false);
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
 });
 
 test("explicit destroy removes the volume left by a lost container", () => {
