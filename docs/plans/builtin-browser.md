@@ -72,6 +72,8 @@ agent 请求沿用 sprout remote tool 流程，身份和 Project 由 run grant �
 
 验证使用真实 `chrome-headless-shell` 和真实测试页面。覆盖启动和退出、上下文隔离、沙箱和缺库诊断、snapshot 掩码、严格定位器、动作、evaluate、CDP、上传下载、录制和残留进程检查。
 
+PR 2 对 PR 3 / PR 5 的交接：产物是 `dist/browser-host/main.js`（`pnpm browser-host:build`），只通过父进程 stdio JSONL 通信，消息为 `hello` / `setup` / `response` 请求协议与 `request` / `shutdown` 客户端协议；本地 supervisor 客户端位于 `src/server/browser-host-supervisor.ts`。启动参数和 env 包括 `--environment-id` / `SPROUT_ENVIRONMENT_ID`、`--runtime-root` / `SPROUT_BROWSER_HOST_RUNTIME_ROOT`、`--executable` / `SPROUT_BROWSER_HOST_EXECUTABLE`（测试与安装器显式路径）、`--sandbox-disable` / `SPROUT_BROWSER_SANDBOX=0`、`--no-install` / `SPROUT_BROWSER_HOST_NO_INSTALL=1`、`--host-version`、`--server-epoch`。默认 runtime 根为 `<SPROUT_ENVIRONMENT_ROOT>/<environmentId>/browser`。PR 5 实现设置诊断中的 `sprout-worker browser setup` 命令（不得用 sudo 或安装系统包；只能使用 sprout runtime 目录内安装的固定版本 chrome-headless-shell 与宿主用户权限可完成的配置）；root 用户启动时除非显式 `SPROUT_BROWSER_SANDBOX=0` 否则拒绝沙箱启动，缺库与 AppArmor userns 限制返回对应 `setup.need`。
+
 ### PR 3 Browser session service
 
 实现 server 侧 BrowserBroker、tab 管理、所有权队列、generation 和 `serverEpoch`，以及画面帧和事件通道。移植 T3 `PreviewManager`、`SessionControl`、`PreviewAgentActivity`、`PreviewAutomationBroker` 的服务部分，适配为 environment 路由。画面和输入传输先做 SSE 加 POST 与 WebSocket 的最小原型，再按结果接入，不复用 `/api/events` 变更流。
