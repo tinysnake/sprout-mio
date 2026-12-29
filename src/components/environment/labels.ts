@@ -9,7 +9,7 @@ export const ENVIRONMENT_KIND_OPTIONS: { value: EnvironmentKind; label: string; 
   {
     value: "localmachine",
     label: "本机",
-    hint: "在运行 Web 的主机上隔离执行；macOS 使用 sandbox-exec。",
+    hint: "在运行 Web 的主机上隔离执行；macOS 使用 sandbox-exec，Linux 使用 bubblewrap + seccomp。",
   },
   {
     value: "container",

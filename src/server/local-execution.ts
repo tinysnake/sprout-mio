@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, mkdirSync, openSync, statSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
@@ -40,12 +40,11 @@ import {
   registerLocalProcess,
   removeSandboxProfile,
   resolveRootRelativePath,
-  sandboxExecPath,
+  sandboxLaunch,
   signalProcessGroup,
   startTokenOf,
   unregisterLocalProcess,
   writeRootRelative,
-  writeSandboxProfile,
 } from "./local-sandbox";
 import { environmentHealth, localRootBase, readyLocalRoot } from "./local-runtime";
 import { execContainer, spawnContainerExec } from "./container-runtime";
@@ -177,7 +176,12 @@ function findExecution(input: { projectId: string; environmentId: string; execut
 }
 
 type SupervisorTarget =
-  | { kind: "localmachine" | "worktree"; incarnation: number; realRoot: string }
+  | {
+      kind: "localmachine" | "worktree";
+      incarnation: number;
+      realRoot: string;
+      worktreeBase?: string;
+    }
   | { kind: "container"; incarnation: number; containerId: string; workDirectory: string };
 
 function assertSupervisorTarget(key: { projectId: string; environmentId: string }): void {
@@ -210,6 +214,7 @@ function resolveSupervisorTarget(key: {
     kind: kind === "worktree" ? "worktree" : "localmachine",
     incarnation: ready.incarnation,
     realRoot: ready.realRoot,
+    worktreeBase: ready.worktreeBase,
   };
 }
 
@@ -527,7 +532,7 @@ export async function runLocalExecution(executionId: string): Promise<void> {
       if (target.kind === "container") {
         runContainerShell(row, target, operation);
       } else {
-        runShell(row, target.realRoot, operation);
+        runShell(row, target, operation);
       }
       return;
     }
@@ -814,9 +819,10 @@ function runImmediate(
 
 function runShell(
   row: LocalExecution,
-  realRoot: string,
+  target: Extract<SupervisorTarget, { kind: "localmachine" | "worktree" }>,
   operation: Extract<RemoteOperation, { kind: "shell" }>,
 ): void {
+  const realRoot = target.realRoot;
   const cwd =
     operation.cwd === undefined ? realRoot : resolveRootRelativePath(realRoot, operation.cwd);
   if (!statSync(cwd).isDirectory()) {
@@ -824,19 +830,19 @@ function runShell(
   }
   const tmp = join(realRoot, ".tmp");
   mkdirSync(tmp, { recursive: true, mode: 0o700 });
-  const profile = writeSandboxProfile(
-    realRoot,
-    localRootBase(),
-    `${row.environmentId}-${row.incarnation}-${row.id}`,
-  );
-  const child = spawn(sandboxExecPath(), ["-f", profile, "/bin/sh", "-c", operation.command], {
+  const nodeBin = join(dirname(dirname(process.execPath)), "bin");
+  const basePath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
+  const launch = sandboxLaunch({
+    root: realRoot,
+    base: localRootBase(),
+    name: `${row.environmentId}-${row.incarnation}-${row.id}`,
+    command: operation.command,
     cwd,
-    detached: true,
-    stdio: ["ignore", "pipe", "pipe"],
+    worktreeBase: target.worktreeBase,
     // The supervisor's environment contains credentials and database URLs.
     // A leased shell gets only what a normal non-interactive process needs.
     env: {
-      PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+      PATH: `${nodeBin}:${basePath}`,
       HOME: realRoot,
       TMPDIR: tmp,
       LANG: process.env.LANG ?? "en_US.UTF-8",
@@ -845,8 +851,33 @@ function runShell(
       SHELL: "/bin/sh",
     },
   });
+  const cleanup = () => {
+    for (const path of launch.cleanupPaths) removeSandboxProfile(path);
+  };
+  const seccompFd =
+    launch.seccompPath === undefined ? undefined : openSync(launch.seccompPath, "r");
+  let child: ReturnType<typeof spawn>;
+  try {
+    child = spawn(launch.exec, launch.args, {
+      cwd,
+      detached: true,
+      stdio:
+        seccompFd === undefined
+          ? ["ignore", "pipe", "pipe"]
+          : ["ignore", "pipe", "pipe", seccompFd],
+      env: launch.env,
+    });
+  } catch (error) {
+    cleanup();
+    throw error;
+  } finally {
+    if (seccompFd !== undefined) closeSync(seccompFd);
+  }
   const pid = child.pid;
-  if (pid === undefined) throw new LocalProviderError("machine_unavailable", "无法启动本机进程");
+  if (pid === undefined) {
+    cleanup();
+    throw new LocalProviderError("machine_unavailable", "无法启动本机进程");
+  }
   const startToken = startTokenOf(pid) ?? "";
   db.update(localExecution)
     .set({ state: "running", pid, pidStart: startToken, processGroupId: pid })
@@ -865,14 +896,14 @@ function runShell(
   const stderr: Buffer[] = [];
   let stdoutTruncated = false;
   let stderrTruncated = false;
-  child.stdout.on("data", (chunk: Buffer) => {
+  child.stdout?.on("data", (chunk: Buffer) => {
     stdoutTruncated = appendChunk(stdout, chunk, STDOUT_LIMIT) || stdoutTruncated;
   });
-  child.stderr.on("data", (chunk: Buffer) => {
+  child.stderr?.on("data", (chunk: Buffer) => {
     stderrTruncated = appendChunk(stderr, chunk, STDERR_LIMIT) || stderrTruncated;
   });
   child.on("error", () => {
-    removeSandboxProfile(profile);
+    cleanup();
     finalize(row.id, {
       state: "failed",
       failureReason: "executor_error",
@@ -881,7 +912,7 @@ function runShell(
     });
   });
   child.on("close", (code) => {
-    removeSandboxProfile(profile);
+    cleanup();
     const current = db.select().from(localExecution).where(eq(localExecution.id, row.id)).get();
     if (!current || current.terminalAt !== null) {
       unregisterLocalProcess(row.id);

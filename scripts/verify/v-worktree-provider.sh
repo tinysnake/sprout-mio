@@ -9,9 +9,14 @@ export NODE_ENV=test
 export NO_PROXY=localhost,127.0.0.1
 export no_proxy="$NO_PROXY"
 node --import tsx src/db/migrate.ts
-if command -v sandbox-exec >/dev/null 2>&1; then
+if node --import tsx --input-type=module -e 'import { containmentStatus } from "./src/server/local-sandbox"; const status = containmentStatus(); if (!status.available) { console.error(status.detail); process.exit(77); }'; then
   pnpm exec vp test run tests/worktree-provider.test.ts
   printf 'PASS worktree provider base clone, broker lock, dirty retention, repair and confinement\n'
 else
-  printf 'SKIP worktree provider: containment unavailable\n'
+  rc=$?
+  if [ "$rc" = 77 ]; then
+    printf 'SKIP worktree provider: containment unavailable\n'
+    exit 77
+  fi
+  exit "$rc"
 fi

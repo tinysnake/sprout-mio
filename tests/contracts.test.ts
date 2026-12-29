@@ -241,6 +241,7 @@ describe("配置边界", () => {
       SPROUT_REPO_MAX_BYTES: 2 * 1024 * 1024 * 1024,
       SPROUT_ENVIRONMENT_ROOT: join(homedir(), ".local", "share", "sprout-mio", "environments"),
       SPROUT_SANDBOX_EXEC: "/usr/bin/sandbox-exec",
+      SPROUT_BWRAP_EXEC: "/usr/bin/bwrap",
       DATABASE_URL: "./data/sprout.sqlite",
 
       APP_ORIGIN: "http://localhost:3000",
