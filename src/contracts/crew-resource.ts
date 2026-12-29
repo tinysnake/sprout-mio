@@ -18,6 +18,40 @@ export const crewResourceRequestSchema = crewResourceScopeSchema
     clientRequestId: z.string().min(1).max(256),
   })
   .strict();
+const nonEmptyString = z.string().min(1);
+const optionalPositiveInt = z.number().int().positive().nullable();
+
+/** 服务端 `crew_resource` 请求返回的原始 DB 行（Date 经 JSON 序列化成 ISO 字符串）。 */
+export const crewResourceRequestViewSchema = z.strictObject({
+  id: nonEmptyString,
+  projectId: nonEmptyString,
+  crewChatId: nonEmptyString,
+  crewEpoch: z.number().int().nonnegative(),
+  revision: z.number().int().nonnegative(),
+  subjectKind: z.enum(["delegation", "lead_run"]),
+  delegationId: nonEmptyString.nullable(),
+  attempt: optionalPositiveInt,
+  runId: nonEmptyString,
+  instanceId: nonEmptyString,
+  chatId: nonEmptyString,
+  environmentId: nonEmptyString,
+  incarnation: optionalPositiveInt,
+  operationsJson: nonEmptyString,
+  clientRequestId: z.string().min(1).max(256),
+  payloadHash: nonEmptyString,
+  approval: z.enum(["pending", "approved", "revoked"]),
+  approvedByProfileId: nonEmptyString.nullable(),
+  approvedByInstanceId: nonEmptyString.nullable(),
+  state: z.enum(["queued", "allocated", "active", "releasing", "released", "held", "attention"]),
+  mutationId: nonEmptyString.nullable(),
+  grantId: nonEmptyString.nullable(),
+  generation: z.number().int().nonnegative().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+  releasedAt: z.iso.datetime().nullable(),
+  reason: z.string().nullable(),
+});
+export type CrewResourceRequestView = z.infer<typeof crewResourceRequestViewSchema>;
 export const crewResourceDecisionSchema = z
   .object({
     resourceRequestId: z.string().min(1),
