@@ -115,7 +115,7 @@ export type InfoHubLeaseSummary = z.infer<typeof infoHubLeaseSummarySchema>;
 
 const leaseSummaries = infoHubUniqueArray(
   infoHubLeaseSummarySchema,
-  (lease) => `${lease.projectId}:${lease.machineId}`,
+  (lease) => `${lease.projectId}:${lease.environmentId}`,
 );
 
 /** machine + connection generation, scoped by project_machine; no root/capability. */

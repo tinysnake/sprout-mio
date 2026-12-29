@@ -21,6 +21,7 @@ import {
   remoteAgentRequestSchema,
   remoteCommandSchema,
   remoteExchangeOutputSchema,
+  remoteMachineOperationSchema,
   remoteReportSchema,
   remoteResultPayloadSchema,
   remoteToolGrantSchema,
@@ -112,7 +113,8 @@ describe("P4b shared contracts", () => {
       }).success,
     ).toBe(false);
     for (const [name, schema] of Object.entries(remoteToolInputSchemas))
-      if (name === "sprout_lease_list") expect(schema.safeParse({}).success, name).toBe(true);
+      if (name === "sprout_lease_list" || name === "sprout_resource_list")
+        expect(schema.safeParse({}).success, name).toBe(true);
       else expect(schema.safeParse({}).success, name).toBe(false);
     // 码表数量写死：新增码必须同步改这里，并写明属于哪个阶段（I-P5b 五个 Task 码、
     // I-P6b info_hub_cursor_stale / turn_context_unavailable、
@@ -307,6 +309,7 @@ describe("P4b shared contracts", () => {
       expect(
         remoteToolInputSchemas.sprout_remote_shell.safeParse({ ...shell, command }).success,
       ).toBe(false);
+    // 工具契约同时服务四类工作空间；remote_machine 的绝对路径约束在服务端裁决。
     expect(
       remoteToolInputSchemas.sprout_remote_file_read.safeParse({
         environmentId: key.environmentId,
@@ -314,6 +317,9 @@ describe("P4b shared contracts", () => {
         authorizationGeneration: 1,
         path: "relative",
       }).success,
+    ).toBe(true);
+    expect(
+      remoteMachineOperationSchema.safeParse({ kind: "file_read", path: "relative" }).success,
     ).toBe(false);
     expect(capabilitySnapshotSchema.safeParse(capability).success).toBe(true);
     expect(

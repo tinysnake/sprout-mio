@@ -849,11 +849,23 @@ export function requestExecution(
       )
         throw new RemoteError("too_many_requests");
       const id = newId(ID_PREFIXES.execution);
+      const leaseRow = db
+        .select({ incarnation: environmentLease.incarnation })
+        .from(environmentLease)
+        .where(
+          and(
+            eq(environmentLease.projectId, input.projectId),
+            eq(environmentLease.environmentId, input.environmentId),
+          ),
+        )
+        .get();
+      if (!leaseRow?.incarnation) throw new RemoteError("machine_unavailable");
       db.insert(remoteExecution)
         .values({
           id,
           projectId: input.projectId,
           environmentId: input.environmentId,
+          incarnation: leaseRow.incarnation,
           machineId: transportMachineId,
           authorizationGeneration: input.authorizationGeneration,
           holderInstanceId: ctx.instanceId,
@@ -1889,6 +1901,16 @@ export function applyRemoteExchange(
       .all()) {
       if (normalOutput.commands.length >= 8) break;
       const lease = authorityNow(row);
+      const leaseIncarnation = db
+        .select({ incarnation: environmentLease.incarnation })
+        .from(environmentLease)
+        .where(
+          and(
+            eq(environmentLease.projectId, row.projectId),
+            eq(environmentLease.environmentId, row.environmentId),
+          ),
+        )
+        .get()?.incarnation;
       let crewScopeValid = true;
       try {
         assertCrewExecutionScope(
@@ -1912,7 +1934,8 @@ export function applyRemoteExchange(
         !lease ||
         lease.state !== "active" ||
         lease.generation !== row.authorizationGeneration ||
-        lease.holderInstanceId !== row.holderInstanceId
+        lease.holderInstanceId !== row.holderInstanceId ||
+        leaseIncarnation !== row.incarnation
       )
         failure = "authorization_revoked";
       else if (!conn.capability?.remoteOperations.includes(row.operationJson.kind))

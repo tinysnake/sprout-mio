@@ -17,13 +17,14 @@ const calls = [
       delegationId: "dlg_00000000",
       attempt: 1,
       runId: "run_00000000",
-      machineId: "mch_00000000",
-      membershipEpoch: 1,
-      directoryRealPath: "/workspace",
-      directoryRevision: 1,
+      environmentId: "env_workspace",
       operations: ["shell"],
       clientRequestId: "resource-request",
     },
+  },
+  {
+    name: "sprout_resource_list",
+    input: {},
   },
   {
     name: "sprout_lease_acquire",

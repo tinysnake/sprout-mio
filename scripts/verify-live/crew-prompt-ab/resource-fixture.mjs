@@ -17,29 +17,26 @@ const workers = sqlite.prepare(
   "SELECT d.id, d.worker_profile_id, d.attempt, d.crew_epoch, r.id AS run_id FROM delegation d JOIN agent_run r ON r.chat_id=d.child_chat_id WHERE d.parent_crew_chat_id=? AND d.status='running' AND r.status IN ('queued','running')",
 );
 const existingRequest = sqlite.prepare(
-  "SELECT 1 FROM crew_resource_request WHERE run_id=? AND machine_id=? LIMIT 1",
+  "SELECT 1 FROM crew_resource_request WHERE run_id=? AND environment_id=? LIMIT 1",
 );
 const approveWorkers = sqlite.transaction(() => {
   const lead = leadRun.get(chatId);
   if (!lead) return;
   for (const worker of workers.all(chatId)) {
-    const {
-      workerProfileId: _profile,
-      worktree: _worktree,
-      ...scope
-    } = scopeForWorker(scopes, worker.worker_profile_id);
-    if (existingRequest.get(worker.run_id, scope.machineId)) continue;
+    const scope = scopeForWorker(scopes, worker.worker_profile_id);
+    if (existingRequest.get(worker.run_id, scope.environmentId)) continue;
     const actor = { projectId, instanceId: lead.instance_id, runId: lead.id };
     const request = requestCrewResource(
       {
-        ...scope,
+        environmentId: scope.environmentId,
+        operations: scope.operations,
         crewChatId: chatId,
         crewEpoch: worker.crew_epoch,
         subjectKind: "delegation",
         delegationId: worker.id,
         attempt: worker.attempt,
         runId: worker.run_id,
-        clientRequestId: `ab-fixture:${worker.run_id}:${scope.machineId}`,
+        clientRequestId: `ab-fixture:${worker.run_id}:${scope.environmentId}`,
       },
       actor,
     );
@@ -54,7 +51,7 @@ const approveWorkers = sqlite.transaction(() => {
     advanceCrewResources();
     const allocated = sqlite
       .prepare(
-        "SELECT revision, state, generation, grant_id AS grantId, mutation_id AS mutationId FROM crew_resource_request WHERE id=?",
+        "SELECT revision, state, generation, incarnation, environment_id AS environmentId, grant_id AS grantId, mutation_id AS mutationId FROM crew_resource_request WHERE id=?",
       )
       .get(approved.id);
     console.log(

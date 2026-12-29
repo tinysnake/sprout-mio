@@ -222,7 +222,7 @@ export function requestLocalExecution(
     .transaction(() => {
       assertRemoteScope(input, ctx);
       assertSupervisorTarget(input);
-      assertExecutionWrite(input, input.authorizationGeneration, ctx);
+      assertExecutionWrite(input, input.authorizationGeneration, ctx, input.operation);
       const existing = findByRequest(ctx.instanceId, input.requestId);
       if (existing) {
         if (existing.payloadHash !== payloadHash(input.operation)) {

@@ -6,6 +6,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as contracts from "../src/contracts/delegation";
+import { remoteEnvironmentId } from "../src/contracts/environment";
 import type { SproutExtensionAPI } from "../src/extension/types";
 
 type Tool = Parameters<SproutExtensionAPI["registerTool"]>[0];
@@ -214,10 +215,7 @@ describe("delegation start contract", () => {
         crewEpoch: 999,
         subjectKind: "lead_run",
         runId: leadRun.id,
-        machineId: "mch_00000000",
-        membershipEpoch: 1,
-        directoryRealPath: "/workspace",
-        directoryRevision: 1,
+        environmentId: "env_missing",
         operations: ["shell"],
         clientRequestId: "stale-crew-context",
       });
@@ -256,11 +254,9 @@ describe("delegation start contract", () => {
         "INSERT INTO directory_observation(machine_id,generation,project_id,revision,seq,checked_at,kind,real_path) VALUES (?,1,?,1,1,1,'accessible','/workspace')",
       )
       .run(machineId, project.id);
+    const environmentId = remoteEnvironmentId(project.id, machineId);
     const scope = {
-      machineId,
-      membershipEpoch: 1,
-      directoryRealPath: "/workspace",
-      directoryRevision: 1,
+      environmentId,
       operations: ["shell", "file_read"],
     };
     expect(start.parameters.properties).toHaveProperty("resources");
@@ -271,7 +267,7 @@ describe("delegation start contract", () => {
     expect(
       sqlite
         .prepare(
-          "SELECT crew_chat_id, delegation_id, run_id, machine_id, membership_epoch, directory_real_path, directory_revision, operations_json, approval, approved_by_profile_id FROM crew_resource_request WHERE delegation_id=?",
+          "SELECT crew_chat_id, delegation_id, run_id, environment_id, incarnation, operations_json, approval, approved_by_profile_id FROM crew_resource_request WHERE delegation_id=?",
         )
         .all(result.delegationId),
     ).toEqual([
@@ -279,10 +275,8 @@ describe("delegation start contract", () => {
         crew_chat_id: target.id,
         delegation_id: result.delegationId,
         run_id: result.runId,
-        machine_id: machineId,
-        membership_epoch: 1,
-        directory_real_path: "/workspace",
-        directory_revision: 1,
+        environment_id: environmentId,
+        incarnation: null,
         operations_json: JSON.stringify([...scope.operations].sort()),
         approval: "approved",
         approved_by_profile_id: lead.id,
@@ -291,13 +285,12 @@ describe("delegation start contract", () => {
     const before = count().n;
     const denied = await execute("Invalid resource scope", {
       blockMs: 0,
-      resources: [{ ...scope, membershipEpoch: 2 }],
+      resources: [{ ...scope, environmentId: "env_missing" }],
     });
     expect(denied.isError).toBe(true);
     expect(denied.details).toMatchObject({
       outcome: "rejected",
-      status: 403,
-      error: { code: "forbidden" },
+      error: { code: "not_found" },
     });
     expect(count().n).toBe(before);
   });

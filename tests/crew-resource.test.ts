@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "vite-plus/test";
-import { mkdtempSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remoteEnvironmentId } from "../src/contracts/environment";
@@ -19,8 +20,10 @@ const {
   assertCrewExecutionScope,
   crewResourcesReady,
   deliverCrewResourceEvents,
+  listCrewResources,
 } = await import("../src/domain/crew-resource");
-const { cancelExecution } = await import("../src/server/remote");
+const { cancelExecution, getExecution, requestExecution } = await import("../src/server/remote");
+const { containmentStatus } = await import("../src/server/local-sandbox");
 const { recoverAgentRuns, queuedRunWork, transitionAgentRun } =
   await import("../src/domain/agent-run");
 const { dispatchDelegation } = await import("../src/domain/delegation");
@@ -157,10 +160,7 @@ function fixture() {
       delegationId: w.delegationId,
       attempt: 1,
       runId: w.runId,
-      machineId,
-      membershipEpoch: 1,
-      directoryRealPath: "/workspace",
-      directoryRevision: 1,
+      environmentId: key.environmentId,
       operations: ["shell" as const],
       clientRequestId: crypto.randomUUID(),
     };
@@ -348,10 +348,7 @@ test("dispatch atomically preapproves resources and gates the original queued ru
     w = f.worker(),
     scope = f.input(w);
   const resource = {
-    machineId: scope.machineId,
-    membershipEpoch: scope.membershipEpoch,
-    directoryRealPath: scope.directoryRealPath,
-    directoryRevision: scope.directoryRevision,
+    environmentId: scope.environmentId,
     operations: scope.operations,
   };
   const input = {
@@ -381,7 +378,7 @@ test("dispatch atomically preapproves resources and gates the original queued ru
   assert.throws(
     () =>
       dispatchDelegation(
-        { ...input, resources: [{ ...resource, directoryRealPath: "/other" }] },
+        { ...input, resources: [{ ...resource, environmentId: "ws_other" }] },
         ctx,
       ),
     /payload/,
@@ -401,7 +398,7 @@ test("dispatch atomically preapproves resources and gates the original queued ru
       {
         ...input,
         clientRequestId: crypto.randomUUID(),
-        resources: [{ ...resource, directoryRevision: 999 }],
+        resources: [{ ...resource, environmentId: "ws_missing" }],
       },
       ctx,
     ),
@@ -482,13 +479,13 @@ test("idempotency compares payload and validates epoch, attempt, directory and m
     input = f.input(w),
     r = requestCrewResource(input, w);
   assert.equal(requestCrewResource({ ...input, operations: ["shell"] }, w).id, r.id);
-  assert.throws(() => requestCrewResource({ ...input, directoryRealPath: "/other" }, w), /payload/);
-  for (const patch of [
+  assert.throws(() => requestCrewResource({ ...input, environmentId: "ws_other" }, w), /payload/);
+  const patches: Partial<Parameters<typeof requestCrewResource>[0]>[] = [
     { crewEpoch: 1 },
     { attempt: 2 },
-    { directoryRealPath: "/other" },
-    { membershipEpoch: 2 },
-  ])
+    { operations: ["file_read"] },
+  ];
+  for (const patch of patches)
     assert.throws(() =>
       requestCrewResource({ ...input, ...patch, clientRequestId: crypto.randomUUID() }, w),
     );
@@ -582,7 +579,7 @@ test("lead receives the full request scope and can allocate to its own exact run
     .get(r.id) as { payload_json: string; bound_run_id: string };
   assert.equal(delivery.bound_run_id, f.lead.runId);
   assert.deepEqual(JSON.parse(delivery.payload_json).operations, ["shell"]);
-  assert.equal(JSON.parse(delivery.payload_json).machineId, f.machineId);
+  assert.equal(JSON.parse(delivery.payload_json).environmentId, f.key.environmentId);
   assert.equal(JSON.parse(delivery.payload_json).runId, w.runId);
   assert.equal(crewResourcesReady(w.runId), false);
   releaseCrewResource(r.id, w);
@@ -1037,4 +1034,259 @@ test("reconcile recovers a held Crew lease that has no owning request", () => {
     )
     .get(f.projectId, f.key.environmentId) as { state: string };
   assert.equal(auth.state, "revoked");
+});
+
+test("Crew lists released workspaces and reopens the retained handle", () => {
+  const f = fixture(),
+    w = f.worker(),
+    next = f.worker(),
+    r = f.approved(w);
+  assert.equal(advanceCrewResources(), 1);
+  const first = row(r.id);
+  assert.equal(first.state, "active");
+  assert.equal(first.environmentId, f.key.environmentId);
+  releaseCrewResource(r.id, w);
+  reconcileCrewResources();
+  assert.equal(row(r.id).state, "released");
+  const listed = listCrewResources(w);
+  assert.equal(listed.projectId, f.projectId);
+  const workspace = listed.workspaces.find((item) => item.environmentId === f.key.environmentId);
+  assert.ok(workspace);
+  assert.equal(workspace.kind, "remote_machine");
+  assert.equal(workspace.state, "free");
+  const reopened = requestCrewResource(
+    { ...f.input(next), environmentId: f.key.environmentId },
+    next,
+  );
+  approveCrewResource(
+    { resourceRequestId: reopened.id, crewEpoch: 0, expectedRevision: reopened.revision },
+    f.lead,
+  );
+  assert.equal(advanceCrewResources(), 1);
+  const current = row(reopened.id);
+  assert.equal(current.state, "active");
+  assert.equal(current.environmentId, f.key.environmentId);
+  assert.equal(current.incarnation, first.incarnation);
+  assert.equal(current.generation, first.generation! + 2);
+});
+
+test("Project lease capacity and FIFO queue distinct workspace requests", () => {
+  const f = fixture();
+  sqlite
+    .prepare("UPDATE project_profile SET environment_settings_json=? WHERE project_id=?")
+    .run(JSON.stringify({ maxLeases: 1 }), f.projectId);
+  const secondMachineId = createMachine({ name: "Crew resource machine 2" }, f.human).detail.machine
+    .id;
+  saveProjectMachineBinding(
+    { projectId: f.projectId, machineId: secondMachineId, description: "", expectedRevision: null },
+    f.human,
+  );
+  sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO project_machine_membership(project_id,machine_id,epoch,state,joined_at) VALUES (?,?,1,'active',1)",
+    )
+    .run(f.projectId, secondMachineId);
+  sqlite
+    .prepare(
+      "INSERT INTO machine_connection(machine_id,generation,attempt_id,boot_id,status,opened_at,last_seen_at) VALUES (?,1,?,?,'open',1,1)",
+    )
+    .run(secondMachineId, newId(ID_PREFIXES.request), bootId);
+  sqlite
+    .prepare(
+      "INSERT INTO directory_observation(machine_id,generation,project_id,revision,seq,checked_at,kind,real_path) VALUES (?,1,?,1,1,1,'accessible','/workspace')",
+    )
+    .run(secondMachineId, f.projectId);
+  const secondEnv = remoteEnvironmentId(f.projectId, secondMachineId);
+  const firstWorker = f.worker(),
+    secondWorker = f.worker();
+  const first = f.approved(firstWorker);
+  const secondInput = { ...f.input(secondWorker), environmentId: secondEnv };
+  const second = requestCrewResource(secondInput, secondWorker);
+  approveCrewResource(
+    { resourceRequestId: second.id, crewEpoch: 0, expectedRevision: second.revision },
+    f.lead,
+  );
+  assert.equal(advanceCrewResources(), 1);
+  assert.equal(row(first.id).state, "active");
+  assert.equal(row(second.id).state, "queued");
+  releaseCrewResource(first.id, firstWorker);
+  reconcileCrewResources();
+  assert.equal(advanceCrewResources(), 1);
+  assert.equal(row(second.id).state, "active");
+  assert.equal(row(second.id).environmentId, secondEnv);
+});
+
+test("worktree lead requests approves executes read/write and reopens retained workspace", async () => {
+  if (!containmentStatus().available) return;
+  const source = mkdtempSync(join(tmpdir(), "crew-resource-worktree-source-"));
+  execFileSync("git", ["init", "-q", "-b", "main", source]);
+  writeFileSync(join(source, "README.md"), "base\n");
+  execFileSync("git", ["-C", source, "add", "."]);
+  execFileSync("git", [
+    "-C",
+    source,
+    "-c",
+    "user.email=test@example.test",
+    "-c",
+    "user.name=Test",
+    "commit",
+    "-q",
+    "-m",
+    "base",
+  ]);
+  const commit = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  const projectId = newId(ID_PREFIXES.project);
+  const crewChatId = newId(ID_PREFIXES.chat);
+  const profileId = accountAssistantId;
+  sqlite
+    .prepare(
+      "INSERT INTO project(id,name,created_by,lead_profile_id) VALUES (?,'Worktree Crew','owner',?)",
+    )
+    .run(projectId, profileId);
+  sqlite
+    .prepare(
+      "INSERT INTO project_profile(project_id,environment_kind,environment_settings_json,environment_revision,updated_at) VALUES (?,'worktree','{}',1,1)",
+    )
+    .run(projectId);
+  sqlite
+    .prepare(
+      "INSERT INTO repo_checkout(id,project_id,path,source_kind,source,ref,\"commit\",resolved_at,size_bytes,status) VALUES (?,?,?,'bound_copy',?,'main',?,?,1,'ready')",
+    )
+    .run(newId(ID_PREFIXES.repoCheckout), projectId, source, source, commit, 1);
+  sqlite
+    .prepare(
+      "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,lead_profile_id) VALUES (?,?,'crew','human','owner','owner',?)",
+    )
+    .run(crewChatId, projectId, profileId);
+  sqlite
+    .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'human','owner')")
+    .run(crewChatId);
+  sqlite
+    .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'agent',?)")
+    .run(crewChatId, profileId);
+  sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO project_member(project_id,agent_profile_id,added_by) VALUES (?,?,'owner')",
+    )
+    .run(projectId, profileId);
+  const instanceId = newId(ID_PREFIXES.instance);
+  const runId = newId(ID_PREFIXES.run);
+  sqlite
+    .prepare("INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES (?,?,?,?)")
+    .run(instanceId, profileId, crewChatId, projectId);
+  sqlite
+    .prepare(
+      "INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,started_at,session_id) VALUES (?,?,?,?,?,'running',1,?)",
+    )
+    .run(runId, instanceId, crewChatId, projectId, newId(ID_PREFIXES.request), crypto.randomUUID());
+  const actor = { projectId, instanceId, runId };
+  const request = requestCrewResource(
+    {
+      crewChatId,
+      crewEpoch: 0,
+      subjectKind: "lead_run",
+      runId,
+      operations: ["shell", "file_read", "file_write"],
+      clientRequestId: "worktree-request",
+    },
+    actor,
+  );
+  assert.equal(request.state, "queued");
+  const approved = approveCrewResource(
+    { resourceRequestId: request.id, crewEpoch: 0, expectedRevision: request.revision },
+    actor,
+  );
+  assert.equal(approved.approval, "approved");
+  assert.equal(advanceCrewResources(), 1);
+  const active = row(request.id);
+  assert.equal(active.state, "active");
+  const workspace = listCrewResources(actor).workspaces.find(
+    (item) => item.environmentId === active.environmentId,
+  );
+  assert.equal(workspace?.kind, "worktree");
+  assert.equal(workspace?.resourceState, "ready");
+  const ctx = {
+    userId: "owner",
+    projectId,
+    chatId: crewChatId,
+    instanceId,
+    runId,
+    grantId: newId(ID_PREFIXES.remoteToolGrant),
+    bootId,
+    now: new Date(),
+    requestId: newId(ID_PREFIXES.request),
+  };
+  const wait = async (executionId: string) => {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const view = getExecution(
+        { projectId, environmentId: active.environmentId, executionId },
+        ctx,
+      );
+      if (view.terminalAt !== null) return view;
+      if (Date.now() > deadline) throw new Error("worktree execution timeout");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const submit = (operation: Parameters<typeof requestExecution>[0]["operation"]) =>
+    wait(
+      requestExecution(
+        {
+          projectId,
+          environmentId: active.environmentId,
+          requestId: newId(ID_PREFIXES.request),
+          authorizationGeneration: active.generation!,
+          operation,
+        },
+        ctx,
+      ).executionId,
+    );
+  const write = await submit({
+    kind: "file_write",
+    path: "notes.txt",
+    content: "hello\n",
+    mode: "overwrite",
+  });
+  assert.equal(write.state, "succeeded");
+  const read = await submit({ kind: "file_read", path: "notes.txt", maxBytes: 65536 });
+  assert.equal(read.state, "succeeded");
+  assert.equal(
+    read.result && "content" in read.result ? read.result.content : undefined,
+    "hello\n",
+  );
+  const shell = await submit({ kind: "shell", command: "cat notes.txt", waitMs: 1000 });
+  assert.equal(shell.state, "succeeded");
+  assert.equal(
+    shell.result && "stdout" in shell.result ? shell.result.stdout : undefined,
+    "hello\n",
+  );
+  releaseCrewResource(request.id, actor);
+  reconcileCrewResources();
+  assert.equal(row(request.id).state, "released");
+  const retained = listCrewResources(actor).workspaces.find(
+    (item) => item.environmentId === active.environmentId,
+  );
+  assert.equal(retained?.state, "free");
+  assert.equal(retained?.resourceState, "retained");
+  const reopened = requestCrewResource(
+    {
+      crewChatId,
+      crewEpoch: 0,
+      subjectKind: "lead_run",
+      runId,
+      environmentId: active.environmentId,
+      operations: ["shell", "file_read", "file_write"],
+      clientRequestId: "worktree-reopen",
+    },
+    actor,
+  );
+  approveCrewResource(
+    { resourceRequestId: reopened.id, crewEpoch: 0, expectedRevision: reopened.revision },
+    actor,
+  );
+  assert.equal(advanceCrewResources(), 1);
+  assert.equal(row(reopened.id).state, "active");
+  assert.equal(row(reopened.id).incarnation, active.incarnation);
 });

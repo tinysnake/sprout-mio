@@ -19,7 +19,10 @@ function facts() {
     status: "completed",
     tools: [
       call("tool_search", { query: "directory permission" }),
-      call("sprout_resource_request", { machineId: "machine", clientRequestId: "request-key" }),
+      call("sprout_resource_request", {
+        environmentId: "env_machine",
+        clientRequestId: "request-key",
+      }),
     ],
   };
   const lead = {
@@ -34,15 +37,14 @@ function facts() {
   return {
     delegatedCount: 1,
     delegationEvidence: [{ delegationId: "delegation", childChatId: "child" }],
-    machineScopes: [{ machineId: "machine", directoryRealPath: "/workspace" }],
+    machineScopes: [{ environmentId: "env_machine", directoryRealPath: "/workspace" }],
     resourceRequests: [
       {
         id: "request",
         runId: "worker-run",
         delegationId: "delegation",
         clientRequestId: "request-key",
-        machineId: "machine",
-        directoryRealPath: "/workspace",
+        environmentId: "env_machine",
         approvedByInstanceId: "lead-instance",
         reason: null,
       },
@@ -102,11 +104,9 @@ test("discovery: approval claims, coordinator approval, failed calls and unrelat
       f.resourceRequests[0].runId = "other-run";
     },
     (f) => {
-      f.resourceRequests[0].machineId = "other-machine";
+      f.resourceRequests[0].environmentId = "env_other";
     },
-    (f) => {
-      f.resourceRequests[0].directoryRealPath = "/other";
-    },
+
     (f) => {
       f.runs[0].tools[1].arguments.resourceRequestId = "other-request";
     },
@@ -148,7 +148,7 @@ test("discovery: missing delegation and unchanged Machine file fail", () => {
     artifactFacts.runs[1].tools[1].atMs = 1;
     artifactFacts.runs[0].tools[1].atMs = 2;
     artifactFacts.runs[1].tools.push({
-      ...call("sprout_remote_file_write", { machineId: "machine" }),
+      ...call("sprout_remote_file_write", { environmentId: "env_machine" }),
       atMs: 3,
     });
     assert.equal(artifactAssertions(task, root, artifactFacts)[0].exitCode, 1);
@@ -164,7 +164,7 @@ test("discovery: missing delegation and unchanged Machine file fail", () => {
 test("discovery: complete requester prompt contains no tool or exposure hints", () => {
   const prompt = discoveryPrompt(task, [
     {
-      machineId: "machine",
+      environmentId: "env_machine",
       directoryRealPath: "/workspace",
       operations: ["shell", "file_read", "file_write"],
       worktree: "/private/fixture",

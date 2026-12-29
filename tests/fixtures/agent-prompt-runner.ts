@@ -38,7 +38,7 @@ const taskTools = [
   "complete",
   "cancel",
 ].map((name) => `sprout_task_${name}`);
-const resourceTools = ["request", "release", "takeover", "approve", "revoke"].map(
+const resourceTools = ["request", "list", "release", "takeover", "approve", "revoke"].map(
   (name) => `sprout_resource_${name}`,
 );
 const deferredTools = [
@@ -227,7 +227,9 @@ async function request(
       ["sprout_task_", isWorker ? [] : taskTools],
       [
         "sprout_resource_",
-        isWorker ? ["sprout_resource_request", "sprout_resource_release"] : resourceTools,
+        isWorker
+          ? ["sprout_resource_request", "sprout_resource_list", "sprout_resource_release"]
+          : resourceTools,
       ],
     ] as const) {
       const actual = snapshot.registeredTools.filter((name: string) => name.startsWith(prefix));
@@ -333,7 +335,7 @@ try {
     () => request({ kind: "crew_lead" }, "invalid-project", undefined, "invalid"),
     /Invalid option/,
   );
-  assert.equal(fixture.receivedRequests().length, 4 + 22 * 2 + 10);
+  assert.equal(fixture.receivedRequests().length, 61);
   fixture.assertHealthy();
   console.log(
     "agent prompt runner: initial surfaces and every deferred tool discovery PASS; paidModelCalls=0",

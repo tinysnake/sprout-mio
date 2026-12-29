@@ -652,6 +652,13 @@
       "when": 1798523218737,
       "tag": "0092_stormy_titanium_man",
       "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "6",
+      "when": 1798533173682,
+      "tag": "0093_crew_resource_environment_workspaces",
+      "breakpoints": true
     }
   ]
 }

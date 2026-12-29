@@ -2780,10 +2780,8 @@ export const crewResourceRequest = sqliteTable(
     runId: text("run_id").notNull(),
     instanceId: text("instance_id").notNull(),
     chatId: text("chat_id").notNull(),
-    machineId: text("machine_id").notNull(),
-    membershipEpoch: integer("membership_epoch").notNull(),
-    directoryRealPath: text("directory_real_path").notNull(),
-    directoryRevision: integer("directory_revision").notNull(),
+    environmentId: text("environment_id").notNull(),
+    incarnation: integer("incarnation"),
     operationsJson: text("operations_json").notNull(),
     clientRequestId: text("client_request_id").notNull(),
     payloadHash: text("payload_hash").notNull(),
@@ -2803,11 +2801,11 @@ export const crewResourceRequest = sqliteTable(
   },
   (t) => [
     uniqueIndex("crew_resource_client_unique").on(t.crewChatId, t.clientRequestId),
-    uniqueIndex("crew_resource_subject_machine_unique")
-      .on(t.runId, t.machineId)
+    uniqueIndex("crew_resource_subject_environment_unique")
+      .on(t.runId, t.environmentId)
       .where(sql`state != 'released'`),
-    uniqueIndex("crew_resource_machine_slot")
-      .on(t.projectId, t.machineId)
+    uniqueIndex("crew_resource_environment_slot")
+      .on(t.projectId, t.environmentId)
       .where(sql`state IN ('allocated','active','releasing','held')`),
     foreignKey({ columns: [t.crewChatId, t.projectId], foreignColumns: [chat.id, chat.projectId] }),
     foreignKey({ columns: [t.chatId, t.projectId], foreignColumns: [chat.id, chat.projectId] }),
@@ -2816,12 +2814,8 @@ export const crewResourceRequest = sqliteTable(
       foreignColumns: [agentRun.id, agentRun.instanceId, agentRun.projectId, agentRun.chatId],
     }),
     foreignKey({
-      columns: [t.projectId, t.machineId, t.membershipEpoch],
-      foreignColumns: [
-        projectMachineMembership.projectId,
-        projectMachineMembership.machineId,
-        projectMachineMembership.epoch,
-      ],
+      columns: [t.projectId, t.environmentId],
+      foreignColumns: [projectEnvironment.projectId, projectEnvironment.environmentId],
     }),
     check(
       "crew_resource_subject_check",
@@ -2832,8 +2826,16 @@ export const crewResourceRequest = sqliteTable(
       sql`state IN ('queued','allocated','active','releasing','released','held','attention') AND approval IN ('pending','approved','revoked') AND crew_epoch>=0 AND revision>=0`,
     ),
     check(
+      "crew_resource_incarnation_check",
+      sql`incarnation IS NULL OR (typeof(incarnation)='integer' AND incarnation>=1)`,
+    ),
+    check(
       "crew_resource_active_check",
-      sql`state!='active' OR (grant_id IS NOT NULL AND generation IS NOT NULL AND approval='approved')`,
+      sql`state!='active' OR (grant_id IS NOT NULL AND generation IS NOT NULL AND incarnation IS NOT NULL AND approval='approved')`,
+    ),
+    check(
+      "crew_resource_occupied_incarnation_check",
+      sql`state NOT IN ('allocated','active','releasing','held') OR incarnation IS NOT NULL`,
     ),
     check("crew_resource_released_check", sql`state!='released' OR released_at IS NOT NULL`),
   ],
