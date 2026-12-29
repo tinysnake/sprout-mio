@@ -53,6 +53,13 @@ jobs:
         if: matrix.group == 'base' || matrix.group == 'tooling'
         run: command -v lsof
 
+      - name: Install Linux containment dependency
+        if: matrix.group == 'contracts'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          command -v bwrap
+
       - name: Verify assigned gates
         env:
           VERIFY_GROUP: ${{ matrix.group }}
@@ -179,6 +186,12 @@ jobs:
 
       - name: Check Linux test tools
         run: command -v lsof
+
+      - name: Install Linux containment dependency
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq bubblewrap
+          command -v bwrap
 
       - name: Verify portable unit shard
         env:
