@@ -12,6 +12,7 @@ export type ChatCommandOperationState = (typeof CHAT_COMMAND_OPERATION_STATES)[n
 export const CHAT_COMMAND_DISABLED_REASONS = [
   "unsupported",
   "new_chat",
+  "empty_session",
   "active_run",
   "command_running",
   "auto_summary_running",

@@ -53,6 +53,7 @@ const COMMAND_COPY: Record<
 const REASON_COPY = {
   unsupported: "此 Chat 不支持命令。",
   new_chat: "暂无消息或 session。",
+  empty_session: "当前 session 尚无可压缩内容。",
   active_run: "Run 执行中，结束后可用。",
   command_running: "正在压缩，最长 2 分钟。完成前暂停发送消息。",
   auto_summary_running: "自动摘要进行中，请稍候。",

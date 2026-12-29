@@ -327,7 +327,7 @@ function activeRunFor(
     chatId: scope.chatId,
     projectId: scope.projectId,
     sessionId: side === AGENT_SIDE.chat ? `${scope.instanceId}-${side}` : scope.instanceId,
-    now: now?.getTime(),
+    now: (now ?? new Date()).getTime(),
   });
   const sessionId = pointer.sessionId;
   const created = db

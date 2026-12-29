@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
 import type { AgentSide } from "../contracts/agent-execution";
 import { AGENT_SIDE } from "../contracts/agent-execution";
 import { ID_PREFIXES, newId } from "../contracts/ids";
@@ -264,15 +264,80 @@ function resolveTargets(row: ChatRow): Target[] {
   return targets;
 }
 
+function sessionHasRuns(targets: Target[]): boolean {
+  return targets.some((target) =>
+    Boolean(
+      db
+        .select({ id: agentRun.id })
+        .from(agentRun)
+        .where(
+          and(
+            eq(agentRun.instanceId, target.instanceId),
+            eq(agentRun.side, target.side),
+            eq(agentRun.sessionId, target.sessionId),
+          ),
+        )
+        .limit(1)
+        .get(),
+    ),
+  );
+}
+
 function hasVisibleContent(row: ChatRow, targets: Target[]): boolean {
-  if (targets.length > 0) return true;
   const found = db
     .select({ id: message.id })
     .from(message)
     .where(and(eq(message.chatId, row.id), eq(message.historyRevision, row.historyRevision)))
     .limit(1)
     .get();
-  return Boolean(found);
+  return Boolean(found) || sessionHasRuns(targets);
+}
+
+function sessionCanCompress(row: ChatRow, targets: Target[]): boolean {
+  if (targets.length === 0) return false;
+  const visible = db
+    .select({ id: message.id })
+    .from(message)
+    .where(and(eq(message.chatId, row.id), eq(message.historyRevision, row.historyRevision)))
+    .limit(1)
+    .get();
+  if (!visible) return false;
+  return targets.every((target) =>
+    Boolean(
+      db
+        .select({ id: agentRun.id })
+        .from(agentRun)
+        .where(
+          and(
+            eq(agentRun.instanceId, target.instanceId),
+            eq(agentRun.side, target.side),
+            eq(agentRun.sessionId, target.sessionId),
+            isNotNull(agentRun.configSnapshot),
+          ),
+        )
+        .limit(1)
+        .get(),
+    ),
+  );
+}
+
+function hasAutoSummaryRunning(targets: Target[]): boolean {
+  return targets.some((target) =>
+    Boolean(
+      db
+        .select({ summaryId: sessionSummarySchedule.summaryId })
+        .from(sessionSummarySchedule)
+        .where(
+          and(
+            eq(sessionSummarySchedule.instanceId, target.instanceId),
+            eq(sessionSummarySchedule.side, target.side),
+            eq(sessionSummarySchedule.state, "dispatched"),
+          ),
+        )
+        .limit(1)
+        .get(),
+    ),
+  );
 }
 
 export function chatHasActiveRun(row: ChatRow, targets: Target[]): boolean {
@@ -440,7 +505,7 @@ export function expireChatCommandOperations(now: number): number {
 }
 
 /** runtime 重启：所有未终态命令直接失败，不卡进行中；摘要结果一并丢弃。 */
-export function recoverChatCommandOperations(now = Date.now()): number {
+export function recoverChatCommandOperations(now: number): number {
   let changed = 0;
   sqlite.transaction(() => {
     const running = db
@@ -469,14 +534,16 @@ function latestOperation(chatId: string): OperationRow | undefined {
 export function getChatCommandState(
   chatId: string,
   ctx: ProjectContext,
-  now = Date.now(),
+  now: number,
 ): ChatCommandState {
   expireChatCommandOperations(now);
   const row = readChatRow(chatId, ctx);
   const supported = isSupportedChat(row);
   const targets = supported ? resolveTargets(row) : [];
   const hasContent = supported && hasVisibleContent(row, targets);
+  const canCompress = supported && sessionCanCompress(row, targets);
   const activeRun = supported && chatHasActiveRun(row, targets);
+  const autoSummaryRunning = supported && hasAutoSummaryRunning(targets);
   const op = latestOperation(chatId);
   const running = op?.state === "running";
   const availability = (
@@ -488,9 +555,11 @@ export function getChatCommandState(
         ? "new_chat"
         : activeRun
           ? "active_run"
-          : running
-            ? "command_running"
-            : extraReason;
+          : autoSummaryRunning
+            ? "auto_summary_running"
+            : running
+              ? "command_running"
+              : extraReason;
     return reason
       ? { enabled: false, disabledReason: reason }
       : { enabled: true, disabledReason: null };
@@ -503,7 +572,7 @@ export function getChatCommandState(
     activeRun,
     operation: op ? operationView(op) : null,
     commands: {
-      compress: availability(),
+      compress: availability(canCompress ? null : "empty_session"),
       new_session: availability(),
       clear_history: availability(),
     },
@@ -656,9 +725,9 @@ export function startChatCommand(input: {
   kind: ChatCommandKind;
   requestKey: string;
   ctx: ProjectContext;
-  now?: number;
+  now: number;
 }): ChatCommandResult {
-  const now = input.now ?? Date.now();
+  const now = input.now;
   expireChatCommandOperations(now);
   if (!CHAT_COMMAND_KINDS.includes(input.kind)) throw new ChatError("conflict", "未知命令");
   const row = readChatRow(input.chatId, input.ctx);
@@ -682,6 +751,8 @@ export function startChatCommand(input: {
   if (!state.supported) throw new ChatError("forbidden", "该对话不支持命令菜单");
   if (!state.hasContent) throw new ChatError("conflict", "新对话暂无可操作内容");
   if (state.activeRun) throw new ChatError("conflict", "对话正在执行中");
+  if (state.commands[input.kind].disabledReason === "auto_summary_running")
+    throw new ChatError("conflict", "自动摘要进行中，请稍候");
   if (state.operation?.state === "running") throw new ChatError("conflict", "已有命令正在执行");
   const targets = resolveTargets(row);
   if (input.kind === "compress") {
@@ -1051,20 +1122,4 @@ export function failManualCompressOperation(
 
 export function manualCompressOperationById(opId: string): OperationRow | undefined {
   return db.select().from(chatCommandOperation).where(eq(chatCommandOperation.id, opId)).get();
-}
-
-/**
- * 与 Chat 发送互斥：compression running 期间拒绝新的用户消息。
- * 返回错误文案原因，null 表示可发送。
- */
-export function chatCommandSendBlockReason(chatId: string, now = Date.now()): string | null {
-  expireChatCommandOperations(now);
-  const op = db
-    .select()
-    .from(chatCommandOperation)
-    .where(and(eq(chatCommandOperation.chatId, chatId), eq(chatCommandOperation.state, "running")))
-    .get();
-  if (!op) return null;
-  if (op.kind === "compress") return "正在压缩会话，请稍候";
-  return "命令正在执行，请稍候";
 }

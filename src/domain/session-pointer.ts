@@ -24,11 +24,11 @@ export function ensureSessionPointer(input: {
   chatId: string;
   projectId: string;
   sessionId?: string;
-  now?: number;
+  now: number;
 }): SessionPointerRow {
   const existing = readSessionPointer(input.instanceId, input.side);
   if (existing) return existing;
-  const now = input.now ?? Date.now();
+  const now = input.now;
   return (
     db
       .insert(agentSessionPointer)

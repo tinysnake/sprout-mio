@@ -119,6 +119,15 @@ try {
       catalogPriced: false,
     });
     recordPiRequestUsage(oldRunId, [oldReport], new Date(replyAt));
+    const { ensureSessionPointer } = await import("../../src/domain/session-pointer");
+    ensureSessionPointer({
+      instanceId: instance.id,
+      side: "working",
+      chatId: direct.chat.id,
+      projectId: project.id,
+      sessionId: oldSessionId,
+      now: replyAt,
+    });
     recordMainReplyCompleted({
       runId: oldRunId,
       instanceId: instance.id,

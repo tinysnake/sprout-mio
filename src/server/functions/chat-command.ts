@@ -51,7 +51,7 @@ export async function getChatCommandStateBoundary(
 ): Promise<ChatResult<ChatCommandState>> {
   return boundary(headers, requestId, (d, ctx) => {
     const input = chatCommandStateInput.parse(raw);
-    return d.getChatCommandState(input.chatId, ctx);
+    return d.getChatCommandState(input.chatId, ctx, new Date().getTime());
   });
 }
 
@@ -62,7 +62,7 @@ export async function runChatCommandBoundary(
 ): Promise<ChatResult<ChatCommandResult>> {
   return boundary(headers, requestId, (d, ctx) => {
     const input = chatCommandInput.parse(raw);
-    return d.startChatCommand({ ...input, ctx });
+    return d.startChatCommand({ ...input, ctx, now: new Date().getTime() });
   });
 }
 

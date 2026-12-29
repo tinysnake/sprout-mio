@@ -549,7 +549,7 @@ try {
     });
   }
 
-  // 3. 与闲置自动摘要并发：手动压缩抢占 dispatched 自动摘要，互不覆盖。
+  // 3. 闲置自动摘要 dispatched 时三个命令都禁用；摘要结束后手动压缩可执行，迟到结果不覆盖。
   {
     const dm = newDM("auto-race");
     const idle = dm.setupIdle();
@@ -585,7 +585,27 @@ try {
     assert.ok(claimed && !("skipped" in claimed));
     const autoSummaryId = claimed.usageId;
     markSessionSummaryRequestSent(autoSummaryId, due + 1000);
-    const clock = createClock(due + 2000);
+    const whileAuto = getChatCommandState(dm.chatId, ctx, due + 2000);
+    for (const kind of ["compress", "new_session", "clear_history"] as const) {
+      assert.equal(whileAuto.commands[kind].enabled, false);
+      assert.equal(whileAuto.commands[kind].disabledReason, "auto_summary_running");
+      assert.throws(() =>
+        startChatCommand({
+          chatId: dm.chatId,
+          kind,
+          requestKey: `req-auto-${kind}`,
+          ctx,
+          now: due + 2000,
+        }),
+      );
+    }
+    const autoFailed = finalizeSessionSummary(
+      autoSummaryId,
+      { requestSent: true, errorCode: "summary_failed", errorMessage: "auto failed" },
+      due + 2500,
+    );
+    assert.ok(autoFailed && !autoFailed.ok);
+    const clock = createClock(due + 3000);
     const { calls, execute } = makeExecutor();
     const scheduler = createChatCommandScheduler({ clock, execute });
     scheduler.start();
@@ -594,7 +614,7 @@ try {
       kind: "compress",
       requestKey: "req-race",
       ctx,
-      now: due + 2000,
+      now: due + 3000,
     });
     await tick();
     assert.equal(calls.length, 1);
@@ -602,7 +622,7 @@ try {
     const autoLate = finalizeSessionSummary(
       autoSummaryId,
       { ...goodOutcome(), requestSent: true },
-      due + 3000,
+      due + 3500,
     );
     assert.equal(autoLate, null);
     calls[0]!.resolve(goodOutcome());
@@ -611,7 +631,8 @@ try {
     const pointer = readSessionPointer(dm.instanceId, dm.side)!;
     assert.notEqual(pointer.sessionId, idle.sessionId);
     assert.equal(pointer.previousSessionId, idle.sessionId);
-    assert.equal(getSessionSummarySchedule(dm.instanceId, dm.side)?.state, "canceled");
+    const afterSchedule = getSessionSummarySchedule(dm.instanceId, dm.side)?.state;
+    assert.ok(afterSchedule !== "scheduled" && afterSchedule !== "dispatched");
     const autoRow = db
       .select()
       .from(sessionSummary)
@@ -619,7 +640,7 @@ try {
       .get()!;
     assert.equal(autoRow.status, "failed");
     scheduler.stop();
-    pass("compress.concurrent-auto-summary-preempted", {
+    pass("compress.auto-summary-running-disabled", {
       autoSummaryStatus: autoRow.status,
       newSession: pointer.sessionId,
     });
@@ -753,6 +774,21 @@ try {
     assert.equal(listMessages(dm.chatId, ctx).length, beforeMessages);
     assert.equal(latestValidSessionSummary(dm.instanceId, dm.side, pointer.sessionId), undefined);
     assert.ok(existsSync(idle.sessionFile!), "旧 session 文件保留");
+    const afterNewSession = getChatCommandState(dm.chatId, ctx, base + 51_000);
+    assert.equal(afterNewSession.hasContent, true, "保留的 Chat 仍有可见消息");
+    assert.equal(afterNewSession.commands.compress.enabled, false);
+    assert.equal(afterNewSession.commands.compress.disabledReason, "empty_session");
+    assert.equal(afterNewSession.commands.new_session.enabled, true);
+    assert.equal(afterNewSession.commands.clear_history.enabled, true);
+    assert.throws(() =>
+      startChatCommand({
+        chatId: dm.chatId,
+        kind: "compress",
+        requestKey: "req-compress-empty",
+        ctx,
+        now: base + 51_000,
+      }),
+    );
     const msg = sendMessage(
       dm.chatId,
       { senderKind: "human", senderId: ownerId, body: "新会话首条" },
@@ -855,6 +891,12 @@ try {
     assert.equal(pointer.pendingHandoff, null);
     assert.equal(sessionGenerationChain(dm.instanceId, dm.side, pointer.sessionId, 3).length, 1);
     assert.ok(existsSync(oldSessionFile), "session/摘要文件保留");
+    const afterClear = getChatCommandState(dm.chatId, ctx, base + 61_000);
+    assert.equal(afterClear.hasContent, false, "清除后空 session 不再有可操作内容");
+    assert.equal(afterClear.commands.compress.enabled, false);
+    assert.equal(afterClear.commands.compress.disabledReason, "new_chat");
+    assert.equal(afterClear.commands.new_session.enabled, false);
+    assert.equal(afterClear.commands.clear_history.enabled, false);
     // 旧 run 不可见、旧未投递输入不可读；再无旧消息从任何 chat 表面漏出
     const { getAgentRun, listAgentRuns, pendingRunInputs } =
       await import("../../src/domain/agent-run");

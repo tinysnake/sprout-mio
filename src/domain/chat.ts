@@ -991,7 +991,7 @@ export function sendMessage(
   ctx: ProjectContext,
   hooks: IdentityWriteHooks = {},
   newAttachments: readonly NewAttachment[] = [],
-  options: { wake?: boolean; allowAgentCrossChat?: boolean } = {},
+  options: { wake?: boolean; allowAgentCrossChat?: boolean; clock?: () => number } = {},
 ): Message {
   // 附件字节在事务里写盘；事务回滚时按这份清单删掉，不留没有行指向的文件。
   const writtenFiles: string[] = [];
@@ -1036,7 +1036,7 @@ export function sendMessage(
       throw new ChatError("not_found", "对话成员不存在");
     }
     if (input.senderKind === "human") {
-      const nowMs = Date.now();
+      const nowMs = (options.clock ?? Date.now)();
       const blocking = db
         .select()
         .from(chatCommandOperation)

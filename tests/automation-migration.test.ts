@@ -81,6 +81,7 @@ describe("0037 webhook migration: populated upgrade and SQL counterexamples", ()
         expect(rows(after, "message")).toEqual(
           messages.map((row) => ({
             ...(row as object),
+            history_revision: 0,
             automation_trigger_id: null,
             assistant_event_id: null,
             assistant_proposal_id: null,
@@ -99,6 +100,7 @@ describe("0037 webhook migration: populated upgrade and SQL counterexamples", ()
         expect(rows(after, "agent_run")).toEqual(
           runs.map((row) => ({
             ...(row as object),
+            history_revision: 0,
             ...runAttentionMigrationDefaults,
             side: "working",
             origin_run_id: null,

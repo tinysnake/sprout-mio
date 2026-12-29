@@ -308,7 +308,7 @@ async function initializeRuntime() {
     const { recoverSessionContinuity } = await import("../domain/session-continuity");
     recoverSessionContinuity();
     const { recoverChatCommandOperations } = await import("../domain/chat-command");
-    recoverChatCommandOperations();
+    recoverChatCommandOperations(new Date().getTime());
     state.bootId = bootId;
     sqlite.prepare("UPDATE runtime_boot SET phase = 'ready' WHERE id = ?").run(bootId);
     transition("ready");

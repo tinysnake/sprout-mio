@@ -138,6 +138,7 @@ describe("0025 Task migration from zero and populated 0024", () => {
       expect(after.sqlite.prepare("SELECT * FROM agent_run ORDER BY id").all()).toEqual(
         oldRuns.map((row) => ({
           ...row,
+          history_revision: 0,
           activity: null,
           ...runAttentionMigrationDefaults,
           side: "working",
