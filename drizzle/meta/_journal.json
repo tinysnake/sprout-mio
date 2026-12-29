@@ -645,6 +645,13 @@
       "when": 1798452219513,
       "tag": "0091_condemned_roughhouse",
       "breakpoints": true
+    },
+    {
+      "idx": 92,
+      "version": "6",
+      "when": 1798524916416,
+      "tag": "0092_browser_tools_capability",
+      "breakpoints": true
     }
   ]
 }

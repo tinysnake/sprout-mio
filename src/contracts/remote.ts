@@ -1,5 +1,6 @@
 import { infoHubGetInputSchema, infoHubViewSchema } from "./info-hub-query";
 import { approvalMutateInputSchema } from "./approval-card";
+import { browserToolCallInputSchema } from "./browser-tools";
 import {
   EXECUTION_BLOCK_DEFAULT_MS,
   EXECUTION_WAIT_DEFAULT_MS,
@@ -836,8 +837,12 @@ export const remoteAgentRequestSchema = z.strictObject({
       type: z.literal("collab_system_report"),
       input: collabSystemReportInputSchema,
     }),
+    z.strictObject({ type: z.literal("browser"), input: browserToolCallInputSchema }),
   ]),
 });
+export const REMOTE_TOOL_CAPABILITIES = ["browser"] as const;
+export const remoteToolCapabilitySchema = z.enum(REMOTE_TOOL_CAPABILITIES);
+export type RemoteToolCapability = z.infer<typeof remoteToolCapabilitySchema>;
 export const remoteToolGrantSchema = z.strictObject({
   endpoint: z.url().refine((value) => {
     const url = new URL(value);
@@ -853,6 +858,7 @@ export const remoteToolGrantSchema = z.strictObject({
   secret: workerSecretSchema,
   expiresAt: timestampSchema,
   projectId: id(ID_PREFIXES.project),
+  capabilities: z.array(remoteToolCapabilitySchema).default([]),
 });
 export const REMOTE_ERROR_CODES = APP_ERROR_CODES;
 const toolMutationBase = {
@@ -1006,4 +1012,6 @@ export type ExecutionLogReadView = z.infer<typeof executionLogReadViewSchema>;
 export type ExecutionCancellationView = z.infer<typeof executionCancellationViewSchema>;
 export type ExecutionLogState = (typeof EXECUTION_LOG_STATES)[number];
 export type CancellationState = (typeof CANCELLATION_STATES)[number];
-export type RemoteToolGrant = z.infer<typeof remoteToolGrantSchema>;
+export type RemoteToolGrant = Omit<z.infer<typeof remoteToolGrantSchema>, "capabilities"> & {
+  capabilities?: RemoteToolCapability[];
+};

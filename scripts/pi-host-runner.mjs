@@ -206,6 +206,12 @@ async function open(config) {
   const { registerApprovalTools } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/approval-tools.ts"),
   );
+  const { registerBrowserTools } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/browser-tools.ts"),
+  );
+  const { browserToolInputSchemas } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/contracts/browser-tools.ts"),
+  );
   const { APPROVAL_CARD_GUIDE } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/approval-guide.ts"),
   );
@@ -250,6 +256,12 @@ async function open(config) {
     instanceId: config.instanceId,
     runId: config.id,
   });
+  const browserToolNames =
+    !isChatSide &&
+    Array.isArray(config.remote.capabilities) &&
+    config.remote.capabilities.includes("browser")
+      ? Object.keys(browserToolInputSchemas)
+      : [];
   const { registerAssistantTools } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/assistant-tools.ts"),
   );
@@ -518,6 +530,7 @@ async function open(config) {
               };
               registerRemoteTools(rolePi, remote);
               registerTaskTools(rolePi, remote);
+              if (browserToolNames.length > 0) registerBrowserTools(rolePi, remote);
               registerDelegationTools(pi, remote);
               registerCrewDelegationTools(pi, remote);
               registerInfoHubTools(pi, remote);
@@ -628,6 +641,7 @@ async function open(config) {
                 !(situation?.kind === "delegation_worker" && name.startsWith("sprout_approval_")),
             ),
             ...delegationToolNames(situation),
+            ...browserToolNames,
           ],
       resourceLoader,
       settingsManager,

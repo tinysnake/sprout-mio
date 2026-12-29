@@ -25,6 +25,7 @@ export class SessionControl {
   readonly agentId: string | null;
   private readonly onGenerationChange: () => void;
   private readonly around: <A>(run: () => Promise<A>, agent: boolean) => Promise<A>;
+  private readonly now: () => number;
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
     entry: { viewerId: string; key: string; input: unknown; run: (input: never) => Promise<void> };
@@ -40,10 +41,12 @@ export class SessionControl {
     agentId: string | null,
     onGenerationChange: () => void = () => {},
     around: <A>(run: () => Promise<A>, agent: boolean) => Promise<A> = (run) => run(),
+    now: () => number = Date.now,
   ) {
     this.agentId = agentId;
     this.onGenerationChange = onGenerationChange;
     this.around = around;
+    this.now = now;
   }
 
   get controller() {
@@ -105,7 +108,7 @@ export class SessionControl {
     return this.enqueue(async () => {
       this.assertOpen();
       if (epoch !== this.epoch || !allowed()) throw new BrowserControlInterrupted();
-      if (deadlineMs !== undefined && Date.now() >= deadlineMs) {
+      if (deadlineMs !== undefined && this.now() >= deadlineMs) {
         throw new BrowserControlInterrupted({
           message: "This browser request expired before it could start.",
           reason: "interrupted",

@@ -1,3 +1,4 @@
+import type { RemoteToolCapability } from "../contracts/remote";
 import { createHash } from "node:crypto";
 import { resolveLeaseContention } from "../domain/fault-store";
 import { assertCrewExecutionScope } from "../domain/crew-resource";
@@ -86,6 +87,7 @@ export type AgentRemoteContext = MachineContext & {
   instanceId: string;
   runId: string;
   grantId: string;
+  capabilities?: RemoteToolCapability[];
 };
 export class LeaseError extends Error {
   constructor(

@@ -231,6 +231,7 @@ describe("Agent gateway side and Human authority matrix", () => {
     const executionScope = { ...leaseScope, executionId: "exe_11111111" };
     const mcpScope = { ...leaseScope, authorizationGeneration: 1 };
     const forbidden: Record<string, unknown> = {
+      browser: { projectId: project.id, tool: "browser_status", input: {} },
       chat_get: projectScope,
       chat_send: { ...projectScope, body: "Forged" },
       collab_mutate: {

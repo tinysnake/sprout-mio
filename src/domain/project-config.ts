@@ -75,6 +75,7 @@ function toProjectProfile(row: typeof projectProfile.$inferSelect): ProjectProfi
     defaultBranch: row.defaultBranch,
     ...(row.workDirectory === null ? {} : { workDirectory: row.workDirectory }),
     globalSkillsEnabled: row.globalSkillsEnabled,
+    browserEnabled: row.browserEnabled,
     environmentKind: row.environmentKind,
     ...(image ? { containerImage: image } : {}),
     updatedAt: row.updatedAt.toISOString(),
@@ -90,6 +91,7 @@ export function getProjectProfile(projectId: string, ctx: ProjectContext): Proje
         projectId,
         defaultBranch: "main",
         globalSkillsEnabled: false,
+        browserEnabled: true,
         environmentKind: "remote_machine",
         updatedAt: project.updatedAt,
       };
@@ -115,12 +117,13 @@ export function updateProjectProfile(
           workDirectory: projectProfile.workDirectory,
           defaultBranch: projectProfile.defaultBranch,
           revision: projectProfile.environmentRevision,
+          browserEnabled: projectProfile.browserEnabled,
         })
         .from(projectProfile)
         .where(eq(projectProfile.projectId, projectId))
         .get();
       const nextKind = input.environmentKind ?? current?.kind ?? "remote_machine";
-      const { source, initializeGit, containerImage, ...profileFields } = input;
+      const { source, initializeGit, containerImage, browserEnabled, ...profileFields } = input;
       const selection =
         source === undefined ? undefined : inspectProjectSource(projectId, source, nextKind);
       if (selection?.kind === "needs_remote") {
@@ -232,6 +235,9 @@ export function updateProjectProfile(
       else delete nextSettings.image;
       const patch = {
         ...profileFields,
+        ...(browserEnabled === undefined
+          ? {}
+          : { browserEnabled: browserEnabled ?? current?.browserEnabled ?? true }),
         ...(selection
           ? { gitRemote: nextGitRemote ?? null, workDirectory: nextWorkDirectory ?? null }
           : {}),

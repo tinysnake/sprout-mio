@@ -1,8 +1,10 @@
+import { z } from "zod";
 import {
   browserAutomationControlReasonSchema,
   browserAutomationOpenInputSchema,
   browserAutomationResizeResultSchema,
   browserAutomationSetColorSchemeResultSchema,
+  browserAutomationSnapshotMetadataSchema,
   browserAutomationSnapshotSchema,
   browserAutomationStatusSchema,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
@@ -10,6 +12,7 @@ import {
   type BrowserAutomationOperation,
   type BrowserAutomationRequest,
   type BrowserAutomationSnapshot,
+  type BrowserAutomationSnapshotMetadata,
   type BrowserAutomationStatus,
 } from "../../contracts/browser-automation";
 import type {
@@ -247,7 +250,9 @@ function navStatusFromStatus(status: BrowserAutomationStatus): BrowserNavStatus 
   return { _tag: "Idle" };
 }
 
-function navStatusFromSnapshot(snapshot: BrowserAutomationSnapshot): BrowserNavStatus {
+function navStatusFromSnapshot(
+  snapshot: BrowserAutomationSnapshot | BrowserAutomationSnapshotMetadata,
+): BrowserNavStatus {
   if (snapshot.loadError) {
     return {
       _tag: "LoadFailed",
@@ -499,7 +504,10 @@ export class BrowserBroker {
     this.touch(tab);
   }
 
-  private applySnapshot(tab: BrowserTabRecord, snapshot: BrowserAutomationSnapshot) {
+  private applySnapshot(
+    tab: BrowserTabRecord,
+    snapshot: BrowserAutomationSnapshot | BrowserAutomationSnapshotMetadata,
+  ) {
     tab.navStatus = navStatusFromSnapshot(snapshot);
     this.touch(tab);
   }
@@ -732,7 +740,10 @@ export class BrowserBroker {
         return result;
       }
       case "snapshot": {
-        const snapshot = browserAutomationSnapshotSchema.parse(result);
+        const snapshot = z.union([
+          browserAutomationSnapshotSchema,
+          browserAutomationSnapshotMetadataSchema,
+        ]).parse(result);
         this.applySnapshot(tab, snapshot);
         return result;
       }

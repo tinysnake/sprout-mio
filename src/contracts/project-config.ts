@@ -63,6 +63,7 @@ export const updateProjectProfileInput = z.object({
   workDirectory: workDirectory.nullable().optional(),
   environmentKind: environmentKindSchema.optional(),
   containerImage: containerImage,
+  browserEnabled: z.boolean().optional(),
 });
 export type UpdateProjectProfileInput = z.infer<typeof updateProjectProfileInput>;
 
@@ -72,6 +73,7 @@ export const projectProfileSchema = z.object({
   defaultBranch,
   workDirectory: workDirectory.optional(),
   globalSkillsEnabled: z.boolean(),
+  browserEnabled: z.boolean().optional(),
   environmentKind: environmentKindSchema,
   containerImage: z.string().optional(),
   updatedAt: z.iso.datetime(),

@@ -23,7 +23,12 @@ import {
   threadCreateResponseSchema,
   threadSendBackResponseSchema,
 } from "../contracts/remote";
-import type { RemoteToolGrant } from "../contracts/remote";
+import type { RemoteToolGrant, RemoteToolCapability } from "../contracts/remote";
+import { remoteToolCapabilitySchema } from "../contracts/remote";
+import type { BrowserToolCallInput } from "../contracts/browser-tools";
+import { browserAutomationErrorMessage } from "../contracts/browser-automation";
+import { browserToolsEnabledForProject, executeBrowserToolCall } from "./browser/agent-tools";
+import { localEnvironmentId } from "../domain/environment";
 import { toAppError } from "../contracts/result";
 import { db, sqlite } from "../db";
 import {
@@ -99,6 +104,12 @@ import { machineRuntimeContext, runtimeSnapshot } from "./runtime";
 
 type RuntimeContext = { bootId: string; requestId: string; now: Date };
 type LiveGrant = { runId: string; bootId: string; process: PiSessionProcess };
+type BrowserPending = {
+  browserCall: {
+    call: { type: "browser"; input: BrowserToolCallInput };
+    context: AgentRemoteContext;
+  };
+};
 // Process-scoped, server-only identity registry. SQL alone cannot revive a grant after restart.
 const scope = globalThis as typeof globalThis & { sproutRemoteGrants?: Map<string, LiveGrant> };
 const registry = (scope.sproutRemoteGrants ??= new Map());
@@ -156,6 +167,10 @@ export function issueRemoteToolGrant(
         throw new RemoteError("remote_request_conflict");
       const id = newId(ID_PREFIXES.remoteToolGrant),
         expiresAt = new Date(ctx.now.getTime() + GRANT_TTL_MS);
+      const capabilities: RemoteToolCapability[] =
+        run.side === AGENT_SIDE.working && browserToolsEnabledForProject(run.projectId)
+          ? ["browser"]
+          : [];
       db.insert(remoteToolGrant)
         .values({
           id,
@@ -166,11 +181,12 @@ export function issueRemoteToolGrant(
           chatId: run.chatId,
           instanceId: run.instanceId,
           runId,
+          capabilitiesJson: JSON.stringify(capabilities),
           issuedAt: ctx.now,
           expiresAt,
         })
         .run();
-      return { id, projectId: run.projectId, expiresAt };
+      return { id, projectId: run.projectId, expiresAt, capabilities };
     })
     .immediate();
   // The run adapter owns PiSessionProcess.onDispose and calls revoke synchronously
@@ -184,6 +200,7 @@ export function issueRemoteToolGrant(
     secret,
     expiresAt: grant.expiresAt.toISOString(),
     projectId: grant.projectId,
+    capabilities: grant.capabilities,
   };
 }
 export function revokeRemoteToolGrant(runId: string, ctx: RuntimeContext): void {
@@ -250,6 +267,15 @@ function authenticate(
     owner.createdBy !== grant.userId
   )
     throw new RemoteError("remote_run_inactive");
+  const parsedCapabilities = remoteToolCapabilitySchema.array().safeParse(
+    (() => {
+      try {
+        return JSON.parse(grant.capabilitiesJson) as unknown;
+      } catch {
+        return undefined;
+      }
+    })(),
+  );
   return {
     ...ctx,
     userId: grant.userId,
@@ -258,6 +284,7 @@ function authenticate(
     instanceId: grant.instanceId,
     runId: grant.runId,
     grantId: grant.id,
+    capabilities: parsedCapabilities.success ? parsedCapabilities.data : [],
     side: run.side,
   };
 }
@@ -623,6 +650,24 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
               }
             }
           }
+          case "browser": {
+            if (
+              !actorContext.capabilities?.includes("browser") ||
+              !browserToolsEnabledForProject(actorContext.projectId)
+            ) {
+              throw new RemoteError(
+                "forbidden",
+                browserAutomationErrorMessage({
+                  _tag: "BrowserAutomationUnavailableError",
+                  capability: "browser",
+                  environmentId: localEnvironmentId(actorContext.projectId),
+                }),
+              );
+            }
+            return {
+              browserCall: { call: parsed.call, context: actorContext },
+            } satisfies BrowserPending;
+          }
           case "lease_get":
             return getLease(parsed.call.input, actorContext);
           case "execution_submit":
@@ -701,9 +746,11 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
               { signal: request.signal },
             ),
           )
-        : "hold" in data && data.hold
-          ? await mcpSessionExchange(data.hold, data.context)
-          : data;
+        : "browserCall" in data && data.browserCall
+          ? await executeBrowserToolCall(data.browserCall.call.input, data.browserCall.context)
+          : "hold" in data && data.hold
+            ? await mcpSessionExchange(data.hold, data.context)
+            : data;
     if ("approvalAwait" in data && data.approvalAwait) {
       const awaited = approvalAwaitResponseSchema.parse(payload);
       if (
@@ -714,7 +761,8 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
       }
     }
     const encoded = JSON.stringify({ ok: true, data: payload, requestId });
-    if (Buffer.byteLength(encoded) > 512 * 1024) throw new RemoteError("too_many_requests");
+    const maximumBytes = "browserCall" in data && data.browserCall ? 16 * 1024 * 1024 : 512 * 1024;
+    if (Buffer.byteLength(encoded) > maximumBytes) throw new RemoteError("too_many_requests");
     return new Response(encoded, { headers: { ...headers, "content-type": "application/json" } });
   } catch (error) {
     if (error instanceof CollabError)

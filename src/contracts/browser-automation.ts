@@ -18,7 +18,13 @@ import { environmentIdSchema } from "./environment";
 
 const trimmedNonEmptyString = z.string().trim().min(1);
 const BoundedUrl = browserUrlSchema;
-const optionalTimeoutMsSchema = z.number().int().min(1).max(60_000).optional();
+const optionalTimeoutMsSchema = z
+  .number()
+  .int()
+  .min(1)
+  .max(60_000)
+  .optional()
+  .describe("Default 15000.");
 const locatorSchema = trimmedNonEmptyString;
 const legacySelectorSchema = trimmedNonEmptyString;
 const nonBlankStringSchema = z
@@ -93,7 +99,11 @@ export const browserAutomationStatusSchema = z.strictObject({
   agentSessionId: browserAgentSessionIdSchema.nullable(),
   serverEpoch: browserServerEpochSchema,
   available: z.boolean(),
-  visible: z.boolean(),
+  visible: z
+    .boolean()
+    .describe(
+      "True while a client shows this tab: a streamed live view, or the desktop app's own browser panel.",
+    ),
   /** Set when `visible` is false for an open tab, so an agent can tell the user where to find it. */
   notVisibleReason: z.string().optional(),
   /** Set when the environment browser could not take the tab, so it lacks the user's profile. */
@@ -169,11 +179,23 @@ export type BrowserAutomationDialogInput = z.infer<typeof browserAutomationDialo
 export const browserAutomationOpenInputSchema = z
   .strictObject({
     ...browserAutomationTabTargetFields,
-    url: BoundedUrl.optional(),
-    open: z.boolean().optional(),
-    show: z.boolean().optional(),
-    reuseExistingTab: z.boolean().optional(),
-    profileId: browserProfileIdSchema.optional(),
+    url: BoundedUrl.optional().describe(
+      "First page URL. Absolute http(s) URL, or a bare host (https; http for loopback). Omit to open a blank tab.",
+    ),
+    open: z
+      .boolean()
+      .optional()
+      .describe("Show the browser to the user. Default true. False for background only."),
+    show: z.boolean().optional().describe("Old alias for `open`."),
+    reuseExistingTab: z
+      .boolean()
+      .optional()
+      .describe("Reuse `tabId`, or your current tab. Default true. False makes a new tab."),
+    profileId: browserProfileIdSchema
+      .optional()
+      .describe(
+        "Profile id or name from browser_status, for a new tab. Default: the user's. A tab keeps its profile.",
+      ),
   })
   .refine(
     (input) => !(input.tabId !== undefined && input.reuseExistingTab === false),
@@ -184,13 +206,15 @@ export type BrowserAutomationOpenInput = z.infer<typeof browserAutomationOpenInp
 export const browserNavigationTargetSchema = z.discriminatedUnion("kind", [
   z.strictObject({
     kind: z.literal("url"),
-    url: BoundedUrl,
+    url: BoundedUrl.describe(
+      "Website URL. Absolute http(s) URL, or a bare host (https; http for loopback).",
+    ),
   }),
   z.strictObject({
     kind: z.literal("environment-port"),
-    port: z.number().int().min(1).max(65_535),
-    protocol: z.enum(["http", "https"]).optional(),
-    path: z.string().optional(),
+    port: z.number().int().min(1).max(65_535).describe("Dev-server port here."),
+    protocol: z.enum(["http", "https"]).optional().describe("Default http."),
+    path: z.string().optional().describe("Path, query, and fragment, such as /settings?tab=account."),
   }),
 ]);
 export type BrowserNavigationTarget = z.infer<typeof browserNavigationTargetSchema>;
@@ -198,9 +222,16 @@ export type BrowserNavigationTarget = z.infer<typeof browserNavigationTargetSche
 export const browserAutomationNavigateInputSchema = z
   .strictObject({
     ...browserAutomationTabTargetFields,
-    url: BoundedUrl.optional(),
+    url: BoundedUrl
+      .optional()
+      .describe(
+        "Website URL. Absolute http(s) URL, or a bare host (https; http for loopback). For public pages.",
+      ),
     target: browserNavigationTargetSchema.optional(),
-    readiness: z.enum(["load", "domContentLoaded", "none"]).optional(),
+    readiness: z
+      .enum(["load", "domContentLoaded", "none"])
+      .optional()
+      .describe("Default 'load'. 'none': return at once."),
     timeoutMs: optionalTimeoutMsSchema,
   })
   .refine(
@@ -261,7 +292,9 @@ export type BrowserAutomationResizeInput = z.infer<typeof browserAutomationResiz
 export const browserAutomationResizeResultSchema = z.strictObject({
   tabId: browserTabIdSchema,
   setting: browserViewportSettingSchema,
-  viewport: browserRenderedViewportSizeSchema.optional(),
+  viewport: browserRenderedViewportSizeSchema
+    .optional()
+    .describe("Viewport size after the resize. Omitted when it could not be measured."),
 });
 export type BrowserAutomationResizeResult = z.infer<typeof browserAutomationResizeResultSchema>;
 
@@ -310,8 +343,8 @@ function singlePointerTargetIssue(input: {
 export const browserAutomationClickInputSchema = z
   .strictObject({
     ...pointerTargetFields,
-    button: z.enum(["left", "right", "middle"]).optional(),
-    clickCount: z.number().int().min(1).max(3).optional(),
+    button: z.enum(["left", "right", "middle"]).optional().describe("Button. Default left. Right opens the menu."),
+    clickCount: z.number().int().min(1).max(3).optional().describe("1 click, 2 double, 3 triple. Default 1."),
   })
   .superRefine((input, ctx) => {
     const issue = singlePointerTargetIssue(input);
@@ -332,7 +365,7 @@ export const browserAutomationSelectInputSchema = z
     ...browserAutomationTabTargetFields,
     selector: legacySelectorSchema.optional(),
     locator: locatorSchema.optional(),
-    values: z.array(z.string()).max(100),
+    values: z.array(z.string()).max(100).describe("Empty clears it."),
     timeoutMs: optionalTimeoutMsSchema,
   })
   .refine(
@@ -342,7 +375,7 @@ export const browserAutomationSelectInputSchema = z
 export type BrowserAutomationSelectInput = z.infer<typeof browserAutomationSelectInputSchema>;
 
 export const browserAutomationSelectResultSchema = z.strictObject({
-  selected: z.array(z.string()),
+  selected: z.array(z.string()).describe("The values of the options now selected."),
 });
 export type BrowserAutomationSelectResult = z.infer<typeof browserAutomationSelectResultSchema>;
 
@@ -359,7 +392,9 @@ export const browserAutomationUploadInputSchema = z
     ...browserAutomationTabTargetFields,
     paths: z.array(z.string().min(1)).max(20),
     selector: legacySelectorSchema.optional(),
-    locator: locatorSchema.optional(),
+    locator: locatorSchema
+      .optional()
+      .describe("Set files on this <input type=file> instead of the open picker."),
     timeoutMs: optionalTimeoutMsSchema,
   })
   .refine(
@@ -374,7 +409,7 @@ export const browserAutomationTypeInputSchema = z
     text: z.string(),
     selector: legacySelectorSchema.optional(),
     locator: locatorSchema.optional(),
-    clear: z.boolean().optional(),
+    clear: z.boolean().optional().describe("Clear the input first. Default false."),
     timeoutMs: optionalTimeoutMsSchema,
   })
   .refine(
@@ -449,7 +484,7 @@ export type BrowserAutomationActInput = z.infer<typeof browserAutomationActInput
 export const browserAutomationEvaluateInputSchema = z.strictObject({
   ...browserAutomationTabTargetFields,
   expression: z.string().trim().min(1).max(64_000),
-  awaitPromise: z.boolean().optional(),
+  awaitPromise: z.boolean().optional().describe("Default true."),
 });
 export type BrowserAutomationEvaluateInput = z.infer<typeof browserAutomationEvaluateInputSchema>;
 
@@ -458,7 +493,7 @@ export const browserAutomationWaitForInputSchema = z
     ...browserAutomationTabTargetFields,
     selector: legacySelectorSchema.optional(),
     locator: locatorSchema.optional(),
-    text: nonBlankStringSchema.optional(),
+    text: nonBlankStringSchema.optional().describe("Case counts."),
     urlIncludes: trimmedNonEmptyString.optional(),
     timeoutMs: optionalTimeoutMsSchema,
   })
