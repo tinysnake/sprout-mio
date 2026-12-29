@@ -20,20 +20,6 @@ async function writeLine(line: string): Promise<void> {
 async function main(): Promise<void> {
   const config = parseBrowserHostArgs(process.argv.slice(2), process.env);
   const host = new BrowserHost({ config });
-  const started = await host.start();
-  if (started.setup) {
-    await writeLine(
-      `${serializeBrowserHostHostMessage(helloMessage(started.hello))}\n${serializeBrowserHostHostMessage(setupMessage(started.setup))}`,
-    );
-    stderrLogger.warn("browser_host.setup_required", {
-      need: started.setup.need,
-      command: started.setup.command,
-    });
-    await host.close().catch(() => undefined);
-    process.exitCode = 0;
-    return;
-  }
-  await writeLine(serializeBrowserHostHostMessage(helloMessage(started.hello)));
 
   let shuttingDown = false;
   let shutdownPromise: Promise<void> | undefined;
@@ -62,6 +48,19 @@ async function main(): Promise<void> {
   const onInt = () => onSignal("SIGINT");
   process.on("SIGTERM", onTerm);
   process.on("SIGINT", onInt);
+
+  const started = await host.start();
+  if (started.setup) {
+    await writeLine(serializeBrowserHostHostMessage(setupMessage(started.setup)));
+    stderrLogger.warn("browser_host.setup_required", {
+      need: started.setup.need,
+      command: started.setup.command,
+    });
+    await host.close().catch(() => undefined);
+    process.exitCode = 0;
+    return;
+  }
+  await writeLine(serializeBrowserHostHostMessage(helloMessage(started.hello)));
 
   const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
   rl.on("line", (line) => {

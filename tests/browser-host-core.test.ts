@@ -426,19 +426,9 @@ describe("local browser host supervisor protocol", () => {
   it("surfaces setup-needed diagnostics with the PR 5 command", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sprout-supervisor-test-"));
     const fakeHost = join(dir, "fake-host.mjs");
-    const hello = {
-      protocolVersion: BROWSER_HOST_PROTOCOL_VERSION,
-      environmentId,
-      hostVersion: "0.1.0",
-      browserVersion: BROWSER_VERSION,
-      platform: "linux",
-      arch: "x64",
-      supportedOperations: ["status"],
-    };
     await writeFile(
       fakeHost,
-      `process.stdout.write(${JSON.stringify(JSON.stringify({ type: "hello", hello }))} + "\\n");\n` +
-        `process.stdout.write(${JSON.stringify(JSON.stringify({ type: "setup", setup: { need: "libraries", command: BROWSER_SETUP_COMMAND } }))} + "\\n");\n` +
+      `process.stdout.write(${JSON.stringify(JSON.stringify({ type: "setup", setup: { need: "libraries", command: BROWSER_SETUP_COMMAND } }))} + "\\n");\n` +
         "process.stdin.on('data', (chunk) => { if (String(chunk).includes('\"shutdown\"')) process.exit(0); });\n" +
         "setTimeout(() => process.exit(0), 1000);\n",
     );

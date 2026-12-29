@@ -10,7 +10,11 @@ import {
   browserAutomationRequestSchema,
   type BrowserAutomationRequest,
 } from "../contracts/browser-automation.ts";
-import type { BrowserHostHello, BrowserHostSetup } from "../contracts/browser-host.ts";
+import {
+  BROWSER_HOST_PROTOCOL_VERSION,
+  type BrowserHostHello,
+  type BrowserHostSetup,
+} from "../contracts/browser-host.ts";
 import { environmentRootBase } from "./environment-root";
 import { parseBrowserHostHostMessage } from "../browser-host/protocol";
 
@@ -57,6 +61,7 @@ export interface LocalBrowserHostOptions {
 }
 
 interface PendingRequest {
+  readonly child: ChildProcessWithoutNullStreams;
   readonly resolve: (result: unknown) => void;
   readonly reject: (error: Error) => void;
   readonly timer: ReturnType<typeof setTimeout>;
@@ -87,10 +92,6 @@ function killChildTree(pid: number, signal: "SIGTERM" | "SIGKILL"): void {
   }
 }
 
-/**
- * Local stdio client for the standalone browser host artifact. PR 3 routes a local
- * environment's browser operations through this client; PR 5 installs/supervises the artifact.
- */
 export class LocalBrowserHostClient {
   readonly options: LocalBrowserHostOptions;
   private child: ChildProcessWithoutNullStreams | undefined;
@@ -99,7 +100,6 @@ export class LocalBrowserHostClient {
   private setup: BrowserHostSetup | undefined;
   private starting: Promise<BrowserHostHello> | undefined;
   private stopping: Promise<void> | undefined;
-  private stderrTail = "";
   private readonly pending = new Map<string, PendingRequest>();
   private requestSeq = 0;
   private closed = false;
@@ -178,26 +178,28 @@ export class LocalBrowserHostClient {
       }
       this.child = child;
       this.setup = undefined;
-      this.stderrTail = "";
-      let graceTimer: ReturnType<typeof setTimeout> | undefined;
+      let stderrTail = "";
       const fail = (error: Error) => {
         if (settled) return;
         settled = true;
         clearTimeout(startupTimer);
-        if (graceTimer !== undefined) clearTimeout(graceTimer);
         this.starting = undefined;
         rejectStart(error);
       };
-      const succeed = () => {
-        if (settled) return;
-        if (this.setup) {
-          fail(new BrowserHostSetupRequiredError(this.setup));
+      const failConnection = (error: Error) => {
+        if (!settled) {
+          fail(error);
+          if (child.pid !== undefined) killChildTree(child.pid, "SIGTERM");
           return;
         }
+        this.rejectForChild(child, error);
+        if (child.pid !== undefined) killChildTree(child.pid, "SIGTERM");
+      };
+      const succeed = () => {
+        if (settled) return;
         if (!this.hello) return;
         settled = true;
         clearTimeout(startupTimer);
-        if (graceTimer !== undefined) clearTimeout(graceTimer);
         this.starting = undefined;
         resolveStart(this.hello);
       };
@@ -207,30 +209,35 @@ export class LocalBrowserHostClient {
             "The browser host did not complete its handshake in time.",
           ),
         );
-        killChildTree(child.pid ?? 0, "SIGKILL");
+        if (child.pid !== undefined) killChildTree(child.pid, "SIGKILL");
       }, startupTimeoutMs);
       startupTimer.unref();
       child.stderr.setEncoding("utf8");
       child.stderr.on("data", (chunk: string) => {
-        this.stderrTail = (this.stderrTail + chunk).slice(-4000);
+        stderrTail = (stderrTail + chunk).slice(-4000);
       });
       child.on("error", (cause) => {
-        fail(new BrowserHostUnavailableError(`The browser host failed to start: ${cause.message}`));
-        this.rejectAll(new BrowserHostUnavailableError(cause.message));
+        const error = new BrowserHostUnavailableError(
+          `The browser host failed to start: ${cause.message}`,
+        );
+        fail(error);
+        this.rejectForChild(child, new BrowserHostUnavailableError(cause.message));
       });
       child.on("exit", (code, signal) => {
-        if (this.child === child) {
-          this.child = undefined;
-          this.hello = undefined;
-        }
-        this.reader?.close();
-        this.reader = undefined;
         const unavailable = new BrowserHostUnavailableError(
           this.setup
             ? `The browser host requires setup (${this.setup.need}): run \`${this.setup.command}\`.`
-            : `The browser host exited before completing the request (code ${code ?? "null"}, signal ${signal ?? "none"}). ${this.stderrTail.slice(-500)}`,
+            : `The browser host exited before completing the request (code ${code ?? "null"}, signal ${signal ?? "none"}). ${stderrTail.slice(-500)}`,
         );
-        this.rejectAll(unavailable);
+        if (this.child === child) {
+          this.child = undefined;
+          this.hello = undefined;
+          this.reader?.close();
+          this.reader = undefined;
+          this.rejectAll(unavailable);
+        } else {
+          this.rejectForChild(child, unavailable);
+        }
         if (!settled) fail(unavailable);
       });
       const reader = createInterface({ input: child.stdout, crlfDelay: Infinity });
@@ -240,7 +247,7 @@ export class LocalBrowserHostClient {
         try {
           message = parseBrowserHostHostMessage(line);
         } catch (cause) {
-          fail(
+          failConnection(
             new BrowserHostUnavailableError(
               `Malformed browser host message: ${cause instanceof Error ? cause.message : String(cause)}`,
             ),
@@ -248,20 +255,67 @@ export class LocalBrowserHostClient {
           return;
         }
         if (message.type === "hello") {
-          this.hello = message.hello;
-          // The host writes hello and setup as separate lines; give setup a turn to arrive.
-          graceTimer = setTimeout(succeed, 50);
-          graceTimer.unref();
+          const hello = message.hello;
+          if (hello.protocolVersion !== BROWSER_HOST_PROTOCOL_VERSION) {
+            failConnection(
+              new BrowserHostUnavailableError(
+                `The browser host speaks protocol ${hello.protocolVersion}, expected ${BROWSER_HOST_PROTOCOL_VERSION}.`,
+              ),
+            );
+            return;
+          }
+          if (hello.environmentId !== this.options.environmentId) {
+            failConnection(
+              new BrowserHostUnavailableError(
+                "The browser host reported a different environment.",
+              ),
+            );
+            return;
+          }
+          if (
+            this.options.hostVersion !== undefined &&
+            hello.hostVersion !== this.options.hostVersion
+          ) {
+            failConnection(
+              new BrowserHostUnavailableError(
+                `The browser host version ${hello.hostVersion} does not match ${this.options.hostVersion}.`,
+              ),
+            );
+            return;
+          }
+          if (
+            this.options.serverEpoch !== undefined &&
+            hello.serverEpoch !== this.options.serverEpoch
+          ) {
+            failConnection(
+              new BrowserHostUnavailableError("The browser host reported a different server epoch."),
+            );
+            return;
+          }
+          this.hello = hello;
+          succeed();
           return;
         }
         if (message.type === "setup") {
           this.setup = message.setup;
+          fail(new BrowserHostSetupRequiredError(message.setup));
+          if (child.pid !== undefined) killChildTree(child.pid, "SIGTERM");
           return;
         }
         if (message.type === "response") {
-          const response = browserAutomationResponseSchema.parse(message.response);
+          let response;
+          try {
+            response = browserAutomationResponseSchema.parse(message.response);
+          } catch (cause) {
+            failConnection(
+              new BrowserHostUnavailableError(
+                `Malformed browser host response: ${cause instanceof Error ? cause.message : String(cause)}`,
+              ),
+            );
+            return;
+          }
           const pending = this.pending.get(response.requestId);
-          if (!pending) return;
+          if (!pending || pending.child !== child) return;
           this.pending.delete(response.requestId);
           clearTimeout(pending.timer);
           if (response.ok) pending.resolve(response.result ?? null);
@@ -293,6 +347,15 @@ export class LocalBrowserHostClient {
     this.pending.clear();
   }
 
+  private rejectForChild(child: ChildProcessWithoutNullStreams, error: Error) {
+    for (const [requestId, pending] of this.pending) {
+      if (pending.child !== child) continue;
+      clearTimeout(pending.timer);
+      pending.reject(error);
+      this.pending.delete(requestId);
+    }
+  }
+
   async request(request: BrowserAutomationRequest): Promise<unknown> {
     const parsed = browserAutomationRequestSchema.parse(request);
     if (parsed.environmentId !== this.options.environmentId) {
@@ -306,7 +369,7 @@ export class LocalBrowserHostClient {
     if (!child || !this.running) {
       throw new BrowserHostUnavailableError("The browser host is not running.");
     }
-    const requestId = parsed.requestId || `browser-host-${++this.requestSeq}`;
+    const requestId = `browser-host-${++this.requestSeq}`;
     return new Promise<unknown>((resolveRequest, rejectRequest) => {
       const timeoutMs = Math.min(parsed.timeoutMs + 5_000, 180_000);
       const timer = setTimeout(() => {
@@ -320,7 +383,12 @@ export class LocalBrowserHostClient {
         );
       }, timeoutMs);
       timer.unref();
-      this.pending.set(requestId, { resolve: resolveRequest, reject: rejectRequest, timer });
+      this.pending.set(requestId, {
+        child,
+        resolve: resolveRequest,
+        reject: rejectRequest,
+        timer,
+      });
       try {
         child.stdin.write(
           `${JSON.stringify({ type: "request", request: { ...parsed, requestId } })}\n`,
@@ -369,7 +437,16 @@ export class LocalBrowserHostClient {
             timer.unref();
           }),
         ]);
-        if (!term && child.pid !== undefined) killChildTree(child.pid, "SIGKILL");
+        if (!term && child.pid !== undefined) {
+          killChildTree(child.pid, "SIGKILL");
+          await Promise.race([
+            exited,
+            new Promise<void>((resolveTimeout) => {
+              const timer = setTimeout(resolveTimeout, 2_000);
+              timer.unref();
+            }),
+          ]);
+        }
       }
       this.rejectAll(new BrowserHostUnavailableError("The browser host was stopped."));
       if (this.child === child) {

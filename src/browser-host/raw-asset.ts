@@ -11,8 +11,7 @@ export type BrowserHostRawAsset =
   | "snapshot.raw.js"
   | "maskedText.raw.js"
   | "shrinkImage.raw.js"
-  | "recordingEncoder.raw.js"
-  | "titleChange.raw.js";
+  | "recordingEncoder.raw.js";
 
 export function rawAsset(name: BrowserHostRawAsset): string {
   if (!assets) return NodeFS.readFileSync(new URL(`./raw/${name}`, import.meta.url), "utf8");

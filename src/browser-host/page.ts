@@ -52,6 +52,7 @@ import {
 } from "../contracts/browser-automation.ts";
 import { normalizeBrowserUrl } from "../domain/browser-url.ts";
 import { BrowserHostControlInterrupted, BrowserHostOperationError } from "./errors.ts";
+import { checkBrowserNetworkUrl } from "./network-policy.ts";
 import { rawAsset } from "./raw-asset.ts";
 import {
   ACTION_TIMELINE_LIMIT,
@@ -133,9 +134,6 @@ export const targetLocator = (
       });
     }
     return page.locator(`aria-ref=${nativeRef}`);
-  }
-  if (input.selector !== undefined && /^(?:\/\/|\(|[#.\[]|[a-z-]+=)/i.test(selector)) {
-    // CSS/Playwright selectors are accepted through both fields; strictness comes from locator().
   }
   return page.locator(selector);
 };
@@ -385,7 +383,7 @@ const shrinkImage = async (
   width: number,
   height: number,
 ): Promise<string> => {
-  const expression = `(async () => { ${SHRINK_IMAGE}\nreturn await shrinkImage(${JSON.stringify(data)}, ${JSON.stringify(mimeType)}, ${width}, ${height}); })()`;
+  const expression = `(async () => { ${SHRINK_IMAGE}\nreturn await globalThis.__sproutShrinkImage(${JSON.stringify(data)}, ${JSON.stringify(mimeType)}, ${width}, ${height}); })()`;
   const shrunk = (await page.evaluate(expression)) as string;
   if (typeof shrunk !== "string") throw new Error("The snapshot could not shrink its screenshot.");
   return shrunk;
@@ -424,6 +422,13 @@ const snapshotTimedOut = (pendingStages?: ReadonlyArray<string>) =>
     tag: "BrowserAutomationTimeoutError",
     message: `Snapshot capture timed out after ${SNAPSHOT_TIMEOUT_MS}ms. Try the snapshot again.`,
     detail: { timeoutMs: SNAPSHOT_TIMEOUT_MS, pendingStages: pendingStages ?? [] },
+  });
+
+const frameUnanswered = () =>
+  new BrowserHostOperationError({
+    tag: "BrowserAutomationTimeoutError",
+    message: `A frame on the page didn't answer within ${FRAME_ANSWER_MS}ms, so its content couldn't be checked for hidden values. Try the snapshot again.`,
+    detail: { timeoutMs: FRAME_ANSWER_MS, pendingStages: ["frames"] },
   });
 
 const parseNetError = (errorText: string): number => {
@@ -541,7 +546,7 @@ export interface BrowserTabOptions {
   readonly closeContext: () => Promise<void>;
   readonly onClosed: (tab: BrowserTab) => void;
   readonly onPopup?: (page: Page, openerTabId: BrowserTabId) => Promise<void>;
-  readonly scratchPage: () => Promise<Page>;
+  readonly recordingEncoderPage: () => Promise<Page>;
 }
 
 type TabSummary = NonNullable<BrowserAutomationStatus["tabs"]>[number];
@@ -577,9 +582,12 @@ export class BrowserTab {
   private recording: RecordingState | null = null;
   private closing = false;
   private crashed = false;
-  private readonly downloadWaiters = new Set<() => void>();
+  private readonly downloadWaiters = new Set<(failure?: Error) => void>();
   private readonly dialogWaiters = new Set<() => void>();
   private readonly options: BrowserTabOptions;
+  private downloadBytes = 0;
+  private downloadFailure: Error | undefined;
+  private authInterceptionActive = false;
 
   constructor(options: BrowserTabOptions) {
     this.options = options;
@@ -603,12 +611,24 @@ export class BrowserTab {
     this.updatedAt = browserNowIso();
   }
 
+  get authInterceptionAvailable(): boolean {
+    return this.authInterceptionActive;
+  }
+
   private attachPage() {
     const page = this.page;
+    const requestFrame = (request: { frame(): Frame | null }) => {
+      try {
+        return request.frame();
+      } catch {
+        return null;
+      }
+    };
     refsFor(page);
     page.setDefaultTimeout(NAVIGATION_TIMEOUT_MS);
     page.setDefaultNavigationTimeout(NAVIGATION_TIMEOUT_MS);
     page.on("framenavigated", (frame) => {
+      if (this.page !== page) return;
       if (frame === page.mainFrame()) {
         this.loading = true;
         this.lastUrl = page.url();
@@ -619,23 +639,24 @@ export class BrowserTab {
     });
     page.on("framedetached", () => invalidateRefs(page));
     page.on("load", () => {
+      if (this.page !== page) return;
       this.loading = false;
       this.touch();
     });
     page.on("domcontentloaded", () => {
+      if (this.page !== page) return;
       this.loading = false;
     });
     page.on("request", (request) => {
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      if (this.page !== page) return;
+      if (request.isNavigationRequest() && requestFrame(request) === page.mainFrame()) {
         this.loading = true;
         this.lastUrl = request.url();
         this.touch();
       }
-      if (request.resourceType() !== "image" && request.resourceType() !== "font") {
-        // Network entries are populated on response/requestfailed to keep the buffer bounded.
-      }
     });
     page.on("response", (response) => {
+      if (this.page !== page) return;
       const request = response.request();
       this.pushNetwork({
         url: withoutDataPayload(response.url()).slice(0, 2048),
@@ -644,7 +665,7 @@ export class BrowserTab {
         failed: false,
         timestamp: browserNowIso(),
       });
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      if (request.isNavigationRequest() && requestFrame(request) === page.mainFrame()) {
         if (response.status() >= 400) {
           this.loadError = {
             url: withoutDataPayload(response.url()),
@@ -658,6 +679,7 @@ export class BrowserTab {
       }
     });
     page.on("requestfailed", (request) => {
+      if (this.page !== page) return;
       const failure = request.failure()?.errorText ?? "net::ERR_FAILED";
       const url = withoutDataPayload(request.url()).slice(0, 2048);
       this.pushNetwork({
@@ -668,7 +690,7 @@ export class BrowserTab {
         errorText: failure,
         timestamp: browserNowIso(),
       });
-      if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
+      if (request.isNavigationRequest() && requestFrame(request) === page.mainFrame()) {
         const code = parseNetError(failure);
         if (!failure.includes("ERR_ABORTED")) {
           this.loadError = { url, code, description: failure };
@@ -678,6 +700,7 @@ export class BrowserTab {
       }
     });
     page.on("console", (message) => {
+      if (this.page !== page) return;
       this.pushConsole({
         level: message.type(),
         text: consoleText(message).slice(0, 2_000),
@@ -685,6 +708,7 @@ export class BrowserTab {
       });
     });
     page.on("pageerror", (error) => {
+      if (this.page !== page) return;
       this.pushConsole({
         level: "error",
         text: `Uncaught ${String(error)}`.slice(0, 2_000),
@@ -693,6 +717,7 @@ export class BrowserTab {
       });
     });
     page.on("dialog", (dialog) => {
+      if (this.page !== page) return;
       if (this.closing && dialog.type() === "beforeunload") {
         void dialog.accept().catch(() => undefined);
         return;
@@ -711,8 +736,12 @@ export class BrowserTab {
       this.notifyDialog();
       this.touch();
     });
-    page.on("download", (download) => void this.saveDownload(download));
+    page.on("download", (download) => {
+      if (this.page !== page) return;
+      void this.saveDownload(download);
+    });
     page.on("filechooser", (chooser) => {
+      if (this.page !== page) return;
       this.pendingFileChooser = { chooser, accept: "" };
       void chooser
         .element()
@@ -726,16 +755,20 @@ export class BrowserTab {
       this.touch();
     });
     page.on("popup", (popup) => {
+      if (this.page !== page) return;
       if (this.options.onPopup) void this.options.onPopup(popup, this.tabId).catch(() => undefined);
     });
     page.on("close", () => {
+      if (this.page !== page) return;
       if (!this.closing) {
         this.closing = true;
         if (this.isolatedContext) void this.options.closeContext().catch(() => undefined);
         this.options.onClosed(this);
       }
     });
-    page.on("crash", () => void this.reopenAfterCrash());
+    page.on("crash", () => {
+      if (this.page === page) void this.reopenAfterCrash();
+    });
     void this.attachAuthInterception();
   }
 
@@ -743,9 +776,21 @@ export class BrowserTab {
     const cdp = this.cdp;
     try {
       cdp.on("Fetch.requestPaused", (event: any) => {
-        void cdp
-          .send("Fetch.continueRequest", { requestId: event.requestId })
-          .catch(() => undefined);
+        void (async () => {
+          const decision = await checkBrowserNetworkUrl(String(event.request?.url ?? ""));
+          if (!decision.allowed) {
+            await cdp
+              .send("Fetch.failRequest", {
+                requestId: event.requestId,
+                errorReason: "BlockedByClient",
+              })
+              .catch(() => undefined);
+            return;
+          }
+          await cdp
+            .send("Fetch.continueRequest", { requestId: event.requestId })
+            .catch(() => undefined);
+        })();
       });
       cdp.on("Fetch.authRequired", (event: any) => {
         const challenge = event.authChallenge;
@@ -778,9 +823,13 @@ export class BrowserTab {
         this.notifyDialog();
         this.touch();
       });
-      await cdp.send("Fetch.enable", { handleAuthRequests: true, patterns: [{ urlPattern: "*" }] });
+      await cdp.send("Fetch.enable", {
+        handleAuthRequests: true,
+        patterns: [{ urlPattern: "*", requestStage: "Request" }],
+      });
+      this.authInterceptionActive = true;
     } catch {
-      // Non-essential auth interception must not break the page.
+      this.authInterceptionActive = false;
     }
   }
 
@@ -841,12 +890,11 @@ export class BrowserTab {
       await oldPage.close().catch(() => undefined);
       this.loadError = undefined;
       this.touch();
-    } catch {
-      // Keep the crash diagnostic if reopening fails.
-    }
+    } catch {}
   }
 
   private async saveDownload(download: Download) {
+    let target: string | undefined;
     try {
       this.downloadSeq += 1;
       const id = `dl_${this.downloadSeq.toString(36)}_${randomUUID().slice(0, 8)}`;
@@ -855,12 +903,11 @@ export class BrowserTab {
       const rawName = download.suggestedFilename() || "download";
       const safeName = rawName.replace(/[/\\\0]/g, "_").slice(0, 200) || "download";
       const fileName = `${id}-${safeName}`;
-      const target = join(dir, fileName);
+      target = join(dir, fileName);
       await download.saveAs(target);
       const info = await stat(target);
-      if (info.size > DOWNLOAD_MAX_BYTES) {
-        await rm(target, { force: true }).catch(() => undefined);
-        return;
+      if (this.downloadBytes + info.size > DOWNLOAD_MAX_BYTES) {
+        throw new Error("The download exceeds the browser download size limit.");
       }
       const entry: SavedDownload = {
         id,
@@ -871,28 +918,50 @@ export class BrowserTab {
         completedAt: browserNowIso(),
       };
       this.downloads.push(entry);
+      this.downloadBytes += info.size;
       while (this.downloads.length > DOWNLOAD_LIMIT) {
         const removed = this.downloads.shift();
-        if (removed) await rm(removed.path, { force: true }).catch(() => undefined);
+        if (removed) {
+          this.downloadBytes -= removed.sizeBytes;
+          await rm(removed.path, { force: true }).catch(() => undefined);
+        }
       }
-      for (const release of this.downloadWaiters) release();
+      this.downloadFailure = undefined;
+      for (const wake of this.downloadWaiters) wake();
       this.downloadWaiters.clear();
       this.touch();
-    } catch {
-      // Download failures leave the page usable.
+    } catch (cause) {
+      if (target !== undefined) await rm(target, { force: true }).catch(() => undefined);
+      this.downloadFailure = cause instanceof Error ? cause : new Error(String(cause));
+      for (const wake of this.downloadWaiters) wake(this.downloadFailure);
+      this.downloadWaiters.clear();
+    } finally {
+      await download.delete().catch(() => undefined);
     }
   }
 
   waitForDownload(previousCount: number, timeoutMs: number): Promise<SavedDownload> {
+    if (this.downloadFailure) {
+      const failure = this.downloadFailure;
+      this.downloadFailure = undefined;
+      return Promise.reject(failure);
+    }
     if (this.downloads.length > previousCount) return Promise.resolve(this.downloads.at(-1)!);
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.downloadWaiters.delete(release);
         reject(new Error("Timed out waiting for the download to save."));
       }, timeoutMs);
-      const release = () => {
+      const release = (failure?: Error) => {
+        if (failure) {
+          clearTimeout(timer);
+          this.downloadWaiters.delete(release);
+          reject(failure);
+          return;
+        }
         if (this.downloads.length > previousCount) {
           clearTimeout(timer);
+          this.downloadWaiters.delete(release);
           resolve(this.downloads.at(-1)!);
         }
       };
@@ -907,6 +976,7 @@ export class BrowserTab {
   }
 
   private orDialog<A, B>(work: Promise<A>, onDialog: () => B): Promise<A | B> {
+    void work.catch(() => undefined);
     let resolveOpened!: () => void;
     const opened = new Promise<void>((resolve) => {
       resolveOpened = resolve;
@@ -1140,6 +1210,7 @@ export class BrowserTab {
       const generation = state.generation;
       const framesBefore = this.page.frames();
       const before = await this.readMaskedValues(framesBefore);
+      if (before.unread) throw frameUnanswered();
       const screenshotPromise = (
         metadataOnly
           ? captureViewport(this.cdp, { format: "jpeg", quality: 10, timeoutMs: 3_000 }).then(
@@ -1168,10 +1239,8 @@ export class BrowserTab {
                 mimeType: "image/png" as const,
               };
             })
-      ).catch((cause: unknown) => {
-        throw cause;
-      });
-      // Allow a dialog to open without hanging the snapshot.
+      );
+      void screenshotPromise.catch(() => undefined);
       const pageState = (
         this.page.evaluate(SNAPSHOT_SCRIPT) as Promise<{
           url: string;
@@ -1179,17 +1248,8 @@ export class BrowserTab {
           loading: boolean;
           visibleText: string;
         }>
-      ).catch((cause: unknown) => {
-        if (cause instanceof Error && cause.message.includes("Execution context")) {
-          return {
-            url: this.page.url(),
-            title: this.title,
-            loading: this.loading,
-            visibleText: "",
-          };
-        }
-        throw cause;
-      });
+      );
+      void pageState.catch(() => undefined);
       const tree = await Promise.race([
         this.page.ariaSnapshot({
           mode: "ai",
@@ -1204,17 +1264,22 @@ export class BrowserTab {
         ),
       ]);
       const after = await this.readMaskedValues(framesBefore);
+      if (after.unread) throw frameUnanswered();
       const [stateResult, screenshot] = await Promise.all([pageState, screenshotPromise]);
-      if (before.some((values, index) => JSON.stringify(values) !== JSON.stringify(after[index]))) {
+      if (
+        before.values.some(
+          (values, index) => JSON.stringify(values) !== JSON.stringify(after.values[index]),
+        )
+      ) {
         throw pageChanged();
       }
-      const dotted = dottedPattern(after.flat());
+      const dotted = dottedPattern(after.values.flat());
       const mask = (text: string) => (dotted ? text.replace(dotted, MASKED_VALUE) : text);
       const redacted = withoutTreeDataPayloads(await withViewportBoxes(this.page, tree));
       const accessibilityTree = (dotted ? maskTree(redacted, dotted) : redacted)
         .slice(0, MAX_VISIBLE_TEXT_LENGTH)
         .replace(/\[ref=((?:f\d+)?e\d+)\]/g, (_match, nativeRef: string) => {
-          const ref = `t3-${generation}-${nativeRef}`;
+          const ref = `browser-${generation}-${nativeRef}`;
           state.refs.set(ref, nativeRef);
           return `[ref=${ref}]`;
         });
@@ -1268,7 +1333,14 @@ export class BrowserTab {
       );
     });
     try {
-      return await Promise.race([attempt(), expired]);
+      const work = Promise.race([attempt(), expired]);
+      void work.catch(() => undefined);
+      return await this.orDialog(work, () => {
+        throw new BrowserHostControlInterrupted(
+          "dialogPending",
+          "A browser dialog is pending. Read browser_status and resolve it with browser_dialog.",
+        );
+      });
     } catch (cause) {
       if (cause instanceof Error && cause.name === "TimeoutError") {
         throw new BrowserHostOperationError({
@@ -1283,19 +1355,23 @@ export class BrowserTab {
     }
   }
 
-  private async readMaskedValues(
-    frames: ReadonlyArray<Frame>,
-  ): Promise<ReadonlyArray<ReadonlyArray<string>>> {
-    return Promise.all(
+  private async readMaskedValues(frames: ReadonlyArray<Frame>): Promise<{
+    readonly values: ReadonlyArray<ReadonlyArray<string>>;
+    readonly unread: boolean;
+  }> {
+    let unread = false;
+    const values = await Promise.all(
       frames.map(async (frame) => {
         if (frame.isDetached()) return [];
         const values = await answered(
           frame.evaluate(DOTTED_SCRIPT) as Promise<Array<string>>,
           FRAME_ANSWER_MS,
         );
+        if (values === undefined) unread = true;
         return values ?? [];
       }),
     );
+    return { values, unread };
   }
 
   async click(
@@ -1361,10 +1437,9 @@ export class BrowserTab {
       await locator.click({ timeout });
       if (input.clear) await locator.fill("", { timeout });
       else {
-        // Move the caret to the end without selecting existing text.
-        await this.page.keyboard
-          .press(process.platform === "darwin" ? "Meta+End" : "Control+End")
-          .catch(() => undefined);
+        await locator.press(process.platform === "darwin" ? "Meta+End" : "Control+End", {
+          timeout,
+        });
       }
       if (input.text.length > 0) await this.page.keyboard.type(input.text);
       this.touch();
@@ -1686,23 +1761,24 @@ export class BrowserTab {
         message: "The browser dialog has changed. Read its current status before responding.",
       });
     }
-    if (dialog.type === "auth") this.pendingDialog = null;
-    try {
-      if (input.accept) await dialog.accept(input.promptText);
-      else await dialog.dismiss();
-      if (this.pendingDialog === dialog) this.pendingDialog = null;
-      invalidateRefs(this.page);
-      this.touch();
-    } catch (cause) {
-      if (cause instanceof BrowserHostControlInterrupted) throw cause;
-      throw cause;
+    if (dialog.type === "auth" && input.accept) {
+      throw new BrowserHostControlInterrupted(
+        "dialogPending",
+        "Enter HTTP sign-in credentials in the Browser panel.",
+      );
     }
+    if (dialog.type === "auth") await dialog.dismiss();
+    else if (input.accept) await dialog.accept(input.promptText);
+    else await dialog.dismiss();
+    if (this.pendingDialog === dialog) this.pendingDialog = null;
+    invalidateRefs(this.page);
+    this.touch();
   }
 
   private async stopRecordingState(
     recording: RecordingState,
     finalFrame: boolean,
-  ): Promise<{ mimeType: string | null; count: number; bytes: number }> {
+  ): Promise<{ mimeType: string | null; count: number; bytes: number; tooLarge: boolean }> {
     recording.stopping = true;
     await recording.session.send("Page.stopScreencast").catch(() => undefined);
     if (finalFrame && !this.closing && !this.pendingDialog) {
@@ -1745,11 +1821,16 @@ export class BrowserTab {
       (
         globalThis as unknown as {
           __t3Recorder: {
-            stop(): Promise<{ mimeType: string | null; count: number; bytes: number }>;
+            stop(): Promise<{
+              mimeType: string | null;
+              count: number;
+              bytes: number;
+              tooLarge: boolean;
+            }>;
           };
         }
       ).__t3Recorder.stop(),
-    )) as { mimeType: string | null; count: number; bytes: number };
+    )) as { mimeType: string | null; count: number; bytes: number; tooLarge: boolean };
     return stopped;
   }
 
@@ -1761,8 +1842,7 @@ export class BrowserTab {
       return { tabId: this.tabId, recording: true, startedAt: this.recording.startedAt };
     }
     const startedAt = browserNowIso();
-    // Recording uses a scratch encoder page in its own shared context.
-    const encoderPage = await this.options.scratchPage();
+    const encoderPage = await this.options.recordingEncoderPage();
     try {
       await encoderPage.evaluate(
         `${RECORDING_ENCODER.replace("__options__", JSON.stringify({ frameRate: RECORDING_FRAME_RATE, glideMs: RECORDING_CURSOR_GLIDE_MS, maxBytes: BROWSER_RECORDING_MAX_BYTES }))}`,
@@ -1845,7 +1925,7 @@ export class BrowserTab {
       });
     }
     this.recording = null;
-    let stopped: { mimeType: string | null; count: number; bytes: number };
+    let stopped: { mimeType: string | null; count: number; bytes: number; tooLarge: boolean };
     try {
       stopped = await Promise.race([
         this.stopRecordingState(recording, true),
@@ -1871,7 +1951,7 @@ export class BrowserTab {
       await recording.session.detach().catch(() => undefined);
     }
     try {
-      if (stopped.bytes > BROWSER_RECORDING_MAX_BYTES || recording.tooLarge) {
+      if (stopped.bytes > BROWSER_RECORDING_MAX_BYTES || stopped.tooLarge || recording.tooLarge) {
         throw new BrowserHostOperationError({
           tag: "BrowserAutomationRecordingTooLargeError",
           message: "The recording exceeds 50 MiB. Make a shorter recording.",

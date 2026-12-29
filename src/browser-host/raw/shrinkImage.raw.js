@@ -1,5 +1,4 @@
-// oxlint-disable-next-line no-unused-vars -- Chrome calls this function via Runtime.callFunctionOn.
-async function shrinkImage(encoded, mimeType, width, height, quality) {
+globalThis.__sproutShrinkImage = async (encoded, mimeType, width, height, quality) => {
   const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
   const bitmap = await createImageBitmap(new Blob([bytes], { type: mimeType }));
   // Namespaced, as an XML document's createElement makes a plain element with no getContext.
@@ -14,4 +13,4 @@ async function shrinkImage(encoded, mimeType, width, height, quality) {
   const url =
     quality === undefined ? canvas.toDataURL(mimeType) : canvas.toDataURL(mimeType, quality);
   return url.slice(prefix.length);
-}
+};

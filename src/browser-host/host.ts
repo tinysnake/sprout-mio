@@ -43,7 +43,7 @@ import {
 import { ID_PREFIXES, newId } from "../contracts/ids.ts";
 import { normalizeBrowserUrl, isBrowserUrlNormalizationError } from "../domain/browser-url.ts";
 import type { BrowserHostConfig } from "./config.ts";
-import { BrowserHostContexts, grantPreviewPermissions, presentAsChrome } from "./contexts.ts";
+import { BrowserHostContexts, grantPreviewPermissions, tryPresentAsChrome } from "./contexts.ts";
 import {
   BROWSER_SETUP_COMMAND,
   diagnoseLaunchFailure,
@@ -153,6 +153,8 @@ export class BrowserHost {
   private closing = false;
   private closed = false;
   private executable: string | null = null;
+  private openingTabs = 0;
+  private readonly openingByAgent = new Map<string, number>();
 
   constructor(options: {
     readonly config: BrowserHostConfig;
@@ -246,7 +248,6 @@ export class BrowserHost {
     await mkdir(this.downloadsDir, { recursive: true, mode: 0o700 });
     await mkdir(this.recordingsDir, { recursive: true, mode: 0o700 });
     await mkdir(this.tabsDir, { recursive: true, mode: 0o700 });
-    // Downloads and recordings are temporary artifacts of this host process.
     await Promise.all([
       rm(this.downloadsDir, { recursive: true, force: true }).catch(() => undefined),
       rm(this.recordingsDir, { recursive: true, force: true }).catch(() => undefined),
@@ -547,9 +548,20 @@ export class BrowserHost {
       }
       case "open": {
         const reuse = input.reuseExistingTab ?? true;
+        if (
+          request.tabId !== undefined &&
+          input.tabId !== undefined &&
+          request.tabId !== input.tabId
+        ) {
+          throw new BrowserHostOperationError({
+            tag: "BrowserAutomationExecutionError",
+            message: "The open request has conflicting tabId values.",
+          });
+        }
+        const explicitTabId = input.tabId ?? request.tabId;
         let existing: BrowserTab | undefined;
-        if (input.tabId !== undefined) {
-          existing = this.requireTab(request, { explicitOnly: true });
+        if (explicitTabId !== undefined) {
+          existing = this.requireTab({ ...request, tabId: explicitTabId }, { explicitOnly: true });
         } else if (reuse) {
           existing = this.latestTab({ ...request, tabId: undefined }, { ownedOnly: true });
         }
@@ -574,27 +586,33 @@ export class BrowserHost {
             message: `Unknown browser profile: ${input.profileId}`,
           });
         }
-        const agentCount = [...this.tabs.values()].filter(
-          (tab) =>
-            tab.environmentId === request.environmentId &&
-            tab.chatId === request.chatId &&
-            tab.agentSessionId === request.agentSessionId,
-        ).length;
-        if (agentCount >= AGENT_TAB_LIMIT || this.tabs.size >= SERVER_TAB_LIMIT) {
-          throw new BrowserHostControlInterrupted(
-            "tabLimit",
-            "Too many server browser tabs are open. Close one with browser_close, or reuse a tabId from browser_status tabs.",
-          );
-        }
+        this.assertOpenSlot(request);
+        this.openingTabs += 1;
+        this.openingByAgent.set(
+          request.agentSessionId,
+          (this.openingByAgent.get(request.agentSessionId) ?? 0) + 1,
+        );
+        const releaseSlot = () => {
+          this.openingTabs -= 1;
+          const remaining = (this.openingByAgent.get(request.agentSessionId) ?? 0) - 1;
+          if (remaining <= 0) this.openingByAgent.delete(request.agentSessionId);
+          else this.openingByAgent.set(request.agentSessionId, remaining);
+        };
         const profileId = input.profileId ?? DEFAULT_BROWSER_PROFILE_ID;
         const isolatedContext =
           input.profileId === undefined || profileId === INCOGNITO_BROWSER_PROFILE_ID;
         const tabId = newId(ID_PREFIXES.browserTab);
-        const details = await this.openPage(
-          request,
-          isolatedContext ? tabId : undefined,
-          profileId,
-        );
+        let details: OpenTabDetails & { readonly cdp: import("playwright-core").CDPSession };
+        try {
+          details = await this.openPage(
+            request,
+            isolatedContext ? tabId : undefined,
+            profileId,
+          );
+        } catch (cause) {
+          releaseSlot();
+          throw cause;
+        }
         const tab = new BrowserTab({
           context: {
             environmentId: request.environmentId,
@@ -615,21 +633,23 @@ export class BrowserHost {
             await details.context.close().catch(() => undefined);
           },
           onClosed: (closedTab) => this.removeTab(closedTab),
-          scratchPage: () => this.contexts.scratchPage(),
+          recordingEncoderPage: () => this.contexts.recordingEncoderPage(),
           onPopup: async (popup, openerTabId) => this.adoptPopup(request, popup, openerTabId),
         });
-        this.tabs.set(tabId, tab);
-        if (input.url !== undefined) {
-          try {
+        try {
+          if (input.url !== undefined) {
             await action(tab, "open", async () => {
               const url = this.resolveUrl(input.url);
               await tab.navigate({ url, readiness: "load", timeoutMs }, timeoutMs);
             });
-          } catch (cause) {
-            await tab.close().catch(() => undefined);
-            this.tabs.delete(tabId);
-            throw cause;
           }
+          tab.assertOwnedBy(request.agentSessionId, true);
+          this.tabs.set(tabId, tab);
+        } catch (cause) {
+          await tab.close().catch(() => undefined);
+          throw cause;
+        } finally {
+          releaseSlot();
         }
         this.logger.info("browser_host.tab_opened", { tabId, profileId, isolatedContext });
         return this.statusForTab(tab, request.agentSessionId);
@@ -765,7 +785,7 @@ export class BrowserHost {
       const page = await context.newPage();
       await grantPreviewPermissions(context, page).catch(() => undefined);
       const cdp = await context.newCDPSession(page);
-      await presentAsChrome(cdp, { platform: process.platform, arch: process.arch });
+      await tryPresentAsChrome(cdp, { platform: process.platform, arch: process.arch });
       return { context, page, cdp };
     } catch (cause) {
       if (isolationKey !== undefined) await context.close().catch(() => undefined);
@@ -782,6 +802,25 @@ export class BrowserHost {
     }
   }
 
+  private assertOpenSlot(request: BrowserAutomationRequest) {
+    const agentCount = [...this.tabs.values()].filter(
+      (tab) =>
+        tab.environmentId === request.environmentId &&
+        tab.chatId === request.chatId &&
+        tab.agentSessionId === request.agentSessionId,
+    ).length;
+    const openingForAgent = this.openingByAgent.get(request.agentSessionId) ?? 0;
+    if (
+      agentCount + openingForAgent >= AGENT_TAB_LIMIT ||
+      this.tabs.size + this.openingTabs >= SERVER_TAB_LIMIT
+    ) {
+      throw new BrowserHostControlInterrupted(
+        "tabLimit",
+        "Too many server browser tabs are open. Close one with browser_close, or reuse a tabId from browser_status tabs.",
+      );
+    }
+  }
+
   private async adoptPopup(
     request: BrowserAutomationRequest,
     popup: Page,
@@ -793,6 +832,16 @@ export class BrowserHost {
     }
     const opener = this.tabs.get(openerTabId);
     if (!opener || !opener.agentSessionId) {
+      await popup.close().catch(() => undefined);
+      return;
+    }
+    const agentCount = [...this.tabs.values()].filter(
+      (tab) =>
+        tab.environmentId === opener.environmentId &&
+        tab.chatId === opener.chatId &&
+        tab.agentSessionId === opener.agentSessionId,
+    ).length;
+    if (agentCount >= AGENT_TAB_LIMIT || this.tabs.size >= SERVER_TAB_LIMIT) {
       await popup.close().catch(() => undefined);
       return;
     }
@@ -817,7 +866,7 @@ export class BrowserHost {
       recordingsDir: this.recordingsDir,
       closeContext: async () => undefined,
       onClosed: (closedTab) => this.removeTab(closedTab),
-      scratchPage: () => this.contexts.scratchPage(),
+      recordingEncoderPage: () => this.contexts.recordingEncoderPage(),
     });
     this.tabs.set(tabId, tab);
   }
@@ -833,7 +882,6 @@ export class BrowserHost {
     await Promise.allSettled(tabs.map((tab) => tab.close()));
     this.tabs.clear();
     await this.contexts.close().catch(() => undefined);
-    // Profiles and installed browser survive; downloads/recordings are per-process artifacts.
     await Promise.all([
       rm(this.downloadsDir, { recursive: true, force: true }).catch(() => undefined),
       rm(this.recordingsDir, { recursive: true, force: true }).catch(() => undefined),

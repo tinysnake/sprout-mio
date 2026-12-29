@@ -147,8 +147,7 @@ class BrowserHostProcess {
     }
     if (message.type === "hello") {
       this.hello = browserHostHelloSchema.parse(message.hello);
-      // Wait a tick so an immediately following setup line is observed first.
-      setImmediate(() => this.resolveHello());
+      this.resolveHello();
       return;
     }
     if (message.type === "setup") {
@@ -247,7 +246,6 @@ function signalGroup(pid: number, signal: NodeJS.Signals) {
     try {
       process.kill(pid, signal);
     } catch {
-      // Already gone.
     }
   }
 }
@@ -273,7 +271,6 @@ function findExistingHeadlessShell(): string | null {
         try {
           if (statSync(candidate).isFile()) return candidate;
         } catch {
-          // Try next layout.
         }
       }
     }
@@ -367,7 +364,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
   beforeAll(async () => {
     ensureBrowserHostArtifact();
     binary = await resolveRealBrowser();
-    // The integration uses the explicit operator setting only if the host refuses the sandbox.
     server = createServer((request, response) => {
       const url = new URL(request.url ?? "/", "http://127.0.0.1");
       if (url.pathname === "/download") {
@@ -527,7 +523,7 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     expect(snapshot.visibleText).not.toContain("MARKER_PIXEL_DATA_PAYLOAD");
     const tree = String(snapshot.accessibilityTree);
     expect(tree).toContain("Hello Sprout");
-    expect(tree).toContain("t3-");
+    expect(tree).toContain("browser-");
     expect(tree).not.toContain("super-secret-pw");
     expect(tree).not.toContain("TOP_SECRET_DATA_PAYLOAD");
     expect(tree).not.toContain("MARKER_PIXEL_DATA_PAYLOAD");
@@ -546,7 +542,7 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     const metadataSnapshot = browserAutomationSnapshotMetadataSchema.parse(metadataResult);
     expect(metadataSnapshot.screenshot.width).toBeGreaterThan(0);
     const freshTree = String(metadataSnapshot.accessibilityTree);
-    const refMatch = /textbox "Name"[^\n]*\[ref=(t3-[^\]]+)\]/.exec(freshTree);
+    const refMatch = /textbox "Name"[^\n]*\[ref=(browser-[^\]]+)\]/.exec(freshTree);
     expect(refMatch?.[1]).toBeTruthy();
     const nameRef = refMatch![1]!;
 
@@ -633,7 +629,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       ),
     ).toBe("upload-me.txt");
 
-    // File chooser answer without a locator.
     await host.request("click", { locator: "#file" }, { tabId });
     const chooserStatus = browserAutomationStatusSchema.parse(
       await poll(
@@ -645,7 +640,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     expect(chooserStatus.fileChooser).toMatchObject({ multiple: true });
     await host.request("upload", { paths: [uploadPath] }, { tabId });
 
-    // Download saves into runtimeRoot and is reported by status.
     await host.request("click", { locator: "#download" }, { tabId });
     const downloadStatus = browserAutomationStatusSchema.parse(
       await poll(
@@ -659,7 +653,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     expect(download.path.startsWith(join(runtimeRoot, "downloads"))).toBe(true);
     expect(await readFile(download.path, "utf8")).toBe("download-body");
 
-    // Prompt dialog: click races the dialog open and status exposes it.
     const clickPrompt = await host.request("click", { locator: "#prompt" }, { tabId });
     expect(clickPrompt).toBeTruthy();
     const dialogStatus = browserAutomationStatusSchema.parse(
@@ -686,7 +679,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       "Grace",
     );
 
-    // HTTP auth challenge stays pending until dismissed.
     await host.request(
       "navigate",
       { url: `${baseUrl}/auth`, readiness: "domContentLoaded" },
@@ -714,7 +706,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       { tabId },
     );
 
-    // Resize and color scheme.
     const resized = (await host.request(
       "resize",
       { mode: "preset", preset: "iphone-14-pro-max" },
@@ -728,7 +719,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     };
     expect(color).toEqual({ tabId, colorScheme: "dark" });
 
-    // waitFor conditions and load errors.
     await host.request("navigate", { url: `${baseUrl}/`, readiness: "load" }, { tabId });
     await host
       .request("waitFor", { selector: "#bottom", text: "Second", timeoutMs: 2_000 }, { tabId })
@@ -756,7 +746,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     );
     expect(failedNav.loadError).toMatchObject({ code: -102 });
 
-    // Snapshot stale refs after navigation.
     const stale = await host
       .request("click", { locator: `aria-ref=${nameRef}` }, { tabId })
       .catch((cause: HostRequestError) => cause);
@@ -766,7 +755,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       detail: { staleRef: true },
     });
 
-    // Bad selector and bad input tags.
     const invalidSelector = await host
       .request("click", { selector: "div[" }, { tabId })
       .catch((cause: HostRequestError) => cause);
@@ -776,14 +764,12 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       .catch((cause: HostRequestError) => cause);
     expect(badInput).toMatchObject({ tag: "BrowserAutomationExecutionError" });
 
-    // Navigate to a second page and verify the same tab id.
     const second = browserAutomationStatusSchema.parse(
       await host.request("navigate", { url: `${baseUrl}/page2`, readiness: "load" }, { tabId }),
     );
     expect(second.title).toBe("Second Page");
     expect(second.tabId).toBe(tabId);
 
-    // Browser identity presentation via page CDP is visible in the user agent.
     const userAgent = (await host.request(
       "evaluate",
       { expression: "navigator.userAgent" },
@@ -792,7 +778,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     expect(userAgent).toContain("Chrome/");
     expect(userAgent).not.toContain("HeadlessChrome");
 
-    // Recording.
     await host.request("navigate", { url: `${baseUrl}/`, readiness: "load" }, { tabId });
     const recordingStarted = browserAutomationRecordingStatusSchema.parse(
       await host.request("recordingStart", {}, { tabId }),
@@ -809,7 +794,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     expect(["video/webm", "video/mp4"]).toContain(artifact.mimeType);
     expect((await readFile(artifact.path)).length).toBe(artifact.sizeBytes);
 
-    // Shared context isolation: a fresh default tab does not share storage.
     await host.request("evaluate", {
       expression: "localStorage.setItem('secret', 'first-tab'); document.cookie = 'c=first'",
       tabId,
@@ -827,7 +811,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       ),
     ).toBeNull();
 
-    // Incognito profile tabs are isolated from each other as well.
     const incognitoA = browserAutomationStatusSchema.parse(
       await host.request("open", {
         url: `${baseUrl}/`,
@@ -857,7 +840,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     await host.request("close", {}, { tabId: incognitoA.tabId! });
     await host.request("close", {}, { tabId: incognitoB.tabId! });
 
-    // Persistent profile survives across tabs/contexts on disk.
     const persistentA = browserAutomationStatusSchema.parse(
       await host.request("open", {
         url: `${baseUrl}/`,
@@ -887,7 +869,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       ),
     ).toBe("kept");
 
-    // Closing the tab returns null and removes it from status.
     const closed = await host.request("close", {}, { tabId: isolatedTabId });
     expect(closed).toBeNull();
     const afterClosed = await host
@@ -895,7 +876,6 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       .catch((cause: HostRequestError) => cause);
     expect(afterClosed).toMatchObject({ tag: "BrowserAutomationTabNotFoundError" });
 
-    // Close all remaining tabs then check shutdown and runtime cleanup.
     const finalStatus = browserAutomationStatusSchema.parse(await host.request("status", {}));
     for (const tab of finalStatus.tabs ?? []) {
       if (tab.tabId === tabId) continue;
@@ -905,17 +885,14 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     const exit = await host.stop();
     expect(exit).toEqual({ code: 0, signal: null });
 
-    // No leftover processes in the host process group.
     await poll(
       () => Promise.resolve(host.groupAlive()),
       (alive) => !alive,
       5_000,
     ).catch(() => {
-      // Verified below with a clearer assertion.
     });
     expect(host.groupAlive()).toBe(false);
 
-    // Temporary per-process artifacts are cleaned; profiles/install remain under the runtime root.
     expect(existsSync(join(runtimeRoot, "downloads"))).toBe(false);
     expect(existsSync(join(runtimeRoot, "recordings"))).toBe(false);
     expect(existsSync(artifact.path)).toBe(false);

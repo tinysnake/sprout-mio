@@ -218,7 +218,6 @@ export async function installPinnedBrowser(options: {
   readonly runtimeRoot: string;
   readonly release?: BrowserRelease | null;
   readonly platform?: NodeJS.Platform;
-  /** Test seam: skip the network download and use this archive. */
   readonly archivePath?: string;
 }): Promise<string> {
   const platform = options.platform ?? process.platform;
@@ -285,7 +284,6 @@ export async function cleanupOldBrowserInstalls(
   if (platform === "win32") return;
   const executable = join(installRoot, release.version, browserExecutableName(platform));
   if (await isExecutableFile(executable, platform)) {
-    // Keep directory permissions private to the runtime owner.
     await chmod(installRoot, 0o700).catch(() => undefined);
   }
 }

@@ -112,7 +112,7 @@ function chromeIdentity(
   };
 }
 
-export async function presentAsChrome(
+export async function tryPresentAsChrome(
   cdp: CDPSession,
   host: { readonly platform: NodeJS.Platform; readonly arch: string },
 ): Promise<void> {
@@ -123,9 +123,7 @@ export async function presentAsChrome(
     };
     const identity = chromeIdentity(browser, { ...host, release: NodeOS.release() });
     if (identity) await cdp.send("Emulation.setUserAgentOverride", identity);
-  } catch {
-    // Identity presentation is best-effort; the page still works without it.
-  }
+  } catch {}
 }
 
 const previewPermissions = new WeakMap<BrowserContext, Promise<void>>();
@@ -362,7 +360,7 @@ export class BrowserHostContexts {
     );
   }
 
-  async scratchPage(): Promise<Page> {
+  async recordingEncoderPage(): Promise<Page> {
     if (this.closing) throw new Error("The browser host is closed.");
     const context = await this.sharedContext();
     try {
