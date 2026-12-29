@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import { registerApprovalTools } from "../src/extension/approval-tools";
 import { registerAssistantTools } from "../src/extension/assistant-tools";
+import { registerBrowserTools } from "../src/extension/browser-tools";
 import { registerCrewDelegationTools } from "../src/extension/crew-delegation-tools";
 import { registerDelegationTools } from "../src/extension/delegation-tools";
 import { registerGitReadTool } from "../src/extension/git-read";
@@ -39,6 +40,18 @@ function propertyNames(schema: unknown, found: string[] = []): string[] {
   return found;
 }
 
+function patterns(schema: unknown, found: string[] = []): string[] {
+  if (schema === null || typeof schema !== "object") return found;
+  if (Array.isArray(schema)) {
+    for (const item of schema) patterns(item, found);
+    return found;
+  }
+  const node = schema as Record<string, unknown>;
+  if (typeof node.pattern === "string") found.push(node.pattern);
+  for (const value of Object.values(node)) patterns(value, found);
+  return found;
+}
+
 function registeredTools() {
   const tools = new Map<string, Parameters<SproutExtensionAPI["registerTool"]>[0]>();
   const pi = {
@@ -54,6 +67,7 @@ function registeredTools() {
   registerTaskTools(pi, client);
   registerApprovalTools(pi, client);
   registerAssistantTools(pi, client);
+  registerBrowserTools(pi, client);
   registerDelegationTools(pi, client);
   registerCrewDelegationTools(pi, client);
   registerInfoHubTools(pi, client);
@@ -77,6 +91,18 @@ describe("agent tool surface never asks the model for projectId", () => {
         name,
       ).toEqual([]);
       expect(tool.description).not.toMatch(/projectid/i);
+    }
+  });
+});
+
+describe("agent tool schemas use portable regex syntax", () => {
+  it("does not expose Unicode property escapes to model providers", () => {
+    const tools = registeredTools();
+    expect(tools.size).toBeGreaterThan(0);
+    for (const [name, tool] of tools) {
+      for (const pattern of patterns(tool.parameters)) {
+        expect(pattern, name).not.toMatch(/\\[pP]\{/);
+      }
     }
   });
 });

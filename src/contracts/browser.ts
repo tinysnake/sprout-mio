@@ -25,7 +25,7 @@ export const browserProfileIdSchema = z
   .trim()
   .min(1)
   .max(64)
-  .regex(/^[^\p{Cc}]+$/u);
+  .regex(/^[^\x00-\x1F\x7F-\x9F]+$/u);
 export type BrowserProfileId = z.infer<typeof browserProfileIdSchema>;
 
 export const browserProfileNameSchema = z

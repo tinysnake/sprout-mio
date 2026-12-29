@@ -432,6 +432,9 @@ describe("browser contracts", () => {
       browserAutomationOpenInputSchema.parse({ url: `https://example.com/${"a".repeat(2_048)}` }),
     ).toThrow();
     expect(() => browserAutomationOpenInputSchema.parse({ profileId: "x".repeat(65) })).toThrow();
+    for (const profileId of ["a\u0000b", "a\u001fb", "a\u007fb", "a\u009fb"]) {
+      expect(() => browserAutomationOpenInputSchema.parse({ profileId })).toThrow();
+    }
 
     expect(browserAutomationResizeInputSchema.parse({ mode: "fill" })).toEqual({ mode: "fill" });
     expect(
