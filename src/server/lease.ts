@@ -66,9 +66,15 @@ import {
   localEnvironmentId,
   localBinding,
 } from "../domain/environment";
-import { drainLocalTarget, provisionLocalTarget, releaseLocalTarget } from "./local-runtime";
+import {
+  destroyLocalTarget,
+  drainLocalTarget,
+  provisionLocalTarget,
+  releaseLocalTarget,
+} from "./local-runtime";
 import {
   ContainerProviderError,
+  destroyContainerTarget,
   drainContainerTarget,
   provisionContainerTarget,
   releaseContainerTarget,
@@ -1037,14 +1043,21 @@ function resolveAcquireWorkspace(
 }
 
 /** Counts held/fencing workspaces in the project; a new hold beyond the limit is rejected. */
-function assertLeaseLimit(projectId: string): void {
-  const held = db
+function heldLeaseCount(projectId: string): number {
+  return db
     .select({ state: environmentLease.state })
     .from(environmentLease)
     .where(eq(environmentLease.projectId, projectId))
     .all()
     .filter((row: { state: string }) => row.state !== "free").length;
-  if (held >= maxLeasesFor(projectId)) throw new LeaseError("lease_limit");
+}
+
+export function hasLeaseCapacity(projectId: string): boolean {
+  return heldLeaseCount(projectId) < maxLeasesFor(projectId);
+}
+
+function assertLeaseLimit(projectId: string): void {
+  if (!hasLeaseCapacity(projectId)) throw new LeaseError("lease_limit");
 }
 
 function mutateLeaseInTransaction(
@@ -1103,6 +1116,17 @@ function mutateLeaseInTransaction(
     .get();
   if (existing) {
     if (existing.payloadHash !== hash) throw new LeaseError("remote_request_conflict");
+    if (input.action === "acquire") {
+      if (!("instanceId" in ctx)) throw new LeaseError("forbidden");
+      try {
+        assertAgentContext(
+          { projectId: existing.projectId, environmentId: existing.environmentId },
+          ctx,
+        );
+      } catch (error) {
+        throw localLeaseError(error);
+      }
+    }
     return mutationView(existing);
   }
   const key =
@@ -1220,158 +1244,180 @@ function mutateLeaseInTransaction(
   const targetKind = environmentTarget(key.projectId, key.environmentId)?.kind;
   const supervisorTarget =
     targetKind === "localmachine" || targetKind === "worktree" || targetKind === "container";
-  if (input.action === "acquire" && !noop) {
-    // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
-    let localIncarnation: number | null = null;
-    if (supervisorTarget) {
-      try {
-        localIncarnation =
-          targetKind === "container"
-            ? provisionContainerTarget(key, ctx.now).incarnation
-            : provisionLocalTarget(key, ctx.now).incarnation;
-      } catch (error) {
-        throw localLeaseError(error);
-      }
-    }
-    const generation = row.generation + 1;
-    db.update(leaseAuthorization)
-      .set({ state: "revoked", revokedAt: ctx.now })
-      .where(authorizationWhere(key, row.generation))
-      .run();
-    revokeGrants(key, row.generation, ctx.now);
-    db.insert(leaseAuthorization)
-      .values({
-        ...key,
-        generation,
-        holderInstanceId: actorId,
-        ownerKind: "instance",
-        state: "active",
-        reason: "acquire",
-        issuedAt: ctx.now,
-      })
-      .run();
-    db.update(environmentLease)
-      .set({
-        generation,
-        state: "held",
-        holderInstanceId: actorId,
-        ownerKind: "instance",
-        holderCrewChatId: null,
-        changedAt: ctx.now,
-        ...(localIncarnation === null ? {} : { incarnation: localIncarnation }),
-      })
-      .where(leaseWhere(key))
-      .run();
-  }
-  const completed = input.action === "acquire";
-  db.insert(leaseMutation)
-    .values({
-      id,
-      ...key,
-      actorKind,
-      actorId,
-      requestId: input.requestId,
-      payloadHash: hash,
-      action: input.action,
-      expectedGeneration: row.generation,
-      targetInstanceId:
-        input.action === "handoff" || input.action === "grant" ? input.targetInstanceId : null,
-      ...(input.action === "grant"
-        ? (() => {
-            const f = grantFacts(key, actorId, input.targetInstanceId ?? null);
-            return {
-              targetRunId: f.granteeRun.id,
-              targetAttempt: f.subject.attempt,
-              crewEpoch: f.crew.crewEpoch,
-            };
-          })()
-        : {}),
-      state: completed ? "completed" : "pending",
-      completedGeneration: completed ? row.generation + (noop ? 0 : 1) : null,
-      createdAt: ctx.now,
-      completedAt: completed ? ctx.now : null,
-    })
-    .run();
-  if (!completed) {
-    if (supervisorTarget) {
-      // 释放 / 交接 / 撤权都必须先把 provider 内的进程杀干净，证不出空就留在 fencing。
-      try {
-        if (targetKind === "container") drainContainerTarget(key, ctx.now);
-        else drainLocalTarget(key, ctx.now);
-      } catch (error) {
-        throw localLeaseError(error);
-      }
-    }
-    {
-      db.update(environmentLease)
-        .set({ state: "fencing", changedAt: ctx.now })
-        .where(leaseWhere(key))
-        .run();
-      db.update(leaseAuthorization)
-        .set({ state: "draining" })
-        .where(authorizationWhere(key, row.generation))
-        .run();
-      for (const execution of db
-        .select()
-        .from(remoteExecution)
-        .where(
-          and(
-            eq(remoteExecution.projectId, key.projectId),
-            eq(remoteExecution.environmentId, key.environmentId),
-            lte(remoteExecution.authorizationGeneration, row.generation),
-            isNull(remoteExecution.terminalAt),
-          ),
-        )
-        .all()) {
-        db.update(remoteExecution)
-          .set(
-            execution.state === "queued"
-              ? {
-                  state: "rejected",
-                  failureReason: "authorization_revoked",
-                  terminalAt: ctx.now,
-                }
-              : { state: "draining" },
-          )
-          .where(eq(remoteExecution.id, execution.id))
-          .run();
-      }
-    }
-    completeLeaseMutation(key, ctx.now, false);
-    if (supervisorTarget) {
-      const settled = db.select().from(environmentLease).where(leaseWhere(key)).get();
-      if (settled?.state === "free") {
+  let provisioned: {
+    targetKind: "localmachine" | "worktree" | "container";
+    created: boolean;
+  } | null = null;
+  try {
+    if (input.action === "acquire" && !noop) {
+      // 先建成 resource 再发布授权：provision 失败时事务回滚，旧 lease / resource 原样保留。
+      let localIncarnation: number | null = null;
+      if (supervisorTarget) {
         try {
-          if (targetKind === "container") releaseContainerTarget(key, ctx.now);
-          else releaseLocalTarget(key, ctx.now);
+          const provision =
+            targetKind === "container"
+              ? provisionContainerTarget(key, ctx.now)
+              : provisionLocalTarget(key, ctx.now);
+          localIncarnation = provision.incarnation;
+          provisioned = { targetKind, created: provision.created };
         } catch (error) {
           throw localLeaseError(error);
         }
       }
+      const generation = row.generation + 1;
+      db.update(leaseAuthorization)
+        .set({ state: "revoked", revokedAt: ctx.now })
+        .where(authorizationWhere(key, row.generation))
+        .run();
+      revokeGrants(key, row.generation, ctx.now);
+      db.insert(leaseAuthorization)
+        .values({
+          ...key,
+          generation,
+          holderInstanceId: actorId,
+          ownerKind: "instance",
+          state: "active",
+          reason: "acquire",
+          issuedAt: ctx.now,
+        })
+        .run();
+      db.update(environmentLease)
+        .set({
+          generation,
+          state: "held",
+          holderInstanceId: actorId,
+          ownerKind: "instance",
+          holderCrewChatId: null,
+          changedAt: ctx.now,
+          ...(localIncarnation === null ? {} : { incarnation: localIncarnation }),
+        })
+        .where(leaseWhere(key))
+        .run();
     }
-    if (!membershipRemoval) {
-      const mutation = db.select().from(leaseMutation).where(eq(leaseMutation.id, id)).get()!;
-      revokeNotice(
-        mutation,
-        row.holderInstanceId,
-        executions,
-        mutation.state === "pending" ? "pending" : "confirmed",
-        ctx.now,
-      );
+    const completed = input.action === "acquire";
+    db.insert(leaseMutation)
+      .values({
+        id,
+        ...key,
+        actorKind,
+        actorId,
+        requestId: input.requestId,
+        payloadHash: hash,
+        action: input.action,
+        expectedGeneration: row.generation,
+        targetInstanceId:
+          input.action === "handoff" || input.action === "grant" ? input.targetInstanceId : null,
+        ...(input.action === "grant"
+          ? (() => {
+              const f = grantFacts(key, actorId, input.targetInstanceId ?? null);
+              return {
+                targetRunId: f.granteeRun.id,
+                targetAttempt: f.subject.attempt,
+                crewEpoch: f.crew.crewEpoch,
+              };
+            })()
+          : {}),
+        state: completed ? "completed" : "pending",
+        completedGeneration: completed ? row.generation + (noop ? 0 : 1) : null,
+        createdAt: ctx.now,
+        completedAt: completed ? ctx.now : null,
+      })
+      .run();
+    if (!completed) {
+      if (supervisorTarget) {
+        // 释放 / 交接 / 撤权都必须先把 provider 内的进程杀干净，证不出空就留在 fencing。
+        try {
+          if (targetKind === "container") drainContainerTarget(key, ctx.now);
+          else drainLocalTarget(key, ctx.now);
+        } catch (error) {
+          throw localLeaseError(error);
+        }
+      }
+      {
+        db.update(environmentLease)
+          .set({ state: "fencing", changedAt: ctx.now })
+          .where(leaseWhere(key))
+          .run();
+        db.update(leaseAuthorization)
+          .set({ state: "draining" })
+          .where(authorizationWhere(key, row.generation))
+          .run();
+        for (const execution of db
+          .select()
+          .from(remoteExecution)
+          .where(
+            and(
+              eq(remoteExecution.projectId, key.projectId),
+              eq(remoteExecution.environmentId, key.environmentId),
+              lte(remoteExecution.authorizationGeneration, row.generation),
+              isNull(remoteExecution.terminalAt),
+            ),
+          )
+          .all()) {
+          db.update(remoteExecution)
+            .set(
+              execution.state === "queued"
+                ? {
+                    state: "rejected",
+                    failureReason: "authorization_revoked",
+                    terminalAt: ctx.now,
+                  }
+                : { state: "draining" },
+            )
+            .where(eq(remoteExecution.id, execution.id))
+            .run();
+        }
+      }
+      completeLeaseMutation(key, ctx.now, false);
+      if (supervisorTarget) {
+        const settled = db.select().from(environmentLease).where(leaseWhere(key)).get();
+        if (settled?.state === "free") {
+          try {
+            if (targetKind === "container") releaseContainerTarget(key, ctx.now);
+            else releaseLocalTarget(key, ctx.now);
+          } catch (error) {
+            throw localLeaseError(error);
+          }
+        }
+      }
+      if (!membershipRemoval) {
+        const mutation = db.select().from(leaseMutation).where(eq(leaseMutation.id, id)).get()!;
+        revokeNotice(
+          mutation,
+          row.holderInstanceId,
+          executions,
+          mutation.state === "pending" ? "pending" : "confirmed",
+          ctx.now,
+        );
+      }
     }
+    db.insert(diagnosticEvent)
+      .values({
+        id: newId(ID_PREFIXES.diagnostic),
+        at: ctx.now,
+        level: "info",
+        event: "lease.mutated",
+        requestId: ctx.requestId,
+        projectId: input.projectId,
+        message: "租约动作已记录",
+      })
+      .run();
+    return mutationView(db.select().from(leaseMutation).where(eq(leaseMutation.id, id)).get()!);
+  } catch (error) {
+    if (provisioned) {
+      try {
+        if (provisioned.targetKind === "container") {
+          if (provisioned.created) destroyContainerTarget(key, ctx.now);
+          else releaseContainerTarget(key, ctx.now);
+        } else if (provisioned.targetKind === "worktree" && provisioned.created) {
+          destroyLocalTarget(key, ctx.now);
+        }
+      } catch {
+        // 清理失败不覆盖原始错误；事务回滚仍会还原数据库记录。
+      }
+    }
+    throw error;
   }
-  db.insert(diagnosticEvent)
-    .values({
-      id: newId(ID_PREFIXES.diagnostic),
-      at: ctx.now,
-      level: "info",
-      event: "lease.mutated",
-      requestId: ctx.requestId,
-      projectId: input.projectId,
-      message: "租约动作已记录",
-    })
-    .run();
-  return mutationView(db.select().from(leaseMutation).where(eq(leaseMutation.id, id)).get()!);
 }
 export const acquireLease = (
   input: Extract<LeaseMutationInput, { action: "acquire" }>,

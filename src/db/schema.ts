@@ -2124,6 +2124,10 @@ export const environment = sqliteTable(
     uniqueIndex("environment_project_id_kind_unique").on(t.projectId, t.id, t.kind),
     uniqueIndex("environment_project_id_host_unique").on(t.projectId, t.id, t.hostId),
     foreignKey({
+      columns: [t.projectId],
+      foreignColumns: [project.id],
+    }),
+    foreignKey({
       columns: [t.hostId, t.hostScope],
       foreignColumns: [environmentHost.id, environmentHost.scope],
     }),

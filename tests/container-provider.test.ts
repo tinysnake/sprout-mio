@@ -598,6 +598,20 @@ test("acquire without environmentId creates a workspace, release retains it, a l
   );
 });
 
+test("explicit destroy removes the volume left by a lost container", () => {
+  const value = seed("container-lost-volume");
+  const generation = acquire(value, 0);
+  const ref = resourceRef(value.environmentId);
+  fakeDocker(["rm", "-f", ref.containerId]);
+  release(value, generation);
+  assert.equal(resource(value.environmentId)!.state, "lost");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), true);
+
+  destroyContainerTarget({ projectId: value.projectId, environmentId: value.environmentId }, now);
+  assert.equal(resource(value.environmentId)!.state, "destroyed");
+  assert.equal(existsSync(join(dockerState, "volumes", `${ref.volumeName}.json`)), false);
+});
+
 test("a new hold beyond maxLeases returns lease_limit and leaves no workspace behind", () => {
   const { projectId, ctx } = seedProject("container-limit");
   sqlite

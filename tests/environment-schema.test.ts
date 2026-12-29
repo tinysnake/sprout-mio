@@ -168,6 +168,13 @@ describe("environment target schema", () => {
             .run(),
         ).toThrow(/UNIQUE|CONSTRAINT/);
 
+        expect(() =>
+          sqlite
+            .prepare(
+              "INSERT INTO environment(project_id,id,kind,host_id,host_scope,created_at) VALUES ('prj_missing','env_00000004','localmachine','eh_00000002','local',1)",
+            )
+            .run(),
+        ).toThrow(/FOREIGN KEY/);
         expect(sqlite.pragma("foreign_key_check")).toEqual([]);
       } finally {
         sqlite.close();

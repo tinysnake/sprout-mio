@@ -474,6 +474,7 @@ test("release keeps the worktree and explicit destroy removes it while preservin
   // 重新打开已有工作空间继续之前的改动。
   const second = acquire(target, afterFirst);
   assert.equal(existsSync(join(root, "dirty.txt")), true);
+  release(target, second);
   destroyLocalTarget({ projectId: target.projectId, environmentId: target.environmentId }, now);
   assert.equal(resource(target.environmentId).state, "destroyed");
   assert.equal(existsSync(root), false);
@@ -492,5 +493,4 @@ test("release keeps the worktree and explicit destroy removes it while preservin
     ) === "",
     "移除 worktree 后分支引用仍在",
   );
-  release(target, second);
 });

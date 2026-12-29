@@ -35,7 +35,12 @@ import {
   unregisterLocalProcess,
   waitForProcessesGone,
 } from "./local-sandbox";
-import { provisionWorktree, releaseWorktree, worktreeHealthState } from "./worktree-provider";
+import {
+  provisionWorktree,
+  releaseWorktree,
+  worktreeDirty,
+  worktreeHealthState,
+} from "./worktree-provider";
 
 export type TargetKey = { projectId: string; environmentId: string };
 
@@ -174,6 +179,8 @@ export type LocalProvision = {
   root: string;
   realRoot: string;
   incarnation: number;
+  /** True when this acquire created a new resource instead of reopening a retained one. */
+  created: boolean;
   /** Worktree only: retained content in the checkout that the next acquire must see. */
   dirty?: boolean;
 };
@@ -247,10 +254,29 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
   }
   const realRoot = realpathSync(root);
   if (kind === "worktree") assertInsideRoot(realBase, realRoot);
-  retirePreviousLocalRoot(key, realRoot, now);
-  claimBoundary(key, hostId, realRoot, now);
-  const resource = claimResource(key, root, realRoot, now, providerExtra);
-  return { root, realRoot, incarnation: resource.incarnation, dirty };
+  const hadLiveResource = latestResource(key).some(
+    (row) => row.state === "creating" || row.state === "ready" || row.state === "retained",
+  );
+  try {
+    retirePreviousLocalRoot(key, realRoot, now);
+    claimBoundary(key, hostId, realRoot, now);
+    const resource = claimResource(key, root, realRoot, now, providerExtra);
+    return { root, realRoot, incarnation: resource.incarnation, created: resource.created, dirty };
+  } catch (error) {
+    if (kind === "worktree" && !hadLiveResource) {
+      try {
+        releaseWorktree({
+          projectId: key.projectId,
+          environmentId: key.environmentId,
+          policy: "force_remove",
+          providerRef: { ...providerExtra, realRoot },
+        });
+      } catch {
+        // Preserve the original failure; the database transaction rolls back.
+      }
+    }
+    throw error;
+  }
 }
 
 function retirePreviousLocalRoot(key: TargetKey, realRoot: string, now: Date): void {
@@ -327,7 +353,7 @@ function claimResource(
   realRoot: string,
   now: Date,
   providerExtra?: Record<string, unknown>,
-): { incarnation: number; profileRevision: number } {
+): { incarnation: number; profileRevision: number; created: boolean } {
   const rows = latestResource(key);
   const live = rows.find(
     (row) => row.state === "creating" || row.state === "ready" || row.state === "retained",
@@ -352,7 +378,7 @@ function claimResource(
         )
         .run();
     }
-    return { incarnation: live.incarnation, profileRevision: live.profileRevision };
+    return { incarnation: live.incarnation, profileRevision: live.profileRevision, created: false };
   }
   if (live) {
     // 上次 acquire 没走完：creating 不能被继承，标 lost 后开新 incarnation。
@@ -386,7 +412,7 @@ function claimResource(
       changedAt: now,
     })
     .run();
-  return { incarnation, profileRevision: profile?.environmentRevision ?? 1 };
+  return { incarnation, profileRevision: profile?.environmentRevision ?? 1, created: true };
 }
 
 /** 执行前的检查：lease 的 incarnation 必须对上当前 live resource，否则 fail closed。 */
@@ -514,16 +540,19 @@ export function drainLocalTarget(key: TargetKey, now: Date): void {
  * 租约释放永远保留目录：worktree 保留检出与未提交改动，localmachine 保留 Project 目录。
  * 只有人类显式销毁（destroyLocalTarget）才删除数据；销毁 worktree 时保留分支与 base clone。
  */
-export type LocalReleasePolicy = "keep" | "remove";
-
 export function releaseLocalTarget(key: TargetKey, now: Date): void {
   const resources = latestResource(key);
   const live = resources.find(
     (row) => row.state === "ready" || row.state === "retained" || row.state === "creating",
   );
   if (!live) return;
+  const realRoot = resourceRealRoot(live);
+  const providerRef =
+    live.providerRef?.kind === "worktree" && realRoot && existsSync(realRoot)
+      ? { ...live.providerRef, dirty: worktreeDirty(realRoot) }
+      : live.providerRef;
   db.update(environmentResource)
-    .set({ state: "retained", changedAt: now })
+    .set({ state: "retained", providerRef, changedAt: now })
     .where(
       and(
         eq(environmentResource.projectId, key.projectId),
@@ -601,6 +630,6 @@ export function destroyLocalTarget(key: TargetKey, now: Date): void {
     .run();
 }
 
-export function liveLocalProcesses(environmentId: string) {
-  return liveProcessesFor(environmentId);
+export function liveLocalProcesses(projectId: string, environmentId: string) {
+  return liveProcessesFor(projectId, environmentId);
 }

@@ -10,7 +10,7 @@ import {
 } from "../contracts/crew-resource";
 import { db, sqlite } from "../db";
 import { environmentTarget, environmentTargetForMachine } from "../server/environment-target";
-import { LeaseError } from "../server/lease";
+import { hasLeaseCapacity, LeaseError } from "../server/lease";
 import {
   agentInstance,
   agentRun,
@@ -603,6 +603,7 @@ export function advanceCrewResources(): number {
       const key = leaseKeyFor(r.projectId, r.machineId);
       const lease = ensureLease(key, now);
       if (lease.state !== "free") continue;
+      if (!hasLeaseCapacity(r.projectId)) continue;
       const occupied = db
         .select()
         .from(crewResourceRequest)

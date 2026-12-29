@@ -34,6 +34,9 @@ export function newWorkspaceId(): string {
   return `ws_${newId(ID_PREFIXES.workspace).slice(3)}`;
 }
 
+/** `env_<machine8><project8>` 是 Machine 绑定的确定性句柄，普通工作空间不得占用。 */
+const REMOTE_ENVIRONMENT_ID = /^env_[0-9a-f]{8}[0-9a-f]{8}$/;
+
 const DEFAULT_DESCRIPTION: Record<EnvironmentKind, string> = {
   remote_machine: "",
   localmachine: "本机环境",
@@ -73,6 +76,14 @@ export function ensureRemoteEnvironment(input: {
 }): string {
   const hostId = remoteHostId(input.machineId);
   const environmentId = remoteEnvironmentId(input.projectId, input.machineId);
+  const existing = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, input.projectId), eq(environment.id, environmentId)))
+    .get();
+  if (existing && (existing.kind !== "remote_machine" || existing.hostId !== hostId)) {
+    throw new EnvironmentError("conflict", "Machine 环境句柄已被其他工作空间占用");
+  }
   ensureRemoteHost(input.machineId, input.now);
   db.insert(projectProfile)
     .values({ projectId: input.projectId, updatedAt: input.now })
@@ -183,8 +194,26 @@ export function createWorkspaceEnvironment(input: {
     );
   }
   const environmentId = input.environmentId ?? newWorkspaceId();
+  if (
+    input.environmentId !== undefined &&
+    (REMOTE_ENVIRONMENT_ID.test(environmentId) ||
+      environmentId === localEnvironmentId(input.projectId))
+  ) {
+    throw new EnvironmentError("conflict", "该工作空间名被系统保留");
+  }
   const existing = localBinding(input.projectId, environmentId);
-  if (existing) return existing.environmentId;
+  if (existing) {
+    if (existing.kind !== input.kind) {
+      throw new EnvironmentError("conflict", "同名工作空间已存在且类型不同");
+    }
+    return existing.environmentId;
+  }
+  const orphan = db
+    .select()
+    .from(environment)
+    .where(and(eq(environment.projectId, input.projectId), eq(environment.id, environmentId)))
+    .get();
+  if (orphan) throw new EnvironmentError("conflict", "该工作空间名已被占用");
   const hostId = ensureLocalHost(input.now);
   db.insert(environment)
     .values({

@@ -66,6 +66,7 @@ export type ContainerProviderRef = {
 
 export type ContainerProvision = {
   incarnation: number;
+  created: boolean;
   containerId: string;
   volumeName: string;
   workDirectory: string;
@@ -450,6 +451,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
         .run();
       return {
         incarnation: live.incarnation,
+        created: false,
         containerId: ref.containerId,
         volumeName: ref.volumeName,
         workDirectory,
@@ -542,7 +544,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
         changedAt: now,
       })
       .run();
-    return { incarnation, containerId, volumeName, workDirectory };
+    return { incarnation, created: true, containerId, volumeName, workDirectory };
   } catch (error) {
     if (containerId !== null) {
       try {
@@ -881,11 +883,17 @@ function terminalFailure(
   };
 }
 
-function failNonterminalRows(environmentId: string, now: Date): void {
+function failNonterminalRows(key: TargetKey, now: Date): void {
   const rows = db
     .select()
     .from(localExecution)
-    .where(and(eq(localExecution.environmentId, environmentId), isNull(localExecution.terminalAt)))
+    .where(
+      and(
+        eq(localExecution.projectId, key.projectId),
+        eq(localExecution.environmentId, key.environmentId),
+        isNull(localExecution.terminalAt),
+      ),
+    )
     .all();
   for (const row of rows) {
     db.update(localExecution)
@@ -960,7 +968,7 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
     }
   }
   if (containerId === null) {
-    failNonterminalRows(key.environmentId, now);
+    failNonterminalRows(key, now);
     return;
   }
   let inspection: ContainerInspection | null;
@@ -972,7 +980,7 @@ export function drainContainerTarget(key: TargetKey, now: Date): void {
       : new ContainerProviderError("machine_unavailable", "Docker 不可达");
   }
   if (!inspection) {
-    failNonterminalRows(key.environmentId, now);
+    failNonterminalRows(key, now);
     return;
   }
   const pending: Array<{ id: string; operation: RemoteOperation; pid: number }> = [];
@@ -1060,28 +1068,36 @@ export function releaseContainerTarget(key: TargetKey, now: Date): void {
 
 /** 显式销毁：停止并删除容器与其独占 volume，下一次 acquire 从新 volume 开始。 */
 export function destroyContainerTarget(key: TargetKey, now: Date): void {
-  const resource = liveResource(key.environmentId, key.projectId);
-  if (!resource) return;
-  let ref: ContainerProviderRef;
-  try {
-    ref = readContainerRef(resource.providerRef);
-    assertRefBinding(ref, key, resource.incarnation);
-  } catch {
-    throw new ContainerProviderError("conflict", "container resource 无法识别，拒绝销毁");
+  const resources = latestResource(key.environmentId, key.projectId).filter(
+    (row) => row.state !== "destroyed",
+  );
+  if (resources.length === 0) return;
+  const refs: Array<{ resource: Resource; ref: ContainerProviderRef }> = [];
+  for (const resource of resources) {
+    let ref: ContainerProviderRef;
+    try {
+      ref = readContainerRef(resource.providerRef);
+      assertRefBinding(ref, key, resource.incarnation);
+    } catch {
+      throw new ContainerProviderError("conflict", "container resource 无法识别，拒绝销毁");
+    }
+    refs.push({ resource, ref });
   }
-  const inspection = inspectContainer(ref.containerId);
-  if (inspection) {
-    assertRefIdentity(inspection, ref);
-    stopContainer(ref.containerId);
-    removeContainer(ref.containerId);
-  }
-  try {
-    removeVolume(ref.volumeName);
-  } catch (error) {
-    if (!(error instanceof ContainerProviderError && error.code === "directory_unavailable")) {
-      throw error;
+  for (const { ref } of refs) {
+    const inspection = inspectContainer(ref.containerId);
+    if (inspection) {
+      assertRefIdentity(inspection, ref);
+      stopContainer(ref.containerId);
+      removeContainer(ref.containerId);
+    }
+    try {
+      removeVolume(ref.volumeName);
+    } catch (error) {
+      if (!(error instanceof ContainerProviderError && error.code === "directory_unavailable")) {
+        throw error;
+      }
     }
   }
   clearBoundary(key);
-  markResourceState(resource, "destroyed", now);
+  for (const { resource } of refs) markResourceState(resource, "destroyed", now);
 }

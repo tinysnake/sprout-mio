@@ -8,6 +8,7 @@ CREATE TABLE `__new_environment` (
 	`host_scope` text NOT NULL,
 	`created_at` integer NOT NULL,
 	PRIMARY KEY(`project_id`, `id`),
+	FOREIGN KEY (`project_id`) REFERENCES `project`(`id`) ON UPDATE no action ON DELETE no action,
 	FOREIGN KEY (`host_id`,`host_scope`) REFERENCES `environment_host`(`id`,`scope`) ON UPDATE no action ON DELETE no action,
 	CONSTRAINT "environment_kind_host_check" CHECK(("__new_environment"."kind" = 'remote_machine' AND "__new_environment"."host_scope" = 'worker') OR ("__new_environment"."kind" IN ('localmachine', 'worktree') AND "__new_environment"."host_scope" = 'local') OR ("__new_environment"."kind" = 'container'))
 );;

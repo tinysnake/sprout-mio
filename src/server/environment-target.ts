@@ -60,7 +60,13 @@ export function environmentTargetForMachine(
   return db
     .select(targetSelection)
     .from(projectEnvironment)
-    .innerJoin(environment, eq(environment.id, projectEnvironment.environmentId))
+    .innerJoin(
+      environment,
+      and(
+        eq(environment.projectId, projectEnvironment.projectId),
+        eq(environment.id, projectEnvironment.environmentId),
+      ),
+    )
     .innerJoin(
       environmentHost,
       and(
