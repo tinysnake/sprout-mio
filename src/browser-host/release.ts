@@ -170,10 +170,31 @@ export async function extractBrowserArchive(
     throw new BrowserInstallError("The archive does not contain chrome-headless-shell.");
 }
 
+const DOWNLOAD_ATTEMPT_TIMEOUT_MS = 90_000;
+const DOWNLOAD_ATTEMPTS = 2;
+
 async function downloadRelease(release: BrowserRelease, archivePath: string): Promise<void> {
+  let lastError: BrowserInstallError | undefined;
+  for (let attempt = 1; attempt <= DOWNLOAD_ATTEMPTS; attempt += 1) {
+    try {
+      await rm(archivePath, { force: true });
+      await downloadReleaseOnce(release, archivePath);
+      return;
+    } catch (cause) {
+      lastError =
+        cause instanceof BrowserInstallError
+          ? cause
+          : new BrowserInstallError("The download from storage.googleapis.com failed.", cause);
+    }
+  }
+  throw lastError!;
+}
+
+async function downloadReleaseOnce(release: BrowserRelease, archivePath: string): Promise<void> {
   let response: Response;
+  const signal = AbortSignal.timeout(DOWNLOAD_ATTEMPT_TIMEOUT_MS);
   try {
-    response = await fetch(release.url);
+    response = await fetch(release.url, { signal });
   } catch (cause) {
     throw new BrowserInstallError(
       "The download from storage.googleapis.com failed. Check network access.",

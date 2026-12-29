@@ -474,7 +474,7 @@ describe("browser host integration (real chrome-headless-shell)", () => {
     expect(started.hello.arch).toBe(process.arch === "ia32" ? "x64" : process.arch);
     expect(started.hello.serverEpoch).toBe("test-epoch");
     expect(started.hello.supportedOperations).toEqual([...BROWSER_AUTOMATION_SERVER_OPERATIONS]);
-  }, 120_000);
+  }, 240_000);
 
   afterAll(async () => {
     if (host && host.groupAlive()) {
