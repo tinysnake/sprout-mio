@@ -20,6 +20,7 @@ export const ID_PREFIXES = {
   taskChecklistItem: "tci",
   taskEvent: "tev",
   chat: "cnv",
+  browserTab: "btb",
   instance: "ins",
   message: "msg",
   threadHandoff: "thd",
