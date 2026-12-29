@@ -4,6 +4,7 @@ import { assistantTextPreview } from "../lib/assistant-display";
 import { createHash } from "node:crypto";
 import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentInstance,
   agentProfile,
@@ -471,6 +472,7 @@ export function confirmAssistantProposal(
         .values({
           id: messageId,
           chatId: row.targetChatId,
+          historyRevision: currentHistoryRevision(row.targetChatId),
           senderKind: "assistant_work",
           senderId: row.id,
           assistantProposalId: row.id,
@@ -748,6 +750,7 @@ export function deliverAssistantEvents(now: Date) {
             .values({
               id: messageId,
               chatId: event.assistantChatId,
+              historyRevision: currentHistoryRevision(event.assistantChatId),
               senderKind: "assistant_event",
               senderId: event.id,
               assistantEventId: event.id,

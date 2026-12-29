@@ -4,6 +4,7 @@ import { Link } from "@tanstack/react-router";
 import { ArrowLeft, ChevronRight, PanelRightClose, ShieldCheck } from "lucide-react";
 import { agentDetailFromChat } from "../agent/agent-detail-search";
 import { chatTimeLabel } from "./format";
+import { ChatCommandMenu } from "./chat-command-menu";
 import type { AgentProfile, AgentResult, ProjectMember } from "../../contracts/agent";
 import type { ChatMember, ChatSession } from "../../contracts/chat";
 import { chatDisplayTitle } from "../../contracts/chat";
@@ -182,7 +183,7 @@ export function ChatDetails({
         </Button>
       </header>
       {crewRail}
-      <div className={`min-h-0 overflow-y-auto ${activityOpen ? "flex-1 pb-12" : ""}`}>
+      <div className={`min-h-0 flex-1 overflow-y-auto ${activityOpen ? "pb-12" : ""}`}>
         {/* DM 只有两位参与者，成员清单没有信息量：把对方的资料整块提到最上面，成员段不再渲染。 */}
         {chat.kind === "dm" && detailMember && (
           <section
@@ -539,6 +540,7 @@ export function ChatDetails({
           </p>
         )}
       </div>
+      <ChatCommandMenu chat={chat} />
     </div>
   );
 }

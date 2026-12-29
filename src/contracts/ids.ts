@@ -55,6 +55,7 @@ export const ID_PREFIXES = {
   systemWake: "swk",
   sessionGeneration: "sgn",
   sessionSummary: "ssm",
+  chatCommandOperation: "cco",
 } as const;
 /** 前缀只允许已登记的对象类别。 */
 export type IdPrefix = (typeof ID_PREFIXES)[keyof typeof ID_PREFIXES];

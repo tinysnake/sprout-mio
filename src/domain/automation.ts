@@ -19,6 +19,7 @@ import {
   type WebhookTrigger,
 } from "../contracts/automation";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import { agentRun, agentRunInput, chat, message, webhookRule, webhookTrigger } from "../db/schema";
 import { assertProjectAccess, ProjectAccessError, type ProjectContext } from "./access";
 import { appendAutomationRunInput } from "./agent-run";
@@ -286,6 +287,7 @@ function admit(
       .values({
         id: messageId,
         chatId: target.chatId,
+        historyRevision: currentHistoryRevision(target.chatId),
         senderKind: "automation",
         senderId: id,
         automationTriggerId: id,

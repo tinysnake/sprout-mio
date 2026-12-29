@@ -22,6 +22,7 @@ import {
 import type { Attachment, NewAttachment } from "../contracts/attachment";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentInstance,
   agentProfile,
@@ -29,6 +30,7 @@ import {
   agentRunInput,
   assistantEvent,
   chat,
+  chatCommandOperation,
   chatEffectiveMember,
   chatMember,
   chatThread,
@@ -127,6 +129,7 @@ export function toChat(row: typeof chat.$inferSelect, ctx?: ProjectContext): Cha
     ...(row.parentCrewChatId === null ? {} : { parentCrewChatId: row.parentCrewChatId }),
     ...(parentChatKind === undefined ? {} : { parentChatKind }),
     crewEpoch: row.crewEpoch,
+    historyRevision: row.historyRevision,
     ...(control === undefined ? {} : { control }),
     ...(row.archivedAt === null ? {} : { archivedAt: row.archivedAt.toISOString() }),
     ...(row.kind === "thread"
@@ -795,12 +798,18 @@ export function listMessageWindow(
     before: query.before,
     limit,
   });
+  const currentRow = db
+    .select({ historyRevision: chat.historyRevision })
+    .from(chat)
+    .where(eq(chat.id, chatId))
+    .get();
   return {
     messages: page.messages,
     tailCursor: page.tail ?? query.after ?? query.before ?? null,
     olderCursor: page.head,
     hasOlder: page.hasOlder,
     hasNewer: page.hasNewer,
+    historyRevision: currentRow?.historyRevision ?? 0,
   };
 }
 
@@ -882,6 +891,7 @@ export function readMessagesInChat(
       and(
         eq(message.chatId, chatId),
         eq(chat.projectId, current.projectId),
+        eq(message.historyRevision, current.historyRevision ?? 0),
         ne(message.senderKind, "assistant_work_input"),
         visibleMessageCondition(chatId, current.projectId, ctx),
         ...(cursor === null
@@ -1025,6 +1035,18 @@ export function sendMessage(
     if (!sender || (input.senderKind === "human" && input.senderId !== ctx.userId)) {
       throw new ChatError("not_found", "对话成员不存在");
     }
+    if (input.senderKind === "human") {
+      const nowMs = Date.now();
+      const blocking = db
+        .select()
+        .from(chatCommandOperation)
+        .where(
+          and(eq(chatCommandOperation.chatId, chatId), eq(chatCommandOperation.state, "running")),
+        )
+        .all()
+        .find((op: typeof chatCommandOperation.$inferSelect) => op.deadlineAt.getTime() > nowMs);
+      if (blocking) throw new ChatError("conflict", "正在执行命令，请稍候再发送");
+    }
     if (current.kind === "collab" && input.senderKind === "human")
       throw new ChatError("forbidden", "协作对话对 Human 只读");
     // 裁定 d19：视图的 DM 分支不查 project_member，Agent 移出 Project 后旧 DM 行仍在视图里。
@@ -1081,7 +1103,13 @@ export function sendMessage(
         });
         const row = db
           .insert(message)
-          .values({ id: newId(ID_PREFIXES.message), chatId, ...input, body: rewritten.body })
+          .values({
+            id: newId(ID_PREFIXES.message),
+            chatId,
+            historyRevision: currentHistoryRevision(chatId),
+            ...input,
+            body: rewritten.body,
+          })
           .returning()
           .get();
         // 同一条 message 与它的 mention 行在同一个事务里落库：外键指向刚插入的那一行。

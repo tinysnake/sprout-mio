@@ -52,6 +52,7 @@ function countUnread(
       `SELECT COUNT(*) AS count
          FROM message m
         WHERE m.chat_id = ?
+          AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id)
           AND ${predicate.clause}
           AND m.sender_kind <> 'assistant_work_input'
           AND m.sender_id <> ?
@@ -79,6 +80,7 @@ function latestForeignMessage(
               m.body AS body, m.created_at AS createdAt
          FROM message m
         WHERE m.chat_id = ?
+          AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id)
           AND ${predicate.clause}
           AND m.sender_kind <> 'assistant_work_input'
           AND m.sender_id <> ?
@@ -170,7 +172,7 @@ export function markChatRead(
   const predicate = visibleMessagePredicate(visibleDelegationIds);
   const target = sqlite
     .prepare(
-      `SELECT rowid AS cursor FROM message m WHERE m.id = ? AND m.chat_id = ? AND ${predicate.clause} AND m.sender_kind <> 'assistant_work_input'`,
+      `SELECT rowid AS cursor FROM message m WHERE m.id = ? AND m.chat_id = ? AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id) AND ${predicate.clause} AND m.sender_kind <> 'assistant_work_input'`,
     )
     .get(messageId, chatId, ...predicate.params) as CursorRow | undefined;
   if (!target) throw new ChatError("not_found", "消息不存在");

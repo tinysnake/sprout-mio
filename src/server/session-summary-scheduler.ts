@@ -61,7 +61,10 @@ export type SessionSummarySchedulerOptions = {
   onError?: (error: unknown) => void;
 };
 
-async function buildSummaryOpenSession(job: SessionSummaryJob, now: number): Promise<OpenSession> {
+export async function buildSummaryOpenSession(
+  job: SessionSummaryJob,
+  now: number,
+): Promise<OpenSession> {
   const run = db.select().from(agentRun).where(eq(agentRun.id, job.replyRunId)).get();
   if (!run) throw new Error("摘要对应的原 run 不存在");
   const snapshot = run.configSnapshot;

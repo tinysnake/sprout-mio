@@ -7,6 +7,7 @@ import {
   agentProfile,
   agentRun,
   agentRunInput,
+  chat,
   chatEffectiveMember,
   leaseMutation,
   leaseEscrow,
@@ -98,7 +99,10 @@ function projectRuns(projectId: string): InfoHubRunSummary[] {
     .select({ run: agentRun, profileId: agentInstance.agentProfileId })
     .from(agentRun)
     .innerJoin(agentInstance, eq(agentInstance.id, agentRun.instanceId))
-    .where(eq(agentRun.projectId, projectId))
+    .innerJoin(chat, and(eq(chat.id, agentRun.chatId), eq(chat.projectId, agentRun.projectId)))
+    .where(
+      and(eq(agentRun.projectId, projectId), eq(agentRun.historyRevision, chat.historyRevision)),
+    )
     .orderBy(asc(agentRun.queuedAt), asc(agentRun.id))
     .all()
     .map(({ run, profileId }: { run: typeof agentRun.$inferSelect; profileId: string }) => {
@@ -280,8 +284,15 @@ function chatRunRows(projectId: string): ChatRunRow[] {
       queuedAt: agentRun.queuedAt,
     })
     .from(agentInstance)
+    .innerJoin(chat, eq(chat.id, agentInstance.chatId))
     .innerJoin(agentProfile, eq(agentProfile.id, agentInstance.agentProfileId))
-    .leftJoin(agentRun, eq(agentRun.instanceId, agentInstance.id))
+    .leftJoin(
+      agentRun,
+      and(
+        eq(agentRun.instanceId, agentInstance.id),
+        eq(agentRun.historyRevision, chat.historyRevision),
+      ),
+    )
     .where(eq(agentInstance.projectId, projectId))
     .all();
 }
@@ -391,7 +402,8 @@ function taskSummaries(
     })
     .from(message)
     .innerJoin(task, eq(task.id, message.taskId))
-    .where(scope)
+    .innerJoin(chat, eq(chat.id, message.chatId))
+    .where(and(scope, eq(message.historyRevision, chat.historyRevision ?? 0)))
     .orderBy(asc(message.taskRecordSeq))
     .all();
   const completions: { taskId: string; seq: number | null }[] = db
@@ -716,6 +728,7 @@ export function getChatInfo(chatId: string, ctx: ProjectContext): ChatInfoView {
     .where(
       and(
         eq(message.chatId, chatId),
+        eq(message.historyRevision, chat.historyRevision ?? 0),
         ne(message.senderKind, "assistant_work_input"),
         visibleMessageCondition(chatId, chat.projectId, ctx),
       ),

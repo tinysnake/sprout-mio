@@ -9,6 +9,7 @@ import {
   type CrewResourceTakeoverInput,
 } from "../contracts/crew-resource";
 import { db, registerTransactionRollbackCleanup, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import { environmentTarget } from "../server/environment-target";
 import {
   completeLeaseMutation,
@@ -1227,6 +1228,7 @@ export function deliverCrewResourceEvents(): number {
           .values({
             id: messageId,
             chatId: r.chatId,
+            historyRevision: currentHistoryRevision(r.chatId),
             delegationId: r.delegationId,
             delegationPromptForChatId: crew.id,
             senderKind: "agent",
@@ -1253,6 +1255,7 @@ export function deliverCrewResourceEvents(): number {
           .values({
             id: messageId,
             chatId,
+            historyRevision: currentHistoryRevision(chatId),
             senderKind: "agent",
             senderId: sender,
             body: JSON.stringify({

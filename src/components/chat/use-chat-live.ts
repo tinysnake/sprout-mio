@@ -24,12 +24,18 @@ export const CHAT_IDLE_INTERVAL_MS = 5_000;
 /** 一个 tick 读回的活动事实：会随 run 与 Crew 变化的那几块，其余事实继续来自 loader。 */
 export type ChatLiveFacts = {
   messages: ChatResult<Message[]>;
+  /** 这批事实对应的 Chat 历史版本；版本变化后旧增量与旧页必须作废。 */
+  historyRevision: number;
   runState: AgentRunResult<ChatRunState>;
   childSessions?: AppResult<ChildSessionsRail>;
 };
 
-/** 增量读的种子：loader 那批消息与它的尾巴游标。 */
-export type ChatLiveSeed = { messages: Message[]; cursor: MessageCursor | null };
+/** 增量读的种子：loader 那批消息、历史版本与它的尾巴游标。 */
+export type ChatLiveSeed = {
+  messages: Message[];
+  historyRevision: number;
+  cursor: MessageCursor | null;
+};
 
 /** 活跃读的句柄：停止轮询，或在 loader 换了之后重置 overlay 与游标。 */
 export type ChatLiveRefresh = {
@@ -143,12 +149,17 @@ export function createChatLiveRefresh({
   let overlay = [...seed.messages];
   let known = new Set(overlay.map((entry) => entry.id));
   let cursor = seed.cursor;
+  let revision = seed.historyRevision;
   let messageSignature = overlay.at(-1)?.id ?? null;
+  // reseed 后仍在途的旧 tick 结果必须丢弃，不能把旧版本的增量写回来。
+  let generation = 0;
 
   const reseed = (next: ChatLiveSeed) => {
+    generation += 1;
     overlay = [...next.messages];
     known = new Set(overlay.map((entry) => entry.id));
     cursor = next.cursor;
+    revision = next.historyRevision;
     messageSignature = overlay.at(-1)?.id ?? null;
   };
 
@@ -179,23 +190,34 @@ export function createChatLiveRefresh({
       return;
     }
     inFlight = true;
+    const tickGeneration = generation;
     try {
       const [window, runState, childSessions] = await Promise.all([
         reads.messages(cursor),
         reads.runState(),
         reads.childSessions?.(),
       ]);
-      if (stopped) return;
+      if (stopped || tickGeneration !== generation) return;
       let messages: ChatResult<Message[]>;
+      let revisionMoved = false;
       if (window.ok) {
-        // loader 与 tick 之间有竞态，同一条消息可能两边都出现；重叠是正常现象。
-        for (const entry of window.data.messages) {
-          if (known.has(entry.id)) continue;
-          known.add(entry.id);
-          overlay.push(entry);
+        if (window.data.historyRevision !== revision) {
+          // 历史版本变了（例如清除历史）：旧增量、游标与版本整体作废，改成新版本的事实。
+          revision = window.data.historyRevision;
+          overlay = [...window.data.messages];
+          known = new Set(overlay.map((entry) => entry.id));
+          cursor = window.data.tailCursor;
+          revisionMoved = true;
+        } else {
+          // loader 与 tick 之间有竞态，同一条消息可能两边都出现；重叠是正常现象。
+          for (const entry of window.data.messages) {
+            if (known.has(entry.id)) continue;
+            known.add(entry.id);
+            overlay.push(entry);
+          }
+          // reseed 可能在本轮在途时把游标推后：取较后者，不回退也不重读。
+          cursor = laterMessageCursor(cursor, window.data.tailCursor);
         }
-        // reseed 可能在本轮在途时把游标推后：取较后者，不回退也不重读。
-        cursor = laterMessageCursor(cursor, window.data.tailCursor);
         messages = { ...window, data: overlay };
       } else {
         // 增量读失败照旧把错误交给页面，不回退成 loader 那批旧事实。
@@ -203,6 +225,7 @@ export function createChatLiveRefresh({
       }
       onFacts({
         messages,
+        historyRevision: revision,
         runState,
         ...(childSessions ? { childSessions } : {}),
       });
@@ -220,9 +243,9 @@ export function createChatLiveRefresh({
         runMoved = next !== signature;
         signature = next;
       }
-      // run 或 Crew 变了就整树重读；只有消息变化时也重读一次，让不在 tick 读取范围内的
-      // Info Hub 消息计数与最近消息时间跟上来。同一 tick 变化时只重读一次。
-      if (runMoved || childMoved) onRunChanged();
+      // run 或 Crew 变了就整树重读；历史版本变化也必须整树重读。
+      // 只有消息变化时也重读一次，让不在 tick 读取范围内的 Info Hub 计数跟上来。
+      if (runMoved || childMoved || revisionMoved) onRunChanged();
       else if (messageMoved) onMessagesChanged?.();
       // run 状态读不到时不改门禁：下一 tick 继续读，结束判定只认成功的响应。
       if (runState.ok && !nextActive && stopWhenIdle) {
@@ -292,8 +315,12 @@ export function chatLiveReads(chatId: string, projectId: string, childSessions =
 
 /** loader 那批是首屏与重置锚点：tick 只读它之后的增量，叠在它上面。 */
 function loaderSeed(loader: ChatDetailLoaderData): ChatLiveSeed {
-  if (!loader.ok || !loader.messages.ok) return { messages: [], cursor: null };
-  return { messages: loader.messages.data.messages, cursor: loader.messages.data.tailCursor };
+  if (!loader.ok || !loader.messages.ok) return { messages: [], historyRevision: -1, cursor: null };
+  return {
+    messages: loader.messages.data.messages,
+    historyRevision: loader.messages.data.historyRevision,
+    cursor: loader.messages.data.tailCursor,
+  };
 }
 
 /**
@@ -356,5 +383,8 @@ export function useChatLive({
     setState(null);
     refresh.current?.reseed(seedRef.current);
   }, [loader]);
-  return state && state.chatId === chatId ? state.facts : null;
+  if (!state || state.chatId !== chatId) return null;
+  if (seed.historyRevision >= 0 && state.facts.historyRevision !== seed.historyRevision)
+    return null;
+  return state.facts;
 }

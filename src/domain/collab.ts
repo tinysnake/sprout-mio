@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentInstance,
   agentProfile,
@@ -531,6 +532,7 @@ export function createCollab(
         .values({
           id: messageId,
           chatId: collabChatId,
+          historyRevision: currentHistoryRevision(collabChatId),
           senderKind: "agent",
           senderId: ctx.agent!.agentProfileId,
           body: input.body,
@@ -621,6 +623,7 @@ export function sendCollab(
         .values({
           id: messageId,
           chatId: input.collabChatId,
+          historyRevision: currentHistoryRevision(input.collabChatId),
           senderKind: "agent",
           senderId: scope.agentProfileId,
           body: input.body,
@@ -834,8 +837,13 @@ export function listCollabEntries(
       const lastMessage = db
         .select({ id: message.id, body: message.body })
         .from(message)
+        .innerJoin(chat, eq(chat.id, message.chatId))
         .where(
-          and(eq(message.chatId, collab.id), visibleMessageCondition(collab.id, projectId, ctx)),
+          and(
+            eq(message.chatId, collab.id),
+            eq(message.historyRevision, chat.historyRevision),
+            visibleMessageCondition(collab.id, projectId, ctx),
+          ),
         )
         .orderBy(desc(message.createdAt), desc(message.id))
         .get();
@@ -886,9 +894,11 @@ export function listCollabEntries(
         const lastMessage = db
           .select({ body: message.body })
           .from(message)
+          .innerJoin(chat, eq(chat.id, message.chatId))
           .where(
             and(
               eq(message.chatId, systemChat.id),
+              eq(message.historyRevision, chat.historyRevision),
               visibleMessageCondition(systemChat.id, projectId, ctx),
             ),
           )
@@ -1044,10 +1054,18 @@ export function getCollabSummary(
   }
   const participants = participantsOf(collab.id);
   const deliveryRows = db
-    .select()
+    .select({ delivery: collabDelivery })
     .from(collabDelivery)
-    .where(eq(collabDelivery.collabChatId, collab.id))
-    .all();
+    .innerJoin(message, eq(message.id, collabDelivery.messageId))
+    .innerJoin(chat, eq(chat.id, message.chatId))
+    .where(
+      and(
+        eq(collabDelivery.collabChatId, collab.id),
+        eq(message.historyRevision, chat.historyRevision),
+      ),
+    )
+    .all()
+    .map((row: { delivery: typeof collabDelivery.$inferSelect }) => row.delivery);
   const deliveries: CollabSummary["deliveries"] = deliveryRows.map(
     (row: typeof collabDelivery.$inferSelect) => {
       const run = row.runId
@@ -1088,7 +1106,14 @@ export function getCollabSummary(
         createdAt: message.createdAt,
       })
       .from(message)
-      .where(and(eq(message.chatId, collab.id), visibleMessageCondition(collab.id, projectId, ctx)))
+      .innerJoin(chat, eq(chat.id, message.chatId))
+      .where(
+        and(
+          eq(message.chatId, collab.id),
+          eq(message.historyRevision, chat.historyRevision),
+          visibleMessageCondition(collab.id, projectId, ctx),
+        ),
+      )
       .orderBy(asc(message.createdAt), asc(message.id))
       .all();
     for (const row of messages as {

@@ -7,6 +7,7 @@ import {
   type LeaseTimeouts,
 } from "../contracts/lease-timeout";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import { environmentTarget } from "../server/environment-target";
 import {
   agentInstance,
@@ -234,6 +235,7 @@ function writeReminderMessage(chatId: string, body: string, now: Date): string {
     .values({
       id,
       chatId,
+      historyRevision: currentHistoryRevision(chatId),
       senderKind: "agent",
       senderId: LEASE_TIMEOUT_SENDER_ID,
       body,

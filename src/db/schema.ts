@@ -428,6 +428,7 @@ export const chat = sqliteTable(
     ownerKind: text("owner_kind", { enum: ["human", "agent"] }).notNull(),
     ownerId: text("owner_id").notNull(),
     governanceRevision: integer("governance_revision").notNull().default(0),
+    historyRevision: integer("history_revision").notNull().default(0),
     createdBy: text("created_by")
       .notNull()
       .references(() => user.id),
@@ -1232,6 +1233,7 @@ export const message = sqliteTable(
     delegationId: text("delegation_id"),
     delegationPromptForChatId: text("delegation_prompt_for_chat_id").references(() => chat.id),
     systemEventId: text("system_event_id").references((): AnySQLiteColumn => systemCollabEvent.id),
+    historyRevision: integer("history_revision").notNull().default(0),
     createdAt: integer("created_at", { mode: "timestamp" })
       .notNull()
       .default(sql`(unixepoch())`),
@@ -1529,6 +1531,7 @@ export const agentRun = sqliteTable(
     // 回复消息必须与 run 同属一个 chat（裁定 d9）。单列 message(id) 外键被这条复合外键覆盖，
     // 不再重复声明；目标由 message 上的 uniqueIndex("message_id_chat_unique") 提供。
     assistantMessageId: text("assistant_message_id"),
+    historyRevision: integer("history_revision").notNull().default(0),
     originRunId: text("origin_run_id").references((): AnySQLiteColumn => agentRun.id),
   },
   (table) => [
@@ -4565,6 +4568,100 @@ export const agentSessionGeneration = sqliteTable(
       sql`typeof(${table.startedAt}) = 'integer'
         and (${table.lastReplyEndedAt} is null or (typeof(${table.lastReplyEndedAt}) = 'integer' and ${table.lastReplyEndedAt} >= ${table.startedAt}))
         and typeof(${table.createdAt}) = 'integer' and typeof(${table.updatedAt}) = 'integer'`,
+    ),
+  ],
+);
+
+/** 当前 session 的唯一真值：每个 instance+side 一条，交接待首次 Run 消费后清空。 */
+export const agentSessionPointer = sqliteTable(
+  "agent_session_pointer",
+  {
+    instanceId: text("instance_id")
+      .notNull()
+      .references(() => agentInstance.id),
+    side: text("side", { enum: [AGENT_SIDE.working, AGENT_SIDE.chat] })
+      .$type<AgentSide>()
+      .notNull(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id),
+    projectId: text("project_id")
+      .notNull()
+      .references(() => project.id),
+    sessionId: text("session_id").notNull(),
+    previousSessionId: text("previous_session_id"),
+    pendingHandoff: text("pending_handoff", { mode: "json" }).$type<
+      import("../contracts/session-continuity").SessionHandoff
+    >(),
+    pendingHandoffSummaryId: text("pending_handoff_summary_id"),
+    updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.instanceId, table.side] }),
+    index("agent_session_pointer_chat_idx").on(table.chatId),
+    check("agent_session_pointer_side_check", sql`"side" in ('working', 'chat')`),
+    check(
+      "agent_session_pointer_text_check",
+      sql`length(trim(${table.sessionId})) > 0
+        and (${table.previousSessionId} is null or (length(trim(${table.previousSessionId})) > 0 and ${table.previousSessionId} <> ${table.sessionId}))
+        and (${table.pendingHandoffSummaryId} is null or length(trim(${table.pendingHandoffSummaryId})) > 0)`,
+    ),
+  ],
+);
+
+/** Chat 命令操作：压缩需等待且超时可失败；幂等键 (chatId, requestKey) 去重，终态不回写。 */
+export const chatCommandOperation = sqliteTable(
+  "chat_command_operation",
+  {
+    id: text("id").primaryKey(),
+    chatId: text("chat_id")
+      .notNull()
+      .references(() => chat.id),
+    kind: text("kind", { enum: ["compress", "new_session", "clear_history"] }).notNull(),
+    requestedBy: text("requested_by")
+      .notNull()
+      .references(() => user.id),
+    requestKey: text("request_key").notNull(),
+    state: text("state", { enum: ["running", "succeeded", "failed"] }).notNull(),
+    startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
+    deadlineAt: integer("deadline_at", { mode: "timestamp_ms" }).notNull(),
+    finishedAt: integer("finished_at", { mode: "timestamp_ms" }),
+    errorCode: text("error_code"),
+    resultSessionId: text("result_session_id"),
+    summaryId: text("summary_id").references((): AnySQLiteColumn => sessionSummary.id),
+    payload: text("payload", { mode: "json" }).$type<Record<string, unknown>>(),
+  },
+  (table) => [
+    uniqueIndex("chat_command_operation_request_unique").on(table.chatId, table.requestKey),
+    uniqueIndex("chat_command_operation_running_unique")
+      .on(table.chatId)
+      .where(sql`${table.state} = 'running'`),
+    index("chat_command_operation_chat_started_idx").on(table.chatId, table.startedAt),
+    check(
+      "chat_command_operation_kind_check",
+      sql`${table.kind} in ('compress', 'new_session', 'clear_history')`,
+    ),
+    check(
+      "chat_command_operation_state_check",
+      sql`${table.state} in ('running', 'succeeded', 'failed')`,
+    ),
+    check(
+      "chat_command_operation_text_check",
+      sql`length(trim(${table.requestKey})) between 1 and 200
+        and (${table.finishedAt} is null or typeof(${table.finishedAt}) = 'integer')
+        and (${table.errorCode} is null or length(trim(${table.errorCode})) > 0)
+        and (${table.resultSessionId} is null or length(trim(${table.resultSessionId})) > 0)`,
+    ),
+    check(
+      "chat_command_operation_timing_check",
+      sql`typeof(${table.startedAt}) = 'integer' and typeof(${table.deadlineAt}) = 'integer' and ${table.deadlineAt} > ${table.startedAt}`,
+    ),
+    check(
+      "chat_command_operation_terminal_check",
+      sql`(${table.state} = 'running' and ${table.finishedAt} is null and ${table.errorCode} is null
+          and ${table.resultSessionId} is null)
+        or (${table.state} = 'succeeded' and ${table.finishedAt} is not null and ${table.errorCode} is null)
+        or (${table.state} = 'failed' and ${table.finishedAt} is not null and ${table.errorCode} is not null)`,
     ),
   ],
 );

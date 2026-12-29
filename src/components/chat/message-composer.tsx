@@ -58,6 +58,7 @@ export function MessageComposer({
   stopError,
   onStop,
   inputRef,
+  blockedReason = null,
 }: {
   agentName: string;
   /** 可以 @ 的成员：只有名字会进正文，id 只用来区分同一批候选项。 */
@@ -87,8 +88,10 @@ export function MessageComposer({
   onStop?: () => void;
   /** 未投递输入恢复到输入框后需要把焦点放回这里。 */
   inputRef?: Ref<ComposerEditorHandle>;
+  blockedReason?: string | null;
 }) {
-  const canSend = draft.trim().length > 0;
+  const blocked = Boolean(blockedReason);
+  const canSend = draft.trim().length > 0 && !blocked;
   const editor = useRef<ComposerEditorHandle | null>(null);
   const listId = useId();
   const [query, setQuery] = useState<(MentionQuery & { kind: "mention" | "skill" }) | null>(null);
@@ -238,6 +241,7 @@ export function MessageComposer({
 
   function attach(list: readonly File[]) {
     setDragging(false);
+    if (blocked) return;
     if (list.length === 0) return;
     const { accepted, error } = pickable(list);
     setFileError(error);
@@ -306,7 +310,7 @@ export function MessageComposer({
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!canSend || pending) return;
+    if (!canSend || pending || blocked) return;
     void send(draft);
   }
 
@@ -344,6 +348,7 @@ export function MessageComposer({
       }
     }
     if (event.key !== "Enter") return false;
+    if (blocked) return true;
     // Enter 与 Cmd/Ctrl+Enter 发送；Shift+Enter 换行（交给编辑器插硬换行）。
     if (event.shiftKey) return false;
     event.preventDefault();
@@ -407,7 +412,8 @@ export function MessageComposer({
               data-testid="message-placeholder"
               className="pointer-events-none absolute inset-0 text-muted-foreground"
             >
-              {runActive ? "继续补充上下文，追加到当前轮…" : `向${agentName}发送消息…`}
+              {blockedReason ??
+                (runActive ? "继续补充上下文，追加到当前轮…" : `向${agentName}发送消息…`)}
             </span>
           )}
           <ComposerEditor
@@ -415,7 +421,7 @@ export function MessageComposer({
             caret={caret}
             mentions={members}
             labelFor={(localId) => names.get(localId) ?? "附件"}
-            readOnly={false}
+            readOnly={blocked}
             dragging={dragging}
             listId={listId}
             expanded={open}
@@ -444,6 +450,7 @@ export function MessageComposer({
               data-testid="attachment-add"
               aria-label="添加附件"
               title="添加附件"
+              disabled={blocked}
               onClick={() => files.current?.click()}
             >
               <Icon as={Plus} />

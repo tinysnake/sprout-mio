@@ -3,6 +3,7 @@ import { and, eq } from "drizzle-orm";
 import { AGENT_SIDE } from "../contracts/agent-execution";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import { agentInstance, agentRun, agentRunInput, chat, message } from "../db/schema";
 import type { ProjectContext } from "./access";
 import { allocateRunFor } from "./agent-run";
@@ -22,6 +23,7 @@ function enqueueInput(source: Run, body: string, side: Run["side"], now: Date) {
     .values({
       id: newId(ID_PREFIXES.message),
       chatId: source.chatId,
+      historyRevision: currentHistoryRevision(source.chatId),
       senderKind: "assistant_work_input",
       senderId,
       body,

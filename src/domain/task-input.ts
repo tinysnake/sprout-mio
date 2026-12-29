@@ -2,6 +2,7 @@ import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import type { TaskCommandResult } from "../contracts/task";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentInstance,
   agentRun,
@@ -55,6 +56,7 @@ export function appendTaskStartRecord(
     .values({
       id: messageId,
       chatId: row.chatId,
+      historyRevision: currentHistoryRevision(row.chatId),
       senderKind: "human",
       senderId: ctx.userId,
       body,

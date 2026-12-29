@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentInstance,
   agentRun,
@@ -106,6 +107,7 @@ function factMessage(
     .values({
       id: messageId,
       chatId: event.collabChatId,
+      historyRevision: currentHistoryRevision(event.collabChatId),
       senderKind: "system_event",
       senderId: event.id,
       systemEventId: event.id,

@@ -194,6 +194,7 @@ export const chatSchema = z.object({
   thread: chatThreadSchema.optional(),
   owner: chatOwnerSchema,
   governanceRevision: z.number().int().nonnegative(),
+  historyRevision: z.number().int().nonnegative().optional(),
   createdBy: z.string().min(1),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
@@ -484,6 +485,8 @@ export const CHAT_MESSAGE_PAGE_LIMIT_MAX = 100;
 export type MessageWindow = {
   /** 本页消息，按时间升序；最多 `limit` 条（服务端上限 `CHAT_MESSAGE_PAGE_LIMIT_MAX`）。 */
   messages: Message[];
+  /** 当前 Chat 的历史版本；版本变化（清除历史）后旧窗口/旧增量必须整体作废。 */
+  historyRevision: number;
   /** 这批消息之后的位置；空窗口回显请求的 `before`/`after`，都没有且 Chat 为空时为 null。 */
   tailCursor: MessageCursor | null;
   /** 这批消息之前的位置，向更早翻页时传给 `before`；空窗口为 null。 */

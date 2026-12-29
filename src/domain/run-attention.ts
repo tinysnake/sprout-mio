@@ -1,5 +1,6 @@
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentInstance,
   agentProfile,
@@ -130,6 +131,7 @@ function writeNotice(row: AgentRunRow, human: boolean, now: Date): string {
     .values({
       id,
       chatId: row.chatId,
+      historyRevision: currentHistoryRevision(row.chatId),
       senderKind: "agent",
       senderId: RUN_ATTENTION_SENDER_ID,
       body,
