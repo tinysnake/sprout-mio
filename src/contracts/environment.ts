@@ -1,5 +1,13 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import {
+  appIdPattern,
+  ENVIRONMENT_ID_SLUG,
+  environmentIdSchema,
+  ID_PREFIXES,
+  workspaceIdPrefix,
+  type EnvironmentId,
+} from "./ids";
+export { ENVIRONMENT_ID_SLUG, environmentIdSchema, workspaceIdPrefix, type EnvironmentId };
 import { machineIdSchema } from "./machine";
 
 export const ENVIRONMENT_KINDS = [
@@ -11,18 +19,6 @@ export const ENVIRONMENT_KINDS = [
 
 export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
 export const environmentKindSchema = z.enum(ENVIRONMENT_KINDS);
-
-/**
- * 工作空间的句柄：Project 内唯一的 slug，可由调用方指定，也可由服务端随机生成（`ws_<hex>`）。
- * 旧版确定性 id（`env_<hex>`）同样落在这个字符集内，无需迁移。
- */
-export const ENVIRONMENT_ID_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
-export type EnvironmentId = string;
-export const environmentIdSchema = z
-  .string()
-  .regex(ENVIRONMENT_ID_SLUG, "工作空间名只能包含小写字母、数字、- 和 _，且以字母或数字开头");
-/** 服务端新建工作空间时生成的句柄；`newId` 的前缀格式落在 slug 字符集内。 */
-export const workspaceIdPrefix = "ws";
 
 export function isEnvironmentId(value: string): value is EnvironmentId {
   return ENVIRONMENT_ID_SLUG.test(value);

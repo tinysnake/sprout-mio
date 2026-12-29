@@ -56,6 +56,11 @@ import {
   threadCreateResponseSchema,
   threadSendBackResponseSchema,
 } from "../contracts/remote";
+import {
+  browserToolResultSchemas,
+  browserToolTimeoutMs,
+  type BrowserToolResult,
+} from "../contracts/browser-tools";
 import type { RemoteAgentRequest, RemoteToolGrant } from "../contracts/remote";
 
 const envelopeSchema = z.discriminatedUnion("ok", [
@@ -98,7 +103,8 @@ type RemoteData =
   | CrewResourceRequestView
   | z.infer<typeof mcpCatalogViewSchema>
   | z.infer<typeof mcpSessionOpenOutputSchema>
-  | z.infer<typeof mcpSessionExchangeOutputSchema>;
+  | z.infer<typeof mcpSessionExchangeOutputSchema>
+  | BrowserToolResult;
 export type RemoteToolResponse =
   | { outcome: "response"; result: AppResult<RemoteData> }
   | { outcome: "rejected"; status: number; error: AppError; requestId: string }
@@ -118,6 +124,23 @@ export interface RemoteToolClient {
   request(request: RemoteAgentRequest, signal?: AbortSignal): Promise<RemoteToolResponse>;
 }
 
+function readBrowserResponse(
+  envelope: Extract<z.infer<typeof envelopeSchema>, { ok: true }>,
+  request: RemoteAgentRequest,
+): RemoteToolResponse {
+  if (request.call.type !== "browser") return { outcome: "unknown", reason: "invalid_response" };
+  const parsed = browserToolResultSchemas[request.call.input.tool].safeParse(envelope.data);
+  if (!parsed.success) return { outcome: "unknown", reason: "invalid_response" };
+  return {
+    outcome: "response",
+    result: {
+      ok: true,
+      data: parsed.data as RemoteData,
+      requestId: envelope.requestId,
+    },
+  };
+}
+
 function readResponse(
   value: unknown,
   request: RemoteAgentRequest,
@@ -134,6 +157,7 @@ function readResponse(
     };
   if (status !== 200) return { outcome: "unknown", reason: "invalid_response" };
   const { call } = request;
+  if (call.type === "browser") return readBrowserResponse(envelope.data, request);
   if (call.type === "delegation_mutate") {
     const parsed = delegationMutateResponseSchema.safeParse(envelope.data.data);
     return parsed.success &&
@@ -597,11 +621,13 @@ export function createRemoteClient(
       const body = JSON.stringify(parsed.data);
       const call = parsed.data.call;
       const requestTimeoutMs =
-        call.type === "crew_mutate" && call.input.action === "dispatch"
-          ? timeoutMs + clampDelegationStartBlockMs(call.input.blockMs)
-          : call.type === "approval_mutate" && call.input.action === "await"
-            ? timeoutMs + (call.input.waitMs ?? 30_000)
-            : timeoutMs;
+        call.type === "browser"
+          ? timeoutMs + browserToolTimeoutMs(call.input.tool, call.input.input)
+          : call.type === "crew_mutate" && call.input.action === "dispatch"
+            ? timeoutMs + clampDelegationStartBlockMs(call.input.blockMs)
+            : call.type === "approval_mutate" && call.input.action === "await"
+              ? timeoutMs + (call.input.waitMs ?? 30_000)
+              : timeoutMs;
       return new Promise<RemoteToolResponse>((resolve) => {
         let finished = false;
         const finish = (result: RemoteToolResponse) => {
@@ -637,9 +663,10 @@ export function createRemoteClient(
           (response) => {
             const chunks: Buffer[] = [];
             let size = 0;
+            const maximumBytes = call.type === "browser" ? 16 * 1024 * 1024 : 512 * 1024;
             response.on("data", (chunk: Buffer) => {
               size += chunk.length;
-              if (size > 512 * 1024) {
+              if (size > maximumBytes) {
                 finish({ outcome: "unknown", reason: "invalid_response" });
                 response.destroy();
               } else chunks.push(chunk);

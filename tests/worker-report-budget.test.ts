@@ -288,6 +288,18 @@ for (const rejection of [
       const input = JSON.parse(raw.toString());
       const envelope = { version: WORKER_PROTOCOL_VERSION, requestId: input.requestId, ok: true };
       res.setHeader("content-type", "application/json");
+      if (req.url?.endsWith("/browser")) {
+        res.statusCode = 404;
+        res.end(
+          JSON.stringify({
+            version: WORKER_PROTOCOL_VERSION,
+            requestId: input.requestId,
+            ok: false,
+            error: { code: "not_found", message: "browser endpoint unavailable" },
+          }),
+        );
+        return;
+      }
       if (req.url?.endsWith("/open")) {
         f.session.attemptId = input.attemptId;
         res.end(

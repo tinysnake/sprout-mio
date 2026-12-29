@@ -8,6 +8,17 @@ import {
   PINNED_CONTAINER_IMAGE_MESSAGE,
 } from "../contracts/container-image";
 import type { EnvironmentHealth } from "../contracts/environment";
+import { APP_VERSION } from "../contracts/version";
+import { BROWSER_HOST_PROTOCOL_VERSION } from "../contracts/browser-host";
+import { BROWSER_VERSION } from "../browser-host/release";
+import {
+  CONTAINER_BROWSER_ROOT,
+  CONTAINER_BROWSER_VOLUME_DRIVER,
+  containerBrowserMetadataSchema,
+  containerBrowserVolumeLabels,
+  containerBrowserVolumeNameSchema,
+  type ContainerBrowserCapability,
+} from "../contracts/container-browser";
 import type { RemoteOperation, RemoteResultPayload } from "../contracts/remote";
 import type { REMOTE_FAILURE_REASONS } from "../contracts/remote";
 import { db } from "../db";
@@ -17,6 +28,7 @@ import {
   environmentLease,
   environmentResource,
   localExecution,
+  projectEnvironment,
   projectProfile,
 } from "../db/schema";
 import { environmentTarget } from "./environment-target";
@@ -30,6 +42,7 @@ import {
   initializeVolumeOwnership,
   inspectContainer,
   inspectImage,
+  inspectVolume,
   inspectVolumeLabels,
   removeContainer,
   removeVolume,
@@ -37,6 +50,11 @@ import {
   stopContainer,
 } from "./container-runtime";
 import type { ContainerInspection } from "./container-runtime";
+import {
+  containerBrowserRuntimeRoot,
+  disposeContainerBrowserHostSync,
+  stopContainerBrowserHostSync,
+} from "./container-browser-lifecycle";
 export { ContainerProviderError } from "./container-runtime";
 
 type FailureReason = (typeof REMOTE_FAILURE_REASONS)[number];
@@ -63,6 +81,7 @@ export type ContainerProviderRef = {
   pidsLimit: number;
   network: "none" | "egress";
   workDirectory: string;
+  browserVolume: string | null;
 };
 
 export type ContainerProvision = {
@@ -81,6 +100,7 @@ export type ContainerSettings = {
   pidsLimit: number;
   network: "none" | "egress";
   workDirectory: string;
+  browserVolume: string | null;
 };
 
 const containerSettingsSchema = z.object({
@@ -96,6 +116,7 @@ const containerSettingsSchema = z.object({
       pidsLimit: z.number().int().min(16).max(4096).optional(),
       network: z.enum(["none", "egress"]).optional(),
       workDirectory: z.string().min(1).max(PATH_MAX_LENGTH).optional(),
+      browserVolume: containerBrowserVolumeNameSchema.optional(),
     })
     .optional(),
 });
@@ -159,7 +180,58 @@ export function readContainerSettings(projectId: string): ContainerSettings {
     pidsLimit: container?.pidsLimit ?? 256,
     network: container?.network ?? "none",
     workDirectory,
+    browserVolume: container?.browserVolume ?? null,
   };
+}
+
+function browserVolumeProblem(
+  name: string,
+): { reason: "not_installed" | "start_failed"; message: string } | null {
+  const parsed = containerBrowserVolumeNameSchema.safeParse(name);
+  if (!parsed.success) {
+    return { reason: "start_failed", message: "Browser volume must be a Docker named volume." };
+  }
+  let volume;
+  try {
+    volume = inspectVolume(parsed.data);
+  } catch (error) {
+    return {
+      reason: "start_failed",
+      message: error instanceof Error ? error.message : "Browser volume inspection failed.",
+    };
+  }
+  if (!volume) {
+    return {
+      reason: "not_installed",
+      message: `Container browser volume ${parsed.data} does not exist.`,
+    };
+  }
+  if (volume.Driver !== CONTAINER_BROWSER_VOLUME_DRIVER) {
+    return {
+      reason: "start_failed",
+      message: `Container browser volume ${parsed.data} must use the local Docker driver.`,
+    };
+  }
+  const expected = containerBrowserVolumeLabels();
+  const labels = volume.Labels ?? {};
+  for (const [key, value] of Object.entries(expected)) {
+    if (labels[key] !== value) {
+      return {
+        reason: "start_failed",
+        message: `Container browser volume ${parsed.data} is missing label ${key}=${value}.`,
+      };
+    }
+  }
+  return null;
+}
+
+function assertBrowserVolume(name: string | null, workspaceVolume?: string): void {
+  if (name === null) return;
+  if (workspaceVolume !== undefined && name === workspaceVolume) {
+    throw new ContainerProviderError("conflict", "browser volume 不能与 workspace volume 相同");
+  }
+  const problem = browserVolumeProblem(name);
+  if (problem) throw new ContainerProviderError("conflict", problem.message);
 }
 
 function latestResource(environmentId: string, projectId?: string): Resource[] {
@@ -200,12 +272,26 @@ function readContainerRef(value: Record<string, unknown> | null): ContainerProvi
     typeof value.gid !== "number" ||
     typeof value.pidsLimit !== "number" ||
     (value.network !== "none" && value.network !== "egress") ||
-    typeof value.workDirectory !== "string"
+    typeof value.workDirectory !== "string" ||
+    !(
+      value.browserVolume === undefined ||
+      value.browserVolume === null ||
+      typeof value.browserVolume === "string"
+    )
   ) {
     throw new ContainerProviderError("conflict", "container resource 缺少 provider ref");
   }
   containerRelativePath(value.workDirectory);
-  return value as ContainerProviderRef;
+  if (typeof value.browserVolume === "string") {
+    const volume = containerBrowserVolumeNameSchema.safeParse(value.browserVolume);
+    if (!volume.success) {
+      throw new ContainerProviderError("conflict", "container resource browser volume 无效");
+    }
+  }
+  return {
+    ...value,
+    browserVolume: typeof value.browserVolume === "string" ? value.browserVolume : null,
+  } as ContainerProviderRef;
 }
 
 function assertRefBinding(ref: ContainerProviderRef, key: TargetKey, incarnation: number): void {
@@ -259,9 +345,28 @@ function assertRefIdentity(inspection: ContainerInspection, ref: ContainerProvid
       throw new ContainerProviderError("conflict", `容器 label ${name} 不匹配`);
     }
   }
-  const mount = (inspection.Mounts ?? []).find((entry) => entry.Destination === "/workspace");
-  if (!mount || mount.Type !== "volume" || mount.Name !== ref.volumeName) {
+  const mounts = inspection.Mounts ?? [];
+  if (mounts.some((entry) => entry.Type !== "volume")) {
+    throw new ContainerProviderError("conflict", "容器包含非 volume 挂载");
+  }
+  if (
+    mounts.some(
+      (entry) => entry.Destination !== "/workspace" && entry.Destination !== CONTAINER_BROWSER_ROOT,
+    )
+  ) {
+    throw new ContainerProviderError("conflict", "容器包含未授权的挂载路径");
+  }
+  const mount = mounts.find((entry) => entry.Destination === "/workspace");
+  if (!mount || mount.Name !== ref.volumeName) {
     throw new ContainerProviderError("conflict", "容器 workspace volume 与 resource 不一致");
+  }
+  const browserMount = mounts.find((entry) => entry.Destination === CONTAINER_BROWSER_ROOT);
+  if (ref.browserVolume) {
+    if (!browserMount || browserMount.Name !== ref.browserVolume || browserMount.RW === true) {
+      throw new ContainerProviderError("conflict", "容器 browser volume 与 resource 不一致");
+    }
+  } else if (browserMount) {
+    throw new ContainerProviderError("conflict", "容器包含未授权的 browser volume 挂载");
   }
 }
 
@@ -415,6 +520,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
   const workDirectory = repository
     ? posix.join(repository.checkout, settings.workDirectory)
     : settings.workDirectory;
+  assertBrowserVolume(settings.browserVolume);
   const image = containerImage(settings.image);
   const digest = imageDigestOf(image);
   const actual = inspectImage(image);
@@ -434,6 +540,12 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
       markResourceState(live, "lost", now);
       clearBoundary(key);
       throw error;
+    }
+    if (ref.browserVolume !== settings.browserVolume) {
+      throw new ContainerProviderError(
+        "conflict",
+        "container browserVolume 与现有容器不一致，请先移除环境",
+      );
     }
     const inspection = inspectContainer(ref.containerId);
     if (inspection) {
@@ -503,6 +615,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
       pidsLimit: settings.pidsLimit,
       network: settings.network,
       volumeName,
+      browserVolume: settings.browserVolume,
     });
     // Docker copies the image's /workspace ownership when it creates the container.
     // Fix the volume owner after that copy and before the non-root workload starts.
@@ -532,6 +645,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
       pidsLimit: settings.pidsLimit,
       network: settings.network,
       workDirectory,
+      browserVolume: settings.browserVolume,
     };
     assertRefIdentity(inspection, ref);
     if (repository) prepareContainerRepository(ref, repository);
@@ -551,6 +665,7 @@ export function provisionContainerTarget(key: TargetKey, now: Date): ContainerPr
             pidsLimit: settings.pidsLimit,
             network: settings.network,
             workDirectory: settings.workDirectory,
+            browserVolume: settings.browserVolume,
           },
         },
         profileRevision: profile?.environmentRevision ?? 1,
@@ -749,6 +864,252 @@ function truncateUtf8(value: string, maxBytes: number): { text: string; truncate
 function workdirFor(workDirectory: string, path?: string): string {
   if (path === undefined) return containerWorkdir(workDirectory);
   return containerWorkdir(containerRelativePath(path));
+}
+
+function browserUnavailable(
+  reason: Extract<ContainerBrowserCapability, { state: "unavailable" }>["reason"],
+  message: string,
+): ContainerBrowserCapability {
+  return { state: "unavailable", reason, message: message.slice(0, 500) };
+}
+
+function containerArch(containerId: string): string | null {
+  const result = execContainer(containerId, ["/bin/sh", "-c", "uname -m"], {
+    workdir: "/workspace",
+  });
+  if (result.status !== 0) return null;
+  const machine = result.stdout.trim();
+  if (machine === "x86_64" || machine === "amd64") return "x64";
+  if (machine === "aarch64" || machine === "arm64") return "arm64";
+  return machine;
+}
+
+export function containerBrowserCapability(
+  projectId: string,
+  environmentId: string,
+): ContainerBrowserCapability {
+  const health = containerHealth(projectId, environmentId);
+  if (health.state !== "ready") {
+    return browserUnavailable(
+      "start_failed",
+      health.detail ?? "The container environment is not ready for BrowserHost.",
+    );
+  }
+  const project = db
+    .select({ projectId: projectEnvironment.projectId })
+    .from(projectEnvironment)
+    .where(
+      and(
+        eq(projectEnvironment.projectId, projectId),
+        eq(projectEnvironment.environmentId, environmentId),
+      ),
+    )
+    .get();
+  const resource = liveResource(environmentId, projectId);
+  if (!project || !resource) {
+    return browserUnavailable("start_failed", "The container environment resource is missing.");
+  }
+  let ref: ContainerProviderRef;
+  try {
+    ref = readContainerRef(resource.providerRef);
+    assertRefBinding(ref, { projectId: project.projectId, environmentId }, resource.incarnation);
+  } catch (error) {
+    return browserUnavailable(
+      "start_failed",
+      error instanceof Error ? error.message : "The container provider reference is invalid.",
+    );
+  }
+  try {
+    inspectImage(ref.image);
+  } catch (error) {
+    return browserUnavailable(
+      "not_installed",
+      `The container image is unavailable: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (ref.browserVolume) {
+    const problem = browserVolumeProblem(ref.browserVolume);
+    if (problem) return browserUnavailable(problem.reason, problem.message);
+  }
+  let arch: string | null;
+  try {
+    arch = containerArch(ref.containerId);
+  } catch (error) {
+    return browserUnavailable(
+      "start_failed",
+      `Could not inspect the container platform: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (arch === null) {
+    return browserUnavailable("start_failed", "Could not inspect the container platform.");
+  }
+  if (arch !== "x64" && arch !== "arm64") {
+    return browserUnavailable("unsupported_arch", `Containers on ${arch} cannot run BrowserHost.`);
+  }
+  const metadataPath = `${CONTAINER_BROWSER_ROOT}/metadata.json`;
+  let metadataRead;
+  try {
+    metadataRead = execContainer(
+      ref.containerId,
+      [
+        "/bin/sh",
+        "-c",
+        'p="$1"; if [ ! -f "$p" ]; then exit 3; fi; if [ ! -r "$p" ]; then exit 4; fi; cat "$p"',
+        "sh",
+        metadataPath,
+      ],
+      { workdir: "/workspace" },
+    );
+  } catch (error) {
+    return browserUnavailable(
+      "start_failed",
+      `Could not inspect BrowserHost metadata: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (metadataRead.status === 3) {
+    return browserUnavailable(
+      "not_installed",
+      `The container image or browser volume does not provide ${metadataPath}.`,
+    );
+  }
+  if (metadataRead.status === 4) {
+    return browserUnavailable(
+      "start_failed",
+      `${metadataPath} is not readable by the container user; check browser volume ownership and permissions.`,
+    );
+  }
+  if (metadataRead.status !== 0) {
+    return browserUnavailable(
+      "start_failed",
+      `Could not read ${metadataPath}: ${metadataRead.stderr.slice(0, 200)}`,
+    );
+  }
+  let parsedMetadata: unknown;
+  try {
+    parsedMetadata = JSON.parse(metadataRead.stdout);
+  } catch {
+    return browserUnavailable("protocol_mismatch", "BrowserHost metadata is not valid JSON.");
+  }
+  const metadata = containerBrowserMetadataSchema.safeParse(parsedMetadata);
+  if (!metadata.success) {
+    return browserUnavailable(
+      "protocol_mismatch",
+      "BrowserHost metadata does not match the layout contract.",
+    );
+  }
+  if (metadata.data.protocolVersion !== BROWSER_HOST_PROTOCOL_VERSION) {
+    return browserUnavailable(
+      "protocol_mismatch",
+      `BrowserHost metadata speaks protocol ${metadata.data.protocolVersion}, expected ${BROWSER_HOST_PROTOCOL_VERSION}.`,
+    );
+  }
+  if (metadata.data.platform !== "linux") {
+    return browserUnavailable(
+      "unsupported_platform",
+      `BrowserHost metadata platform ${metadata.data.platform} cannot run in a Linux container.`,
+    );
+  }
+  if (metadata.data.arch !== arch) {
+    return browserUnavailable(
+      "unsupported_arch",
+      `BrowserHost metadata arch ${metadata.data.arch} does not match container arch ${arch}.`,
+    );
+  }
+  if (metadata.data.hostVersion !== APP_VERSION) {
+    return browserUnavailable(
+      "version_mismatch",
+      `BrowserHost version ${metadata.data.hostVersion} does not match server ${APP_VERSION}.`,
+    );
+  }
+  if (metadata.data.browserVersion !== BROWSER_VERSION) {
+    return browserUnavailable(
+      "version_mismatch",
+      `BrowserHost browser ${metadata.data.browserVersion} does not match pinned ${BROWSER_VERSION}.`,
+    );
+  }
+  const nodePath = posix.join(CONTAINER_BROWSER_ROOT, metadata.data.paths.node);
+  const entryPath = posix.join(CONTAINER_BROWSER_ROOT, metadata.data.paths.entry);
+  const executablePath = posix.join(CONTAINER_BROWSER_ROOT, metadata.data.paths.executable);
+  let permissions;
+  try {
+    permissions = execContainer(
+      ref.containerId,
+      [
+        "/bin/sh",
+        "-c",
+        'while [ "$#" -gt 0 ]; do kind="$1"; path="$2"; shift 2; if [ ! -e "$path" ]; then printf "%s\\tmissing\\n" "$kind"; elif [ "$kind" = "entry" ]; then if [ -r "$path" ]; then printf "%s\\tok\\n" "$kind"; else printf "%s\\tunreadable\\n" "$kind"; fi; else if [ -x "$path" ]; then printf "%s\\tok\\n" "$kind"; else printf "%s\\tnot_executable\\n" "$kind"; fi; fi; done',
+        "sh",
+        "node",
+        nodePath,
+        "entry",
+        entryPath,
+        "executable",
+        executablePath,
+      ],
+      { workdir: "/workspace" },
+    );
+  } catch (error) {
+    return browserUnavailable(
+      "start_failed",
+      `Could not inspect BrowserHost files: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (permissions.status !== 0) {
+    return browserUnavailable(
+      "start_failed",
+      `Could not inspect BrowserHost files: ${permissions.stderr.slice(0, 200)}`,
+    );
+  }
+  const checks = new Map<string, string>();
+  for (const line of permissions.stdout.split("\n")) {
+    const tab = line.indexOf("\t");
+    if (tab < 0) continue;
+    checks.set(line.slice(0, tab), line.slice(tab + 1).trim());
+  }
+  for (const [kind, path] of [
+    ["node", nodePath],
+    ["entry", entryPath],
+    ["executable", executablePath],
+  ] as const) {
+    const status = checks.get(kind);
+    if (status === "missing") {
+      return browserUnavailable("not_installed", `BrowserHost ${kind} is missing at ${path}.`);
+    }
+    if (status !== "ok") {
+      return browserUnavailable(
+        "start_failed",
+        `BrowserHost ${kind} at ${path} is not accessible (${status ?? "unknown"}).`,
+      );
+    }
+  }
+  const dependency = execContainer(
+    ref.containerId,
+    [
+      nodePath,
+      "-e",
+      'const {createRequire}=require("node:module"); createRequire(process.argv[1]+"/").resolve("playwright-core");',
+      CONTAINER_BROWSER_ROOT,
+    ],
+    { workdir: "/workspace" },
+  );
+  if (dependency.status !== 0) {
+    return browserUnavailable(
+      "not_installed",
+      `BrowserHost playwright-core dependency is missing or unreadable under ${CONTAINER_BROWSER_ROOT}.`,
+    );
+  }
+  return {
+    state: "ready",
+    containerId: ref.containerId,
+    runtimeRoot: containerBrowserRuntimeRoot(environmentId),
+    nodePath,
+    entryPath,
+    executablePath,
+    hostVersion: metadata.data.hostVersion,
+    browserVersion: metadata.data.browserVersion,
+    platform: "linux",
+    arch,
+  };
 }
 
 /** Container id for cancellation/drain plumbing; never falls back to the host. */
@@ -1109,11 +1470,13 @@ export function releaseContainerTarget(key: TargetKey, now: Date): void {
   }
   const inspection = inspectContainer(ref.containerId);
   if (!inspection) {
+    disposeContainerBrowserHostSync(key.environmentId);
     clearBoundary(key);
     markResourceState(resource, "lost", now);
     return;
   }
   assertRefIdentity(inspection, ref);
+  stopContainerBrowserHostSync(key.environmentId, ref.containerId);
   stopContainer(ref.containerId);
   markResourceState(resource, "retained", now);
 }
@@ -1139,8 +1502,13 @@ export function destroyContainerTarget(key: TargetKey, now: Date): void {
     const inspection = inspectContainer(ref.containerId);
     if (inspection) {
       assertRefIdentity(inspection, ref);
+      if (inspection.State.Running)
+        stopContainerBrowserHostSync(key.environmentId, ref.containerId);
+      else disposeContainerBrowserHostSync(key.environmentId);
       stopContainer(ref.containerId);
       removeContainer(ref.containerId);
+    } else {
+      disposeContainerBrowserHostSync(key.environmentId);
     }
     try {
       removeVolumeIfOwnedBy(ref);

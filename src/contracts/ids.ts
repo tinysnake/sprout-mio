@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** 固定前缀避免调用方为同一对象发明不同标记。 */
 export const ID_PREFIXES = {
   project: "prj",
@@ -21,6 +23,7 @@ export const ID_PREFIXES = {
   taskChecklistItem: "tci",
   taskEvent: "tev",
   chat: "cnv",
+  browserTab: "btb",
   instance: "ins",
   message: "msg",
   threadHandoff: "thd",
@@ -71,6 +74,13 @@ export function appIdSource(prefix: IdPrefix): string {
 export function appIdPattern(prefix: IdPrefix): RegExp {
   return new RegExp(`^${appIdSource(prefix)}$`);
 }
+export type EnvironmentId = string;
+/** 工作空间句柄：Project 内唯一 slug，兼容旧版 `env_<hex>`。 */
+export const ENVIRONMENT_ID_SLUG = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+export const environmentIdSchema = z
+  .string()
+  .regex(ENVIRONMENT_ID_SLUG, "工作空间名只能包含小写字母、数字、- 和 _，且以字母或数字开头");
+export const workspaceIdPrefix = "ws";
 /** 一般 Chat 引用可指向普通会话或协作会话；专指 DM/Crew 的入口仍用 appIdPattern(chat)。 */
 export function appIdRefPattern(...prefixes: IdPrefix[]): RegExp {
   return new RegExp(`^(?:${prefixes.map(appIdSource).join("|")})$`);

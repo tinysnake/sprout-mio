@@ -4,7 +4,7 @@ import { Icon } from "../ui/icon";
 import { cn } from "cn";
 
 /**
- * 右栏的两个页签共用一条头部：信息是 Chat 事实，文件是工作区。
+ * 右栏页签共用一条头部：信息是 Chat 事实，文件是工作区，浏览器是环境里的内置页面。
  * 页签只是导航，不承载状态，切换写回 URL。
  */
 export function SidePaneTabs({
@@ -20,6 +20,7 @@ export function SidePaneTabs({
         [
           ["info", "信息"],
           ["files", "文件"],
+          ["browser", "浏览器"],
         ] as const
       ).map(([value, label]) => (
         <button

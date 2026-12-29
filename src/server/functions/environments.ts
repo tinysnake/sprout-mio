@@ -77,9 +77,24 @@ export async function releaseProjectEnvironmentBoundary(
   headers: Headers,
   requestId: string,
 ): Promise<AppResult<ReleaseEnvironmentResult>> {
-  return boundary(raw, headers, requestId, releaseEnvironmentInputSchema, (domain, input, ctx) =>
-    domain.releaseProjectEnvironment(input, ctx),
+  const result = await boundary(
+    raw,
+    headers,
+    requestId,
+    releaseEnvironmentInputSchema,
+    (domain, input, ctx) => domain.releaseProjectEnvironment(input, ctx),
   );
+  if (result.ok) {
+    const [{ closeBrowserBrokerEnvironment }, { cleanupLocalBrowserHost, stopLocalBrowserHost }] =
+      await Promise.all([import("../browser/service"), import("../runtime")]);
+    await closeBrowserBrokerEnvironment(result.data.environmentId);
+    if (result.data.policy === "remove") {
+      await cleanupLocalBrowserHost(result.data.environmentId);
+    } else {
+      await stopLocalBrowserHost(result.data.environmentId);
+    }
+  }
+  return result;
 }
 
 export const listProjectEnvironmentsFn = createServerFn({ method: "POST" })

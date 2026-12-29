@@ -18,6 +18,9 @@ import { emptyWorkerRemote, RemoteDispatcher } from "./remote";
 import { BrowseBus } from "./browse";
 import { ExecutionRegistry, ExecutionStore } from "./executions";
 import { probeCapability, probeDirectory } from "./probes";
+import { WorkerBrowserRuntime } from "./browser/supervisor";
+import { startWorkerBrowserControlLoop } from "./browser/control";
+import { resolve } from "node:path";
 
 export class ClientError extends Error {
   constructor(
@@ -128,6 +131,19 @@ export function workerProgram(
         try: () => mcp.start(),
         catch: () => new ClientError("mcp_start_failed"),
       });
+      const browserRuntime = new WorkerBrowserRuntime({
+        stateDir: resolve(stateDirectory ?? ".sprout-worker-state"),
+      });
+      yield* Effect.tryPromise({
+        try: () => browserRuntime.initialize(),
+        catch: () => new ClientError("probe_failed"),
+      }).pipe(Effect.ignore);
+      yield* Effect.addFinalizer(() => Effect.promise(() => browserRuntime.shutdown()));
+      const browserLoop = startWorkerBrowserControlLoop({
+        identity,
+        runtime: browserRuntime,
+      });
+      yield* Effect.addFinalizer(() => Effect.promise(() => browserLoop.stop()));
       yield* Effect.addFinalizer(() => {
         dispatcher?.disconnect();
         return session
@@ -151,6 +167,17 @@ export function workerProgram(
         }
         if (!opened.success.ok) return yield* Effect.fail(new ClientError("invalid_response"));
         session = opened.success.data.session;
+        browserLoop.setSession(session);
+        const browserCapability = yield* Effect.tryPromise({
+          try: async () => {
+            try {
+              return await browserRuntime.currentCapability(true);
+            } catch {
+              return browserRuntime.capability;
+            }
+          },
+          catch: () => new ClientError("probe_failed"),
+        });
         console.log(
           JSON.stringify({
             event: "worker.open",
@@ -161,7 +188,7 @@ export function workerProgram(
         );
         const capabilityCheckedAt = new Date(yield* Clock.currentTimeMillis).toISOString();
         const capability = yield* Effect.tryPromise({
-          try: () => probeCapability(capabilityCheckedAt),
+          try: () => probeCapability(capabilityCheckedAt, browserCapability),
           catch: () => new ClientError("probe_failed"),
         });
         dispatcher = new RemoteDispatcher(
@@ -206,13 +233,24 @@ export function workerProgram(
             catch: () => new ClientError("probe_failed"),
           });
           const browseResults = draining ? [] : browse.outgoing(760 * 1024);
+          const latestBrowserHost = yield* Effect.tryPromise({
+            try: async () => {
+              try {
+                return await browserRuntime.currentCapability(false);
+              } catch {
+                return browserRuntime.capability;
+              }
+            },
+            catch: () => new ClientError("probe_failed"),
+          });
+          const exchangeCapability = { ...capability, browserHost: latestBrowserHost };
           const exchange = draining
             ? { mode: "drain" as const, session, seq }
             : {
                 mode: "normal" as const,
                 session,
                 seq,
-                capability,
+                capability: exchangeCapability,
                 observations,
                 browse: browseResults,
               };

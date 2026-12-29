@@ -60,7 +60,7 @@ if (process.env.FAKE_BLOCK) {
   fs.writeFileSync('producer-pid', String(process.pid));
   setInterval(() => {}, 1000);
 } else {
-  const outputs = {install:['node_modules/.installed'],server:['.output/server/index.mjs','.output/public/_shell.html','.output/public/assets/client.js'],worker:['dist/worker/main.js','dist/worker/runner.js'],extension:['dist/extension/main.js']};
+  const outputs = {install:['node_modules/.installed'],server:['.output/server/index.mjs','.output/public/_shell.html','.output/public/assets/client.js','dist/browser-host/main.js'],worker:['dist/worker/main.js','dist/worker/runner.js'],extension:['dist/extension/main.js']};
   for (const output of outputs[kind]) { fs.mkdirSync(path.dirname(output), {recursive:true}); fs.writeFileSync(output, 'built'); }
   if (kind === 'server') fs.writeFileSync('src/routeTree.gen.ts', 'generated routes');
   if (process.env.FAKE_BACKGROUND) {

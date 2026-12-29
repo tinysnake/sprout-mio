@@ -1,4 +1,5 @@
 import { availableParallelism } from "node:os";
+import { globSync, readFileSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import { OFFLINE_READ_FUNCTIONS } from "./src/lib/offline-read-functions";
 import { join } from "node:path";
@@ -13,6 +14,16 @@ import { nitro } from "nitro/vite";
 import { devClientDisconnects } from "./scripts/dev/vite-client-disconnects";
 
 const projectRoot = fileURLToPath(new URL(".", import.meta.url));
+
+const browserHostRawAssets = () =>
+  Object.fromEntries(
+    globSync("**/*.raw.js", { cwd: join(projectRoot, "src/browser-host/raw") })
+      .sort()
+      .map((file) => [
+        file.replaceAll("\\", "/"),
+        readFileSync(join(projectRoot, "src/browser-host/raw", file), "utf8"),
+      ]),
+  );
 
 /**
  * 共享组件的开发演示入口：只在 dev server 上挂 /__dev/ui，正式构建既不产出
@@ -160,6 +171,22 @@ export default defineConfig({
       entry: ["src/extension/main.ts"],
       tsconfig: "tsconfig.extension.json",
       outDir: "dist/extension",
+      fixedExtension: false,
+    },
+    {
+      name: "browser-host",
+      entry: ["src/browser-host/main.ts"],
+      tsconfig: "tsconfig.browser-host.json",
+      outDir: "dist/browser-host",
+      deps: {
+        alwaysBundle: [/^effect(?:\/|$)/, /^zod(?:\/|$)/],
+        neverBundle: [/^playwright-core(?:\/|$)/],
+      },
+      define: {
+        get __SPROUT_BROWSER_HOST_ASSETS__() {
+          return JSON.stringify(browserHostRawAssets());
+        },
+      },
       fixedExtension: false,
     },
   ],

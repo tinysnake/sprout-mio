@@ -11,6 +11,12 @@ import { openDatabase, type DatabaseConnection } from "../db/connection";
 import { config } from "../lib/config";
 import { PiHost, startPiHost, stopPiHost } from "./pi-host/host";
 import type { PiHostShape, PiHostSnapshot as HostSnapshot } from "./pi-host/host";
+import {
+  browserHostRuntimeRoot,
+  createLocalBrowserHostClient,
+  type LocalBrowserHostClient,
+  type LocalBrowserHostOptions,
+} from "./browser-host-supervisor";
 
 export async function reloadChannelRuntime(projectId: string): Promise<void> {
   await (await import("./channel-runtime")).reloadChannelRuntime(projectId);
@@ -52,6 +58,7 @@ type RuntimeState = {
   assistant: AssistantScheduler | null;
   sessionSummary: SessionSummaryScheduler | null;
   piHostStop: Promise<void> | null;
+  browserHosts: Map<string, LocalBrowserHostClient>;
   ready: Promise<void>;
   resolveReady: () => void;
   rejectReady: (error: unknown) => void;
@@ -84,6 +91,7 @@ function createState(): RuntimeState {
     assistant: null,
     sessionSummary: null,
     piHostStop: null,
+    browserHosts: new Map(),
     ready,
     resolveReady,
     rejectReady,
@@ -106,6 +114,49 @@ console.log(
 );
 
 export const runtimeReady = state.ready;
+
+export function localBrowserHostForEnvironment(
+  environmentId: string,
+  options: Partial<LocalBrowserHostOptions> = {},
+): LocalBrowserHostClient {
+  const existing = state.browserHosts.get(environmentId);
+  if (existing) return existing;
+  const client = createLocalBrowserHostClient({
+    environmentId,
+    runtimeRoot: browserHostRuntimeRoot(environmentId),
+    hostVersion: APP_VERSION,
+    ...(state.bootId ? { serverEpoch: state.bootId } : {}),
+    ...options,
+  });
+  state.browserHosts.set(environmentId, client);
+  return client;
+}
+
+export async function stopLocalBrowserHost(environmentId: string): Promise<void> {
+  const client = state.browserHosts.get(environmentId);
+  if (!client) return;
+  state.browserHosts.delete(environmentId);
+  await client.close().catch(() => undefined);
+}
+
+export async function cleanupLocalBrowserHost(environmentId: string): Promise<void> {
+  const client = state.browserHosts.get(environmentId);
+  if (!client) {
+    const { rm } = await import("node:fs/promises");
+    await rm(browserHostRuntimeRoot(environmentId), { recursive: true, force: true }).catch(
+      () => undefined,
+    );
+    return;
+  }
+  state.browserHosts.delete(environmentId);
+  await client.cleanupRuntimeScope().catch(() => undefined);
+}
+
+async function stopAllLocalBrowserHosts(): Promise<void> {
+  const clients = [...state.browserHosts.values()];
+  state.browserHosts.clear();
+  await Promise.allSettled(clients.map((client) => client.close()));
+}
 
 export async function machineRuntimeContext() {
   await runtimeReady;
@@ -318,6 +369,12 @@ function stopFeishu(): void {
 
 async function stopPiHostOnce(): Promise<void> {
   stopFeishu();
+  await (await import("./browser/service")).closeAllBrowserBrokers();
+  await stopAllLocalBrowserHosts();
+  const { closeAllWorkerBrowserChannels } = await import("./worker-browser-channel");
+  closeAllWorkerBrowserChannels();
+  const { closeAllContainerBrowserHosts } = await import("./container-browser-lifecycle");
+  await closeAllContainerBrowserHosts();
   const { stopActiveProjectExtensionInstalls } = await import("../domain/project-extension");
   stopActiveProjectExtensionInstalls();
   state.sessionSummary?.stop();

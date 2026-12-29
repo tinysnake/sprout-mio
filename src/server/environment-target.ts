@@ -52,6 +52,37 @@ export function environmentTarget(
     .get();
 }
 
+export type EnvironmentHostTarget = {
+  environmentId: string;
+  kind: typeof environment.$inferSelect.kind;
+  hostId: string;
+  hostScope: typeof environmentHost.$inferSelect.scope;
+  machineId: string | null;
+};
+
+export function environmentTargetForEnvironmentId(
+  environmentId: string,
+): EnvironmentHostTarget | undefined {
+  return db
+    .select({
+      environmentId: environment.id,
+      kind: environment.kind,
+      hostId: environment.hostId,
+      hostScope: environment.hostScope,
+      machineId: environmentHost.machineId,
+    })
+    .from(environment)
+    .leftJoin(
+      environmentHost,
+      and(
+        eq(environmentHost.id, environment.hostId),
+        eq(environmentHost.scope, environment.hostScope),
+      ),
+    )
+    .where(eq(environment.id, environmentId))
+    .get();
+}
+
 /** Resolves the remote-machine environment a Machine was mapped to in Phase 1. */
 export function environmentTargetForMachine(
   projectId: string,

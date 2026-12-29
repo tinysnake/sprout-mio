@@ -39,6 +39,7 @@ export const CI_GROUPS = Object.freeze({
   "browser-c": [
     "as-p5a-chat-ui",
     "as-p5b-task-pages",
+    "builtin-browser",
     "c-data-auth",
     "p7-client-navigation",
     "p7-client-pwa",

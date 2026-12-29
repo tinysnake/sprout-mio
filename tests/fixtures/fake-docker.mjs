@@ -26,7 +26,9 @@ const containersDir = join(state, "containers");
 const volumesDir = join(state, "volumes");
 const namesDir = join(state, "names");
 const procsDir = join(state, "procs");
-for (const dir of [containersDir, volumesDir, namesDir, procsDir]) {
+const tmpDir = join(state, "tmp");
+const imageRootDir = join(state, "image-root");
+for (const dir of [containersDir, volumesDir, namesDir, procsDir, tmpDir, imageRootDir]) {
   mkdirSync(dir, { recursive: true });
 }
 const argv = process.argv.slice(2);
@@ -79,9 +81,15 @@ function resolveVolume(name) {
   return readJson(join(volumesDir, `${name}.json`));
 }
 
-function saveVolume(name, labels) {
+function saveVolume(name, labels, extra = {}) {
   mkdirSync(join(volumesDir, name), { recursive: true });
-  writeJson(join(volumesDir, `${name}.json`), { Name: name, Labels: labels ?? {} });
+  writeJson(join(volumesDir, `${name}.json`), {
+    Name: name,
+    Driver: "local",
+    Labels: labels ?? {},
+    Mountpoint: join(volumesDir, name),
+    ...extra,
+  });
 }
 
 function procsFor(containerId) {
@@ -107,8 +115,22 @@ function listProcesses(containerId) {
   return result.sort((left, right) => left.pid - right.pid);
 }
 
+function killContainerProcesses(containerId) {
+  const dir = procsFor(containerId);
+  for (const name of readdirSync(dir)) {
+    if (!name.endsWith(".json")) continue;
+    const entry = readJson(join(dir, name));
+    if (!entry) continue;
+    try {
+      process.kill(entry.pid, "SIGTERM");
+    } catch {}
+    rmSync(join(dir, name), { force: true });
+  }
+}
+
 function parseFlags(args, valueFlags, booleanFlags) {
   const values = new Map();
+  const allValues = new Map();
   const booleans = new Set();
   let index = 0;
   for (; index < args.length; index += 1) {
@@ -118,19 +140,17 @@ function parseFlags(args, valueFlags, booleanFlags) {
       continue;
     }
     if (valueFlags.has(arg)) {
-      values.set(arg, args[index + 1] ?? "");
+      const value = args[index + 1] ?? "";
+      values.set(arg, value);
+      const collected = allValues.get(arg);
+      if (collected) collected.push(value);
+      else allValues.set(arg, [value]);
       index += 1;
       continue;
     }
     break;
   }
-  return { values, booleans, rest: args.slice(index) };
-}
-
-async function readStdin() {
-  const chunks = [];
-  for await (const chunk of process.stdin) chunks.push(chunk);
-  return Buffer.concat(chunks);
+  return { values, allValues, booleans, rest: args.slice(index) };
 }
 
 const imageFlag = process.env.SPROUT_FAKE_DOCKER_IMAGE_MISMATCH === "1";
@@ -154,6 +174,9 @@ if (command === "version") {
 
 if (command === "image" && argv[1] === "inspect") {
   const image = argv.at(-1);
+  if (process.env.SPROUT_FAKE_DOCKER_MISSING_IMAGE === "1") {
+    fail(`Error response from daemon: No such image: ${image}`);
+  }
   if (!/@sha256:[0-9a-f]{64}$/.test(image ?? "")) {
     fail(`Error response from daemon: No such image: ${image}`);
   }
@@ -167,20 +190,28 @@ if (command === "volume") {
   const sub = argv[1];
   if (sub === "create") {
     const args = argv.slice(2);
-    const { rest } = parseFlags(args, new Set(["--label"]), new Set());
+    const rest = [];
+    const labelValues = [];
+    for (let index = 0; index < args.length; index += 1) {
+      const arg = args[index];
+      if (arg === "--label") {
+        labelValues.push(args[index + 1] ?? "");
+        index += 1;
+      } else if (arg.startsWith("--label=")) {
+        labelValues.push(arg.slice(8));
+      } else {
+        rest.push(arg);
+      }
+    }
     const name = rest[0];
     if (!name) fail("volume name is required");
     const existing = resolveVolume(name);
-    const labels = existing?.Labels ?? {};
-    for (let index = 0; index < args.length; index += 1) {
-      let label;
-      if (args[index] === "--label") label = args[index + 1];
-      else if (args[index].startsWith("--label=")) label = args[index].slice(8);
-      if (label === undefined) continue;
+    const labels = { ...existing?.Labels };
+    for (const label of labelValues) {
       const [key, ...value] = label.split("=");
       labels[key] = value.join("=");
     }
-    saveVolume(name, labels);
+    saveVolume(name, labels, existing?.Owner ? { Owner: existing.Owner } : {});
     process.stdout.write(`${name}\n`);
     process.exit(0);
   }
@@ -220,7 +251,11 @@ function createContainer(args) {
     "--mount",
     "--entrypoint",
   ]);
-  const { values, booleans, rest } = parseFlags(args, valueFlags, new Set(["--read-only"]));
+  const { values, allValues, booleans, rest } = parseFlags(
+    args,
+    valueFlags,
+    new Set(["--read-only"]),
+  );
   const image = rest[0];
   if (!image) fail("image is required");
   const commandArgs = rest.slice(1);
@@ -234,23 +269,33 @@ function createContainer(args) {
     fail("fake docker requires no-new-privileges");
   }
   if (!values.get("--pids-limit")) fail("fake docker requires --pids-limit");
-  const mount = values.get("--mount") ?? "";
-  const mountMatch = /^type=volume,source=([^,]+),target=\/workspace$/.exec(mount);
-  if (!mountMatch) fail("fake docker only accepts a volume at /workspace");
-  const volumeName = mountMatch[1];
+  const mounts = allValues.get("--mount") ?? [];
+  const workspaceMatches = mounts
+    .map((entry) =>
+      /^type=volume,source=([A-Za-z0-9][A-Za-z0-9_.-]*),target=\/workspace$/.exec(entry),
+    )
+    .filter(Boolean);
+  if (workspaceMatches.length !== 1) fail("fake docker requires one volume mount at /workspace");
+  const volumeName = workspaceMatches[0][1];
+  const browserMounts = mounts.filter((entry) => entry !== workspaceMatches[0][0]);
+  if (browserMounts.length > 1) fail("fake docker accepts at most one browser volume mount");
+  let browserVolume = null;
+  if (browserMounts.length === 1) {
+    const match =
+      /^type=volume,source=([A-Za-z0-9][A-Za-z0-9_.-]*),target=\/opt\/sprout-browser,readonly(?:=true)?$/.exec(
+        browserMounts[0],
+      );
+    if (!match) fail("fake docker only accepts a read-only volume at /opt/sprout-browser");
+    browserVolume = match[1];
+    if (browserVolume === volumeName) fail("browser volume must differ from workspace volume");
+  }
   const name = values.get("--name");
   if (!name) fail("--name is required");
   if (findContainer(name)) fail(`Conflict. The container name "/${name}" is already in use`);
   if (!resolveVolume(volumeName)) saveVolume(volumeName, {});
+  if (browserVolume && !resolveVolume(browserVolume)) saveVolume(browserVolume, {});
   const id = randomBytes(32).toString("hex");
   const labels = {};
-  for (const entry of args) {
-    if (entry.startsWith("--label=")) {
-      const [key, ...value] = entry.slice(8).split("=");
-      labels[key] = value.join("=");
-    }
-  }
-  // `--label` is a value flag, so re-read the raw argv for repeated labels.
   for (let index = 0; index < args.length; index += 1) {
     if (args[index] === "--label") {
       const [key, ...value] = (args[index + 1] ?? "").split("=");
@@ -269,7 +314,19 @@ function createContainer(args) {
     command: commandArgs,
     running: false,
     exitCode: null,
-    mounts: [{ Type: "volume", Name: volumeName, Destination: "/workspace" }],
+    mounts: [
+      { Type: "volume", Name: volumeName, Destination: "/workspace", RW: true },
+      ...(browserVolume
+        ? [
+            {
+              Type: "volume",
+              Name: browserVolume,
+              Destination: "/opt/sprout-browser",
+              RW: false,
+            },
+          ]
+        : []),
+    ],
   };
   saveContainer(container);
   process.stdout.write(`${id}\n`);
@@ -290,6 +347,7 @@ function stopContainer(id) {
   const found = findContainer(id);
   if (!found) fail(`Error response from daemon: No such container: ${id}`);
   if (found.container.running) {
+    killContainerProcesses(found.container.id);
     found.container.running = false;
     found.container.exitCode = 0;
     saveContainer(found.container);
@@ -303,6 +361,7 @@ function removeContainer(id, force) {
     if (force) process.exit(0);
     fail(`Error response from daemon: No such container: ${id}`);
   }
+  killContainerProcesses(found.container.id);
   rmSync(found.path, { force: true });
   rmSync(join(namesDir, found.container.name), { force: true });
   rmSync(join(procsDir, found.container.id), { recursive: true, force: true });
@@ -332,6 +391,29 @@ function inspectContainer(id) {
   );
 }
 
+function mountPathFor(container, containerPath) {
+  if (containerPath === "/workspace" || containerPath.startsWith("/workspace/")) {
+    const workspace = container.mounts.find((entry) => entry.Destination === "/workspace");
+    if (!workspace) fail("container has no /workspace mount");
+    const root = join(volumesDir, workspace.Name);
+    return containerPath === "/workspace"
+      ? root
+      : join(root, containerPath.slice("/workspace/".length));
+  }
+  if (containerPath === "/opt/sprout-browser" || containerPath.startsWith("/opt/sprout-browser/")) {
+    const browser = container.mounts.find((entry) => entry.Destination === "/opt/sprout-browser");
+    const root = browser ? join(volumesDir, browser.Name) : imageRootDir;
+    return containerPath === "/opt/sprout-browser"
+      ? root
+      : join(root, containerPath.slice("/opt/sprout-browser/".length));
+  }
+  if (containerPath === "/tmp" || containerPath.startsWith("/tmp/")) {
+    const root = join(tmpDir, container.id);
+    return containerPath === "/tmp" ? root : join(root, containerPath.slice("/tmp/".length));
+  }
+  return containerPath;
+}
+
 async function execContainer(args) {
   const valueFlags = new Set(["--workdir", "--user", "-e", "--env"]);
   const { values, booleans, rest } = parseFlags(
@@ -347,19 +429,12 @@ async function execContainer(args) {
   const container = found.container;
   if (!container.running) fail(`Error response from daemon: container ${id} is not running`);
   if (container.readOnly !== true) fail("fake docker expected a read-only container");
-  const mount = container.mounts.find((entry) => entry.Destination === "/workspace");
-  if (!mount) fail("container has no /workspace mount");
-  const volumeRoot = join(volumesDir, mount.Name);
-  const mapWorkdir = (workdir) => {
-    if (!workdir) return volumeRoot;
-    if (workdir === "/workspace") return volumeRoot;
-    if (workdir.startsWith("/workspace/")) {
-      return join(volumeRoot, workdir.slice("/workspace/".length));
-    }
-    if (workdir.startsWith("/")) fail(`fake docker only supports /workspace paths: ${workdir}`);
-    return join(volumeRoot, workdir);
-  };
-  const cwd = mapWorkdir(values.get("--workdir"));
+  const mapPath = (value) => mountPathFor(container, value);
+  const workspace = container.mounts.find((entry) => entry.Destination === "/workspace");
+  if (!workspace) fail("container has no /workspace mount");
+  const volumeRoot = join(volumesDir, workspace.Name);
+  const workdir = values.get("--workdir");
+  const cwd = workdir ? mapPath(workdir) : volumeRoot;
   mkdirSync(cwd, { recursive: true });
 
   const script = commandArgs[0] === "/bin/sh" && commandArgs[1] === "-c" ? commandArgs[2] : "";
@@ -392,7 +467,8 @@ async function execContainer(args) {
     }
   }
 
-  const stdin = booleans.has("-i") || booleans.has("--interactive") ? await readStdin() : null;
+  const mappedArgs = commandArgs.map(mapPath);
+  const interactive = booleans.has("-i") || booleans.has("--interactive");
   const describe = () => {
     if (commandArgs[0] === "/bin/sh" && commandArgs[1] === "-c") {
       if (script.includes("exec /bin/sh -c")) return commandArgs[6] ?? script;
@@ -400,7 +476,7 @@ async function execContainer(args) {
     }
     return commandArgs.join(" ");
   };
-  const child = spawn(commandArgs[0], commandArgs.slice(1), {
+  const child = spawn(mappedArgs[0], mappedArgs.slice(1), {
     cwd,
     env: {
       PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
@@ -415,8 +491,19 @@ async function execContainer(args) {
   });
   const processFile = join(procsFor(container.id), `${child.pid}.json`);
   writeJson(processFile, { pid: child.pid, command: describe() });
-  if (stdin !== null) child.stdin.end(stdin);
-  else child.stdin.end();
+  if (interactive) {
+    process.stdin.on("data", (chunk) => {
+      try {
+        child.stdin.write(chunk);
+      } catch {}
+    });
+    process.stdin.on("end", () => child.stdin.end());
+    process.stdin.on("error", () => child.stdin.end());
+    process.stdin.resume();
+  } else {
+    child.stdin.end();
+  }
+  child.stdin.on("error", () => undefined);
   child.stdout.on("data", (chunk) => process.stdout.write(chunk));
   child.stderr.on("data", (chunk) => process.stderr.write(chunk));
   const code = await new Promise((resolve) => {
@@ -439,7 +526,7 @@ if (command === "run") {
     "--mount",
     "--entrypoint",
   ]);
-  const { values, booleans, rest } = parseFlags(
+  const { values, allValues, booleans, rest } = parseFlags(
     argv.slice(1),
     valueFlags,
     new Set(["--rm", "--read-only"]),
@@ -458,7 +545,11 @@ if (command === "run") {
     values.get("--security-opt") !== "no-new-privileges"
   )
     fail("invalid init capabilities");
-  const mount = /^type=volume,source=([^,]+),target=\/workspace$/.exec(values.get("--mount") ?? "");
+  const mounts = allValues.get("--mount") ?? [];
+  if (mounts.length !== 1) fail("invalid init mounts");
+  const mount = /^type=volume,source=([A-Za-z0-9][A-Za-z0-9_.-]*),target=\/workspace$/.exec(
+    mounts[0],
+  );
   if (!mount) fail("invalid init mount");
   const volume = resolveVolume(mount[1]);
   if (!volume) fail("init container requires a volume");

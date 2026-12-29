@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { and, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import {
+  workerBrowserPollInput,
   workerCloseInput,
   workerEnrollInput,
   workerExchangeInput,
@@ -31,6 +32,7 @@ import { mergeBrowseResults, takeBrowseCommands } from "./machine-browse";
 import { LeaseError } from "./lease";
 import { recoverWorkerNetwork, reportWorkerNetwork } from "../domain/fault-store";
 import { latestMembership } from "./membership";
+import { closeWorkerBrowserChannel, pollWorkerBrowser } from "./worker-browser-channel";
 
 type WorkerCode = (typeof WORKER_ERROR_CODES)[number];
 export class WorkerError extends Error {
@@ -428,7 +430,7 @@ function drainExchange(input: DrainExchange, ctx: WorkerContext): ExchangeData {
   return data;
 }
 export function closeWorker(input: z.infer<typeof workerCloseInput>, ctx: WorkerContext) {
-  return sqlite
+  const result = sqlite
     .transaction(() => {
       authenticate(input.session.machineId, input.secret);
       const row = latest(input.session, ctx, true);
@@ -451,6 +453,8 @@ export function closeWorker(input: z.infer<typeof workerCloseInput>, ctx: Worker
       return { closed: true as const };
     })
     .immediate();
+  closeWorkerBrowserChannel(input.session.machineId);
+  return result;
 }
 const operations = {
   enroll: (raw: unknown, ctx: WorkerContext) => enrollWorker(workerEnrollInput.parse(raw), ctx),
@@ -458,10 +462,19 @@ const operations = {
   exchange: (raw: unknown, ctx: WorkerContext) =>
     exchangeWorker(workerExchangeInput.parse(raw), ctx),
   close: (raw: unknown, ctx: WorkerContext) => closeWorker(workerCloseInput.parse(raw), ctx),
+  browser: async (raw: unknown, ctx: WorkerContext) => {
+    const input = workerBrowserPollInput.parse(raw);
+    authenticate(input.session.machineId, input.secret);
+    latest(input.session, ctx);
+    return {
+      commands: await pollWorkerBrowser(input.session.machineId, input.results, input.waitMs),
+    };
+  },
 };
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
-async function boundedBody(request: Request) {
-  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES)
+const BROWSER_CONTROL_MAX_BODY_BYTES = 16 * 1024 * 1024;
+async function boundedBody(request: Request, maxBytes = MAX_BODY_BYTES) {
+  if (Number(request.headers.get("content-length")) > maxBytes)
     throw new WorkerError("validation_failed");
   if (!request.body) throw new WorkerError("validation_failed");
   const reader = request.body.getReader();
@@ -472,7 +485,7 @@ async function boundedBody(request: Request) {
       const part = await reader.read();
       if (part.done) break;
       length += part.value.byteLength;
-      if (length > MAX_BODY_BYTES) {
+      if (length > maxBytes) {
         await reader.cancel();
         throw new WorkerError("validation_failed");
       }
@@ -493,7 +506,10 @@ export async function workerResponse(operation: keyof typeof operations, request
   try {
     if (request.headers.has("origin")) throw new WorkerError("unauthorized");
     if (runtimeSnapshot().phase === "stopping") throw new WorkerError("stopping");
-    const raw = await boundedBody(request);
+    const raw = await boundedBody(
+      request,
+      operation === "browser" ? BROWSER_CONTROL_MAX_BODY_BYTES : MAX_BODY_BYTES,
+    );
     if (
       typeof raw === "object" &&
       raw !== null &&
@@ -502,7 +518,7 @@ export async function workerResponse(operation: keyof typeof operations, request
     )
       throw new WorkerError("unsupported_version");
     const ctx = await machineRuntimeContext();
-    const data = operations[operation](raw, ctx);
+    const data = await operations[operation](raw, ctx);
     return Response.json(
       { version: WORKER_PROTOCOL_VERSION, requestId, ok: true, data },
       { headers },

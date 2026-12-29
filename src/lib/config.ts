@@ -102,6 +102,12 @@ const environmentSchema = z.object({
     )
     .default("http://localhost:3000"),
   BETTER_AUTH_SECRET: z.string().min(32).optional(),
+  SPROUT_BROWSER_HOST_MANIFEST: z
+    .string()
+    .min(1)
+    .refine((value) => /^https?:\/\//.test(value) || isAbsolute(value), "必须是 URL 或绝对路径")
+    .optional(),
+
   /**
    * 额外的可信 origin（逗号分隔，可用内网通配）。`APP_ORIGIN` 始终可信；这里用于
    * 同一进程经不同内网 / VPN 地址访问，例如 `http://192.168.50.*:3210`。

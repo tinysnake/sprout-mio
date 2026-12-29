@@ -11,8 +11,12 @@ export const CHATS_ROUTE_ID = "/_authed/projects/$projectId/chats";
  */
 export const chatsSearchSchema = z.object({
   info: z.coerce.number().int().min(0).max(1).optional().catch(undefined),
-  /** 右栏当前页签：信息还是文件。缺省是信息，坏值一并当作缺省。 */
-  pane: z.enum(["info", "files"]).optional().catch(undefined),
+  /** 右栏当前页签：信息、文件或内置浏览器。缺省是信息，坏值一并当作缺省。 */
+  pane: z.enum(["info", "files", "browser"]).optional().catch(undefined),
+  /** 浏览器面板最大化：桌面隐藏中栏聊天，浏览器铺满主区域，左栏列表保留。 */
+  browserMax: z.coerce.number().int().min(0).max(1).optional().catch(undefined),
+  /** 记住面板里选中的标签页，刷新后回到同一页。 */
+  browserTab: z.string().min(1).optional().catch(undefined),
   /** 子会话页签，返回协作来源时恢复到协作列表。 */
   railTab: z.enum(["topic", "delegation", "collab"]).optional().catch(undefined),
   /**
@@ -54,7 +58,11 @@ export function useChatInspector(projectId: string, chatId?: string) {
       void navigate({
         to: "/projects/$projectId/chats/$chatId",
         params: { projectId, chatId },
-        search: (previous) => ({ ...previous, info: next ? 1 : undefined }),
+        search: (previous) => ({
+          ...previous,
+          info: next ? 1 : undefined,
+          ...(next ? {} : { browserMax: undefined }),
+        }),
         replace: !next,
       });
     },
@@ -63,13 +71,14 @@ export function useChatInspector(projectId: string, chatId?: string) {
   return { open, setOpen };
 }
 
-export type ChatSidePane = "info" | "files";
+export type ChatSidePane = "info" | "files" | "browser";
 
 /** 右栏页签与文件预览都住在 URL 里，组件只读不各存一份状态。 */
 export function useChatSidePane(projectId: string, chatId?: string) {
   const search = useSearch({ from: CHATS_ROUTE_ID });
   const navigate = useNavigate();
-  const pane: ChatSidePane = search.pane === "files" ? "files" : "info";
+  const pane: ChatSidePane =
+    search.pane === "files" ? "files" : search.pane === "browser" ? "browser" : "info";
   const setPane = useCallback(
     (next: ChatSidePane) => {
       if (!chatId) return;
@@ -80,6 +89,7 @@ export function useChatSidePane(projectId: string, chatId?: string) {
           ...previous,
           info: 1,
           pane: next === "info" ? undefined : next,
+          ...(next === "browser" ? {} : { browserMax: undefined }),
         }),
         replace: true,
       });
@@ -101,6 +111,51 @@ export function useChatFilesEntry(projectId: string, chatId?: string) {
     setPane(filesOpen ? "info" : "files");
   }, [filesOpen, setPane]);
   return { filesOpen, toggleFiles };
+}
+
+/** 浏览器面板的最大化开关，和页签一样住在 URL 里。 */
+export function useChatBrowserMaximize(projectId: string, chatId?: string) {
+  const search = useSearch({ from: CHATS_ROUTE_ID });
+  const navigate = useNavigate();
+  const maximized = search.pane === "browser" && search.browserMax === 1;
+  const setMaximized = useCallback(
+    (next: boolean) => {
+      if (!chatId) return;
+      void navigate({
+        to: "/projects/$projectId/chats/$chatId",
+        params: { projectId, chatId },
+        search: (previous) => ({
+          ...previous,
+          info: 1,
+          pane: "browser",
+          browserMax: next ? 1 : undefined,
+        }),
+        replace: true,
+      });
+    },
+    [chatId, navigate, projectId],
+  );
+  return { maximized, setMaximized };
+}
+
+/** 面板当前选中的浏览器标签页，交给 URL 记住。 */
+export function useChatBrowserTab(projectId: string, chatId?: string) {
+  const search = useSearch({ from: CHATS_ROUTE_ID });
+  const navigate = useNavigate();
+  const tabId = search.browserTab;
+  const selectTab = useCallback(
+    (next?: string) => {
+      if (!chatId) return;
+      void navigate({
+        to: "/projects/$projectId/chats/$chatId",
+        params: { projectId, chatId },
+        search: (previous) => ({ ...previous, browserTab: next }),
+        replace: true,
+      });
+    },
+    [chatId, navigate, projectId],
+  );
+  return { tabId, selectTab };
 }
 
 /**

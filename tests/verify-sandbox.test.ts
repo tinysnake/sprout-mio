@@ -194,6 +194,7 @@ test("Linux sandbox reuses host Playwright browser binaries while keeping XDG ca
   roots.push(hostCache);
   const browsers = join(hostCache, "ms-playwright");
   mkdirSync(browsers);
+  delete f.environment.PLAYWRIGHT_BROWSERS_PATH;
   f.environment.XDG_CACHE_HOME = hostCache;
   f.gate(`${imports}
 assert.equal(process.env.PLAYWRIGHT_BROWSERS_PATH, ${JSON.stringify(browsers)});
@@ -211,7 +212,7 @@ test("real preparation owns a live private context, reuses its receipts and can 
     `#!${process.execPath}
 const fs = require('node:fs');
 const path = require('node:path');
-const outputs = process.argv[2] === 'install' ? ['node_modules/new-package/index.js'] : ['.output/server/index.mjs','.output/public/_shell.html','.output/public/assets/client.js'];
+const outputs = process.argv[2] === 'install' ? ['node_modules/new-package/index.js'] : ['.output/server/index.mjs','.output/public/_shell.html','.output/public/assets/client.js','dist/browser-host/main.js'];
 fs.appendFileSync('calls', process.argv[2] + '\\n');
 for (const output of outputs) {fs.mkdirSync(path.dirname(output), {recursive:true});fs.writeFileSync(output, 'produced privately');}
 console.log('actual private producer ' + process.argv[2]);

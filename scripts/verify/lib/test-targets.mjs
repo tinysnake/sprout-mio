@@ -4,6 +4,17 @@ import { relative } from "node:path";
 
 export const UNIT_TARGETS = Object.freeze({
   ci: [
+    "tests/browser-contracts.test.ts",
+    "tests/browser-url.test.ts",
+    "tests/browser-host-core.test.ts",
+    "tests/browser-host.integration.test.ts",
+    "tests/browser-broker.test.ts",
+    "tests/browser-tools.test.ts",
+    "tests/browser-tools-gateway.test.ts",
+    "tests/worker-browser-install.test.ts",
+    "tests/worker-browser-supervisor.test.ts",
+    "tests/worker-browser-routing.test.ts",
+    "tests/worker-browser-bundle.test.ts",
     "tests/attachment.test.ts",
     "tests/assistant-core.test.ts",
     "tests/assistant-brain-migration.test.ts",
@@ -114,6 +125,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/machine-browse-fence.test.ts",
     "tests/worktree-provider.test.ts",
     "tests/container-provider.test.ts",
+    "tests/container-browser.test.ts",
     "tests/workspace-fence.test.ts",
     "tests/workspace-root.test.ts",
     "tests/local-process-registry.test.ts",

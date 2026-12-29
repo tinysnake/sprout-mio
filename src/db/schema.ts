@@ -348,6 +348,7 @@ export const projectProfile = sqliteTable(
     globalSkillsEnabled: integer("global_skills_enabled", { mode: "boolean" })
       .notNull()
       .default(false),
+    browserEnabled: integer("browser_enabled", { mode: "boolean" }).notNull().default(true),
     environmentKind: text("environment_kind", { enum: ENVIRONMENT_KINDS })
       .notNull()
       .default("remote_machine"),
@@ -368,6 +369,10 @@ export const projectProfile = sqliteTable(
     check(
       "project_profile_global_skills_enabled_check",
       sql`typeof(${table.globalSkillsEnabled}) = 'integer' AND ${table.globalSkillsEnabled} IN (0, 1)`,
+    ),
+    check(
+      "project_profile_browser_enabled_check",
+      sql`typeof(${table.browserEnabled}) = 'integer' AND ${table.browserEnabled} IN (0, 1)`,
     ),
     check(
       "project_profile_environment_revision_check",
@@ -3546,12 +3551,17 @@ export const remoteToolGrant = sqliteTable(
     chatId: text("chat_id").notNull(),
     instanceId: text("instance_id").notNull(),
     runId: text("run_id").notNull(),
+    capabilitiesJson: text("capabilities_json").notNull().default("[]"),
     issuedAt: integer("issued_at", { mode: "timestamp_ms" }).notNull(),
     expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
     revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
   },
   (t) => [
     check("remote_tool_grant_side_check", sql`${t.side} IN ('working', 'chat')`),
+    check(
+      "remote_tool_grant_capabilities_check",
+      sql`json_valid(${t.capabilitiesJson}) AND json_type(${t.capabilitiesJson}) = 'array'`,
+    ),
     uniqueIndex("remote_tool_grant_secret_hash_unique").on(t.secretHash),
     uniqueIndex("remote_tool_grant_mcp_session_unique").on(
       t.id,
