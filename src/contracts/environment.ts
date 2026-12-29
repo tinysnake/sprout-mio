@@ -1,6 +1,10 @@
 import { z } from "zod";
-import { appIdPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, ID_PREFIXES, environmentIdSchema } from "./ids";
+import type { EnvironmentId } from "./ids";
 import { machineIdSchema } from "./machine";
+
+export { environmentIdSchema };
+export type { EnvironmentId };
 
 export const ENVIRONMENT_KINDS = [
   "remote_machine",
@@ -11,9 +15,6 @@ export const ENVIRONMENT_KINDS = [
 
 export type EnvironmentKind = (typeof ENVIRONMENT_KINDS)[number];
 export const environmentKindSchema = z.enum(ENVIRONMENT_KINDS);
-
-export type EnvironmentId = `${typeof ID_PREFIXES.environment}_${string}`;
-export const environmentIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environment));
 
 export type EnvironmentHostId = `${typeof ID_PREFIXES.environmentHost}_${string}`;
 export const environmentHostIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environmentHost));

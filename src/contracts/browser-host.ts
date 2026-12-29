@@ -4,7 +4,11 @@ import {
   browserAutomationOperationSchema,
 } from "./browser-automation";
 import { browserServerEpochSchema } from "./browser";
-import { environmentIdSchema } from "./environment";
+import {
+  browserAutomationRequestSchema,
+  browserAutomationResponseSchema,
+} from "./browser-automation";
+import { environmentIdSchema } from "./ids";
 
 export const BROWSER_HOST_PROTOCOL_VERSION = 1;
 
@@ -181,3 +185,36 @@ export type BrowserHostSetup = z.infer<typeof browserHostSetupSchema>;
 
 export const BROWSER_HOST_SETUP_CLOSE_CODE = 4503;
 export const BROWSER_HOST_UNAVAILABLE_CLOSE_CODE = 4500;
+
+export const BROWSER_HOST_SETUP_COMMAND = "sprout-worker browser setup";
+
+export const BROWSER_HOST_CONTROL_MAX_COMMANDS = 8;
+export const BROWSER_HOST_CONTROL_MAX_RESULTS = 16;
+export const BROWSER_HOST_CONTROL_MAX_WAIT_MS = 10_000;
+
+export const browserHostControlResultErrorSchema = z.strictObject({
+  tag: z.string().trim().min(1).max(200),
+  message: z.string().max(2_000),
+  detail: z.unknown().optional(),
+  setup: browserHostSetupSchema.optional(),
+});
+export type BrowserHostControlResultError = z.infer<typeof browserHostControlResultErrorSchema>;
+
+export const browserHostControlResultSchema = z.discriminatedUnion("ok", [
+  z.strictObject({
+    requestId: z.string().trim().min(1).max(200),
+    ok: z.literal(true),
+    result: z.unknown(),
+  }),
+  z.strictObject({
+    requestId: z.string().trim().min(1).max(200),
+    ok: z.literal(false),
+    error: browserHostControlResultErrorSchema,
+  }),
+]);
+export type BrowserHostControlResult = z.infer<typeof browserHostControlResultSchema>;
+
+export const browserHostControlCommandSchema = browserAutomationRequestSchema;
+export type BrowserHostControlCommand = z.infer<typeof browserHostControlCommandSchema>;
+
+export const browserHostControlResponseSchema = browserAutomationResponseSchema;

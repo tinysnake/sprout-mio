@@ -1,4 +1,5 @@
-import { localBrowserHostForEnvironment, runtimeSnapshot } from "../runtime";
+import { runtimeSnapshot } from "../runtime";
+import { browserHostForEnvironment } from "./remote-host";
 import { BrowserBroker, type BrowserBrokerOptions, type BrowserChannelScope } from "./broker";
 
 export type BrowserBrokerSingletonOptions = Partial<
@@ -11,7 +12,7 @@ export function browserBroker(options: BrowserBrokerSingletonOptions = {}): Brow
   if (sharedBroker) return sharedBroker;
   sharedBroker = new BrowserBroker({
     currentServerEpoch: () => runtimeSnapshot().bootId,
-    hostForEnvironment: options.hostForEnvironment ?? localBrowserHostForEnvironment,
+    hostForEnvironment: options.hostForEnvironment ?? browserHostForEnvironment,
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.idleMs === undefined ? {} : { idleMs: options.idleMs }),
     ...(options.sweepMs === undefined ? {} : { sweepMs: options.sweepMs }),

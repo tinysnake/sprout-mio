@@ -1,4 +1,11 @@
 import { z } from "zod";
+import {
+  BROWSER_HOST_CONTROL_MAX_COMMANDS,
+  BROWSER_HOST_CONTROL_MAX_RESULTS,
+  BROWSER_HOST_CONTROL_MAX_WAIT_MS,
+  browserHostControlResultSchema,
+} from "./browser-host";
+import { browserAutomationRequestSchema } from "./browser-automation";
 import { mcpWorkerExchangeShape, mcpServerExchangeShape } from "./mcp";
 import {
   remoteExchangeInputSchema,
@@ -362,3 +369,23 @@ export type WorkerEnrollResponse = z.infer<typeof workerEnrollResponseSchema>;
 export type WorkerOpenResponse = z.infer<typeof workerOpenResponseSchema>;
 export type WorkerExchangeResponse = z.infer<typeof workerExchangeResponseSchema>;
 export type WorkerCloseResponse = z.infer<typeof workerCloseResponseSchema>;
+
+export const workerBrowserPollInput = z.strictObject({
+  ...envelope,
+  secret: workerSecretSchema,
+  session: workerSessionSchema,
+  results: z.array(browserHostControlResultSchema).max(BROWSER_HOST_CONTROL_MAX_RESULTS),
+  waitMs: z.number().int().min(0).max(BROWSER_HOST_CONTROL_MAX_WAIT_MS),
+});
+export const workerBrowserPollResponseSchema = z.union([
+  z.strictObject({
+    ...envelope,
+    ok: z.literal(true),
+    data: z.strictObject({
+      commands: z.array(browserAutomationRequestSchema).max(BROWSER_HOST_CONTROL_MAX_COMMANDS),
+    }),
+  }),
+  failureSchema,
+]);
+export type WorkerBrowserPollInput = z.infer<typeof workerBrowserPollInput>;
+export type WorkerBrowserPollResponse = z.infer<typeof workerBrowserPollResponseSchema>;

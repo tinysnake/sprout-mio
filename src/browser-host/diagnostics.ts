@@ -1,8 +1,9 @@
 import { execFile } from "node:child_process";
 import { accessSync, constants, readFileSync } from "node:fs";
 import { promisify } from "node:util";
+import { BROWSER_HOST_SETUP_COMMAND } from "../contracts/browser-host.ts";
 
-export const BROWSER_SETUP_COMMAND = "sprout-worker browser setup";
+export const BROWSER_SETUP_COMMAND = BROWSER_HOST_SETUP_COMMAND;
 export const BROWSER_NO_SANDBOX_SIGNATURE = "No usable sandbox";
 export const BROWSER_ROOT_SANDBOX_SIGNATURE = "Running as root without --no-sandbox";
 export const BROWSER_USERNS_RESTRICTION_PATH =

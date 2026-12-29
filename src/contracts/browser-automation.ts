@@ -14,7 +14,7 @@ import {
   browserViewportPresetIdSchema,
   browserViewportSettingSchema,
 } from "./browser";
-import { environmentIdSchema } from "./environment";
+import { environmentIdSchema } from "./ids";
 
 const trimmedNonEmptyString = z.string().trim().min(1);
 const BoundedUrl = browserUrlSchema;
@@ -214,7 +214,10 @@ export const browserNavigationTargetSchema = z.discriminatedUnion("kind", [
     kind: z.literal("environment-port"),
     port: z.number().int().min(1).max(65_535).describe("Dev-server port here."),
     protocol: z.enum(["http", "https"]).optional().describe("Default http."),
-    path: z.string().optional().describe("Path, query, and fragment, such as /settings?tab=account."),
+    path: z
+      .string()
+      .optional()
+      .describe("Path, query, and fragment, such as /settings?tab=account."),
   }),
 ]);
 export type BrowserNavigationTarget = z.infer<typeof browserNavigationTargetSchema>;
@@ -222,11 +225,9 @@ export type BrowserNavigationTarget = z.infer<typeof browserNavigationTargetSche
 export const browserAutomationNavigateInputSchema = z
   .strictObject({
     ...browserAutomationTabTargetFields,
-    url: BoundedUrl
-      .optional()
-      .describe(
-        "Website URL. Absolute http(s) URL, or a bare host (https; http for loopback). For public pages.",
-      ),
+    url: BoundedUrl.optional().describe(
+      "Website URL. Absolute http(s) URL, or a bare host (https; http for loopback). For public pages.",
+    ),
     target: browserNavigationTargetSchema.optional(),
     readiness: z
       .enum(["load", "domContentLoaded", "none"])
@@ -343,8 +344,17 @@ function singlePointerTargetIssue(input: {
 export const browserAutomationClickInputSchema = z
   .strictObject({
     ...pointerTargetFields,
-    button: z.enum(["left", "right", "middle"]).optional().describe("Button. Default left. Right opens the menu."),
-    clickCount: z.number().int().min(1).max(3).optional().describe("1 click, 2 double, 3 triple. Default 1."),
+    button: z
+      .enum(["left", "right", "middle"])
+      .optional()
+      .describe("Button. Default left. Right opens the menu."),
+    clickCount: z
+      .number()
+      .int()
+      .min(1)
+      .max(3)
+      .optional()
+      .describe("1 click, 2 double, 3 triple. Default 1."),
   })
   .superRefine((input, ctx) => {
     const issue = singlePointerTargetIssue(input);

@@ -1,6 +1,5 @@
 import { z } from "zod";
-import { environmentIdSchema } from "./environment";
-import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
+import { appIdPattern, appIdRefPattern, environmentIdSchema, ID_PREFIXES } from "./ids";
 import type { AppId } from "./ids";
 
 export const BROWSER_URL_MAX_LENGTH = 2_048;

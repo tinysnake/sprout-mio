@@ -11,6 +11,7 @@ import type {
 import { isAbsolutePath, projectWorkingPath } from "../contracts/machine";
 import type { WorkerSession } from "../contracts/worker-session";
 import { APP_VERSION } from "../contracts/version";
+import type { BrowserHostCapability } from "../contracts/browser-host";
 import { executionSessionKind } from "./platform";
 
 /** Only operations implemented by the gated dispatcher are advertised. */
@@ -205,7 +206,10 @@ async function executionEnvironment(shells: ShellFact[]): Promise<ExecutionEnvir
     return { sessionId: null, sessionKind: "interactive_desktop" };
   return { sessionId: null, sessionKind: "unknown" };
 }
-export async function probeCapability(checkedAt: string): Promise<CapabilitySnapshot> {
+export async function probeCapability(
+  checkedAt: string,
+  browserHost?: BrowserHostCapability,
+): Promise<CapabilitySnapshot> {
   const platform = process.platform;
   if (
     (platform !== "darwin" && platform !== "linux" && platform !== "win32") ||
@@ -233,6 +237,7 @@ export async function probeCapability(checkedAt: string): Promise<CapabilitySnap
     arch: process.arch,
     workerVersion: APP_VERSION,
     machineBrowse: true,
+    ...(browserHost ? { browserHost } : {}),
     // 探测的是「现在这台机器上的实际执行环境」，与 Worker 连接代次一起上报。
     executionEnvironment: await executionEnvironment(shells),
     shells,

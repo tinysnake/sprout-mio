@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /** 固定前缀避免调用方为同一对象发明不同标记。 */
 export const ID_PREFIXES = {
   project: "prj",
@@ -71,6 +73,8 @@ export function appIdSource(prefix: IdPrefix): string {
 export function appIdPattern(prefix: IdPrefix): RegExp {
   return new RegExp(`^${appIdSource(prefix)}$`);
 }
+export type EnvironmentId = `${typeof ID_PREFIXES.environment}_${string}`;
+export const environmentIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.environment));
 /** 一般 Chat 引用可指向普通会话或协作会话；专指 DM/Crew 的入口仍用 appIdPattern(chat)。 */
 export function appIdRefPattern(...prefixes: IdPrefix[]): RegExp {
   return new RegExp(`^(?:${prefixes.map(appIdSource).join("|")})$`);

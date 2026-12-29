@@ -2,6 +2,7 @@ import { z } from "zod";
 import { appIdPattern, ID_PREFIXES } from "./ids";
 import type { AppId } from "./ids";
 import type { AppResult } from "./result";
+import { browserHostCapabilitySchema } from "./browser-host";
 
 export type MachineId = AppId<typeof ID_PREFIXES.machine>;
 export const machineIdSchema = z.string().regex(appIdPattern(ID_PREFIXES.machine));
@@ -117,6 +118,7 @@ export const capabilitySnapshotSchema = z.strictObject({
   workerVersion: z.string().min(1).max(80),
   // 旧 Worker 不报执行环境；缺省表示未知，不是「等于桌面」。
   executionEnvironment: executionEnvironmentSchema.optional(),
+  browserHost: browserHostCapabilitySchema.optional(),
   // 旧 Worker 收到浏览帧会因 strict schema 断开会话；服务端据此拒绝下发而不是赌版本。
   machineBrowse: z.literal(true).optional(),
   shells: z.array(shellFactSchema).max(16),

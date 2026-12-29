@@ -30,12 +30,15 @@ import { Route as AuthedProjectsIndexRouteImport } from './routes/_authed/projec
 import { Route as AuthedProjectsProjectIdRouteImport } from './routes/_authed/projects.$projectId'
 import { Route as ApiAttachmentsAttachmentIdRouteImport } from './routes/api/attachments.$attachmentId'
 import { Route as ApiAuthSplatRouteImport } from './routes/api/auth/$'
+import { Route as ApiBrowserHostHostRouteImport } from './routes/api/browser-host/host'
+import { Route as ApiBrowserHostManifestRouteImport } from './routes/api/browser-host/manifest'
 import { Route as ApiBrowserEventsRouteImport } from './routes/api/browser/events'
 import { Route as ApiMachineFileRouteImport } from './routes/api/machine/file'
 import { Route as ApiMachineTreeRouteImport } from './routes/api/machine/tree'
 import { Route as ApiPiAuthCallbackRouteImport } from './routes/api/pi-auth/callback'
 import { Route as ApiRemoteAgentRouteImport } from './routes/api/remote/agent'
 import { Route as ApiWebhooksRuleIdRouteImport } from './routes/api.webhooks.$ruleId'
+import { Route as ApiWorkerBrowserRouteImport } from './routes/api/worker/browser'
 import { Route as ApiWorkerCloseRouteImport } from './routes/api/worker/close'
 import { Route as ApiWorkerEnrollRouteImport } from './routes/api/worker/enroll'
 import { Route as ApiWorkerExchangeRouteImport } from './routes/api/worker/exchange'
@@ -171,6 +174,16 @@ const ApiAuthSplatRoute = ApiAuthSplatRouteImport.update({
   path: '/api/auth/$',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ApiBrowserHostHostRoute = ApiBrowserHostHostRouteImport.update({
+  id: '/api/browser-host/host',
+  path: '/api/browser-host/host',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiBrowserHostManifestRoute = ApiBrowserHostManifestRouteImport.update({
+  id: '/api/browser-host/manifest',
+  path: '/api/browser-host/manifest',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ApiBrowserEventsRoute = ApiBrowserEventsRouteImport.update({
   id: '/api/browser/events',
   path: '/api/browser/events',
@@ -199,6 +212,11 @@ const ApiRemoteAgentRoute = ApiRemoteAgentRouteImport.update({
 const ApiWebhooksRuleIdRoute = ApiWebhooksRuleIdRouteImport.update({
   id: '/api/webhooks/$ruleId',
   path: '/api/webhooks/$ruleId',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiWorkerBrowserRoute = ApiWorkerBrowserRouteImport.update({
+  id: '/api/worker/browser',
+  path: '/api/worker/browser',
   getParentRoute: () => rootRouteImport,
 } as any)
 const ApiWorkerCloseRoute = ApiWorkerCloseRouteImport.update({
@@ -382,12 +400,15 @@ export interface FileRoutesByFullPath {
   '/projects/$projectId': typeof AuthedProjectsProjectIdRouteWithChildren
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/browser-host/host': typeof ApiBrowserHostHostRoute
+  '/api/browser-host/manifest': typeof ApiBrowserHostManifestRoute
   '/api/browser/events': typeof ApiBrowserEventsRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
   '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
   '/api/remote/agent': typeof ApiRemoteAgentRoute
   '/api/webhooks/$ruleId': typeof ApiWebhooksRuleIdRoute
+  '/api/worker/browser': typeof ApiWorkerBrowserRoute
   '/api/worker/close': typeof ApiWorkerCloseRoute
   '/api/worker/enroll': typeof ApiWorkerEnrollRoute
   '/api/worker/exchange': typeof ApiWorkerExchangeRoute
@@ -434,12 +455,15 @@ export interface FileRoutesByTo {
   '/agents/$agentProfileId': typeof AuthedAgentsAgentProfileIdRoute
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/browser-host/host': typeof ApiBrowserHostHostRoute
+  '/api/browser-host/manifest': typeof ApiBrowserHostManifestRoute
   '/api/browser/events': typeof ApiBrowserEventsRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
   '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
   '/api/remote/agent': typeof ApiRemoteAgentRoute
   '/api/webhooks/$ruleId': typeof ApiWebhooksRuleIdRoute
+  '/api/worker/browser': typeof ApiWorkerBrowserRoute
   '/api/worker/close': typeof ApiWorkerCloseRoute
   '/api/worker/enroll': typeof ApiWorkerEnrollRoute
   '/api/worker/exchange': typeof ApiWorkerExchangeRoute
@@ -488,12 +512,15 @@ export interface FileRoutesById {
   '/_authed/projects/$projectId': typeof AuthedProjectsProjectIdRouteWithChildren
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
+  '/api/browser-host/host': typeof ApiBrowserHostHostRoute
+  '/api/browser-host/manifest': typeof ApiBrowserHostManifestRoute
   '/api/browser/events': typeof ApiBrowserEventsRoute
   '/api/machine/file': typeof ApiMachineFileRoute
   '/api/machine/tree': typeof ApiMachineTreeRoute
   '/api/pi-auth/callback': typeof ApiPiAuthCallbackRoute
   '/api/remote/agent': typeof ApiRemoteAgentRoute
   '/api/webhooks/$ruleId': typeof ApiWebhooksRuleIdRoute
+  '/api/worker/browser': typeof ApiWorkerBrowserRoute
   '/api/worker/close': typeof ApiWorkerCloseRoute
   '/api/worker/enroll': typeof ApiWorkerEnrollRoute
   '/api/worker/exchange': typeof ApiWorkerExchangeRoute
@@ -546,12 +573,15 @@ export interface FileRouteTypes {
     | '/projects/$projectId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
+    | '/api/browser-host/host'
+    | '/api/browser-host/manifest'
     | '/api/browser/events'
     | '/api/machine/file'
     | '/api/machine/tree'
     | '/api/pi-auth/callback'
     | '/api/remote/agent'
     | '/api/webhooks/$ruleId'
+    | '/api/worker/browser'
     | '/api/worker/close'
     | '/api/worker/enroll'
     | '/api/worker/exchange'
@@ -598,12 +628,15 @@ export interface FileRouteTypes {
     | '/agents/$agentProfileId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
+    | '/api/browser-host/host'
+    | '/api/browser-host/manifest'
     | '/api/browser/events'
     | '/api/machine/file'
     | '/api/machine/tree'
     | '/api/pi-auth/callback'
     | '/api/remote/agent'
     | '/api/webhooks/$ruleId'
+    | '/api/worker/browser'
     | '/api/worker/close'
     | '/api/worker/enroll'
     | '/api/worker/exchange'
@@ -651,12 +684,15 @@ export interface FileRouteTypes {
     | '/_authed/projects/$projectId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
+    | '/api/browser-host/host'
+    | '/api/browser-host/manifest'
     | '/api/browser/events'
     | '/api/machine/file'
     | '/api/machine/tree'
     | '/api/pi-auth/callback'
     | '/api/remote/agent'
     | '/api/webhooks/$ruleId'
+    | '/api/worker/browser'
     | '/api/worker/close'
     | '/api/worker/enroll'
     | '/api/worker/exchange'
@@ -702,12 +738,15 @@ export interface RootRouteChildren {
   ApiEventsRoute: typeof ApiEventsRoute
   ApiHealthRoute: typeof ApiHealthRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
+  ApiBrowserHostHostRoute: typeof ApiBrowserHostHostRoute
+  ApiBrowserHostManifestRoute: typeof ApiBrowserHostManifestRoute
   ApiBrowserEventsRoute: typeof ApiBrowserEventsRoute
   ApiMachineFileRoute: typeof ApiMachineFileRoute
   ApiMachineTreeRoute: typeof ApiMachineTreeRoute
   ApiPiAuthCallbackRoute: typeof ApiPiAuthCallbackRoute
   ApiRemoteAgentRoute: typeof ApiRemoteAgentRoute
   ApiWebhooksRuleIdRoute: typeof ApiWebhooksRuleIdRoute
+  ApiWorkerBrowserRoute: typeof ApiWorkerBrowserRoute
   ApiWorkerCloseRoute: typeof ApiWorkerCloseRoute
   ApiWorkerEnrollRoute: typeof ApiWorkerEnrollRoute
   ApiWorkerExchangeRoute: typeof ApiWorkerExchangeRoute
@@ -865,6 +904,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof ApiAuthSplatRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/api/browser-host/host': {
+      id: '/api/browser-host/host'
+      path: '/api/browser-host/host'
+      fullPath: '/api/browser-host/host'
+      preLoaderRoute: typeof ApiBrowserHostHostRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/browser-host/manifest': {
+      id: '/api/browser-host/manifest'
+      path: '/api/browser-host/manifest'
+      fullPath: '/api/browser-host/manifest'
+      preLoaderRoute: typeof ApiBrowserHostManifestRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/api/browser/events': {
       id: '/api/browser/events'
       path: '/api/browser/events'
@@ -905,6 +958,13 @@ declare module '@tanstack/react-router' {
       path: '/api/webhooks/$ruleId'
       fullPath: '/api/webhooks/$ruleId'
       preLoaderRoute: typeof ApiWebhooksRuleIdRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/worker/browser': {
+      id: '/api/worker/browser'
+      path: '/api/worker/browser'
+      fullPath: '/api/worker/browser'
+      preLoaderRoute: typeof ApiWorkerBrowserRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/api/worker/close': {
@@ -1322,12 +1382,15 @@ const rootRouteChildren: RootRouteChildren = {
   ApiEventsRoute: ApiEventsRoute,
   ApiHealthRoute: ApiHealthRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
+  ApiBrowserHostHostRoute: ApiBrowserHostHostRoute,
+  ApiBrowserHostManifestRoute: ApiBrowserHostManifestRoute,
   ApiBrowserEventsRoute: ApiBrowserEventsRoute,
   ApiMachineFileRoute: ApiMachineFileRoute,
   ApiMachineTreeRoute: ApiMachineTreeRoute,
   ApiPiAuthCallbackRoute: ApiPiAuthCallbackRoute,
   ApiRemoteAgentRoute: ApiRemoteAgentRoute,
   ApiWebhooksRuleIdRoute: ApiWebhooksRuleIdRoute,
+  ApiWorkerBrowserRoute: ApiWorkerBrowserRoute,
   ApiWorkerCloseRoute: ApiWorkerCloseRoute,
   ApiWorkerEnrollRoute: ApiWorkerEnrollRoute,
   ApiWorkerExchangeRoute: ApiWorkerExchangeRoute,
