@@ -14,3 +14,7 @@ project_wake_policy_command
 wake_evaluation
 wake_evaluation_attempt
 wake_evaluation_task
+
+# 0083 移除 Hindsight 记忆功能时删掉的表。
+memory_config
+memory_install
