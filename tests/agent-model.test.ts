@@ -104,11 +104,7 @@ writeFileSync(
   join(providerDir, "auth.json"),
   JSON.stringify({ "fixture-local": { type: "api_key", key: "fixture-local-key" } }),
 );
-const scriptEnv = () => {
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  delete env.SPROUT_PI_PROVIDER_ROOT;
-  return env;
-};
+const scriptEnv = () => ({ ...process.env });
 const runScript = (name: string, input: unknown) =>
   execFileSync(process.execPath, [`scripts/${name}`], {
     input: JSON.stringify(input) + "\n",

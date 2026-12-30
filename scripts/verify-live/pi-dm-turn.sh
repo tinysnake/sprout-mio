@@ -19,7 +19,7 @@ node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 import { spawn, execFileSync } from 'node:child_process'
 import { randomBytes, randomUUID } from 'node:crypto'
-import { chmodSync, closeSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, closeSync, copyFileSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
@@ -55,15 +55,13 @@ function seedProviderFiles(userId) {
 function seedProjectProfile(projectId) {
   const profileDir = join(environment.SPROUT_PI_DATA_DIR, 'projects', projectId, 'profile')
   mkdirSync(profileDir, { recursive: true, mode: 0o700 })
-  for (const file of ['settings.json', 'pi-magpie.json']) {
+  for (const file of ['settings.json']) {
     const source = join(agentDir, file)
     if (!existsSync(source)) continue
     const target = join(profileDir, file)
     copyFileSync(source, target)
     chmodSync(target, 0o600)
   }
-  const hostNpm = join(agentDir, 'npm')
-  if (existsSync(hostNpm)) cpSync(hostNpm, join(profileDir, 'npm'), { recursive: true, dereference: true })
 }
 const model = live ? requireLiveModel() : 'protocol/model'
 const port = Number(process.env.SPROUT_VERIFY_PI_PORT ?? (live ? 3158 : 3157))

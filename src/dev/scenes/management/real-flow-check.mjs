@@ -141,7 +141,7 @@ await check("profile_options_configurable_and_object_isolated", async () => {
   const effort = test("agent-edit-effort");
   await effort.waitFor();
   const modeBefore = await model.inputValue();
-  const chosenModel = "magpie/auto/hy4-flash";
+  const chosenModel = "demo/auto/hy4-flash";
   await model.fill(chosenModel);
   await model.press("Enter");
   await page.waitForFunction(

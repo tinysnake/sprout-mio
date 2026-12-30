@@ -330,7 +330,7 @@ async function prepare() {
     return result.data;
   }
   const project = await call("createProjectFn", { name: "P4b Human playground" });
-  const model = process.env.SPROUT_REVIEW_MODEL || "magpie/auto/deepseek-v4.1-flash";
+  const model = process.env.SPROUT_REVIEW_MODEL || "openai/gpt-5";
   const holderProfile = await call("createAgentProfileFn", {
     name: "P4b review agent",
     persona:

@@ -34,7 +34,7 @@ const defaultMinimumStrayAgeSeconds = 3_600;
 
 // 不该被当成本项目运行进程的宿主：agent、MCP server、编辑器。误杀它们会打断人的工作。
 const foreignHostPattern =
-  /\bmcp\b|mcp[-_]|cua-driver|vestigio|magpie|obelisk|openpencil|pi-stuff|pi-extensions|\/\.pi\/|t3-code|herdr|kitty|kitten|vim |nvim|emacs|Code Helper/i;
+  /\bmcp\b|mcp[-_]|cua-driver|vestigio|obelisk|openpencil|pi-stuff|pi-extensions|\/\.pi\/|t3-code|herdr|kitty|kitten|vim |nvim|emacs|Code Helper/i;
 
 // 「本项目的运行进程」正面清单：只看这些入口，避免把别人的 node 进程算成残留。
 const runtimePatterns = [

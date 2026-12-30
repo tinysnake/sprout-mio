@@ -25,8 +25,6 @@ process.env.SPROUT_PI_DATA_DIR = dataDir;
 process.env.SPROUT_REPO_DIR = join(directory, "repos");
 process.env.PI_CODING_AGENT_DIR = hostDir;
 process.env.SPROUT_PI_ENABLED = "false";
-delete process.env.SPROUT_PI_PROVIDER_ROOT;
-delete process.env.PI_MAGPIE_CONFIG;
 
 mkdirSync(join(hostDir, "bin"), { recursive: true });
 mkdirSync(join(hostDir, "extensions"), { recursive: true });
@@ -768,38 +766,29 @@ describe("账号 Provider 登录与隔离", () => {
     expect(readFileSync(join(hostDir, "models.json"), "utf8")).toBe(hostModelsText);
   });
 
-  it("magpie 未被宿主 SDK 内置占用时允许作为账号级自定义 Provider，Project 的 native pi-magpie 不阻止保存", async () => {
-    const magpieProject = createProject({ name: "Magpie Custom Provider Project" }, ctx);
-    const profileDir = projectPiProfileDirectory(magpieProject.id);
-    const packageDir = join(profileDir, "npm", "node_modules", "pi-magpie");
-    mkdirSync(packageDir, { recursive: true });
-    writeFileSync(join(packageDir, "package.json"), JSON.stringify({ name: "pi-magpie" }));
-    writeFileSync(join(packageDir, "provider.ts"), "export {};\n");
-    writeFileSync(
-      join(profileDir, "settings.json"),
-      JSON.stringify({ packages: ["npm:pi-magpie"] }),
-    );
+  it("未被宿主 SDK 内置占用的自定义 Provider 可保存并在账号运行时解析", async () => {
+    const providerId = "gateway-fixture";
     const saved = await savePiCustomProvider(
       {
-        id: "magpie",
-        name: "Magpie Gateway",
+        id: providerId,
+        name: "Gateway Fixture",
         api: "openai-responses",
         baseUrl: "http://127.0.0.1:1/v1",
-        apiKey: "magpie-test-key",
+        apiKey: "fixture-provider-key",
         models: [{ id: "auto/model-a", name: "Model A" }],
       },
       ctx,
     );
     expect(saved.state).toBe("ready");
     if (saved.state !== "ready") throw new Error("expected ready state");
-    expect(saved.customProviders.find((provider) => provider.id === "magpie")).toMatchObject({
-      id: "magpie",
+    expect(saved.customProviders.find((provider) => provider.id === providerId)).toMatchObject({
+      id: providerId,
       api: "openai-responses",
       baseUrl: "http://127.0.0.1:1/v1",
       hasApiKey: true,
     });
     expect(
-      JSON.parse(readFileSync(join(providerDir, "models.json"), "utf8")).providers.magpie,
+      JSON.parse(readFileSync(join(providerDir, "models.json"), "utf8")).providers[providerId],
     ).toMatchObject({ api: "openai-responses", baseUrl: "http://127.0.0.1:1/v1" });
     const runtime = await createPiModelBaseRuntime({
       agentDir: hostDir,
@@ -807,14 +796,14 @@ describe("账号 Provider 登录与隔离", () => {
       providerDir,
     });
     try {
-      expect(runtime.runtime.getModel("magpie", "auto/model-a")).toMatchObject({
-        provider: "magpie",
+      expect(runtime.runtime.getModel(providerId, "auto/model-a")).toMatchObject({
+        provider: providerId,
         id: "auto/model-a",
       });
     } finally {
       await runtime.runtime.dispose();
     }
-    await removePiCustomProvider({ providerId: "magpie" }, ctx);
+    await removePiCustomProvider({ providerId }, ctx);
   });
 
   it("Project 运行同时读取 Project 的 settings 与当前账号的 models/auth", async () => {

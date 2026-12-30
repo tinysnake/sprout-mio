@@ -232,7 +232,7 @@ async function prepare() {
     persona:
       "You prepare this private Human playground using Sprout remote tools. Follow exact tool instructions. Never print file contents, shell output, secrets or credentials. Report only IDs and states.",
     effort: "off",
-    model: process.env.SPROUT_REVIEW_MODEL || "magpie/auto/deepseek-v4.1-flash",
+    model: process.env.SPROUT_REVIEW_MODEL || "openai/gpt-5",
   });
   await call("addProjectMemberFn", { projectId: project.id, agentProfileId: profile.id });
   const chatResult = await call("createDirectChatFn", {

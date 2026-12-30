@@ -167,13 +167,13 @@ await check("agent_assistant_working_and_chat_models", async () => {
   const chatEffortEmpty = (await chatEffort.innerText()).trim();
   const chatEffortDisabled = await chatEffort.isDisabled();
 
-  await workingModel.fill("magpie/auto/hy4-flash");
+  await workingModel.fill("demo/auto/hy4-flash");
   await workingModel.press("Enter");
   await test(page, "agent-edit-effort").click();
   await test(page, "agent-edit-effort-popup").waitFor({ state: "visible" });
   await page.locator('[data-testid="agent-edit-effort-option"][data-value="high"]').click();
   await test(page, "agent-edit-effort-popup").waitFor({ state: "hidden" });
-  await chatModel.fill("magpie/group/auto-gpt-6-sol");
+  await chatModel.fill("demo/group/auto-gpt-6-sol");
   await chatModel.press("Enter");
   await chatEffort.click();
   await test(page, "agent-edit-chat-effort-popup").waitFor({ state: "visible" });
@@ -208,8 +208,8 @@ await check("agent_assistant_working_and_chat_models", async () => {
       chatEffortDisabled &&
       workerChatFields === 0 &&
       workerWorkingLabel === "工作侧模型" &&
-      workingAfter === "magpie/auto/hy4-flash" &&
-      chatAfter === "magpie/group/auto-gpt-6-sol" &&
+      workingAfter === "demo/auto/hy4-flash" &&
+      chatAfter === "demo/group/auto-gpt-6-sol" &&
       workingEffortAfter === "high" &&
       chatEffortAfter === "xhigh" &&
       errors.length === 0,
@@ -224,7 +224,7 @@ await check("agent_model_dropdown_fuzzy_keyboard_clear_restore", async () => {
   const input = test(page, "agent-edit-model");
   await input.waitFor();
   await input.scrollIntoViewIfNeeded();
-  const initial = "magpie/auto/deepseek-v4.1-flash";
+  const initial = "demo/auto/deepseek-v4.1-flash";
   const initialValue = await input.inputValue();
   const attrs = await input.evaluate((el) => ({
     role: el.getAttribute("role"),
@@ -264,9 +264,9 @@ await check("agent_model_dropdown_fuzzy_keyboard_clear_restore", async () => {
   await popup.waitFor({ state: "visible" });
   const fullAfterReopen = await test(page, "agent-edit-model-option").count();
 
-  await input.fill("magpie/group/auto-gpt-6-sol");
+  await input.fill("demo/group/auto-gpt-6-sol");
   await page
-    .locator('[data-testid="agent-edit-model-option"][data-value="magpie/group/auto-gpt-6-sol"]')
+    .locator('[data-testid="agent-edit-model-option"][data-value="demo/group/auto-gpt-6-sol"]')
     .click();
   await popup.waitFor({ state: "hidden" });
   const chosen = await input.inputValue();
@@ -299,14 +299,14 @@ await check("agent_model_dropdown_fuzzy_keyboard_clear_restore", async () => {
 
   await input.click();
   await popup.waitFor({ state: "visible" });
-  await input.fill("magpie/auto/hy4");
+  await input.fill("demo/auto/hy4");
   await input.press("Escape");
   await popup.waitFor({ state: "hidden" });
   const escapeValue = await input.inputValue();
 
   await input.click();
   await popup.waitFor({ state: "visible" });
-  await input.fill("magpie/auto/hy4-flash");
+  await input.fill("demo/auto/hy4-flash");
   await test(page, "agent-edit-name").click();
   await popup.waitFor({ state: "hidden" });
   const outsideValue = await input.inputValue();
@@ -347,19 +347,19 @@ await check("agent_model_dropdown_fuzzy_keyboard_clear_restore", async () => {
       listboxCount === 1 &&
       initiallySelected.length === 1 &&
       initiallySelected[0] === initial &&
-      filtered === "magpie/group/auto-gpt-6-sol" &&
+      filtered === "demo/group/auto-gpt-6-sol" &&
       marks.length > 0 &&
       noMatch.includes("没有匹配的模型") &&
       fullAfterReopen === 6 &&
-      chosen === "magpie/group/auto-gpt-6-sol" &&
+      chosen === "demo/group/auto-gpt-6-sol" &&
       autoSaved === 0 &&
       saveEnabledAfterChoose &&
-      firstHighlight === "magpie/auto/deepseek-v4.1-flash" &&
-      secondHighlight === "magpie/auto/gpt-6-luna" &&
-      backHighlight === "magpie/auto/deepseek-v4.1-flash" &&
-      keyboardChosen === "magpie/auto/deepseek-v4.1-flash" &&
-      escapeValue === "magpie/auto/hy4" &&
-      outsideValue === "magpie/auto/hy4-flash" &&
+      firstHighlight === "demo/auto/deepseek-v4.1-flash" &&
+      secondHighlight === "demo/auto/gpt-6-luna" &&
+      backHighlight === "demo/auto/deepseek-v4.1-flash" &&
+      keyboardChosen === "demo/auto/deepseek-v4.1-flash" &&
+      escapeValue === "demo/auto/hy4" &&
+      outsideValue === "demo/auto/hy4-flash" &&
       effortAfterOutside === "high" &&
       unknownDisabled &&
       unknownHint === "未找到此模型的思考强度。" &&
@@ -411,7 +411,7 @@ await check("agent_effort_options_and_a1_reset", async () => {
   await test(page, "agent-edit-model-popup").waitFor({ state: "visible" });
   await model.fill("hy4");
   await page
-    .locator('[data-testid="agent-edit-model-option"][data-value="magpie/auto/hy4-flash"]')
+    .locator('[data-testid="agent-edit-model-option"][data-value="demo/auto/hy4-flash"]')
     .click();
   await test(page, "agent-edit-model-popup").waitFor({ state: "hidden" });
   const hy4Effort = (await effort.innerText()).trim();
@@ -433,7 +433,7 @@ await check("agent_effort_options_and_a1_reset", async () => {
   await test(page, "agent-edit-model-popup").waitFor({ state: "visible" });
   await model.fill("gpt-6-sol");
   await page
-    .locator('[data-testid="agent-edit-model-option"][data-value="magpie/group/auto-gpt-6-sol"]')
+    .locator('[data-testid="agent-edit-model-option"][data-value="demo/group/auto-gpt-6-sol"]')
     .click();
   await test(page, "agent-edit-model-popup").waitFor({ state: "hidden" });
   await effort.click();
@@ -491,7 +491,7 @@ await check("agent_model_test_feedback_timing_and_pending", async () => {
   await test(page, "agent-edit-model-clear").click();
   const disabledOnEmpty = await testButton.isDisabled();
 
-  await model.fill("magpie/auto/hy4-flash");
+  await model.fill("demo/auto/hy4-flash");
   await page.waitForFunction(
     () => !document.querySelector('[data-testid="agent-edit-model-test"]')?.disabled,
   );
@@ -507,13 +507,13 @@ await check("agent_model_test_feedback_timing_and_pending", async () => {
   await waitForTestKind(page, "idle", 6500);
   const dismissed = await feedback.innerText();
 
-  await model.fill("magpie/auto/nonexistent-model");
+  await model.fill("demo/auto/nonexistent-model");
   await waitForTestKind(page, "idle", 1000);
   await testButton.click();
   await waitForTestKind(page, "failure", 3000);
   const failure = await feedback.innerText();
   await shot(page, "light-1440-agent-test-failure");
-  await model.fill("magpie/auto/hy4-flash");
+  await model.fill("demo/auto/hy4-flash");
   await waitForTestKind(page, "idle", 1000);
   const clearedOnInput = (await feedback.innerText()).trim();
 
@@ -627,7 +627,7 @@ await check("agent_model_catalog_unavailable_keeps_manual_entry", async () => {
   await popup.waitFor({ state: "visible" });
   const unavailableText = await popup.innerText();
   const retryCount = await test(page, "agent-edit-model-retry").count();
-  await model.fill("magpie/auto/manual-model");
+  await model.fill("demo/auto/manual-model");
   const typed = await model.inputValue();
   const testDisabled = await test(page, "agent-edit-model-test").isDisabled();
   await shot(page, "light-1440-agent-catalog-unavailable-manual-model");
@@ -637,10 +637,10 @@ await check("agent_model_catalog_unavailable_keeps_manual_entry", async () => {
     /模型列表暂不可用，可直接输入/.test(unavailableText) &&
       !/模型列表加载失败/.test(unavailableText) &&
       retryCount === 0 &&
-      typed === "magpie/auto/manual-model" &&
+      typed === "demo/auto/manual-model" &&
       testDisabled &&
       errors.length === 0,
-    `模型列表不可用时提示手动输入，无重试按钮，输入保留=${typed === "magpie/auto/manual-model"}，测试按钮禁用=${testDisabled}；errors=${errors.length}`,
+    `模型列表不可用时提示手动输入，无重试按钮，输入保留=${typed === "demo/auto/manual-model"}，测试按钮禁用=${testDisabled}；errors=${errors.length}`,
   );
   await context.close();
 });

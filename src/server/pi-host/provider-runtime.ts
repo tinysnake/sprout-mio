@@ -97,7 +97,6 @@ type RuntimeModule = {
     providerDir: string;
     writable?: boolean;
   }): Promise<PiCredentialStore>;
-  hasConfiguredMagpieProvider(profileDir: string): boolean;
 };
 
 async function runtimeModule(): Promise<RuntimeModule> {
