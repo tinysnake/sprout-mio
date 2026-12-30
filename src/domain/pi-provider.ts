@@ -121,7 +121,7 @@ function displayModel(value: unknown): PiCustomModel | undefined {
     value.maxTokens > 0
       ? { maxTokens: value.maxTokens }
       : {}),
-    ...(value.reasoning === true ? { reasoning: true } : {}),
+    reasoning: value.reasoning !== false,
   };
 }
 
@@ -169,7 +169,7 @@ function normalizeModel(input: PiCustomModelData): PiCustomModel {
     ...(input.name ? { name: input.name } : {}),
     ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
     ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
-    ...(input.reasoning === true ? { reasoning: true } : {}),
+    reasoning: input.reasoning !== false,
   };
 }
 

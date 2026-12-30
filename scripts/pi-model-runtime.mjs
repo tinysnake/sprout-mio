@@ -1,4 +1,12 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { sdkRoot, jsonFile } from "./pi-host-skills.mjs";
@@ -6,6 +14,45 @@ import { sdkRoot, jsonFile } from "./pi-host-skills.mjs";
 const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 const builtinProviderIdCache = new Map();
+
+/** 旧的自定义 Provider 模型没有写 reasoning 时按支持推理处理，显式 false 保持关闭。 */
+function normalizeCustomProviderReasoning(modelsPath, builtinProviderIds) {
+  if (!existsSync(modelsPath)) return;
+  let config;
+  try {
+    config = JSON.parse(readFileSync(modelsPath, "utf8").replace(/^\uFEFF/, ""));
+  } catch {
+    return;
+  }
+  if (!config || typeof config !== "object" || Array.isArray(config)) return;
+  const providers = config.providers;
+  if (!providers || typeof providers !== "object" || Array.isArray(providers)) return;
+  let changed = false;
+  for (const [providerId, provider] of Object.entries(providers)) {
+    if (builtinProviderIds.has(providerId)) continue;
+    if (!provider || typeof provider !== "object" || Array.isArray(provider)) continue;
+    if (!Array.isArray(provider.models)) continue;
+    for (const model of provider.models) {
+      if (!model || typeof model !== "object" || Array.isArray(model)) continue;
+      if (model.reasoning === undefined) {
+        model.reasoning = true;
+        changed = true;
+      }
+    }
+  }
+  if (!changed) return;
+  const temporary = `${modelsPath}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
+  try {
+    writeFileSync(temporary, `${JSON.stringify(config, null, 2)}\n`, {
+      encoding: "utf8",
+      mode: 0o600,
+    });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, modelsPath);
+  } finally {
+    if (existsSync(temporary)) unlinkSync(temporary);
+  }
+}
 
 /** 宿主 SDK 自带的 provider ID；models.json 中不在这张表里的 provider 才是自定义 Provider。 */
 export async function readPiBuiltinProviderIds(agentDir) {
@@ -61,11 +108,13 @@ export async function createPiModelBaseRuntime(config) {
     writable: config?.authMode === "writable",
   });
   const builtinProviderIds = await readPiBuiltinProviderIds(agentDir);
+  const modelsPath = existsSync(join(providerDir, "models.json"))
+    ? join(providerDir, "models.json")
+    : null;
+  if (modelsPath) normalizeCustomProviderReasoning(modelsPath, new Set(builtinProviderIds));
   const runtime = await sdk.ModelRuntime.create({
     credentials,
-    modelsPath: existsSync(join(providerDir, "models.json"))
-      ? join(providerDir, "models.json")
-      : null,
+    modelsPath,
     modelsStore: {
       read: async (provider) => jsonFile(join(providerDir, "models-store.json"), {})[provider],
       write: async () => {
