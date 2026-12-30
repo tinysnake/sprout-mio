@@ -49,13 +49,14 @@ export function sampleAssistantWatchWindows(
           assistantTargetForSource(source, watch.targetProjectId, watch.targetChatId, ctx);
           const boundary = sqlite
             .prepare(
-              "SELECT coalesce(max(rowid),0) n FROM message WHERE chat_id=? AND created_at<=?",
+              "SELECT coalesce(max(rowid),0) n FROM message WHERE chat_id=? AND created_at<=? AND history_revision=(SELECT history_revision FROM chat WHERE id=message.chat_id)",
             )
             .get(watch.targetChatId, Math.floor(now.getTime() / 1000)) as { n: number };
           const messages = sqlite
             .prepare(`
         SELECT m.id, m.sender_kind, m.body FROM message m
         WHERE m.chat_id=? AND m.rowid>? AND m.rowid<=?
+          AND m.history_revision=(SELECT history_revision FROM chat WHERE id=m.chat_id)
           AND m.sender_kind IN ('human','agent','automation')
           AND NOT EXISTS (
             SELECT 1 FROM assistant_interest i JOIN assistant_proposal p ON p.id=i.origin_id

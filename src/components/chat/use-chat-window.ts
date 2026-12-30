@@ -71,6 +71,8 @@ export function useChatWindow({
   const [loadingNewer, setLoadingNewer] = useState(false);
   const [resetError, setResetError] = useState<AppError | null>(null);
   const [loadError, setLoadError] = useState<AppError | null>(null);
+  /** 当前窗口所属的 Chat 历史版本：版本变化时旧页、旧增量与已攒正文全部作废。 */
+  const revisionRef = useRef<number | null>(page.ok ? page.data.historyRevision : null);
   const loadingOlderRef = useRef(false);
   /** 恢复锚点期间不按视口淘汰页，否则刚读到的旧页会被立刻丢掉。 */
   const restoringRef = useRef(false);
@@ -83,6 +85,15 @@ export function useChatWindow({
   useEffect(() => {
     if (!page.ok) return;
     const next = page.data;
+    if (revisionRef.current !== null && revisionRef.current !== next.historyRevision) {
+      revisionRef.current = next.historyRevision;
+      setBodies(new Map());
+      setResetError(null);
+      setLoadError(null);
+      setState(fromWindow(next));
+      return;
+    }
+    revisionRef.current = next.historyRevision;
     setState((prev) =>
       prev === null
         ? fromWindow(next)
@@ -95,6 +106,7 @@ export function useChatWindow({
   // 增量读已经排在 loader 前面把新消息拿到过：先接到尾巴，重读到达时再按 id 合并。
   useEffect(() => {
     if (live === null || !live.messages.ok) return;
+    if (revisionRef.current !== null && live.historyRevision !== revisionRef.current) return;
     const fresh = live.messages.data;
     setState((prev) =>
       prev === null
@@ -136,6 +148,8 @@ export function useChatWindow({
           setLoadError(result.error);
           return;
         }
+        if (revisionRef.current !== null && result.data.historyRevision !== revisionRef.current)
+          return;
         setState((prev) => {
           if (prev === null || !stillAtEdge(prev, { before })) return prev;
           return settle(prependOlder(prev, result.data));
@@ -164,6 +178,8 @@ export function useChatWindow({
           setLoadError(result.error);
           return;
         }
+        if (revisionRef.current !== null && result.data.historyRevision !== revisionRef.current)
+          return;
         setState((prev) => {
           if (prev === null || !stillAtEdge(prev, { before })) return prev;
           const next = prependOlder(prev, result.data);
@@ -193,6 +209,8 @@ export function useChatWindow({
           setLoadError(result.error);
           return;
         }
+        if (revisionRef.current !== null && result.data.historyRevision !== revisionRef.current)
+          return;
         setState((prev) => {
           if (prev === null || !stillAtEdge(prev, { after })) return prev;
           return settle(appendNewer(prev, result.data));
@@ -214,6 +232,10 @@ export function useChatWindow({
         if (!result.ok) {
           setResetError(result.error);
           return;
+        }
+        if (revisionRef.current !== null && result.data.historyRevision !== revisionRef.current) {
+          revisionRef.current = result.data.historyRevision;
+          setBodies(new Map());
         }
         setState((prev) => {
           const fresh = fromWindow(result.data);

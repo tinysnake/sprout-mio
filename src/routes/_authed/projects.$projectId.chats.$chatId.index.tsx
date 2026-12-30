@@ -6,6 +6,7 @@ import {
   useSearch,
 } from "@tanstack/react-router";
 import { ChatPane } from "../../components/chat/chat-pane";
+import { useChatCommand } from "../../components/chat/chat-command-context";
 import { SelectedRunPanel } from "../../components/chat/run-status";
 import {
   CHATS_ROUTE_ID,
@@ -48,6 +49,7 @@ function ProjectChatDetailPage() {
   // 右栏收起时也要能直接回到文件：按钮自带「再点收起」的切换语义。
   const { filesOpen, toggleFiles } = useChatFilesEntry(projectId, chatId);
   const live = useInfoHubLive();
+  const command = useChatCommand();
   const watching = hasActiveRun(loader);
   // 活跃 run 期间只重读消息与 run 状态，不再重跑整棵路由的 loader；
   // run 一推进或收尾，这里回报一次 invalidate，让会话、关联 Task 与 inspector 快照跟上。
@@ -84,7 +86,7 @@ function ProjectChatDetailPage() {
       <ChatPane
         // 换一条对话就换一个实例：草稿、发送错误与停止 pending 都按 Chat 隔离，
         // 旧对话的异步结果也不会写进新对话。
-        key={chatId}
+        key={`${chatId}:${loader.session.chat.historyRevision ?? 0}:${command?.state?.historyRevision ?? 0}`}
         projectId={projectId}
         session={loader.session}
         profile={loader.profile}

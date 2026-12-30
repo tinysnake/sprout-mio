@@ -74,6 +74,7 @@ import {
   isOrdinaryHumanWakeMessage,
   planRunWakeSession,
 } from "../../domain/session-continuity";
+import { consumePendingHandoff } from "../../domain/session-pointer";
 import type { RunConfigSnapshot } from "../../contracts/agent-run";
 
 export type Work = ReturnType<typeof queuedRunWork>[number];
@@ -336,7 +337,17 @@ export function executeRun(
           let committedSnapshot: RunConfigSnapshot;
           sqlite.transaction(() => {
             basis = prepared ? recordRunRepoBasis(run.id, prepared, ctx) : undefined;
-            if (wakePlan.decision === "switch_session")
+            if (wakePlan.decision === "switch_session" && wakePlan.consumePendingHandoff) {
+              if (
+                !consumePendingHandoff({
+                  instanceId: run.instanceId,
+                  side: run.side,
+                  sessionId: wakePlan.sessionId!,
+                  now: wakePlan.wakeAt,
+                })
+              )
+                throw new PiHostFailure("session_handoff_conflict", "会话切换状态已变化");
+            } else if (wakePlan.decision === "switch_session") {
               applySessionSwitch({
                 runId: run.id,
                 instanceId: run.instanceId,
@@ -349,6 +360,7 @@ export function executeRun(
                 startedAt: wakePlan.wakeAt,
                 now: wakePlan.wakeAt,
               });
+            }
             committedSnapshot = {
               ...snapshot,
               ...(basis ? { repo: basis } : {}),

@@ -6,6 +6,7 @@ import type { TaskAction } from "../contracts/task-capabilities";
 import { chatDisplayTitle, type Chat } from "../contracts/chat";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentProfile,
   agentRun,
@@ -147,6 +148,7 @@ function appendRecord(
     .values({
       id: newId(ID_PREFIXES.message),
       chatId: row.chatId,
+      historyRevision: currentHistoryRevision(row.chatId),
       senderKind: ctx.agent ? "agent" : "human",
       senderId: ctx.agent?.agentProfileId ?? ctx.userId,
       body: input.body,

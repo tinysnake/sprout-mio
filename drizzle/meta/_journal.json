@@ -666,6 +666,13 @@
       "when": 1798542151933,
       "tag": "0094_sticky_jean_grey",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "6",
+      "when": 1798559278580,
+      "tag": "0095_chat_command_menu",
+      "breakpoints": true
     }
   ]
 }

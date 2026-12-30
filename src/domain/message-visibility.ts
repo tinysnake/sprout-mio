@@ -2,6 +2,7 @@ import { and, eq, inArray, ne, or } from "drizzle-orm";
 import { db } from "../db";
 import { chat, chatEffectiveMember, delegation, message } from "../db/schema";
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
+import { currentHistoryRevision } from "./chat-history";
 
 type MessageSenderKind = (typeof message.$inferSelect)["senderKind"];
 
@@ -81,6 +82,7 @@ export function visibleTaskReferenceIds(
       .where(
         and(
           eq(message.chatId, chatId),
+          eq(message.historyRevision, currentHistoryRevision(chatId)),
           inArray(message.id, [...ids]),
           visibleMessageCondition(chatId, projectId, ctx),
         ),
@@ -171,6 +173,7 @@ export function publicThreadAnchor(
         and(
           eq(message.id, anchorMessageId),
           eq(message.chatId, parentChatId),
+          eq(message.historyRevision, parent.historyRevision),
           visibleMessageCondition(parentChatId, parent.projectId, ctx),
         ),
       )
@@ -181,7 +184,13 @@ export function publicThreadAnchor(
   const anchor = db
     .select()
     .from(message)
-    .where(and(eq(message.id, anchorMessageId), eq(message.chatId, parentChatId)))
+    .where(
+      and(
+        eq(message.id, anchorMessageId),
+        eq(message.chatId, parentChatId),
+        eq(message.historyRevision, parent.historyRevision),
+      ),
+    )
     .get();
   if (!anchor || !isPublicMessageSenderKind(anchor.senderKind)) return undefined;
   if (

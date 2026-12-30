@@ -146,6 +146,8 @@ export function ChatThread({
   runAgentNames,
   onRestoreDraft,
   inputRef,
+  commandNotice,
+  commandBlockedReason,
   titleEditor,
   assistantWatch,
   assistantPending,
@@ -212,6 +214,10 @@ export function ChatThread({
   runAgentNames?: ReadonlyMap<string, string>;
   onRestoreDraft: (body: string) => void;
   inputRef?: Ref<ComposerEditorHandle>;
+  /** 命令菜单等待/结果提示，放在输入区上方。 */
+  commandNotice?: ReactNode;
+  /** 压缩等待期间禁止编辑与发送，占位文案说明原因。 */
+  commandBlockedReason?: string | null;
   /** 重命名入口由容器注入：正式路由接 server function，演示接本地回调。 */
   titleEditor?: ReactNode;
   /** 会话头部的关注入口；无活跃关注时由组件自己返回 null。 */
@@ -737,6 +743,7 @@ export function ChatThread({
         )}
       </div>
       {assistantPending}
+      {commandNotice}
       {archived ? (
         <p
           data-testid="archived-notice"
@@ -769,6 +776,7 @@ export function ChatThread({
           stopError={stopError}
           onStop={onStop}
           inputRef={inputRef}
+          blockedReason={commandBlockedReason}
         />
       )}
       {replyDialog}

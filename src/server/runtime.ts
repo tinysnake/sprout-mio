@@ -2,6 +2,7 @@ import type { Scheduler } from "./scheduler";
 import type { AssistantScheduler } from "./assistant-scheduler";
 import type { CronScheduler } from "./cron-scheduler";
 import type { SessionSummaryScheduler } from "./session-summary-scheduler";
+import type { ChatCommandScheduler } from "./chat-command-scheduler";
 import { stopFeishuRuntimes } from "./feishu/registry";
 import { Clock, Context, Effect, Layer, ManagedRuntime, Scope } from "effect";
 import { isMainThread, threadId } from "node:worker_threads";
@@ -57,6 +58,7 @@ type RuntimeState = {
   cron: CronScheduler | null;
   assistant: AssistantScheduler | null;
   sessionSummary: SessionSummaryScheduler | null;
+  chatCommand: ChatCommandScheduler | null;
   piHostStop: Promise<void> | null;
   browserHosts: Map<string, LocalBrowserHostClient>;
   ready: Promise<void>;
@@ -90,6 +92,7 @@ function createState(): RuntimeState {
     cron: null,
     assistant: null,
     sessionSummary: null,
+    chatCommand: null,
     piHostStop: null,
     browserHosts: new Map(),
     ready,
@@ -304,6 +307,8 @@ async function initializeRuntime() {
     discardIncompleteProjectExtensions();
     const { recoverSessionContinuity } = await import("../domain/session-continuity");
     recoverSessionContinuity();
+    const { recoverChatCommandOperations } = await import("../domain/chat-command");
+    recoverChatCommandOperations(new Date().getTime());
     state.bootId = bootId;
     sqlite.prepare("UPDATE runtime_boot SET phase = 'ready' WHERE id = ?").run(bootId);
     transition("ready");
@@ -320,6 +325,9 @@ async function initializeRuntime() {
     const { createSessionSummaryScheduler } = await import("./session-summary-scheduler");
     state.sessionSummary = createSessionSummaryScheduler();
     state.sessionSummary.start();
+    const { createChatCommandScheduler } = await import("./chat-command-scheduler");
+    state.chatCommand = createChatCommandScheduler();
+    state.chatCommand.start();
     const { startChannelRuntimes } = await import("./channel-runtime");
     await startChannelRuntimes();
     recordDiagnostic({
@@ -333,6 +341,7 @@ async function initializeRuntime() {
   } catch (error) {
     stopFeishu();
     state.sessionSummary?.stop();
+    state.chatCommand?.stop();
     state.cron?.stop();
     await state.assistant?.stop();
     state.scheduler?.stop();
@@ -378,6 +387,7 @@ async function stopPiHostOnce(): Promise<void> {
   const { stopActiveProjectExtensionInstalls } = await import("../domain/project-extension");
   stopActiveProjectExtensionInstalls();
   state.sessionSummary?.stop();
+  state.chatCommand?.stop();
   state.cron?.stop();
   await state.assistant?.stop();
   state.scheduler?.stop();

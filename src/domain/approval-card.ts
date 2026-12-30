@@ -38,6 +38,7 @@ import {
 } from "../contracts/approval-card";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentProfile,
   agentRun,
@@ -165,6 +166,7 @@ function insertMessageTx(
     .values({
       id,
       chatId,
+      historyRevision: currentHistoryRevision(chatId),
       senderKind,
       senderId,
       body: body.trim().slice(0, 8000) || "（空消息）",
@@ -188,13 +190,23 @@ function requireProjectOwner(projectId: string, ctx: ProjectContext): string {
   return row.createdBy;
 }
 
+export function isApprovalCardCurrent(card: CardRow): boolean {
+  const row = db
+    .select({ anchorRevision: message.historyRevision, chatRevision: chat.historyRevision })
+    .from(message)
+    .innerJoin(chat, eq(chat.id, message.chatId))
+    .where(and(eq(message.id, card.anchorMessageId), eq(chat.id, card.chatId)))
+    .get();
+  return !!row && row.anchorRevision === row.chatRevision;
+}
+
 function requireCardForHuman(
   cardId: string,
   ctx: ProjectContext,
 ): { card: CardRow; ownerId: string } {
   if (ctx.agent) throw new ApprovalError("forbidden", "审批条目只能由项目创建者处理");
   const card = cardRow(cardId);
-  if (!card) throw new ApprovalError("not_found", "审批条目不存在");
+  if (!card || !isApprovalCardCurrent(card)) throw new ApprovalError("not_found", "审批条目不存在");
   const ownerId = requireProjectOwner(card.projectId, ctx);
   return { card, ownerId };
 }
@@ -1462,7 +1474,9 @@ export function getApprovalDashboard(
     .from(approvalCard)
     .where(eq(approvalCard.projectId, parsed.projectId))
     .all();
-  const views: ApprovalCardView[] = rows.map((row) => toCardView(row, ownerId));
+  const views: ApprovalCardView[] = rows
+    .filter((row) => isApprovalCardCurrent(row))
+    .map((row) => toCardView(row, ownerId));
   const blocking = views
     .filter((view) => view.kind === "blocking" && view.status === "waiting")
     .sort((a, b) => {
@@ -1530,7 +1544,9 @@ export function getApprovalCapsule(
     )
     .orderBy(desc(approvalCard.createdAt))
     .all();
-  const items: ApprovalCardView[] = rows.map((row) => toCardView(row, ownerId));
+  const items: ApprovalCardView[] = rows
+    .filter((row) => isApprovalCardCurrent(row))
+    .map((row) => toCardView(row, ownerId));
   return approvalCapsuleSchema.parse({
     projectId: parsed.projectId,
     generatedAt: now.toISOString(),
@@ -1583,7 +1599,7 @@ export function listApprovalHistory(input: unknown, ctx: ProjectContext): Approv
   const nextCursor = hasMore ? encodeHistoryCursor(page[page.length - 1]!) : null;
   return approvalHistorySchema.parse({
     projectId: parsed.projectId,
-    items: page.map((row) => toCardView(row, ownerId)),
+    items: page.filter((row) => isApprovalCardCurrent(row)).map((row) => toCardView(row, ownerId)),
     nextCursor,
   });
 }

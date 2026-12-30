@@ -16,6 +16,7 @@ import {
 } from "../contracts/delegation";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import {
   agentProfile,
   agentRun,
@@ -326,6 +327,7 @@ export function dispatchDelegation(
         .values({
           id: requestMessageId,
           chatId: childChatId,
+          historyRevision: currentHistoryRevision(childChatId),
           senderKind: "agent",
           senderId: lead,
           body: input.request,
@@ -652,6 +654,7 @@ function deliverDeliveryGroup(items: (typeof delegationDelivery.$inferSelect)[])
         .values({
           id: messageId,
           chatId: inbox.id,
+          historyRevision: currentHistoryRevision(inbox.id),
           senderKind: "agent",
           senderId: firstRow.workerProfileId,
           body,
@@ -754,6 +757,7 @@ export function deliverDelegation(deliveryId: string): boolean {
         .values({
           id: messageId,
           chatId: inbox.id,
+          historyRevision: currentHistoryRevision(inbox.id),
           senderKind: "agent",
           senderId: row.workerProfileId,
           body,
@@ -886,6 +890,7 @@ function insertCompletionMessage(row: ReturnType<typeof readDelegationRow>, summ
     .values({
       id: newId(ID_PREFIXES.message),
       chatId: row.parentCrewChatId,
+      historyRevision: currentHistoryRevision(row.parentCrewChatId),
       senderKind: "delegation_event",
       senderId: row.id,
       body: summary.trim() || "委派已结束",
@@ -1027,6 +1032,7 @@ export function sendDelegationInput(
         id: messageId,
         projectId: row.projectId,
         chatId: row.childChatId,
+        historyRevision: currentHistoryRevision(row.childChatId),
         senderKind: actor.kind,
         senderId: actor.id,
         body: text,

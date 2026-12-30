@@ -116,6 +116,7 @@ export function createThread(
           and(
             eq(message.id, input.anchorMessageId),
             eq(message.chatId, parent.id),
+            eq(message.historyRevision, parent.historyRevision ?? 0),
             ne(message.senderKind, "assistant_work_input"),
             visibleMessageCondition(parent.id, parent.projectId, ctx),
           ),
@@ -293,6 +294,7 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
         and(
           eq(message.id, input.anchorMessageId),
           eq(message.chatId, row.id),
+          eq(message.historyRevision, row.historyRevision),
           ne(message.senderKind, "assistant_work_input"),
           visibleMessageCondition(row.id, row.projectId, ctx),
         ),
@@ -310,6 +312,7 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
       crewEpoch: row.governanceRevision,
       owner: { kind: row.ownerKind, id: row.ownerId },
       governanceRevision: row.governanceRevision,
+      historyRevision: row.historyRevision,
       createdBy: row.createdBy,
       createdAt: row.createdAt.toISOString(),
       updatedAt: row.updatedAt.toISOString(),
@@ -320,6 +323,7 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
   );
   return {
     messages: page.messages,
+    historyRevision: row.historyRevision ?? 0,
     tailCursor: page.tail ?? input.after ?? input.before ?? anchorCursor ?? null,
     olderCursor: page.head,
     hasOlder: page.hasOlder,

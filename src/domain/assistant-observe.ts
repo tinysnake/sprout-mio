@@ -21,7 +21,7 @@ import type { ObserveResponse } from "../contracts/assistant-response";
 import { chatDisplayTitle } from "../contracts/chat";
 import type { ProjectContext } from "./access";
 import { assertProjectAccess } from "./access";
-import { getApprovalDashboard } from "./approval-card";
+import { getApprovalDashboard, isApprovalCardCurrent } from "./approval-card";
 import { isVisibleChatRow, listMessageWindow } from "./chat";
 import { getProjectTasks, getTaskDetail } from "./task";
 import { AssistantError } from "./assistant-errors";
@@ -973,6 +973,7 @@ function blockersForTask(
       )
       .all();
     for (const card of approvals) {
+      if (!isApprovalCardCurrent(card)) continue;
       blockers.push({
         kind: "approval_blocking",
         source: "approval_card",
@@ -1262,6 +1263,7 @@ function attentionView(
       ),
     )
     .all()) {
+    if (!isApprovalCardCurrent(card)) continue;
     const chatRow = optionalVisibleChatRow(card.chatId, projectId, ctx);
     if (!chatRow) continue;
     blockerItems.push({

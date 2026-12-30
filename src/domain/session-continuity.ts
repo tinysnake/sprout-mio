@@ -25,12 +25,15 @@ import { db, sqlite } from "../db";
 import {
   agentRun,
   agentSessionGeneration,
+  agentSessionPointer,
+  chatCommandOperation,
   message,
   piRequestUsage,
   sessionSummary,
   sessionSummarySchedule,
 } from "../db/schema";
 import { signalSchedulerChange } from "./scheduler-signal";
+import { ensureSessionPointer, moveSessionPointer } from "./session-pointer";
 import {
   buildSessionHandoff,
   type SessionHandoffGenerationInput,
@@ -222,6 +225,64 @@ export function recentSessionGenerations(
     .orderBy(desc(agentSessionGeneration.generation))
     .limit(limit)
     .all();
+}
+
+/** 从当前 session 沿 previousSessionId 回溯，遇到重置边界（null）即停，避免越过边界。 */
+export function sessionGenerationChain(
+  instanceId: string,
+  side: AgentSide,
+  sessionId: string,
+  limit = 3,
+): LineageRow[] {
+  const chain: LineageRow[] = [];
+  const seen = new Set<string>();
+  let cursor: string | null = sessionId;
+  while (cursor && chain.length < limit && !seen.has(cursor)) {
+    seen.add(cursor);
+    const row: typeof agentSessionGeneration.$inferSelect | undefined = db
+      .select()
+      .from(agentSessionGeneration)
+      .where(
+        and(
+          eq(agentSessionGeneration.instanceId, instanceId),
+          eq(agentSessionGeneration.side, side),
+          eq(agentSessionGeneration.sessionId, cursor),
+        ),
+      )
+      .orderBy(desc(agentSessionGeneration.generation))
+      .get();
+    if (!row) break;
+    chain.push(row);
+    cursor = row.previousSessionId;
+  }
+  return chain;
+}
+
+/** 是否有该 instance×side 所在 Chat 正在执行 chat 命令（手动压缩期间阻止自动摘要 dispatch）。 */
+export function hasRunningChatCommandForSide(
+  instanceId: string,
+  side: AgentSide,
+  now?: number,
+): boolean {
+  const pointer = db
+    .select({ chatId: agentSessionPointer.chatId })
+    .from(agentSessionPointer)
+    .where(and(eq(agentSessionPointer.instanceId, instanceId), eq(agentSessionPointer.side, side)))
+    .get();
+  if (!pointer) return false;
+  const row = db
+    .select({ id: chatCommandOperation.id, deadlineAt: chatCommandOperation.deadlineAt })
+    .from(chatCommandOperation)
+    .where(
+      and(
+        eq(chatCommandOperation.chatId, pointer.chatId),
+        eq(chatCommandOperation.state, "running"),
+      ),
+    )
+    .get();
+  if (!row) return false;
+  if (now !== undefined && row.deadlineAt.getTime() <= now) return false;
+  return true;
 }
 
 export function currentSessionGeneration(input: {
@@ -451,6 +512,7 @@ export function claimSessionSummaryDispatch(input: {
     const nextAttemptAt = schedule.nextAttemptAt?.getTime() ?? schedule.dueAt.getTime();
     if (nextAttemptAt > now) return null;
     if (hasActiveRunForSide(instanceId, side)) return null;
+    if (hasRunningChatCommandForSide(instanceId, side, now)) return null;
     const replyEndedAt = schedule.replyEndedAt.getTime();
     const dueAt = schedule.dueAt.getTime();
     const expiresAt = schedule.expiresAt.getTime();
@@ -1117,7 +1179,75 @@ export type WakeSessionPlan = {
   /** 用于回写关联的摘要记录；没有可关联摘要时为 null。 */
   summaryId: string | null;
   wakeAt: number;
+  /** 手动压缩已把指针切到新 session，仅需消费保存的交接材料。 */
+  consumePendingHandoff?: boolean;
 };
+
+/** 用某个已完成摘要（自动或手动）和会话链构造交接材料；不修改数据库。 */
+export function buildHandoffFromCompletedSummary(input: {
+  instanceId: string;
+  side: AgentSide;
+  previousSessionId: string;
+  summaryId: string;
+  oldSessionFile: string | null;
+  now: number;
+}): { ok: true; handoff: SessionHandoff; summaryId: string } | { ok: false; reason: string } {
+  const valid = latestValidSessionSummary(input.instanceId, input.side, input.previousSessionId);
+  let summary: UsageRow | undefined;
+  if (valid?.id === input.summaryId) summary = valid;
+  else {
+    const requested = db
+      .select()
+      .from(sessionSummary)
+      .where(eq(sessionSummary.id, input.summaryId))
+      .get();
+    if (
+      requested &&
+      requested.instanceId === input.instanceId &&
+      requested.side === input.side &&
+      requested.sessionId === input.previousSessionId &&
+      requested.status === "completed"
+    ) {
+      summary = requested;
+    }
+  }
+  if (!summary) return { ok: false, reason: "summary_unavailable" };
+  const recent = sessionGenerationChain(input.instanceId, input.side, input.previousSessionId, 3);
+  if (recent.length === 0 || recent[0]!.sessionId !== input.previousSessionId)
+    return { ok: false, reason: "generation_missing" };
+  const generations: SessionHandoffGenerationInput[] = [];
+  for (let index = 0; index < recent.length; index += 1) {
+    const generation = recent[index]!;
+    const generationSummary =
+      index === 0
+        ? summary
+        : latestValidSessionSummary(input.instanceId, input.side, generation.sessionId);
+    generations.push({
+      generation: generation.generation,
+      sessionId: generation.sessionId,
+      startedAt: generation.startedAt?.getTime() ?? null,
+      replyEndedAt: generation.lastReplyEndedAt?.getTime() ?? null,
+      summary: generationSummary ? handoffSummaryInput(generationSummary) : null,
+    });
+  }
+  const file = input.oldSessionFile;
+  if (!file || !existsSync(file)) return { ok: false, reason: "old_file_missing" };
+  let oldSessionContent: string;
+  try {
+    oldSessionContent = readFileSync(file, "utf8");
+  } catch {
+    return { ok: false, reason: "old_file_missing" };
+  }
+  const built = buildSessionHandoff({
+    previousSessionId: input.previousSessionId,
+    summaryId: summary.id,
+    oldSessionContent,
+    generations,
+    now: input.now,
+  });
+  if (!built.ok) return { ok: false, reason: built.reason };
+  return { ok: true, handoff: built.handoff, summaryId: summary.id };
+}
 
 /**
  * 在新 Human 输入唤醒且没有其他活跃 run 时做 session 交接决策。
@@ -1173,6 +1303,27 @@ export function planRunWakeSession(input: {
     .get();
   if (otherActive) return reuse("active_run_present");
 
+  const pointer = ensureSessionPointer({
+    instanceId: input.instanceId,
+    side: input.side,
+    chatId: input.chatId,
+    projectId: input.projectId,
+    sessionId: previousSessionId,
+    now: input.now,
+  });
+  if (pointer.pendingHandoff && pointer.sessionId === previousSessionId) {
+    return {
+      decision: "switch_session",
+      reason: "pending_manual_handoff",
+      runId: run.id,
+      previousSessionId: pointer.previousSessionId ?? previousSessionId,
+      sessionId: pointer.sessionId,
+      handoff: pointer.pendingHandoff,
+      summaryId: pointer.pendingHandoffSummaryId,
+      wakeAt: input.now,
+      consumePendingHandoff: true,
+    };
+  }
   const window = sessionCacheWindow(input.instanceId, input.side);
   if (!window) return reuse("no_cache_window");
   if (window.sessionId !== previousSessionId) return reuse("session_mismatch");
@@ -1192,7 +1343,7 @@ export function planRunWakeSession(input: {
       latest?.id ?? null,
     );
 
-  const recent = recentSessionGenerations(input.instanceId, input.side, 3);
+  const recent = sessionGenerationChain(input.instanceId, input.side, previousSessionId, 3);
   if (recent.length === 0 || recent[0]!.sessionId !== previousSessionId)
     return fallback("generation_missing", valid.id);
   const generations: SessionHandoffGenerationInput[] = [];
@@ -1283,6 +1434,24 @@ export function applySessionSwitch(input: {
       sessionFile: input.newSessionFile,
       previousSessionId: input.previousSessionId,
       startedAt: input.startedAt,
+      now: input.now,
+    });
+    ensureSessionPointer({
+      instanceId: input.instanceId,
+      side: input.side,
+      chatId: input.chatId,
+      projectId: input.projectId,
+      sessionId: input.previousSessionId,
+      now: input.now,
+    });
+    moveSessionPointer({
+      instanceId: input.instanceId,
+      side: input.side,
+      chatId: input.chatId,
+      projectId: input.projectId,
+      previousSessionId: input.previousSessionId,
+      sessionId: input.newSessionId,
+      expectedSessionId: input.previousSessionId,
       now: input.now,
     });
   })();

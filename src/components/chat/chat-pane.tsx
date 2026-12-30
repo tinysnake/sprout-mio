@@ -17,6 +17,8 @@ import {
   sendMessageFn,
   updateChatTitleFn,
 } from "../../server/functions/chat";
+import { ChatCommandNotice } from "./chat-command-menu";
+import { useChatCommand } from "./chat-command-context";
 import { ChatThread } from "./chat-thread";
 import { conversationRunSide, sideRunState, workingRunsByOrigin } from "./chat-run-display";
 import type { ComposerAttachment } from "./attachment-bar";
@@ -99,6 +101,8 @@ export function ChatPane({
   const parentLink = chatParentLink(chat);
   const navigate = useNavigate();
   const room = useChatWindow({ chatId: chat.id, page, live });
+  const chatCommand = useChatCommand();
+  const commandBlocked = Boolean(chatCommand?.waiting);
   const unread = useChatUnread();
   // 分页窗口只改"渲染哪些消息"，错误仍按 loader 的结果原样呈现。
   const messages: ChatResult<Message[]> = page.ok ? { ...page, data: room.messages } : page;
@@ -215,7 +219,7 @@ export function ChatPane({
   }, [session, agentName]);
 
   async function send() {
-    if (sendPending) return;
+    if (sendPending || commandBlocked) return;
     if (isOffline()) return;
     // 发送不用独立提示条：进行中是按钮的「发送中」，成功是消息出现在列表里、草稿被清空，
     // 服务端拒绝由 composer 的错误行承担。
@@ -248,7 +252,7 @@ export function ChatPane({
     body: string,
     attachments: readonly ComposerAttachment[],
   ): Promise<boolean> {
-    if (sendPending) return false;
+    if (sendPending || commandBlocked) return false;
     if (isOffline()) return false;
     setSendPending(true);
     setSendError(null);
@@ -463,6 +467,10 @@ export function ChatPane({
             input.current?.focus();
           }}
           inputRef={input}
+          commandNotice={
+            chatCommand ? <ChatCommandNotice onRetry={() => void chatCommand.retry()} /> : undefined
+          }
+          commandBlockedReason={commandBlocked ? "压缩完成后可继续发送" : null}
           displayTitle={displayTitle}
           subtitle={
             parentLink ? (

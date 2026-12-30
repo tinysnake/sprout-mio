@@ -51,6 +51,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/chat-governance.test.ts",
     "tests/chat-member-participation.test.ts",
     "tests/chat-read.test.ts",
+    "tests/chat-command-menu.test.ts",
     "tests/thread.test.ts",
     "tests/child-sessions.test.ts",
     "tests/change-feed.test.ts",

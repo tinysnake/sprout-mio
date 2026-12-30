@@ -18,6 +18,7 @@ import type { AgentInstance, Chat, Message } from "../contracts/chat";
 import { AGENT_SIDE, sideForChatRun } from "../contracts/agent-execution";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
+import { currentHistoryRevision } from "./chat-history";
 import { publishProjectChange } from "./change-feed";
 import {
   agentInstance,
@@ -41,6 +42,7 @@ import { cancelInvalidAutomationInputs } from "./automation-input";
 import { cancelInvalidTaskStartInputs } from "./task-input";
 import { signalSchedulerChange } from "./scheduler-signal";
 import { cancelUnsentSessionSummaries, recordMainReplyCompleted } from "./session-continuity";
+import { ensureSessionPointer } from "./session-pointer";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
 import {
   clearRunActivity,
@@ -100,7 +102,7 @@ function runRow(id: string, ctx: ProjectContext): typeof agentRun.$inferSelect {
     .select({ run: agentRun, owner: chat })
     .from(agentRun)
     .innerJoin(chat, and(eq(chat.id, agentRun.chatId), eq(chat.projectId, agentRun.projectId)))
-    .where(eq(agentRun.id, id))
+    .where(and(eq(agentRun.id, id), eq(agentRun.historyRevision, chat.historyRevision)))
     .get();
   if (!found) throw new ProjectAccessError();
   const current = getChat(found.owner.id, ctx);
@@ -117,7 +119,13 @@ export function listAgentRuns(chatId: string, ctx: ProjectContext): AgentRun[] {
   return db
     .select()
     .from(agentRun)
-    .where(and(eq(agentRun.chatId, chatId), eq(agentRun.projectId, current.projectId)))
+    .where(
+      and(
+        eq(agentRun.chatId, chatId),
+        eq(agentRun.projectId, current.projectId),
+        eq(agentRun.historyRevision, current.historyRevision ?? 0),
+      ),
+    )
     .orderBy(asc(agentRun.queuedAt), asc(sql`rowid`))
     .all()
     .map(toRun);
@@ -148,6 +156,7 @@ export function listActiveAgentRuns(
       and(
         eq(agentRun.chatId, chatId),
         eq(agentRun.projectId, current.projectId),
+        eq(agentRun.historyRevision, current.historyRevision ?? 0),
         side && eq(agentRun.side, side),
         inArray(agentRun.status, ["queued", "running"]),
       ),
@@ -171,6 +180,7 @@ export function latestAgentRun(
       and(
         eq(agentRun.chatId, chatId),
         eq(agentRun.projectId, current.projectId),
+        eq(agentRun.historyRevision, current.historyRevision ?? 0),
         side && eq(agentRun.side, side),
       ),
     )
@@ -189,6 +199,7 @@ export function listChatRunActivities(chatId: string, ctx: ProjectContext): Chat
       and(
         eq(agentRun.chatId, chatId),
         eq(agentRun.projectId, current.projectId),
+        eq(agentRun.historyRevision, current.historyRevision ?? 0),
         isNotNull(agentRun.activity),
         or(isNotNull(agentRun.assistantMessageId), isNotNull(agentRun.originRunId)),
       ),
@@ -310,21 +321,22 @@ function activeRunFor(
     }
     return active;
   }
-  const previous = db
-    .select({ sessionId: agentRun.sessionId })
-    .from(agentRun)
-    .where(and(eq(agentRun.instanceId, scope.instanceId), eq(agentRun.side, side)))
-    .orderBy(sql`${agentRun}.rowid desc`)
-    .get();
-  const sessionId =
-    previous?.sessionId ??
-    (side === AGENT_SIDE.chat ? `${scope.instanceId}-${side}` : scope.instanceId);
+  const pointer = ensureSessionPointer({
+    instanceId: scope.instanceId,
+    side,
+    chatId: scope.chatId,
+    projectId: scope.projectId,
+    sessionId: side === AGENT_SIDE.chat ? `${scope.instanceId}-${side}` : scope.instanceId,
+    now: (now ?? new Date()).getTime(),
+  });
+  const sessionId = pointer.sessionId;
   const created = db
     .insert(agentRun)
     .values({
       id: newId(ID_PREFIXES.run),
       instanceId: scope.instanceId,
       chatId: scope.chatId,
+      historyRevision: currentHistoryRevision(scope.chatId),
       projectId: scope.projectId,
       requestId,
       status: "queued",
@@ -1066,6 +1078,10 @@ export function pendingRunInputs(
         eq(agentRunInput.runId, id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
+        eq(
+          message.historyRevision,
+          sql`(select history_revision from chat where id = ${message.chatId})`,
+        ),
         approvalInputAvailable(id),
       ),
     )
@@ -1230,6 +1246,7 @@ export function queuedRunWork(): {
     .where(
       and(
         eq(agentRun.status, "queued"),
+        eq(agentRun.historyRevision, chat.historyRevision),
         sql`not exists (
       select 1 from agent_run as running where running.instance_id = ${agentRun.instanceId}
       and running.side = ${agentRun.side} and running.status = 'running'
@@ -1261,6 +1278,10 @@ export function firstPendingRunInput(id: string, ctx: ProjectContext) {
         eq(agentRunInput.runId, id),
         eq(agentRunInput.disposition, "pending"),
         isNull(agentRunInput.admittedAt),
+        eq(
+          message.historyRevision,
+          sql`(select history_revision from chat where id = ${message.chatId})`,
+        ),
         approvalInputAvailable(id),
       ),
     )

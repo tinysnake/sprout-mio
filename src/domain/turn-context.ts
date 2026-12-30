@@ -2,7 +2,7 @@ import { readAssistantNativeFacts } from "./assistant-native-facts";
 import { createHash } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
-import { agentRun, leaseMutation, turnContext } from "../db/schema";
+import { agentRun, chat, leaseMutation, turnContext } from "../db/schema";
 import { AGENT_SIDE } from "../contracts/agent-execution";
 import { INFO_HUB_LIMITS } from "../contracts/info-hub";
 import {
@@ -35,6 +35,13 @@ function scopeFor(input: TurnContextReadInput, ctx: ProjectContext, host = false
         ctx.agent.agentProfileId !== scope.agentProfileId))
   )
     throw new InfoHubError("not_found");
+  const current = db
+    .select({ runRevision: agentRun.historyRevision, chatRevision: chat.historyRevision })
+    .from(agentRun)
+    .innerJoin(chat, eq(chat.id, agentRun.chatId))
+    .where(eq(agentRun.id, input.runId))
+    .get();
+  if (!current || current.runRevision !== current.chatRevision) throw new InfoHubError("not_found");
   return scope;
 }
 function stored(input: TurnContextReadInput): TurnContextRecord | undefined {
