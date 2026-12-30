@@ -283,6 +283,7 @@ export async function runTask({
       ...(task.projectContext ? { description: task.projectContext } : {}),
     });
     if (fixture) {
+      fixture.materializeProvider(join(env.SPROUT_PI_DATA_DIR, "users", userId, "provider"));
       fixture.materializeProfile(join(env.SPROUT_PI_DATA_DIR, "projects", project.id, "profile"));
     }
     await call("updateProjectProfileFn", {

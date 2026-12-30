@@ -1,8 +1,8 @@
 import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 import { resolveHostAgentDir } from "./models";
-import { projectPiProfileDirectory } from "../../lib/pi-instance-path";
-import type { PiAuthStatus, PiCredentialSummary } from "../../contracts/project-pi";
+import { userPiProviderDirectory } from "../../lib/pi-instance-path";
+import type { PiAuthStatus, PiCredentialSummary } from "../../contracts/pi-provider";
 
 export type PiCredentialLike = {
   type: string;
@@ -88,12 +88,13 @@ type RuntimeModule = {
   createPiModelBaseRuntime(config: {
     agentDir: string;
     profileDir: string;
+    providerDir: string;
     authMode?: "readonly" | "writable";
   }): Promise<PiBaseRuntime>;
   readPiBuiltinProviderIds(agentDir: string): Promise<string[]>;
   createPiProfileAuthStorage(config: {
     agentDir: string;
-    profileDir: string;
+    providerDir: string;
     writable?: boolean;
   }): Promise<PiCredentialStore>;
   hasConfiguredMagpieProvider(profileDir: string): boolean;
@@ -104,36 +105,33 @@ async function runtimeModule(): Promise<RuntimeModule> {
   return (await import(/* @vite-ignore */ url)) as RuntimeModule;
 }
 
-export async function createProjectPiRuntime(
-  projectId: string,
+export async function createPiProviderRuntime(
+  userId: string,
   options: { writableAuth?: boolean } = {},
 ): Promise<PiBaseRuntime> {
   const module = await runtimeModule();
+  const providerDir = userPiProviderDirectory(userId);
   return module.createPiModelBaseRuntime({
     agentDir: resolveHostAgentDir(),
-    profileDir: projectPiProfileDirectory(projectId),
+    profileDir: providerDir,
+    providerDir,
     authMode: options.writableAuth ? "writable" : "readonly",
   });
 }
 
-export async function readProjectPiBuiltinProviderIds(): Promise<string[]> {
+export async function readPiBuiltinProviderIds(): Promise<string[]> {
   const module = await runtimeModule();
   return module.readPiBuiltinProviderIds(resolveHostAgentDir());
 }
 
-export async function hasProjectPiMagpieProvider(projectId: string): Promise<boolean> {
-  const module = await runtimeModule();
-  return module.hasConfiguredMagpieProvider(projectPiProfileDirectory(projectId));
-}
-
-export async function openProjectPiCredentialStore(
-  projectId: string,
+export async function openPiProviderCredentialStore(
+  userId: string,
   options: { writable?: boolean } = {},
 ): Promise<PiCredentialStore> {
   const module = await runtimeModule();
   return module.createPiProfileAuthStorage({
     agentDir: resolveHostAgentDir(),
-    profileDir: projectPiProfileDirectory(projectId),
+    providerDir: userPiProviderDirectory(userId),
     writable: options.writable !== false,
   });
 }

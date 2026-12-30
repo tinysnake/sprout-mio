@@ -18,6 +18,10 @@ export function hostPiAgentDir(): string {
   return process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 }
 
+export function userPiProviderDirectory(userId: string): string {
+  return join(config.SPROUT_PI_DATA_DIR, "users", userId, "provider");
+}
+
 export function projectPiProfileDirectory(projectId: string): string {
   return join(config.SPROUT_PI_DATA_DIR, "projects", projectId, "profile");
 }

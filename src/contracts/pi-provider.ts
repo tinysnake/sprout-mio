@@ -1,7 +1,6 @@
 import { z } from "zod";
 import type { AppResult } from "./result";
 import type { FieldErrors } from "./project";
-import { projectIdInput } from "./project";
 
 /** Pi provider id：小写字母数字开头，允许点、下划线与连字符，不能带 `/`（模型引用以 `/` 分隔）。 */
 export const PI_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9._-]{0,63}$/;
@@ -18,7 +17,7 @@ export const PI_CUSTOM_PROVIDER_APIS = [
 export const piCustomProviderApiSchema = z.enum(PI_CUSTOM_PROVIDER_APIS);
 export type PiCustomProviderApi = z.infer<typeof piCustomProviderApiSchema>;
 
-export const PROJECT_PI_CUSTOM_MODEL_LIMIT = 2000;
+export const PI_CUSTOM_MODEL_LIMIT = 2000;
 
 export const piAuthTypeSchema = z.enum(["api_key", "oauth"]);
 export type PiAuthType = z.infer<typeof piAuthTypeSchema>;
@@ -75,7 +74,7 @@ const optionalPositiveInt = (message: string) =>
       .optional(),
   );
 
-export const projectPiCustomModelInputSchema = z.object({
+export const piCustomModelInputSchema = z.object({
   id: z
     .string()
     .trim()
@@ -87,31 +86,30 @@ export const projectPiCustomModelInputSchema = z.object({
   maxTokens: optionalPositiveInt("最大输出 Token"),
   reasoning: z.boolean().optional(),
 });
-export type ProjectPiCustomModelInput = z.input<typeof projectPiCustomModelInputSchema>;
-export type ProjectPiCustomModelData = z.output<typeof projectPiCustomModelInputSchema>;
+export type PiCustomModelInput = z.input<typeof piCustomModelInputSchema>;
+export type PiCustomModelData = z.output<typeof piCustomModelInputSchema>;
 
-export const projectPiCustomModelSchema = z.object({
+export const piCustomModelSchema = z.object({
   id: z.string().min(1),
   name: z.string().optional(),
   contextWindow: z.number().int().positive().optional(),
   maxTokens: z.number().int().positive().optional(),
   reasoning: z.boolean().optional(),
 });
-export type ProjectPiCustomModel = z.infer<typeof projectPiCustomModelSchema>;
+export type PiCustomModel = z.infer<typeof piCustomModelSchema>;
 
 export const piFetchedModelSchema = z.object({
-  id: projectPiCustomModelInputSchema.shape.id,
+  id: piCustomModelInputSchema.shape.id,
   name: z.string().max(120).optional(),
 });
 export type PiFetchedModel = z.infer<typeof piFetchedModelSchema>;
 
-export const projectPiFetchedModelsSchema = z
+export const piFetchedModelsSchema = z
   .array(piFetchedModelSchema)
-  .max(PROJECT_PI_CUSTOM_MODEL_LIMIT, `模型数量不能超过 ${PROJECT_PI_CUSTOM_MODEL_LIMIT} 个`);
+  .max(PI_CUSTOM_MODEL_LIMIT, `模型数量不能超过 ${PI_CUSTOM_MODEL_LIMIT} 个`);
 
-export const saveProjectPiCustomProviderInput = z
+export const savePiCustomProviderInput = z
   .object({
-    projectId: projectIdInput.shape.projectId,
     previousProviderId: piProviderIdSchema.optional(),
     id: piProviderIdSchema,
     name: z.string().trim().min(1, "显示名称不能为空").max(80, "显示名称最多 80 字"),
@@ -119,9 +117,9 @@ export const saveProjectPiCustomProviderInput = z
     baseUrl: piBaseUrlSchema,
     apiKey: optionalPiApiKeySchema,
     models: z
-      .array(projectPiCustomModelInputSchema)
+      .array(piCustomModelInputSchema)
       .min(1, "至少添加一个模型")
-      .max(PROJECT_PI_CUSTOM_MODEL_LIMIT, `最多添加 ${PROJECT_PI_CUSTOM_MODEL_LIMIT} 个模型`),
+      .max(PI_CUSTOM_MODEL_LIMIT, `最多添加 ${PI_CUSTOM_MODEL_LIMIT} 个模型`),
   })
   .superRefine((value, ctx) => {
     if (value.previousProviderId !== undefined && value.previousProviderId !== value.id) {
@@ -145,24 +143,22 @@ export const saveProjectPiCustomProviderInput = z
       }
     });
   });
-export type SaveProjectPiCustomProviderInput = z.input<typeof saveProjectPiCustomProviderInput>;
-export type SaveProjectPiCustomProviderData = z.output<typeof saveProjectPiCustomProviderInput>;
+export type SavePiCustomProviderInput = z.input<typeof savePiCustomProviderInput>;
+export type SavePiCustomProviderData = z.output<typeof savePiCustomProviderInput>;
 
-export const removeProjectPiCustomProviderInput = z.object({
-  projectId: projectIdInput.shape.projectId,
+export const removePiCustomProviderInput = z.object({
   providerId: piProviderIdSchema,
 });
-export type RemoveProjectPiCustomProviderInput = z.input<typeof removeProjectPiCustomProviderInput>;
+export type RemovePiCustomProviderInput = z.input<typeof removePiCustomProviderInput>;
 
-export const fetchProjectPiModelsInput = z.object({
-  projectId: projectIdInput.shape.projectId,
+export const fetchPiCustomProviderModelsInput = z.object({
   providerId: piProviderIdSchema.optional(),
   api: piCustomProviderApiSchema.default("openai-completions"),
   baseUrl: piBaseUrlSchema,
   apiKey: optionalPiApiKeySchema,
 });
-export type FetchProjectPiModelsInput = z.input<typeof fetchProjectPiModelsInput>;
-export type FetchProjectPiModelsData = z.output<typeof fetchProjectPiModelsInput>;
+export type FetchPiCustomProviderModelsInput = z.input<typeof fetchPiCustomProviderModelsInput>;
+export type FetchPiCustomProviderModelsData = z.output<typeof fetchPiCustomProviderModelsInput>;
 
 export const piCredentialSummarySchema = z.object({
   type: piAuthTypeSchema,
@@ -195,14 +191,14 @@ export const piCustomProviderSchema = z.object({
   name: z.string().min(1),
   api: piCustomProviderApiSchema,
   baseUrl: z.string().min(1),
-  models: z.array(projectPiCustomModelSchema),
+  models: z.array(piCustomModelSchema),
   hasApiKey: z.boolean(),
   configured: z.boolean(),
   credential: piCredentialSummarySchema.optional(),
 });
 export type PiCustomProvider = z.infer<typeof piCustomProviderSchema>;
 
-export const projectPiStateSchema = z.discriminatedUnion("state", [
+export const piProviderStateSchema = z.discriminatedUnion("state", [
   z.object({
     state: z.literal("ready"),
     providers: z.array(piProviderSchema),
@@ -214,19 +210,16 @@ export const projectPiStateSchema = z.discriminatedUnion("state", [
     message: z.string().optional(),
   }),
 ]);
-export type ProjectPiState = z.infer<typeof projectPiStateSchema>;
+export type PiProviderState = z.infer<typeof piProviderStateSchema>;
 
-export const listProjectPiStateInput = z.object({
-  projectId: projectIdInput.shape.projectId,
-});
-export type ListProjectPiStateInput = z.input<typeof listProjectPiStateInput>;
+export const listPiProviderStateInput = z.object({}).strict();
+export type ListPiProviderStateInput = z.input<typeof listPiProviderStateInput>;
 
-export const startProjectPiLoginInput = z.object({
-  projectId: projectIdInput.shape.projectId,
+export const startPiProviderLoginInput = z.object({
   providerId: piProviderIdSchema,
   authType: piAuthTypeSchema,
 });
-export type StartProjectPiLoginInput = z.input<typeof startProjectPiLoginInput>;
+export type StartPiProviderLoginInput = z.input<typeof startPiProviderLoginInput>;
 
 export const piLoginPromptSchema = z.discriminatedUnion("type", [
   z.object({
@@ -321,28 +314,26 @@ export const piLoginSnapshotSchema = z.object({
 export type PiLoginSnapshot = z.infer<typeof piLoginSnapshotSchema>;
 
 export const piLoginLookupInput = z.object({
-  projectId: projectIdInput.shape.projectId,
   loginId: z.string().min(1).max(200),
 });
 export type PiLoginLookupInput = z.input<typeof piLoginLookupInput>;
 
-export const answerProjectPiLoginPromptInput = piLoginLookupInput.extend({
+export const answerPiProviderLoginPromptInput = piLoginLookupInput.extend({
   promptId: z.string().min(1).max(200),
   answer: z
     .string()
     .max(16_000, "输入内容过长")
     .refine((value) => value.trim().length > 0, "输入内容不能为空"),
 });
-export type AnswerProjectPiLoginPromptInput = z.input<typeof answerProjectPiLoginPromptInput>;
+export type AnswerPiProviderLoginPromptInput = z.input<typeof answerPiProviderLoginPromptInput>;
 
-export const logoutProjectPiProviderInput = z.object({
-  projectId: projectIdInput.shape.projectId,
+export const logoutPiProviderInput = z.object({
   providerId: piProviderIdSchema,
 });
-export type LogoutProjectPiProviderInput = z.input<typeof logoutProjectPiProviderInput>;
+export type LogoutPiProviderInput = z.input<typeof logoutPiProviderInput>;
 
-export const validateProjectPiProviderInput = logoutProjectPiProviderInput;
-export type ValidateProjectPiProviderInput = z.input<typeof validateProjectPiProviderInput>;
+export const validatePiProviderInput = logoutPiProviderInput;
+export type ValidatePiProviderInput = z.input<typeof validatePiProviderInput>;
 
 export const piProviderValidationSchema = z.object({
   providerId: z.string().min(1),
@@ -355,4 +346,4 @@ export const piProviderValidationSchema = z.object({
 });
 export type PiProviderValidation = z.infer<typeof piProviderValidationSchema>;
 
-export type ProjectPiResult<T> = AppResult<T> & { fieldErrors?: FieldErrors };
+export type PiProviderResult<T> = AppResult<T> & { fieldErrors?: FieldErrors };

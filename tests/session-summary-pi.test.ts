@@ -132,33 +132,36 @@ await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
 const address = server.address();
 if (!address || typeof address === "string") throw new Error("missing loopback port");
 const port = address.port;
+const providerDir = join(process.env.SPROUT_PI_DATA_DIR!, "users", userId, "provider");
 const projectProfileDir = join(process.env.SPROUT_PI_DATA_DIR!, "projects", projectId, "profile");
-function writeProfileConfig(profileDir: string, modelId = "semantic") {
-  mkdirSync(profileDir, { recursive: true });
+function writeProviderConfig(targetDir: string, modelIds: string[]) {
+  mkdirSync(targetDir, { recursive: true, mode: 0o700 });
   writeFileSync(
-    join(profileDir, "models.json"),
+    join(targetDir, "models.json"),
     JSON.stringify({
       providers: {
         local: {
           baseUrl: `http://127.0.0.1:${port}/v1`,
           api: "openai-completions",
           apiKey: "dummy-key",
-          models: [
-            {
-              id: modelId,
-              name: "Semantic loopback",
-              reasoning: false,
-              input: ["text"],
-              contextWindow: 32000,
-              maxTokens: 2000,
-              cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.5 },
-              compat: { supportsDeveloperRole: false },
-            },
-          ],
+          models: modelIds.map((modelId) => ({
+            id: modelId,
+            name: "Semantic loopback",
+            reasoning: false,
+            input: ["text"],
+            contextWindow: 32000,
+            maxTokens: 2000,
+            cost: { input: 1, output: 2, cacheRead: 0.5, cacheWrite: 0.5 },
+            compat: { supportsDeveloperRole: false },
+          })),
         },
       },
     }),
   );
+  writeFileSync(join(targetDir, "auth.json"), "{}");
+}
+function writeProfileConfig(profileDir: string, modelId = "semantic") {
+  mkdirSync(profileDir, { recursive: true });
   writeFileSync(
     join(profileDir, "settings.json"),
     JSON.stringify({
@@ -167,9 +170,20 @@ function writeProfileConfig(profileDir: string, modelId = "semantic") {
       defaultThinkingLevel: "off",
     }),
   );
-  writeFileSync(join(profileDir, "auth.json"), "{}");
 }
+writeProviderConfig(providerDir, ["semantic"]);
 writeProfileConfig(projectProfileDir);
+// 旧 Project profile 的 models/auth 必须被忽略。
+writeFileSync(
+  join(projectProfileDir, "models.json"),
+  JSON.stringify({
+    providers: { "project-legacy": { baseUrl: "http://127.0.0.1:1/v1", models: [] } },
+  }),
+);
+writeFileSync(
+  join(projectProfileDir, "auth.json"),
+  JSON.stringify({ "project-legacy": { type: "api_key", key: "legacy-key" } }),
+);
 mkdirSync(join(projectProfileDir, "skills", "current-proof"), { recursive: true });
 writeFileSync(
   join(projectProfileDir, "skills", "current-proof", "SKILL.md"),
@@ -181,7 +195,7 @@ writeFileSync(
   join(staleSkillDir, "SKILL.md"),
   "---\nname: stale-proof\ndescription: stale summary skill\n---\nSTALE_SUMMARY_SKILL\n",
 );
-// 宿主目录故意放另一套不可用配置与扩展；摘要只能读 Project profile。
+// 宿主目录故意放另一套不可用配置与扩展；摘要只能读 Project profile 与当前账号 provider。
 writeFileSync(
   join(agentDir, "models.json"),
   JSON.stringify({
@@ -222,7 +236,13 @@ function seedScenario(options: { snapshotProfile?: boolean } = {}) {
   const snapshotProfileDir = options.snapshotProfile
     ? join(directory, `snapshot-profile-${scenarioSeq}`)
     : undefined;
-  if (snapshotProfileDir) writeProfileConfig(snapshotProfileDir, "snapshot-summary");
+  const snapshotProviderDir = options.snapshotProfile
+    ? join(directory, `snapshot-provider-${scenarioSeq}`)
+    : undefined;
+  if (snapshotProfileDir && snapshotProviderDir) {
+    writeProviderConfig(snapshotProviderDir, ["snapshot-summary"]);
+    writeProfileConfig(snapshotProfileDir, "snapshot-summary");
+  }
   const instanceId = `ins_0000000${scenarioSeq}`;
   const chatId = `cnv_0000000${scenarioSeq}`;
   const sessionId = `ses_summary_${scenarioSeq}`;
@@ -331,6 +351,7 @@ function seedScenario(options: { snapshotProfile?: boolean } = {}) {
             agentDir: join(directory, "controlled"),
             hostAgentDir: agentDir,
             profileDir: snapshotProfileDir,
+            providerDir: snapshotProviderDir,
             skillPaths: [join(staleSkillDir, "SKILL.md")],
             promptPaths: [],
             skills: [],
@@ -470,7 +491,7 @@ it("completes a real Pi text summary with coverage and persisted usage", async (
   expect((request.tools as unknown[]).length).toBeGreaterThan(0);
 }, 60_000);
 
-it("new snapshot 用记录的 profileDir 读取摘要配置；old snapshot 回退当前 Project profile；技能不重放旧路径", async () => {
+it("new snapshot 用记录的 profileDir/providerDir 读取摘要配置；old snapshot 回退当前 Project profile 与账号 provider；技能不重放旧路径", async () => {
   const oldScenario = seedScenario();
   await runSchedulerUntil(oldScenario.replyAt, "text");
   expect(requests.at(-1)!.model).toBe("semantic");

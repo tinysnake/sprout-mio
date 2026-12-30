@@ -5,20 +5,20 @@ import type {
   PiLoginPrompt,
   PiLoginSnapshot,
   PiLoginStatus,
-} from "../../contracts/project-pi";
-import { piLoginSnapshotSchema } from "../../contracts/project-pi";
-import { ProjectPiError } from "../../domain/project-pi";
+} from "../../contracts/pi-provider";
+import { piLoginSnapshotSchema } from "../../contracts/pi-provider";
+import { PiProviderError } from "../../domain/pi-provider";
 import { config } from "../../lib/config";
 import type { PiCredentialLike, PiRuntime, PiRuntimeProvider } from "./provider-runtime";
 import {
-  createProjectPiRuntime,
+  createPiProviderRuntime,
   sanitizeCredentialSummary,
   sanitizePublicMessage,
 } from "./provider-runtime";
 
 export const PI_AUTH_CALLBACK_PATH = "/api/pi-auth/callback";
 
-export type PiLoginOwner = { userId: string; projectId: string };
+export type PiLoginOwner = { userId: string };
 
 type PromptWaiter = {
   id: string;
@@ -41,7 +41,6 @@ type RedirectWaiter = {
 type LoginSession = {
   id: string;
   userId: string;
-  projectId: string;
   providerId: string;
   authType: PiAuthType;
   status: PiLoginStatus;
@@ -58,12 +57,12 @@ type LoginSession = {
 };
 
 export type PiLoginManagerOptions = {
-  createRuntime(projectId: string): Promise<PiRuntime>;
+  createRuntime(userId: string): Promise<PiRuntime>;
   appOrigin?: string;
   now?: () => number;
   terminalTtlMs?: number;
   activeTtlMs?: number;
-  maxActivePerProject?: number;
+  maxActivePerUser?: number;
   randomId?: (prefix: string) => string;
 };
 
@@ -72,9 +71,9 @@ export type PiRedirectCompletion =
   | { kind: "already_handled"; status: number }
   | { kind: "state_mismatch"; status: number }
   | { kind: "invalid"; status: number; message: string }
-  | { kind: "provider_error"; status: number; message: string; projectId: string }
-  | { kind: "missing_code"; status: number; projectId: string }
-  | { kind: "success"; status: number; projectId: string };
+  | { kind: "provider_error"; status: number; message: string }
+  | { kind: "missing_code"; status: number }
+  | { kind: "success"; status: number };
 
 function randomToken(prefix: string): string {
   return `${prefix}_${randomBytes(18).toString("base64url")}`;
@@ -251,12 +250,12 @@ export class PiLoginManager {
 
   constructor(options: PiLoginManagerOptions) {
     this.options = {
-      createRuntime: (projectId) => options.createRuntime(projectId),
+      createRuntime: (userId) => options.createRuntime(userId),
       appOrigin: options.appOrigin ?? "http://localhost:3000",
       now: options.now ?? Date.now,
       terminalTtlMs: options.terminalTtlMs ?? 5 * 60_000,
       activeTtlMs: options.activeTtlMs ?? 15 * 60_000,
-      maxActivePerProject: options.maxActivePerProject ?? 8,
+      maxActivePerUser: options.maxActivePerUser ?? 8,
       randomId: options.randomId ?? randomToken,
     };
   }
@@ -280,8 +279,8 @@ export class PiLoginManager {
   private ownedSession(owner: PiLoginOwner, loginId: string): LoginSession {
     this.prune();
     const session = this.sessions.get(loginId);
-    if (!session || session.projectId !== owner.projectId || session.userId !== owner.userId) {
-      throw new ProjectPiError("not_found", "登录会话不存在或已过期。");
+    if (!session || session.userId !== owner.userId) {
+      throw new PiProviderError("not_found", "登录会话不存在或已过期。");
     }
     return session;
   }
@@ -477,17 +476,16 @@ export class PiLoginManager {
     let active = 0;
     for (const session of this.sessions.values()) {
       if (
-        session.projectId === owner.projectId &&
         session.userId === owner.userId &&
         (session.status === "starting" || session.status === "pending")
       ) {
         active += 1;
       }
     }
-    if (active >= this.options.maxActivePerProject) {
-      throw new ProjectPiError("conflict", "当前 Project 有太多进行中的登录，请先完成或取消。");
+    if (active >= this.options.maxActivePerUser) {
+      throw new PiProviderError("conflict", "当前账号有太多进行中的登录，请先完成或取消。");
     }
-    const runtime = await this.options.createRuntime(owner.projectId);
+    const runtime = await this.options.createRuntime(owner.userId);
     const provider: PiRuntimeProvider | undefined = runtime.getProvider(providerId);
     const method = provider
       ? authType === "oauth"
@@ -496,11 +494,11 @@ export class PiLoginManager {
       : undefined;
     if (!provider) {
       await runtime.dispose?.().catch(() => undefined);
-      throw new ProjectPiError("not_found", "Provider 不存在。");
+      throw new PiProviderError("not_found", "Provider 不存在。");
     }
     if (!method || typeof method.login !== "function") {
       await runtime.dispose?.().catch(() => undefined);
-      throw new ProjectPiError(
+      throw new PiProviderError(
         "validation_failed",
         authType === "oauth"
           ? "该 Provider 不支持 OAuth 登录。"
@@ -512,7 +510,6 @@ export class PiLoginManager {
     const session: LoginSession = {
       id,
       userId: owner.userId,
-      projectId: owner.projectId,
       providerId,
       authType,
       status: "starting",
@@ -534,20 +531,20 @@ export class PiLoginManager {
   answer(owner: PiLoginOwner, loginId: string, promptId: string, answer: string): PiLoginSnapshot {
     const session = this.ownedSession(owner, loginId);
     if (session.status !== "starting" && session.status !== "pending") {
-      throw new ProjectPiError("conflict", "登录会话已经结束。");
+      throw new PiProviderError("conflict", "登录会话已经结束。");
     }
     const prompt = session.prompt;
     if (!prompt || prompt.id !== promptId) {
-      throw new ProjectPiError("conflict", "登录提示已失效，请等待最新状态。");
+      throw new PiProviderError("conflict", "登录提示已失效，请等待最新状态。");
     }
     const value = answer.trim();
-    if (!value) throw new ProjectPiError("validation_failed", "输入内容不能为空。");
+    if (!value) throw new PiProviderError("validation_failed", "输入内容不能为空。");
     if (prompt.prompt.type === "select") {
       if (!prompt.prompt.options.some((option) => option.id === value)) {
-        throw new ProjectPiError("validation_failed", "请选择列出的登录方式。");
+        throw new PiProviderError("validation_failed", "请选择列出的登录方式。");
       }
     }
-    if (value.length > 16_000) throw new ProjectPiError("validation_failed", "输入内容过长。");
+    if (value.length > 16_000) throw new PiProviderError("validation_failed", "输入内容过长。");
     session.prompt = undefined;
     prompt.cleanup();
     this.touch(session);
@@ -604,13 +601,12 @@ export class PiLoginManager {
         kind: "provider_error",
         status: 400,
         message: sanitizePublicMessage(description ?? providerError, "Provider 拒绝了这次登录。"),
-        projectId: session.projectId,
       };
     }
     if (!url.searchParams.get("code")) {
-      return { kind: "missing_code", status: 400, projectId: session.projectId };
+      return { kind: "missing_code", status: 400 };
     }
-    return { kind: "success", status: 200, projectId: session.projectId };
+    return { kind: "success", status: 200 };
   }
 }
 
@@ -619,8 +615,8 @@ let defaultManager: PiLoginManager | undefined;
 export function getPiLoginManager(): PiLoginManager {
   if (!defaultManager) {
     defaultManager = new PiLoginManager({
-      createRuntime: async (projectId) => {
-        const base = await createProjectPiRuntime(projectId, { writableAuth: true });
+      createRuntime: async (userId) => {
+        const base = await createPiProviderRuntime(userId, { writableAuth: true });
         return base.runtime;
       },
       appOrigin: config.APP_ORIGIN,
@@ -638,16 +634,8 @@ function escapeHtml(value: string): string {
     .replaceAll("'", "&#39;");
 }
 
-function htmlResponse(
-  status: number,
-  title: string,
-  message: string,
-  projectId?: string,
-): Response {
-  const safeProjectId = projectId ? encodeURIComponent(projectId) : undefined;
-  const link = safeProjectId
-    ? `<p><a href="/projects/${safeProjectId}/settings?tab=models">返回 Pi 模型设置</a></p>`
-    : "";
+function htmlResponse(status: number, title: string, message: string): Response {
+  const link = `<p><a href="/agents">返回 Agents 页面的模型供应商</a></p>`;
   const html = `<!doctype html>
 <html lang="zh-CN">
 <head>
@@ -705,20 +693,18 @@ export function handlePiAuthCallback(request: Request): Response {
         "回调中的 state 与本次登录不匹配，已拒绝处理。请返回应用重新发起登录。",
       );
     case "provider_error":
-      return htmlResponse(400, "登录未完成", outcome.message, outcome.projectId);
+      return htmlResponse(400, "登录未完成", outcome.message);
     case "missing_code":
       return htmlResponse(
         400,
         "登录回调缺少授权码",
         "Provider 没有返回授权码，请返回应用重新发起登录。",
-        outcome.projectId,
       );
     case "success":
       return htmlResponse(
         200,
         "登录完成",
-        "Provider 授权回调已接收，请返回 Sprout 的 Pi 模型设置对话框完成保存。",
-        outcome.projectId,
+        "Provider 授权回调已接收，请返回 Sprout 的 Agents 页面模型供应商完成保存。",
       );
   }
 }

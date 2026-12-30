@@ -67,6 +67,7 @@ import {
   hostPiAgentDir,
   piInstanceWorkspacePath,
   projectPiProfileDirectory,
+  userPiProviderDirectory,
 } from "../../lib/pi-instance-path";
 import {
   applySessionSwitch,
@@ -299,6 +300,7 @@ export function executeRun(
               cwd,
               agentDir: resolve(hostPiAgentDir()),
               profileDir: projectPiProfileDirectory(run.projectId),
+              providerDir: userPiProviderDirectory(work.ownerId),
               extensionPath: resolve("pi/sprout-extension.ts"),
               ...sideRuntime,
               ...(chatSide ? { chatSide } : {}),

@@ -1,10 +1,10 @@
 import {
   PI_MODEL_ID_PATTERN,
-  PROJECT_PI_CUSTOM_MODEL_LIMIT,
+  PI_CUSTOM_MODEL_LIMIT,
   type PiCustomProviderApi,
   type PiFetchedModel,
-} from "../../contracts/project-pi";
-import { ProjectPiError } from "../../domain/project-pi";
+} from "../../contracts/pi-provider";
+import { PiProviderError } from "../../domain/pi-provider";
 
 const MODEL_FETCH_TIMEOUT_MS = 15_000;
 const MODEL_FETCH_MAX_BYTES = 4 * 1024 * 1024;
@@ -52,33 +52,33 @@ async function fetchJson(url: string, headers: Record<string, string>): Promise<
   } catch (error) {
     const name = error instanceof Error ? error.name : "";
     if (name === "TimeoutError" || name === "AbortError") {
-      throw new ProjectPiError(
+      throw new PiProviderError(
         "validation_failed",
         "获取模型超时，请检查 API Base URL 或稍后重试。",
       );
     }
     if (error instanceof Error && /redirect/i.test(error.message)) {
-      throw new ProjectPiError("validation_failed", "模型服务返回了重定向，请检查 API Base URL。");
+      throw new PiProviderError("validation_failed", "模型服务返回了重定向，请检查 API Base URL。");
     }
-    throw new ProjectPiError("validation_failed", "无法连接模型服务，请检查 API Base URL。");
+    throw new PiProviderError("validation_failed", "无法连接模型服务，请检查 API Base URL。");
   }
   if (!response.ok) {
     if (response.status === 401 || response.status === 403) {
-      throw new ProjectPiError("validation_failed", "API Key 无效，或没有读取模型列表的权限。");
+      throw new PiProviderError("validation_failed", "API Key 无效，或没有读取模型列表的权限。");
     }
     if (response.status === 404) {
-      throw new ProjectPiError("validation_failed", "模型服务没有提供模型列表接口。");
+      throw new PiProviderError("validation_failed", "模型服务没有提供模型列表接口。");
     }
-    throw new ProjectPiError("validation_failed", `模型服务返回错误（HTTP ${response.status}）。`);
+    throw new PiProviderError("validation_failed", `模型服务返回错误（HTTP ${response.status}）。`);
   }
   const text = await response.text();
   if (text.length > MODEL_FETCH_MAX_BYTES) {
-    throw new ProjectPiError("validation_failed", "模型服务返回的模型列表过大。");
+    throw new PiProviderError("validation_failed", "模型服务返回的模型列表过大。");
   }
   try {
     return JSON.parse(text);
   } catch {
-    throw new ProjectPiError("validation_failed", "模型服务返回的模型列表格式无法识别。");
+    throw new PiProviderError("validation_failed", "模型服务返回的模型列表格式无法识别。");
   }
 }
 
@@ -113,10 +113,10 @@ export async function discoverProviderModels(input: {
   const push = (idValue: unknown, nameValue?: unknown) => {
     const id = cleanModelId(idValue);
     if (!id || seen.has(id)) return;
-    if (models.length >= PROJECT_PI_CUSTOM_MODEL_LIMIT) {
-      throw new ProjectPiError(
+    if (models.length >= PI_CUSTOM_MODEL_LIMIT) {
+      throw new PiProviderError(
         "validation_failed",
-        `模型数量超过上限（${PROJECT_PI_CUSTOM_MODEL_LIMIT} 个）。`,
+        `模型数量超过上限（${PI_CUSTOM_MODEL_LIMIT} 个）。`,
       );
     }
     seen.add(id);
@@ -131,7 +131,7 @@ export async function discoverProviderModels(input: {
       if (afterId) query.set("after_id", afterId);
       const payload = await fetchJson(`${endpoint}?${query.toString()}`, headers);
       if (!isRecord(payload) || !Array.isArray(payload.data)) {
-        throw new ProjectPiError("validation_failed", "模型服务返回的模型列表格式无法识别。");
+        throw new PiProviderError("validation_failed", "模型服务返回的模型列表格式无法识别。");
       }
       collectModels(push, payload.data);
       const lastId = typeof payload.last_id === "string" ? payload.last_id : undefined;
@@ -145,7 +145,7 @@ export async function discoverProviderModels(input: {
       if (pageToken) query.set("pageToken", pageToken);
       const payload = await fetchJson(`${endpoint}?${query.toString()}`, headers);
       if (!isRecord(payload) || !Array.isArray(payload.models)) {
-        throw new ProjectPiError("validation_failed", "模型服务返回的模型列表格式无法识别。");
+        throw new PiProviderError("validation_failed", "模型服务返回的模型列表格式无法识别。");
       }
       for (const entry of payload.models) {
         if (!isRecord(entry)) continue;
@@ -160,7 +160,7 @@ export async function discoverProviderModels(input: {
   } else {
     const payload = await fetchJson(endpoint, headers);
     if (!isRecord(payload)) {
-      throw new ProjectPiError("validation_failed", "模型服务返回的模型列表格式无法识别。");
+      throw new PiProviderError("validation_failed", "模型服务返回的模型列表格式无法识别。");
     }
     const entries = Array.isArray(payload.data)
       ? payload.data
@@ -168,13 +168,13 @@ export async function discoverProviderModels(input: {
         ? payload.models
         : undefined;
     if (!entries) {
-      throw new ProjectPiError("validation_failed", "模型服务返回的模型列表格式无法识别。");
+      throw new PiProviderError("validation_failed", "模型服务返回的模型列表格式无法识别。");
     }
     collectModels(push, entries);
   }
 
   if (models.length === 0) {
-    throw new ProjectPiError("validation_failed", "模型服务没有返回可用模型。");
+    throw new PiProviderError("validation_failed", "模型服务没有返回可用模型。");
   }
   return models;
 }

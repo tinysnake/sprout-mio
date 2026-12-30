@@ -6,10 +6,26 @@ import {
   type WatchSummaryClaim,
 } from "../domain/assistant-watch-summary";
 import { deliverAssistantEvents } from "../domain/assistant";
-import { hostPiAgentDir, projectPiProfileDirectory } from "../lib/pi-instance-path";
+import {
+  hostPiAgentDir,
+  projectPiProfileDirectory,
+  userPiProviderDirectory,
+} from "../lib/pi-instance-path";
+import { db } from "../db";
+import { project } from "../db/schema";
+import { eq } from "drizzle-orm";
 
 export function runAssistantWatchSummary(claim: WatchSummaryClaim, signal?: AbortSignal) {
   return new Promise<{ summary: string; model: string; effort: string }>((accept, reject) => {
+    const projectRow = db
+      .select({ createdBy: project.createdBy })
+      .from(project)
+      .where(eq(project.id, claim.event.fact.targetProjectId))
+      .get();
+    if (!projectRow) {
+      reject(new Error("watch_summary_process_failed"));
+      return;
+    }
     const child = execFile(
       process.execPath,
       [resolve("scripts/pi-watch-summary.mjs")],
@@ -49,6 +65,7 @@ export function runAssistantWatchSummary(claim: WatchSummaryClaim, signal?: Abor
       JSON.stringify({
         agentDir: hostPiAgentDir(),
         profileDir: projectPiProfileDirectory(claim.event.fact.targetProjectId),
+        providerDir: userPiProviderDirectory(projectRow.createdBy),
         profile: claim.profile,
         fact: claim.event.fact,
       }),

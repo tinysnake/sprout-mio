@@ -31,8 +31,10 @@ export type OpenSession = {
   cwd: string;
   /** 宿主 Pi agentDir：只提供全局安装的 Pi SDK/version。 */
   agentDir: string;
-  /** Project Pi profile：settings/auth/models/store/pi-magpie/扩展与 prompts。 */
+  /** Project Pi profile：settings/pi-magpie/扩展、skills 与 prompts。 */
   profileDir: string;
+  /** 当前账号的 Pi provider 目录：auth.json、models.json 与 models-store.json。 */
+  providerDir: string;
   extensionPath: string;
   /**
    * 是否让宿主 skills 与 prompt templates 进入分身的 resource loader。
@@ -102,6 +104,8 @@ const snapshotSchema = z.object({
       hostAgentDir: z.string().min(1),
       /** 新快照记录本轮 Project profile；旧快照缺省时读取侧按 projectId 回退。 */
       profileDir: z.string().min(1).optional(),
+      /** 新快照记录本轮使用的账号 provider 目录；旧快照缺省时读取侧按 Project 所有者回退。 */
+      providerDir: z.string().min(1).optional(),
       skillPaths: z.array(z.string()),
       promptPaths: z.array(z.string()),
       skills: z.array(z.string()),

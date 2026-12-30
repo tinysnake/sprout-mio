@@ -207,6 +207,7 @@ function open(transport: PiSessionProcess) {
     cwd: directory,
     agentDir: directory,
     profileDir: directory,
+    providerDir: directory,
     extensionPath: "fixture-extension",
     resources: { kind: "disabled" },
     purpose: "worker",

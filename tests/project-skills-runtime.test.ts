@@ -149,6 +149,7 @@ async function openRunner(
         cwd: scope.resourceCwd,
         agentDir: hostAgentDir,
         profileDir: scope.profileDir,
+        providerDir: fixture.profileDir,
         extensionPath: join(root, "pi/sprout-extension.ts"),
         purpose: side === "chat" ? "assistant" : "worker",
         situation: side === "chat" ? undefined : { kind: "dm_worker" },

@@ -25,6 +25,7 @@ const directory = mkdtempSync(join(tmpdir(), "pi-profile-isolation-"));
 const sourceAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 const hostDir = join(directory, "host-agent");
 const profileDir = join(directory, "project-profile");
+const providerDir = join(directory, "account-provider");
 const profilePromptDir = join(profileDir, "prompts");
 const workspace = join(directory, "workspace");
 const profileKey = ["profile", "fixture", "key"].join("-");
@@ -73,17 +74,9 @@ export function createMagpieProvider(options = {}) {
 }
 
 function writeProfileFiles(options: { magpieModelsJson?: boolean } = {}) {
-  mkdirSync(join(profileDir, "npm", "node_modules", "pi-magpie"), { recursive: true });
+  mkdirSync(providerDir, { recursive: true, mode: 0o700 });
   writeFileSync(
-    join(profileDir, "npm", "node_modules", "pi-magpie", "package.json"),
-    JSON.stringify({ name: "pi-magpie", version: "1.0.0" }),
-  );
-  writeFileSync(
-    join(profileDir, "npm", "node_modules", "pi-magpie", "provider.ts"),
-    magpieProviderSource("served-model"),
-  );
-  writeFileSync(
-    join(profileDir, "models.json"),
+    join(providerDir, "models.json"),
     JSON.stringify({
       providers: {
         "fixture-local": {
@@ -106,6 +99,22 @@ function writeProfileFiles(options: { magpieModelsJson?: boolean } = {}) {
     }),
   );
   writeFileSync(
+    join(providerDir, "auth.json"),
+    JSON.stringify({
+      "fixture-local": { type: "api_key", key: profileKey },
+      magpie: { type: "api_key", key: profileKey },
+    }),
+  );
+  mkdirSync(join(profileDir, "npm", "node_modules", "pi-magpie"), { recursive: true });
+  writeFileSync(
+    join(profileDir, "npm", "node_modules", "pi-magpie", "package.json"),
+    JSON.stringify({ name: "pi-magpie", version: "1.0.0" }),
+  );
+  writeFileSync(
+    join(profileDir, "npm", "node_modules", "pi-magpie", "provider.ts"),
+    magpieProviderSource("served-model"),
+  );
+  writeFileSync(
     join(profileDir, "settings.json"),
     JSON.stringify({
       defaultProvider: "fixture-local",
@@ -114,18 +123,28 @@ function writeProfileFiles(options: { magpieModelsJson?: boolean } = {}) {
       packages: [{ source: "npm:pi-magpie" }],
     }),
   );
-  writeFileSync(
-    join(profileDir, "auth.json"),
-    JSON.stringify({
-      "fixture-local": { type: "api_key", key: profileKey },
-      magpie: { type: "api_key", key: profileKey },
-    }),
-  );
   if (options.magpieModelsJson) {
     writeFileSync(join(profileDir, "pi-magpie.json"), JSON.stringify({ modelsJson: true }));
   } else {
     rmSync(join(profileDir, "pi-magpie.json"), { force: true });
   }
+  // 旧 Project profile 的 models/auth 必须被忽略。
+  writeFileSync(
+    join(profileDir, "models.json"),
+    JSON.stringify({
+      providers: {
+        "project-legacy": {
+          baseUrl: "http://127.0.0.1:1/v1",
+          api: "openai-completions",
+          models: [model("legacy")],
+        },
+      },
+    }),
+  );
+  writeFileSync(
+    join(profileDir, "auth.json"),
+    JSON.stringify({ "project-legacy": { type: "api_key", key: profileKey } }),
+  );
 }
 
 mkdirSync(join(hostDir, "bin"), { recursive: true });
@@ -222,7 +241,9 @@ function snapshotTree(base: string) {
     }
   };
   walk("");
-  return Object.fromEntries([...entries.entries()].sort());
+  return Object.fromEntries(
+    [...entries.entries()].sort(([left], [right]) => left.localeCompare(right)),
+  );
 }
 
 async function openRunner() {
@@ -277,6 +298,7 @@ async function openRunner() {
         cwd: workspace,
         agentDir: hostDir,
         profileDir,
+        providerDir,
         extensionPath: join(root, "pi/sprout-extension.ts"),
         purpose: "worker",
         situation: { kind: "dm_worker" },
@@ -323,20 +345,20 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-describe("Project Pi profile 隔离", () => {
-  it("auth/models/settings 与 npm 安装的 pi-magpie 只读 Project profile，宿主配置和全局包不泄漏", async () => {
-    const initial = JSON.parse(
-      runScript("pi-model-catalog.mjs", { agentDir: hostDir, profileDir }),
+describe("Project Pi profile 与账号 provider 隔离", () => {
+  it("全局目录只读账号 provider，项目运行同时读取 Project settings/pi-magpie 与账号 models/auth", async () => {
+    const globalCatalog = JSON.parse(
+      runScript("pi-model-catalog.mjs", { agentDir: hostDir, providerDir }),
     ) as { models: { value: string }[] };
-    expect(initial.models.map((entry) => entry.value)).toEqual([
-      "fixture-local/plain",
-      "magpie/served-model",
-    ]);
-    expect(initial.models.some((entry) => entry.value.includes("host"))).toBe(false);
+    expect(globalCatalog.models.map((entry) => entry.value)).toEqual(["fixture-local/plain"]);
+    expect(globalCatalog.models.some((entry) => entry.value.includes("host"))).toBe(false);
+    expect(globalCatalog.models.some((entry) => entry.value.includes("legacy"))).toBe(false);
+    expect(globalCatalog.models.some((entry) => entry.value.includes("magpie"))).toBe(false);
 
     const runtime = await createPiModelRuntime({
       agentDir: hostDir,
       profileDir,
+      providerDir,
       profile: { model: "magpie/served-model", effort: "high" },
     });
     try {
@@ -361,37 +383,53 @@ describe("Project Pi profile 隔离", () => {
     settings.packages = [{ source: "./local-magpie" }];
     writeFileSync(settingsPath, JSON.stringify(settings));
     try {
-      const local = JSON.parse(
-        runScript("pi-model-catalog.mjs", { agentDir: hostDir, profileDir }),
-      ) as { models: { value: string }[] };
-      expect(local.models.map((entry) => entry.value)).toContain("magpie/local-model");
+      const local = await createPiModelRuntime({
+        agentDir: hostDir,
+        profileDir,
+        providerDir,
+        profile: { model: "magpie/local-model", effort: "off" },
+      });
+      try {
+        expect(local.model.provider).toBe("magpie");
+        expect(local.model.id).toBe("local-model");
+      } finally {
+        await local.runtime.dispose();
+      }
     } finally {
       writeFileSync(settingsPath, originalSettings);
     }
 
     writeProfileFiles({ magpieModelsJson: true });
     try {
-      const modelsJson = JSON.parse(
-        runScript("pi-model-catalog.mjs", { agentDir: hostDir, profileDir }),
-      ) as { models: { value: string }[] };
-      expect(modelsJson.models.map((entry) => entry.value)).toContain("magpie/file-model");
-      expect(modelsJson.models.some((entry) => entry.value === "magpie/served-model")).toBe(false);
+      const modelsJson = await createPiModelRuntime({
+        agentDir: hostDir,
+        profileDir,
+        providerDir,
+        profile: { model: "magpie/file-model", effort: "off" },
+      });
+      try {
+        expect(modelsJson.model.provider).toBe("magpie");
+        expect(modelsJson.model.id).toBe("file-model");
+        expect(modelsJson.runtime.getModel("magpie", "served-model")).toBeUndefined();
+      } finally {
+        await modelsJson.runtime.dispose();
+      }
     } finally {
       writeProfileFiles();
     }
   });
 
-  it("缺失 profile 目录不写宿主文件，也不创建目录", () => {
-    const missing = join(directory, "missing-profile");
+  it("缺失 provider 目录不写宿主文件，也不创建目录", () => {
+    const missing = join(directory, "missing-provider");
     const before = snapshotTree(hostDir);
     const catalog = JSON.parse(
-      runScript("pi-model-catalog.mjs", { agentDir: hostDir, profileDir: missing }),
+      runScript("pi-model-catalog.mjs", { agentDir: hostDir, providerDir: missing }),
     ) as { models: unknown[] };
     expect(catalog.models).toEqual([]);
     const tested = JSON.parse(
       runScript("pi-model-test.mjs", {
         agentDir: hostDir,
-        profileDir: missing,
+        providerDir: missing,
         model: "fixture-local/plain",
       }),
     ) as { available: boolean };
@@ -400,12 +438,13 @@ describe("Project Pi profile 隔离", () => {
     expect(snapshotTree(hostDir)).toEqual(before);
   });
 
-  it("runner 快照记录 profileDir，执行用 Project profile 与 prompts，不加载宿主扩展", async () => {
+  it("runner 快照记录 profileDir/providerDir，执行用 Project profile 与 prompts、账号凭据，不加载宿主扩展", async () => {
     const snapshot = await openRunner();
     expect(snapshot.provider).toBe("fixture-local");
     expect(snapshot.model).toBe("plain");
     expect(snapshot.resources.resourcesEnabled).toBe(true);
     expect(snapshot.resources.profileDir).toBe(profileDir);
+    expect(snapshot.resources.providerDir).toBe(providerDir);
     expect(snapshot.resources.hostAgentDir).toBe(hostDir);
     expect(snapshot.resources.agentDir).toBe(join(workspace, ".sprout-pi"));
     expect(snapshot.resources.promptPaths).toEqual([profilePromptDir]);

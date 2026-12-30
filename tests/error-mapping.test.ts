@@ -11,8 +11,8 @@ const REACHABLE: Record<string, readonly string[]> = {
   chat: ["ChatError", "ProjectAccessError", "AgentError"],
   infoHub: ["ProjectAccessError", "AgentError"],
   projectConfig: ["ProjectAccessError"],
-  agentModel: ["ProjectAccessError"],
-  projectPi: ["ProjectAccessError"],
+  agentModel: [],
+  piProvider: ["PiProviderError"],
 };
 
 type ProbeSpec = {
@@ -172,28 +172,9 @@ const EXPECTED_PROBES: ProbeSpec[] = [
   },
 
   {
-    key: "agent-model-list-missing-project",
-    boundary: "agentModel",
-    errorClass: "ProjectAccessError",
-    code: "not_found",
-  },
-  {
-    key: "agent-model-test-cross-project",
-    boundary: "agentModel",
-    errorClass: "ProjectAccessError",
-    code: "not_found",
-  },
-
-  {
-    key: "project-pi-list-missing-project",
-    boundary: "projectPi",
-    errorClass: "ProjectAccessError",
-    code: "not_found",
-  },
-  {
-    key: "project-pi-start-cross-project",
-    boundary: "projectPi",
-    errorClass: "ProjectAccessError",
+    key: "pi-provider-cancel-missing-login",
+    boundary: "piProvider",
+    errorClass: "PiProviderError",
     code: "not_found",
   },
 
@@ -254,7 +235,7 @@ beforeAll(() => {
       await runtime.startRuntime();
       const projectConfig = await import("./src/server/functions/project-config.ts");
       const agentModel = await import("./src/server/functions/agent-model.ts");
-      const projectPi = await import("./src/server/functions/project-pi.ts");
+      const piProvider = await import("./src/server/functions/pi-provider.ts");
       const { sqlite } = await import("./src/db/index.ts");
       const signUp = (tag) => createTestAccount(tag);
       const userA = await signUp("error-map-a");
@@ -323,10 +304,7 @@ beforeAll(() => {
       await probe("project-config-get-cross-project", "projectConfig", "ProjectAccessError", (r) => projectConfig.getProjectProfileBoundary({ projectId: projectB.id }, userA.headers, r));
       await probe("project-config-update-cross-project", "projectConfig", "ProjectAccessError", (r) => projectConfig.updateProjectProfileBoundary({ projectId: projectB.id, defaultBranch: "main" }, userA.headers, r));
 
-      await probe("project-pi-list-missing-project", "projectPi", "ProjectAccessError", (r) => projectPi.listProjectPiStateBoundary({ projectId: missing.projectId }, userA.headers, r));
-      await probe("project-pi-start-cross-project", "projectPi", "ProjectAccessError", (r) => projectPi.startProjectPiLoginBoundary({ projectId: projectB.id, providerId: "openai", authType: "oauth" }, userA.headers, r));
-      await probe("agent-model-list-missing-project", "agentModel", "ProjectAccessError", (r) => agentModel.listAgentModelsBoundary({ projectId: missing.projectId }, userA.headers, r));
-      await probe("agent-model-test-cross-project", "agentModel", "ProjectAccessError", (r) => agentModel.testAgentModelBoundary({ projectId: projectB.id, model: "fixture/plain" }, userA.headers, r));
+      await probe("pi-provider-cancel-missing-login", "piProvider", "PiProviderError", (r) => piProvider.cancelPiProviderLoginBoundary({ loginId: "login_missing" }, userA.headers, r));
       const agentModelNoProject = {
         catalog: await agentModel.listAgentModelsBoundary({}, userA.headers, "req_em_np1"),
         test: await agentModel.testAgentModelBoundary({ model: "fixture/plain" }, userA.headers, "req_em_np2"),
@@ -391,11 +369,11 @@ describe("领域错误码原样透出且永不为 internal", () => {
   }
 });
 
-describe("Agent 模型目录与测试在无 Project 上下文时降级", () => {
-  it("目录返回 unavailable、测试返回 available:false，不触发 SDK 调用或错误诊断", () => {
+describe("Agent 模型目录与测试无需 Project 上下文", () => {
+  it("空账号目录返回 ready 空列表、测试返回 available:false，不触发错误诊断", () => {
     expect(evidence.agentModelNoProject.catalog).toMatchObject({
       ok: true,
-      data: { state: "unavailable" },
+      data: { state: "ready", models: [] },
     });
     expect(evidence.agentModelNoProject.test).toMatchObject({
       ok: true,

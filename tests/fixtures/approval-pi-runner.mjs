@@ -82,6 +82,9 @@ try {
     )
     .run(ctx.userId, ctx.userId, `${ctx.userId}@example.test`);
   const project = createProject({ name: "Approval SDK" }, ctx);
+  fixture.materializeProvider(
+    join(process.env.SPROUT_PI_DATA_DIR, "users", ctx.userId, "provider"),
+  );
   fixture.materializeProfile(
     join(process.env.SPROUT_PI_DATA_DIR, "projects", project.id, "profile"),
   );

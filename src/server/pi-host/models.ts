@@ -21,7 +21,7 @@ export function resolveHostAgentDir(environment = process.env): string {
   return canonical(environment.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi/agent"));
 }
 
-type ScriptInput = { agentDir: string; profileDir: string };
+type ScriptInput = { agentDir: string; providerDir: string };
 
 function readCatalogScript(input: ScriptInput): Promise<AgentModelOption[]> {
   return new Promise((accept, reject) => {
@@ -50,7 +50,7 @@ function readCatalogScript(input: ScriptInput): Promise<AgentModelOption[]> {
 
 type CatalogRunner = (input: ScriptInput) => Promise<AgentModelOption[]>;
 
-/** 60s TTL + 同 Project profile single-flight；失败不进缓存，下一次调用会重新读取。 */
+/** 60s TTL + 同 provider 目录 single-flight；失败不进缓存，下一次调用会重新读取。 */
 export function createAgentModelCatalogReader(
   options: { run?: CatalogRunner; now?: () => number; ttlMs?: number } = {},
 ) {
@@ -65,28 +65,28 @@ export function createAgentModelCatalogReader(
     }
   >();
   return async function readAgentModelCatalog(readOptions: {
-    profileDir: string;
+    providerDir: string;
     agentDir?: string;
   }): Promise<AgentModelOption[]> {
-    if (typeof readOptions?.profileDir !== "string" || readOptions.profileDir.length === 0)
-      throw new Error("缺少 Pi profileDir");
-    const profileDir = canonical(readOptions.profileDir);
+    if (typeof readOptions?.providerDir !== "string" || readOptions.providerDir.length === 0)
+      throw new Error("缺少 Pi providerDir");
+    const providerDir = canonical(readOptions.providerDir);
     const agentDir = readOptions.agentDir ? canonical(readOptions.agentDir) : resolveHostAgentDir();
-    const prior = cache.get(profileDir);
+    const prior = cache.get(providerDir);
     if (prior?.value && now() - prior.value.loadedAt < ttlMs) return prior.value.models;
     if (prior?.pending) return prior.pending;
     const entry: {
       value?: { models: AgentModelOption[]; loadedAt: number };
       pending?: Promise<AgentModelOption[]>;
     } = { value: prior?.value };
-    cache.set(profileDir, entry);
-    const pending = run({ agentDir, profileDir }).then(
+    cache.set(providerDir, entry);
+    const pending = run({ agentDir, providerDir }).then(
       (models) => {
         entry.value = { models, loadedAt: now() };
         return models;
       },
       (error) => {
-        if (cache.get(profileDir) === entry) cache.delete(profileDir);
+        if (cache.get(providerDir) === entry) cache.delete(providerDir);
         throw error;
       },
     );
@@ -94,7 +94,7 @@ export function createAgentModelCatalogReader(
     try {
       return await pending;
     } finally {
-      if (cache.get(profileDir) === entry) entry.pending = undefined;
+      if (cache.get(providerDir) === entry) entry.pending = undefined;
     }
   };
 }
@@ -103,10 +103,10 @@ export const readAgentModelCatalog = createAgentModelCatalogReader();
 
 export async function testAgentModel(
   model: string,
-  profileDir: string,
+  providerDir: string,
 ): Promise<AgentModelTestOutcome> {
-  if (typeof profileDir !== "string" || profileDir.length === 0)
-    throw new Error("缺少 Pi profileDir");
+  if (typeof providerDir !== "string" || providerDir.length === 0)
+    throw new Error("缺少 Pi providerDir");
   const agentDir = resolveHostAgentDir();
   return new Promise((accept, reject) => {
     const child = execFile(
@@ -128,6 +128,6 @@ export async function testAgentModel(
         }
       },
     );
-    child.stdin?.end(JSON.stringify({ agentDir, profileDir, model }) + "\n");
+    child.stdin?.end(JSON.stringify({ agentDir, providerDir, model }) + "\n");
   });
 }

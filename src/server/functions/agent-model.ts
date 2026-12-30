@@ -29,15 +29,11 @@ export async function listAgentModelsBoundary(
         fieldErrors: fieldErrorsFrom(parsed.error),
       };
     }
-    if (!parsed.data.projectId)
-      return ok(agentModelCatalogStateSchema.parse({ state: "unavailable" }), requestId);
-    const { assertProjectAccess } = await import("../../domain/access");
-    assertProjectAccess({ userId: session.data.userId, requestId }, parsed.data.projectId);
     try {
       const { readAgentModelCatalog } = await import("../pi-host/models");
-      const { projectPiProfileDirectory } = await import("../../lib/pi-instance-path");
+      const { userPiProviderDirectory } = await import("../../lib/pi-instance-path");
       const models = await readAgentModelCatalog({
-        profileDir: projectPiProfileDirectory(parsed.data.projectId),
+        providerDir: userPiProviderDirectory(session.data.userId),
       });
       return ok(agentModelCatalogStateSchema.parse({ state: "ready", models }), requestId);
     } catch {
@@ -64,15 +60,11 @@ export async function testAgentModelBoundary(
         fieldErrors: fieldErrorsFrom(parsed.error),
       };
     }
-    if (!parsed.data.projectId)
-      return ok(agentModelTestOutcomeSchema.parse({ available: false }), requestId);
-    const { assertProjectAccess } = await import("../../domain/access");
-    assertProjectAccess({ userId: session.data.userId, requestId }, parsed.data.projectId);
     const { testAgentModel } = await import("../pi-host/models");
-    const { projectPiProfileDirectory } = await import("../../lib/pi-instance-path");
+    const { userPiProviderDirectory } = await import("../../lib/pi-instance-path");
     const outcome = await testAgentModel(
       parsed.data.model,
-      projectPiProfileDirectory(parsed.data.projectId),
+      userPiProviderDirectory(session.data.userId),
     );
     return ok(agentModelTestOutcomeSchema.parse(outcome), requestId);
   } catch (error) {

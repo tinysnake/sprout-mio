@@ -1,44 +1,41 @@
 import {
   piProviderValidationSchema,
-  projectPiStateSchema,
-  type FetchProjectPiModelsData,
+  piProviderStateSchema,
+  type FetchPiCustomProviderModelsData,
   type PiCustomProvider,
   type PiFetchedModel,
   type PiProvider,
   type PiProviderValidation,
-  type ProjectPiState,
-  type SaveProjectPiCustomProviderData,
-} from "../../contracts/project-pi";
-import type { ProjectContext } from "../../domain/access";
-import { getProjectProfile } from "../../domain/project-config";
+  type PiProviderState,
+  type SavePiCustomProviderData,
+} from "../../contracts/pi-provider";
 import {
-  ProjectPiError,
+  PiProviderError,
   buildCustomProviderEntry,
-  inspectProjectPiModelsConfig,
+  inspectPiProviderModelsConfig,
   listStoredCustomProviders,
-  readProjectPiModelsConfig,
+  readPiProviderModelsConfig,
   toPiCustomProvider,
   withCustomProvider,
   withoutCustomProvider,
-  writeProjectPiModelsConfig,
-} from "../../domain/project-pi";
+  writePiProviderModelsConfig,
+} from "../../domain/pi-provider";
 import { discoverProviderModels } from "./provider-models";
 import type { PiBaseRuntime, PiCredentialLike, PiCredentialStore } from "./provider-runtime";
 import {
-  createProjectPiRuntime,
-  hasProjectPiMagpieProvider,
-  openProjectPiCredentialStore,
-  readProjectPiBuiltinProviderIds,
+  createPiProviderRuntime,
+  openPiProviderCredentialStore,
+  readPiBuiltinProviderIds,
   sanitizeCredentialSummary,
   sanitizeProviderStatus,
 } from "./provider-runtime";
 
-type ProjectInput = { projectId: string };
+type ProviderContext = { userId: string; requestId: string };
 
-async function reservedProviderIds(projectId: string): Promise<Set<string>> {
-  const builtin = await readProjectPiBuiltinProviderIds();
+async function reservedProviderIds(): Promise<Set<string>> {
+  const builtin = await readPiBuiltinProviderIds();
   const reserved = new Set(builtin);
-  if (await hasProjectPiMagpieProvider(projectId)) reserved.add("magpie");
+  reserved.add("magpie");
   return reserved;
 }
 
@@ -62,14 +59,10 @@ async function readCredential(
   }
 }
 
-async function buildState(
-  projectId: string,
-  ctx: ProjectContext,
-  base: PiBaseRuntime,
-): Promise<ProjectPiState> {
-  const inspect = inspectProjectPiModelsConfig(projectId, ctx);
+async function buildState(userId: string, base: PiBaseRuntime): Promise<PiProviderState> {
+  const inspect = inspectPiProviderModelsConfig(userId);
   const reserved = new Set(base.builtinProviderIds);
-  if (await hasProjectPiMagpieProvider(projectId)) reserved.add("magpie");
+  reserved.add("magpie");
   const storedIds = await storedCredentialIds(base.credentials);
   const builtinIds = new Set(base.builtinProviderIds);
 
@@ -135,8 +128,8 @@ async function buildState(
   const runtimeError = base.runtime.getError?.();
   const warning =
     inspect.warning ??
-    (runtimeError ? "Pi 模型配置存在错误，请检查当前 Project 的 models.json。" : undefined);
-  return projectPiStateSchema.parse({
+    (runtimeError ? "Pi 模型配置存在错误，请检查当前账号的 models.json。" : undefined);
+  return piProviderStateSchema.parse({
     state: "ready",
     providers,
     customProviders,
@@ -144,36 +137,34 @@ async function buildState(
   });
 }
 
-export async function listProjectPiState(
-  input: ProjectInput,
-  ctx: ProjectContext,
-): Promise<ProjectPiState> {
-  getProjectProfile(input.projectId, ctx);
+export async function listPiProviderState(
+  _input: Record<string, never>,
+  ctx: ProviderContext,
+): Promise<PiProviderState> {
   let base: PiBaseRuntime;
   try {
-    base = await createProjectPiRuntime(input.projectId);
+    base = await createPiProviderRuntime(ctx.userId);
   } catch {
-    return projectPiStateSchema.parse({
+    return piProviderStateSchema.parse({
       state: "unavailable",
       message: "当前宿主无法加载 Pi 运行时。",
     });
   }
   try {
-    return await buildState(input.projectId, ctx, base);
+    return await buildState(ctx.userId, base);
   } finally {
     await base.runtime.dispose().catch(() => undefined);
   }
 }
 
-export async function logoutProjectPiProvider(
-  input: { projectId: string; providerId: string },
-  ctx: ProjectContext,
-): Promise<ProjectPiState> {
-  getProjectProfile(input.projectId, ctx);
-  const base = await createProjectPiRuntime(input.projectId, { writableAuth: true });
+export async function logoutPiProvider(
+  input: { providerId: string },
+  ctx: ProviderContext,
+): Promise<PiProviderState> {
+  const base = await createPiProviderRuntime(ctx.userId, { writableAuth: true });
   try {
     const provider = base.runtime.getProvider(input.providerId);
-    if (!provider) throw new ProjectPiError("not_found", "Provider 不存在。");
+    if (!provider) throw new PiProviderError("not_found", "Provider 不存在。");
     const existing = await readCredential(base.credentials, input.providerId);
     if (existing) {
       await base.runtime.logout(input.providerId);
@@ -184,21 +175,20 @@ export async function logoutProjectPiProvider(
         // 凭据已删除；状态展示仍可从只读运行时重建。
       }
     }
-    return await buildState(input.projectId, ctx, base);
+    return await buildState(ctx.userId, base);
   } finally {
     await base.runtime.dispose().catch(() => undefined);
   }
 }
 
-export async function validateProjectPiProvider(
-  input: { projectId: string; providerId: string },
-  ctx: ProjectContext,
+export async function validatePiProvider(
+  input: { providerId: string },
+  ctx: ProviderContext,
 ): Promise<PiProviderValidation> {
-  getProjectProfile(input.projectId, ctx);
-  const base = await createProjectPiRuntime(input.projectId);
+  const base = await createPiProviderRuntime(ctx.userId);
   try {
     const provider = base.runtime.getProvider(input.providerId);
-    if (!provider) throw new ProjectPiError("not_found", "Provider 不存在。");
+    if (!provider) throw new PiProviderError("not_found", "Provider 不存在。");
     const status = sanitizeProviderStatus(base.runtime.getProviderAuthStatus(input.providerId));
     const credential = sanitizeCredentialSummary(
       await readCredential(base.credentials, input.providerId),
@@ -225,47 +215,45 @@ function credentialHasApiKey(credential: PiCredentialLike | undefined): boolean 
   );
 }
 
-export async function fetchProjectPiCustomProviderModels(
-  input: FetchProjectPiModelsData,
-  ctx: ProjectContext,
+export async function fetchPiCustomProviderModels(
+  input: FetchPiCustomProviderModelsData,
+  ctx: ProviderContext,
 ): Promise<PiFetchedModel[]> {
-  getProjectProfile(input.projectId, ctx);
   let apiKey = input.apiKey?.trim();
   if (!apiKey && input.providerId) {
-    const reserved = await reservedProviderIds(input.projectId);
-    const inspect = inspectProjectPiModelsConfig(input.projectId, ctx);
+    const reserved = await reservedProviderIds();
+    const inspect = inspectPiProviderModelsConfig(ctx.userId);
     const customProvider = listStoredCustomProviders(inspect.providers, reserved).some(
       (provider) => provider.id === input.providerId,
     );
     if (!customProvider) {
-      throw new ProjectPiError(
+      throw new PiProviderError(
         "validation_failed",
         "自定义 Provider 不存在，无法使用已保存的 API Key。",
       );
     }
-    const credentials = await openProjectPiCredentialStore(input.projectId, { writable: false });
+    const credentials = await openPiProviderCredentialStore(ctx.userId, { writable: false });
     const stored = await readCredential(credentials, input.providerId);
     if (credentialHasApiKey(stored) && typeof stored?.key === "string") apiKey = stored.key;
   }
   if (!apiKey) {
-    throw new ProjectPiError("validation_failed", "请先填写 API Key 再获取模型。");
+    throw new PiProviderError("validation_failed", "请先填写 API Key 再获取模型。");
   }
   return discoverProviderModels({ api: input.api, baseUrl: input.baseUrl, apiKey });
 }
 
-export async function saveProjectPiCustomProvider(
-  input: SaveProjectPiCustomProviderData,
-  ctx: ProjectContext,
-): Promise<ProjectPiState> {
-  getProjectProfile(input.projectId, ctx);
-  const reserved = await reservedProviderIds(input.projectId);
-  const current = readProjectPiModelsConfig(input.projectId, ctx);
+export async function savePiCustomProvider(
+  input: SavePiCustomProviderData,
+  ctx: ProviderContext,
+): Promise<PiProviderState> {
+  const reserved = await reservedProviderIds();
+  const current = readPiProviderModelsConfig(ctx.userId);
   const built = buildCustomProviderEntry(input, current, reserved);
-  const credentials = await openProjectPiCredentialStore(input.projectId, { writable: true });
+  const credentials = await openPiProviderCredentialStore(ctx.userId, { writable: true });
   const previousCredential = await readCredential(credentials, built.providerId);
   const apiKey = input.apiKey?.trim();
   if (!apiKey && !credentialHasApiKey(previousCredential)) {
-    throw new ProjectPiError(
+    throw new PiProviderError(
       "validation_failed",
       input.previousProviderId
         ? "这个自定义 Provider 还没有保存 API Key，请填写 API Key。"
@@ -273,47 +261,46 @@ export async function saveProjectPiCustomProvider(
     );
   }
   const next = withCustomProvider(current, built.providerId, built.entry);
-  writeProjectPiModelsConfig(input.projectId, ctx, next);
+  writePiProviderModelsConfig(ctx.userId, next);
   if (apiKey) {
     try {
       await credentials.modify(built.providerId, async () => ({ type: "api_key", key: apiKey }));
     } catch {
       try {
-        writeProjectPiModelsConfig(input.projectId, ctx, current);
+        writePiProviderModelsConfig(ctx.userId, current);
       } catch {
         // 回滚失败时仍把原始保存错误报给用户，避免把凭据细节带出。
       }
-      throw new ProjectPiError("internal", "保存 Project API Key 失败，请重试。");
+      throw new PiProviderError("internal", "保存账号 API Key 失败，请重试。");
     }
   }
-  return listProjectPiState({ projectId: input.projectId }, ctx);
+  return listPiProviderState({}, ctx);
 }
 
-export async function removeProjectPiCustomProvider(
-  input: { projectId: string; providerId: string },
-  ctx: ProjectContext,
-): Promise<ProjectPiState> {
-  getProjectProfile(input.projectId, ctx);
-  const reserved = await reservedProviderIds(input.projectId);
-  const current = readProjectPiModelsConfig(input.projectId, ctx);
+export async function removePiCustomProvider(
+  input: { providerId: string },
+  ctx: ProviderContext,
+): Promise<PiProviderState> {
+  const reserved = await reservedProviderIds();
+  const current = readPiProviderModelsConfig(ctx.userId);
   if (reserved.has(input.providerId) || current.providers[input.providerId] === undefined) {
-    throw new ProjectPiError("not_found", "自定义 Provider 不存在。");
+    throw new PiProviderError("not_found", "自定义 Provider 不存在。");
   }
   const next = withoutCustomProvider(current, input.providerId);
-  writeProjectPiModelsConfig(input.projectId, ctx, next);
-  const credentials = await openProjectPiCredentialStore(input.projectId, { writable: true });
+  writePiProviderModelsConfig(ctx.userId, next);
+  const credentials = await openPiProviderCredentialStore(ctx.userId, { writable: true });
   const existing = await readCredential(credentials, input.providerId);
   if (existing) {
     try {
       await credentials.delete(input.providerId);
     } catch {
       try {
-        writeProjectPiModelsConfig(input.projectId, ctx, current);
+        writePiProviderModelsConfig(ctx.userId, current);
       } catch {
         // 同保存路径：保留可读的原始错误。
       }
-      throw new ProjectPiError("internal", "删除 Project API Key 失败，请重试。");
+      throw new PiProviderError("internal", "删除账号 API Key 失败，请重试。");
     }
   }
-  return listProjectPiState({ projectId: input.projectId }, ctx);
+  return listPiProviderState({}, ctx);
 }

@@ -70,10 +70,10 @@ const address = server.address();
 if (!address || typeof address === "string") throw new Error("missing loopback port");
 const port = address.port;
 function writeProfileConfig(projectId: string) {
-  const profileDir = join(process.env.SPROUT_PI_DATA_DIR!, "projects", projectId, "profile");
-  mkdirSync(profileDir, { recursive: true });
+  const providerDir = join(process.env.SPROUT_PI_DATA_DIR!, "users", ctx.userId, "provider");
+  mkdirSync(providerDir, { recursive: true, mode: 0o700 });
   writeFileSync(
-    join(profileDir, "models.json"),
+    join(providerDir, "models.json"),
     JSON.stringify({
       providers: {
         "watch-local": {
@@ -96,6 +96,9 @@ function writeProfileConfig(projectId: string) {
       },
     }),
   );
+  writeFileSync(join(providerDir, "auth.json"), "{}");
+  const profileDir = join(process.env.SPROUT_PI_DATA_DIR!, "projects", projectId, "profile");
+  mkdirSync(profileDir, { recursive: true });
   writeFileSync(
     join(profileDir, "settings.json"),
     JSON.stringify({
@@ -104,7 +107,17 @@ function writeProfileConfig(projectId: string) {
       defaultThinkingLevel: "off",
     }),
   );
-  writeFileSync(join(profileDir, "auth.json"), "{}");
+  // 旧 Project profile 的 models/auth 必须被忽略。
+  writeFileSync(
+    join(profileDir, "models.json"),
+    JSON.stringify({
+      providers: { "project-legacy": { baseUrl: "http://127.0.0.1:1/v1", models: [] } },
+    }),
+  );
+  writeFileSync(
+    join(profileDir, "auth.json"),
+    JSON.stringify({ "project-legacy": { type: "api_key", key: "legacy-key" } }),
+  );
 }
 mkdirSync(join(agentDir, "extensions"));
 writeFileSync(

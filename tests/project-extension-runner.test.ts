@@ -81,6 +81,7 @@ async function openSide(side: "chat" | "working", options: { projectMcpConfigPat
         cwd: directory,
         agentDir: fixture.agentDir,
         profileDir: fixture.profileDir,
+        providerDir: fixture.profileDir,
         extensionPath: join(root, "pi/sprout-extension.ts"),
         purpose: side === "chat" ? "assistant" : "worker",
         situation: side === "chat" ? undefined : { kind: "dm_worker" },
