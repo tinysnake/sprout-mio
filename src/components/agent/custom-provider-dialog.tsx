@@ -162,12 +162,13 @@ export function CustomProviderDialog({
       form.models
         .map((model, index) => ({ model, index }))
         .filter(
-          ({ model }) =>
+          ({ model, index }) =>
+            index === editingModelIndex ||
             !modelQuery.trim() ||
             fuzzySubsequenceMatch(modelQuery, model.id) ||
             fuzzySubsequenceMatch(modelQuery, model.name),
         ),
-    [form.models, modelQuery],
+    [editingModelIndex, form.models, modelQuery],
   );
   const selectedModels = form.models.filter((model) => model.selected);
   const selectedCount = selectedModels.length;
