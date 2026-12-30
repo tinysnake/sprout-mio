@@ -152,8 +152,6 @@ async function open(config) {
   if (missing.length > 0) throw new Error(`open 命令缺少字段：${missing.join(", ")}`);
   if (config.resources?.kind !== "enabled" && config.resources?.kind !== "disabled")
     throw new Error(`open 命令的 resources.kind 非法：${JSON.stringify(config.resources)}`);
-  // native pi-magpie 的配置钉在本次打开的 Project profile 上；账号 providerDir 只放凭据与模型。
-  process.env.PI_MAGPIE_CONFIG = join(config.profileDir, "pi-magpie.json");
   const { root, sdk, runtime, model, thinking } = await createPiModelRuntime(config);
   mkdirSync(config.cwd, { recursive: true, mode: 0o700 });
   mkdirSync(config.sessionDirectory, { recursive: true, mode: 0o700 });
@@ -1167,7 +1165,6 @@ input.on("line", (raw) => {
         "open 命令",
         "找不到 Pi SDK",
         "Agent profile 或 Pi",
-        "magpie 需要",
         "指定的 Pi model",
         "Pi provider",
         "Pi 不支持",

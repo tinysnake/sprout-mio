@@ -192,25 +192,25 @@ describe("Agent 模型契约", () => {
 
   it("模型选项要求非空完整值，efforts 必须是合法档位", () => {
     const option = {
-      value: "magpie/auto/deepseek-v4.1-flash",
+      value: "demo/auto/deepseek-v4.1-flash",
       efforts: ["low", "high", "max"],
     };
     expect(agentModelOptionSchema.parse(option)).toEqual(option);
     expect(agentModelOptionSchema.safeParse({ value: "", efforts: [] }).success).toBe(false);
-    expect(
-      agentModelOptionSchema.safeParse({ value: "magpie/x", efforts: ["turbo"] }).success,
-    ).toBe(false);
+    expect(agentModelOptionSchema.safeParse({ value: "demo/x", efforts: ["turbo"] }).success).toBe(
+      false,
+    );
   });
 
   it("模型目录状态是 ready 或 unavailable 的判别联合", () => {
     expect(
       agentModelCatalogStateSchema.parse({
         state: "ready",
-        models: [{ value: "magpie/auto/hy4-flash", efforts: ["high"] }],
+        models: [{ value: "demo/auto/hy4-flash", efforts: ["high"] }],
       }),
     ).toEqual({
       state: "ready",
-      models: [{ value: "magpie/auto/hy4-flash", efforts: ["high"] }],
+      models: [{ value: "demo/auto/hy4-flash", efforts: ["high"] }],
     });
     expect(agentModelCatalogStateSchema.parse({ state: "unavailable" })).toEqual({
       state: "unavailable",
@@ -220,8 +220,8 @@ describe("Agent 模型契约", () => {
   });
 
   it("测试模型输入修剪并限制长度，结果只含 available 布尔值", () => {
-    expect(testAgentModelInput.parse({ model: "  magpie/auto/hy4-flash  " })).toEqual({
-      model: "magpie/auto/hy4-flash",
+    expect(testAgentModelInput.parse({ model: "  demo/auto/hy4-flash  " })).toEqual({
+      model: "demo/auto/hy4-flash",
     });
     expect(testAgentModelInput.safeParse({ model: "   " }).success).toBe(false);
     expect(testAgentModelInput.safeParse({ model: "a".repeat(201) }).success).toBe(false);

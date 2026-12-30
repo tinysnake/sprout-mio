@@ -186,7 +186,7 @@ export async function startModelFixture({
   const agentDir = join(privateDir, "model-fixture-agent");
   const profileDir = join(privateDir, "model-fixture-profile");
   const providerFiles = ["models.json", "auth.json", "models-store.json"];
-  const projectFiles = ["settings.json", "pi-magpie.json"];
+  const projectFiles = ["settings.json"];
   const states = new Map(
     Object.values(fixtureModels).map((model) => [
       model,

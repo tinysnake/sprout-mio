@@ -53,8 +53,7 @@ const waitForEvent = async (sink, prefix, timeoutMs = 60_000) => {
 };
 
 // --- 0. what the bare factory resolves to -----------------------------------
-// Recorded, not asserted: the CLI resolves defaultProvider=magpie, the bare SDK
-// factory does not load the extension that registers that provider.
+// Recorded, not asserted: the bare SDK factory may resolve a different default provider.
 const bareEvents = [];
 const bare = await createAgentSession({ cwd, sessionManager: SessionManager.inMemory() });
 buffered(bare.session, bareEvents);
@@ -86,7 +85,6 @@ await runtime.refresh({ allowNetwork: false });
 const model = runtime.getModel("deepseek", "deepseek-flash");
 summary.runtimeModel = model ? `${model.provider}/${model.id}` : null;
 summary.runtimeAuthConfigured = runtime.hasConfiguredAuth("deepseek");
-summary.runtimeHasMagpie = runtime.getModel("magpie", "group/auto-deepseek-v4-1-flash") !== undefined;
 
 // --- 1. create, prompt, inherit credentials ---------------------------------
 const events1 = [];

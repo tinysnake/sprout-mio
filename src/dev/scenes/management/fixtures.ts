@@ -68,7 +68,7 @@ export const demoProfiles: AgentProfile[] = [
     purpose: "worker",
     chatSideEnabled: false,
     chatSideAssistant: false,
-    model: "magpie/auto/deepseek-v4.1-flash",
+    model: "demo/auto/deepseek-v4.1-flash",
     effort: "high",
     createdBy: "demo-human",
     createdAt: "2026-10-05T09:00:00.000Z",
@@ -78,11 +78,11 @@ export const demoProfiles: AgentProfile[] = [
 
 /** 演示用 Pi 模型目录：值与真实宿主一样使用完整的 provider/id。 */
 export const demoAgentModels: AgentModelOption[] = [
-  { value: "magpie/auto/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
-  { value: "magpie/auto/gpt-6-luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { value: "magpie/group/auto-gpt-6-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
-  { value: "magpie/auto/hy4-flash", efforts: ["high"] },
-  { value: "magpie/auto/mimo-v2.6-flash", efforts: ["off", "minimal", "low", "medium", "high"] },
+  { value: "demo/auto/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
+  { value: "demo/auto/gpt-6-luna", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "demo/group/auto-gpt-6-sol", efforts: ["low", "medium", "high", "xhigh", "max"] },
+  { value: "demo/auto/hy4-flash", efforts: ["high"] },
+  { value: "demo/auto/mimo-v2.6-flash", efforts: ["off", "minimal", "low", "medium", "high"] },
   { value: "openai/gpt-4.1-mini", efforts: ["off"] },
 ];
 

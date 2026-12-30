@@ -13,7 +13,6 @@ P0-d 最小实验：用本机真实 Pi 验证 Sprout 宿主直接管理 Pi 的�
 | --- | --- |
 | Pi | 自动解析 `~/.pi/agent/install/releases` 下最新的有效 release（记录时为 1.3.0） |
 | Node | v26.11.1（`/opt/homebrew/bin/node`） |
-| 默认 provider / model | `magpie` / `group/auto-deepseek-v4-1-flash`（自定义 gateway provider，由 `pi-magpie` extension 注册） |
 | 参考的原 Sprout commit | `5b48a53b385ee8a4c0fff219954c6244506b0b9f`（`src/engine/pi-host.ts`、`src/engine/pi-host-runner.mjs`） |
 
 ## 重放 a 与 d

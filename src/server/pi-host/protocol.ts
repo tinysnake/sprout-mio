@@ -31,7 +31,7 @@ export type OpenSession = {
   cwd: string;
   /** 宿主 Pi agentDir：只提供全局安装的 Pi SDK/version。 */
   agentDir: string;
-  /** Project Pi profile：settings/pi-magpie/扩展、skills 与 prompts。 */
+  /** Project Pi profile：settings、扩展、skills 与 prompts。 */
   profileDir: string;
   /** 当前账号的 Pi provider 目录：auth.json、models.json 与 models-store.json。 */
   providerDir: string;
