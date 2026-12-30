@@ -59,6 +59,15 @@ launchd_installed() {
   root="$(plutil -extract EnvironmentVariables.SPROUT_RUNTIME_ROOT raw -o - "$plist" 2>/dev/null || true)"
   [[ "$root" == "$(runtime_root)" ]]
 }
+systemd_unit() {
+  printf 'sprout-%s-%s.service\n' "$1" "$(credential_hash "$(runtime_root)" | cut -c1-8)"
+}
+systemd_installed() {
+  [[ "$(uname -s)" == "Linux" ]] || return 1
+  command -v systemd-run >/dev/null 2>&1 || return 1
+  command -v systemctl >/dev/null 2>&1 || return 1
+  systemctl --user show-environment >/dev/null 2>&1
+}
 
 state_dir() {
   local dir
