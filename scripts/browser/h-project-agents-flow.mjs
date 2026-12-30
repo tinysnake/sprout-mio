@@ -558,6 +558,35 @@ await check("back_forward_keep_target_and_project_context", async () => {
   );
 });
 
+await check("agent_model_input_after_profile_navigation", async () => {
+  await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-item-name"]', { timeout: 20000 });
+  await page.click(`[data-testid="agent-item-name"] >> text=${agentName}`);
+  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
+  if (await page.locator('[data-testid="agent-edit-model-clear"]').count()) {
+    await page.click('[data-testid="agent-edit-model-clear"]');
+  }
+  await page.click('[data-testid="agent-edit-model"]');
+  await page.locator('[data-testid="agent-edit-model"]').pressSequentially("agent-a-model", {
+    delay: 10,
+  });
+  const valueA = await page.inputValue('[data-testid="agent-edit-model"]');
+  await page.click('[data-testid="agent-detail-back-to-agents"]');
+  await page.waitForURL((url) => url.pathname === "/agents", { timeout: 20000 });
+  await page.getByTestId("agent-item-name").filter({ hasText: "Lulu" }).first().click();
+  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
+  await page.click('[data-testid="agent-edit-model"]');
+  await page.locator('[data-testid="agent-edit-model"]').pressSequentially("agent-b-model", {
+    delay: 10,
+  });
+  const valueB = await page.inputValue('[data-testid="agent-edit-model"]');
+  record(
+    "agent_model_input_after_profile_navigation",
+    valueA === "agent-a-model" && valueB === "agent-b-model",
+    `A 输入 ${JSON.stringify(valueA)}，返回后进入 B 再输入 ${JSON.stringify(valueB)}`,
+  );
+});
+
 await check("missing_project_settings_shows_not_found", async () => {
   await page.goto(`${BASE}/projects/prj_00000000/settings`, {
     waitUntil: "domcontentloaded",
