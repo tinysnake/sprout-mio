@@ -250,6 +250,7 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
   const [profiles, setProfiles] = useState<AgentProfile[]>(demoProfiles);
   const [fail, setFail] = useState(false);
   const [catalogFail, setCatalogFail] = useState(false);
+  const [catalogError, setCatalogError] = useState(false);
   const [status, setStatus] = useState("");
   const profile = agentProfileId
     ? profiles.find((item) => item.id === agentProfileId)
@@ -355,11 +356,15 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
           />
         </SettingsSection>
         <AgentProfileEditor
-          key={`${profile.id}-${catalogFail ? "catalog-unavailable" : "catalog-ready"}`}
+          key={`${profile.id}-${catalogError ? "catalog-error" : catalogFail ? "catalog-unavailable" : "catalog-ready"}`}
           profile={profile}
-          initialCatalog={demoSuccess(
-            catalogFail ? ({ state: "unavailable" } as const) : demoAgentCatalogState,
-          )}
+          initialCatalog={
+            catalogError
+              ? demoFailure("internal", "演示：模型列表加载失败。")
+              : demoSuccess(
+                  catalogFail ? ({ state: "unavailable" } as const) : demoAgentCatalogState,
+                )
+          }
           loadModels={loadModels}
           testModel={testModel}
           submit={submit}
@@ -375,6 +380,15 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
             onChange={(event) => setCatalogFail(event.target.checked)}
           />
           模拟模型列表不可用
+        </label>
+        <label className="mt-2 flex items-center gap-2">
+          <input
+            type="checkbox"
+            checked={catalogError}
+            data-testid="scene-catalog-error"
+            onChange={(event) => setCatalogError(event.target.checked)}
+          />
+          模拟模型列表加载失败
         </label>
         <label className="mt-2 flex items-center gap-2">
           切换 profile

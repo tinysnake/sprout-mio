@@ -561,7 +561,7 @@ await check("agent_model_test_feedback_timing_and_pending", async () => {
 
 await check("agent_model_catalog_failure_and_retry", async () => {
   const { context, page, errors } = await open({ scene: "agent-detail" });
-  await test(page, "scene-catalog-fail").check();
+  await test(page, "scene-catalog-error").check();
   const model = test(page, "agent-edit-model");
   await model.waitFor();
   await model.scrollIntoViewIfNeeded();
@@ -605,7 +605,7 @@ await check("agent_model_catalog_failure_and_retry", async () => {
 
   record(
     "agent_model_catalog_failure_and_retry",
-    /模型列表暂不可用，可直接输入/.test(unavailableText) &&
+    /模型列表加载失败/.test(unavailableText) &&
       /重试/.test(unavailableText) &&
       /正在加载模型列表…/.test(loadingText) &&
       /模型列表加载失败/.test(failedRetryText) &&
