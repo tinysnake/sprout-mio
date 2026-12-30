@@ -70,6 +70,7 @@ const gitRemote = "https://example.test/acme/repo.git";
 const defaultBranch = "develop";
 const pathOf = () => new URL(page.url()).pathname;
 let project = {};
+let providerUiReady = false;
 
 const auth = resolveAuthCredentials({ email, password, name: "P2-H 验收" });
 
@@ -179,6 +180,7 @@ await check("agents_page_shows_provider_section", async () => {
       text: section?.textContent ?? "",
     };
   });
+  providerUiReady = providerSection.ready;
   await shot(page, "p2-h-agents-providers");
   record(
     "agents_page_shows_provider_section",
@@ -186,6 +188,107 @@ await check("agents_page_shows_provider_section", async () => {
       !providerSection.loadError &&
       (providerSection.ready || providerSection.text.includes("当前宿主无法加载")),
     `Agents 页面模型供应商区块：${JSON.stringify(providerSection.heading)}，ready=${providerSection.ready}`,
+  );
+});
+
+await check("custom_provider_model_edit_keeps_row_visible", async () => {
+  if (!providerUiReady) {
+    record(
+      "custom_provider_model_edit_keeps_row_visible",
+      true,
+      "当前宿主无法加载模型供应商，跳过该 UI 回归（后端思考档位测试仍运行）",
+    );
+    return;
+  }
+  await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-providers-section"]', { timeout: 20000 });
+  await page.waitForFunction(
+    () => {
+      const section = document.querySelector('[data-testid="agent-providers-section"]');
+      return Boolean(section?.querySelector('[data-testid="agent-providers-providers"]'));
+    },
+    undefined,
+    { timeout: 20000 },
+  );
+  await page.click('[data-testid="agent-providers-add-provider"]');
+  await page.click('[data-testid="agent-providers-add-custom"]');
+  await page.waitForSelector('[data-testid="pi-custom-provider-dialog"]', { timeout: 20000 });
+  await page.fill('[data-testid="pi-custom-provider-id-input"]', "filter-edit-provider");
+  await page.fill('[data-testid="pi-custom-provider-name-input"]', "Filter Edit Provider");
+  await page.fill('[data-testid="pi-custom-provider-url-input"]', "http://example.test/v1");
+  await page.fill('[data-testid="pi-custom-provider-key-input"]', "sk-test-value");
+  await page.click('[data-testid="pi-custom-model-add"]');
+  const modelIdInput = page.locator('[data-testid="pi-custom-model-id-0"]');
+  await modelIdInput.pressSequentially("alpha-model", { delay: 5 });
+  await page.click('[data-testid="pi-custom-model-done"]');
+  await page.click('[data-testid="pi-custom-model-adjust"]');
+  await page.fill('[data-testid="pi-custom-model-search"]', "alpha-model");
+  await page.click('[data-testid="pi-custom-model-edit-0"]');
+  const editInput = page.locator('[data-testid="pi-custom-model-id-0"]');
+  await editInput.click();
+  await page.keyboard.press("Control+A");
+  await editInput.pressSequentially("beta-model", { delay: 10 });
+  const editedId = await editInput.inputValue();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  record(
+    "custom_provider_model_edit_keeps_row_visible",
+    editedId === "beta-model",
+    `筛选后编辑模型 ID 保持可见并可输入 ${JSON.stringify(editedId)}`,
+  );
+});
+
+await check("custom_provider_thinking_levels_roundtrip", async () => {
+  if (!providerUiReady) {
+    record(
+      "custom_provider_thinking_levels_roundtrip",
+      true,
+      "当前宿主无法加载模型供应商，跳过该 UI 回归（后端思考档位测试仍运行）",
+    );
+    return;
+  }
+  await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-providers-section"]', { timeout: 20000 });
+  await page.waitForFunction(
+    () => Boolean(document.querySelector('[data-testid="agent-providers-providers"]')),
+    undefined,
+    { timeout: 20000 },
+  );
+  await page.click('[data-testid="agent-providers-add-provider"]');
+  await page.click('[data-testid="agent-providers-add-custom"]');
+  await page.waitForSelector('[data-testid="pi-custom-provider-dialog"]', { timeout: 20000 });
+  await page.fill('[data-testid="pi-custom-provider-id-input"]', "thinking-provider");
+  await page.fill('[data-testid="pi-custom-provider-name-input"]', "Thinking Provider");
+  await page.fill('[data-testid="pi-custom-provider-url-input"]', "http://example.test/v1");
+  await page.fill('[data-testid="pi-custom-provider-key-input"]', "sk-test-value");
+  await page.click('[data-testid="pi-custom-model-add"]');
+  await page
+    .locator('[data-testid="pi-custom-model-id-0"]')
+    .pressSequentially("reasoning-model", { delay: 5 });
+  await page.check('[data-testid="pi-custom-model-reasoning-0"]');
+  await page
+    .locator('[data-testid="pi-custom-model-thinking-levels-0"]')
+    .pressSequentially("off, low, high", { delay: 5 });
+  await page.click('[data-testid="pi-custom-model-done"]');
+  await page.click('[data-testid="pi-custom-provider-save"]');
+  await page.waitForSelector('[data-testid="pi-custom-provider-card-thinking-provider"]', {
+    timeout: 20000,
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="pi-custom-provider-card-thinking-provider"]', {
+    timeout: 20000,
+  });
+  await page.click('[data-testid="pi-custom-provider-edit-thinking-provider"]');
+  await page.waitForSelector('[data-testid="pi-custom-provider-dialog"]', { timeout: 20000 });
+  await page.click('[data-testid="pi-custom-model-adjust"]');
+  await page.click('[data-testid="pi-custom-model-edit-0"]');
+  const reasoning = await page.isChecked('[data-testid="pi-custom-model-reasoning-0"]');
+  const levels = await page.inputValue('[data-testid="pi-custom-model-thinking-levels-0"]');
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  await shot(page, "p2-h-provider-thinking-levels");
+  record(
+    "custom_provider_thinking_levels_roundtrip",
+    reasoning && levels === "off, low, high",
+    `自定义模型思考档位保存并刷新后仍为 ${JSON.stringify(levels)}，reasoning=${reasoning}`,
   );
 });
 
@@ -361,7 +464,10 @@ await check("project_settings_has_no_models_tab", async () => {
 await check("agent_model_edit_without_project_context", async () => {
   await page.goto(`${BASE}/agents/${agentId}`, { waitUntil: "domcontentloaded" });
   await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
-  await page.fill('[data-testid="agent-edit-model"]', "browser-fixture/plain");
+  await page.click('[data-testid="agent-edit-model"]');
+  await page
+    .locator('[data-testid="agent-edit-model"]')
+    .pressSequentially("browser-fixture/plain", { delay: 5 });
   await page.click('[data-testid="agent-edit-save"]');
   await page.waitForSelector('[data-testid="agent-edit-saved"]', { timeout: 20000 });
   await page.reload({ waitUntil: "domcontentloaded" });
@@ -372,6 +478,53 @@ await check("agent_model_edit_without_project_context", async () => {
     "agent_model_edit_without_project_context",
     model === "browser-fixture/plain" && pathOf() === `/agents/${agentId}`,
     `无 Project 上下文编辑模型并刷新后保持 ${JSON.stringify(model)}`,
+  );
+});
+
+await check("agent_model_effort_options_from_custom_thinking_levels", async () => {
+  if (!providerUiReady) {
+    record(
+      "agent_model_effort_options_from_custom_thinking_levels",
+      true,
+      "当前宿主无法加载模型供应商，跳过该 UI 回归（后端思考档位测试仍运行）",
+    );
+    return;
+  }
+  await page.goto(`${BASE}/agents/${agentId}`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
+  await page.fill('[data-testid="agent-edit-model"]', "thinking-provider/reasoning-model");
+  const effortTrigger = page.locator('[data-testid="agent-edit-effort"]');
+  await page.waitForFunction(
+    () => {
+      const trigger = document.querySelector('[data-testid="agent-edit-effort"]');
+      return Boolean(trigger) && !trigger.disabled;
+    },
+    undefined,
+    { timeout: 20000 },
+  );
+  await effortTrigger.click();
+  await page.waitForSelector('[data-testid="agent-edit-effort-option"]', {
+    timeout: 20000,
+  });
+  const options = await page.$$eval('[data-testid="agent-edit-effort-option"]', (nodes) =>
+    nodes.map((node) => node.getAttribute("data-value")),
+  );
+  const expected = ["", "off", "low", "high"];
+  if (JSON.stringify(options) !== JSON.stringify(expected)) {
+    throw new Error(`思考强度选项不符: ${JSON.stringify(options)}`);
+  }
+  await page.click('[data-testid="agent-edit-effort-option"][data-value="high"]');
+  await page.click('[data-testid="agent-edit-save"]');
+  await page.waitForSelector('[data-testid="agent-edit-saved"]', { timeout: 20000 });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-edit-effort"]', { timeout: 20000 });
+  const model = await page.inputValue('[data-testid="agent-edit-model"]');
+  const effort = await effortTrigger.innerText();
+  await shot(page, "p2-h-agent-thinking-levels");
+  record(
+    "agent_model_effort_options_from_custom_thinking_levels",
+    model === "thinking-provider/reasoning-model" && effort.trim() === "high",
+    `自定义 Provider 思考档位驱动 Agent 选项 ${JSON.stringify(options)}，刷新后 effort=${JSON.stringify(effort.trim())}`,
   );
 });
 
@@ -402,36 +555,6 @@ await check("back_forward_keep_target_and_project_context", async () => {
       chatsPath === `${projectPath}/chats` &&
       pathOf() === `${projectPath}/members`,
     `后退到 ${backPath}，前进与项目内前进后退经 ${chatsPath} 回到 ${pathOf()}`,
-  );
-});
-
-await check("custom_provider_model_edit_keeps_row_visible", async () => {
-  await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('[data-testid="agent-providers-section"]', { timeout: 20000 });
-  await page.click('[data-testid="agent-providers-add-provider"]');
-  await page.click('[data-testid="agent-providers-add-custom"]');
-  await page.waitForSelector('[data-testid="pi-custom-provider-dialog"]', { timeout: 20000 });
-  await page.fill('[data-testid="pi-custom-provider-id-input"]', "filter-edit-provider");
-  await page.fill('[data-testid="pi-custom-provider-name-input"]', "Filter Edit Provider");
-  await page.fill('[data-testid="pi-custom-provider-url-input"]', "http://example.test/v1");
-  await page.fill('[data-testid="pi-custom-provider-key-input"]', "sk-test-value");
-  await page.click('[data-testid="pi-custom-model-add"]');
-  const modelIdInput = page.locator('[data-testid="pi-custom-model-id-0"]');
-  await modelIdInput.pressSequentially("alpha-model", { delay: 5 });
-  await page.click('[data-testid="pi-custom-model-done"]');
-  await page.click('[data-testid="pi-custom-model-adjust"]');
-  await page.fill('[data-testid="pi-custom-model-search"]', "alpha-model");
-  await page.click('[data-testid="pi-custom-model-edit-0"]');
-  const editInput = page.locator('[data-testid="pi-custom-model-id-0"]');
-  await editInput.click();
-  await page.keyboard.press("Control+A");
-  await editInput.pressSequentially("beta-model", { delay: 10 });
-  const editedId = await editInput.inputValue();
-  await page.getByRole("button", { name: "取消", exact: true }).click();
-  record(
-    "custom_provider_model_edit_keeps_row_visible",
-    editedId === "beta-model",
-    `筛选后编辑模型 ID 保持可见并可输入 ${JSON.stringify(editedId)}`,
   );
 });
 
