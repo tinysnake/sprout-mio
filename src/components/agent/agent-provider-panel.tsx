@@ -638,7 +638,7 @@ export function AgentProvidersPanel() {
       }
     >
       {loading && listResult === null && (
-        <p className="text-xs text-muted-foreground">正在读取当前账号的 Pi 模型配置…</p>
+        <p className="text-xs text-muted-foreground">正在读取当前账号的模型供应商配置…</p>
       )}
 
       {listResult && !listResult.ok && (

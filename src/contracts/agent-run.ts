@@ -56,8 +56,10 @@ export type RunResourceSnapshot = {
   agentDir: string;
   /** 宿主 Pi agentDir：只提供全局安装的 Pi SDK/version。 */
   hostAgentDir: string;
-  /** 本轮 Project Pi profile 目录（settings/auth/models/扩展/prompts）；旧快照没有，读取侧按 projectId 回退。 */
+  /** 本轮 Project Pi profile 目录（settings/扩展/prompts）；旧快照没有，读取侧按 projectId 回退。 */
   profileDir?: string;
+  /** 本轮账号 Pi provider 目录（auth/models/models-store）；旧快照没有，读取侧按 Project 所有者回退。 */
+  providerDir?: string;
   skillPaths: string[];
   promptPaths: string[];
   skills: string[];
