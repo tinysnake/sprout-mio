@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { registerHooks, stripTypeScriptTypes } from "node:module";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -73,45 +73,49 @@ export async function readPiBuiltinProviderIds(agentDir) {
   return [...list];
 }
 
-/** 打开 Project profile 的 auth.json；writable 使用 SDK 文件锁与原子写，默认只读。 */
+/** 打开账号 provider 目录的 auth.json；writable 时才建目录并写文件，默认只读。 */
 export async function createPiProfileAuthStorage(config) {
   const agentDir = config?.agentDir;
-  const profileDir = config?.profileDir;
+  const providerDir = config?.providerDir;
   if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
-  if (typeof profileDir !== "string" || profileDir.length === 0)
-    throw new Error("缺少 Pi profileDir");
+  if (typeof providerDir !== "string" || providerDir.length === 0)
+    throw new Error("缺少 Pi providerDir");
   const root = sdkRoot(agentDir);
   const { AuthStorage, ReadOnlyAuthStorage } = await import(
     pathToFileURL(join(root, "dist", "core", "auth-storage.js")).href
   );
-  const authPath = join(profileDir, "auth.json");
-  return config?.writable === false
-    ? new ReadOnlyAuthStorage(authPath)
-    : AuthStorage.create(authPath);
+  const authPath = join(providerDir, "auth.json");
+  if (config?.writable === false) return new ReadOnlyAuthStorage(authPath);
+  mkdirSync(providerDir, { recursive: true, mode: 0o700 });
+  chmodSync(providerDir, 0o700);
+  return AuthStorage.create(authPath);
 }
 
-/** 构建 Project Pi 运行时；SDK 来自宿主 agentDir，配置与凭据来自 Project profileDir。 */
+/** 构建 Pi 运行时：SDK 来自宿主 agentDir，凭据/模型来自 providerDir，默认设置与 pi-magpie 来自 profileDir。 */
 export async function createPiModelBaseRuntime(config) {
   const agentDir = config?.agentDir;
   const profileDir = config?.profileDir;
+  const providerDir = config?.providerDir;
   if (typeof agentDir !== "string" || agentDir.length === 0) throw new Error("缺少 Pi agentDir");
   if (typeof profileDir !== "string" || profileDir.length === 0)
     throw new Error("缺少 Pi profileDir");
+  if (typeof providerDir !== "string" || providerDir.length === 0)
+    throw new Error("缺少 Pi providerDir");
   const root = sdkRoot(agentDir);
   const sdk = await import(pathToFileURL(join(root, "dist", "index.js")).href);
   const credentials = await createPiProfileAuthStorage({
     agentDir,
-    profileDir,
+    providerDir,
     writable: config?.authMode === "writable",
   });
   const builtinProviderIds = await readPiBuiltinProviderIds(agentDir);
   const runtime = await sdk.ModelRuntime.create({
     credentials,
-    modelsPath: existsSync(join(profileDir, "models.json"))
-      ? join(profileDir, "models.json")
+    modelsPath: existsSync(join(providerDir, "models.json"))
+      ? join(providerDir, "models.json")
       : null,
     modelsStore: {
-      read: async (provider) => jsonFile(join(profileDir, "models-store.json"), {})[provider],
+      read: async (provider) => jsonFile(join(providerDir, "models-store.json"), {})[provider],
       write: async () => {
         throw new Error("只读模型目录");
       },

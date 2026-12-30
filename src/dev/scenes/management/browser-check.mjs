@@ -561,7 +561,7 @@ await check("agent_model_test_feedback_timing_and_pending", async () => {
 
 await check("agent_model_catalog_failure_and_retry", async () => {
   const { context, page, errors } = await open({ scene: "agent-detail" });
-  await test(page, "scene-catalog-fail").check();
+  await test(page, "scene-catalog-error").check();
   const model = test(page, "agent-edit-model");
   await model.waitFor();
   await model.scrollIntoViewIfNeeded();
@@ -616,11 +616,11 @@ await check("agent_model_catalog_failure_and_retry", async () => {
   await context.close();
 });
 
-await check("agent_model_catalog_without_project_context", async () => {
+await check("agent_model_catalog_unavailable_keeps_manual_entry", async () => {
   const { context, page, errors } = await open({ scene: "agent-detail" });
+  await test(page, "scene-catalog-fail").check();
   const model = test(page, "agent-edit-model");
   await model.waitFor();
-  await test(page, "scene-catalog-no-project").check();
   await model.scrollIntoViewIfNeeded();
   await model.click();
   const popup = test(page, "agent-edit-model-popup");
@@ -630,17 +630,17 @@ await check("agent_model_catalog_without_project_context", async () => {
   await model.fill("magpie/auto/manual-model");
   const typed = await model.inputValue();
   const testDisabled = await test(page, "agent-edit-model-test").isDisabled();
-  await shot(page, "light-1440-agent-no-project-manual-model");
+  await shot(page, "light-1440-agent-catalog-unavailable-manual-model");
 
   record(
-    "agent_model_catalog_without_project_context",
-    /从 Project 成员页进入后可加载模型列表，也可直接输入/.test(unavailableText) &&
+    "agent_model_catalog_unavailable_keeps_manual_entry",
+    /模型列表暂不可用，可直接输入/.test(unavailableText) &&
       !/模型列表加载失败/.test(unavailableText) &&
       retryCount === 0 &&
       typed === "magpie/auto/manual-model" &&
       testDisabled &&
       errors.length === 0,
-    `无 Project 上下文提示手动输入，无重试按钮，输入保留=${typed === "magpie/auto/manual-model"}，测试按钮禁用=${testDisabled}；errors=${errors.length}`,
+    `模型列表不可用时提示手动输入，无重试按钮，输入保留=${typed === "magpie/auto/manual-model"}，测试按钮禁用=${testDisabled}；errors=${errors.length}`,
   );
   await context.close();
 });

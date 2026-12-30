@@ -122,6 +122,7 @@ async function request(
       cwd: directory,
       agentDir: fixture.agentDir,
       profileDir: fixture.profileDir,
+      providerDir: fixture.profileDir,
       extensionPath: join(root, "pi/sprout-extension.ts"),
       purpose: "worker",
       situation,

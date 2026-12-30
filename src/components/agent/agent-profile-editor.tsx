@@ -65,14 +65,11 @@ function sameDraft(left: AgentProfileDraft, right: AgentProfileDraft) {
   );
 }
 
-function catalogViewFromResult(
-  result: AppResult<AgentModelCatalogState>,
-  hasProjectContext: boolean,
-): AgentModelCatalogView {
+function catalogViewFromResult(result: AppResult<AgentModelCatalogState>): AgentModelCatalogView {
   if (result.ok && result.data.state === "ready") {
     return { status: "ready", models: result.data.models };
   }
-  if (!hasProjectContext && result.ok && result.data.state === "unavailable") {
+  if (result.ok && result.data.state === "unavailable") {
     return { status: "unavailable" };
   }
   return { status: "error" };
@@ -85,7 +82,6 @@ function catalogViewFromResult(
 export function AgentProfileEditor({
   profile,
   initialCatalog,
-  hasProjectContext,
   loadModels,
   testModel,
   submit,
@@ -93,7 +89,6 @@ export function AgentProfileEditor({
 }: {
   profile: AgentProfile;
   initialCatalog: AppResult<AgentModelCatalogState>;
-  hasProjectContext: boolean;
   loadModels: () => Promise<AppResult<AgentModelCatalogState>>;
   testModel: (model: string) => Promise<AppResult<AgentModelTestOutcome>>;
   submit: (draft: AgentProfileDraft) => Promise<AgentResult<AgentProfile>>;
@@ -107,7 +102,7 @@ export function AgentProfileEditor({
   const [error, setError] = useState<AppError | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [catalog, setCatalog] = useState<AgentModelCatalogView>(() =>
-    catalogViewFromResult(initialCatalog, hasProjectContext),
+    catalogViewFromResult(initialCatalog),
   );
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
@@ -169,7 +164,7 @@ export function AgentProfileEditor({
     try {
       const result = await loadModels();
       if (!mountedRef.current || catalogRequestRef.current !== token) return;
-      setCatalog(catalogViewFromResult(result, hasProjectContext));
+      setCatalog(catalogViewFromResult(result));
     } catch {
       if (!mountedRef.current || catalogRequestRef.current !== token) return;
       setCatalog({ status: "error" });
@@ -289,7 +284,7 @@ export function AgentProfileEditor({
               modelLabel="工作侧模型"
               effortLabel="工作侧思考强度"
               modelPlaceholder="使用默认"
-              modelHint="留空使用 Project 的 Pi profile 默认模型"
+              modelHint="留空使用 Project 默认模型"
               resetKey={resetKey}
               value={{ model: draft.workingModel, effort: draft.workingEffort }}
               initial={{ model: initial.workingModel, effort: initial.workingEffort }}

@@ -15,11 +15,10 @@ import { listAgentModelsFn } from "../../server/functions/agent-model";
 
 export const Route = createFileRoute("/_authed/agents/$agentProfileId")({
   validateSearch: agentDetailSearchSchema,
-  loaderDeps: ({ search }) => ({ projectId: search.fromProjectId ?? null }),
-  loader: async ({ params, deps }) => {
+  loader: async ({ params }) => {
     const [profile, models] = await Promise.all([
       getAgentProfileFn({ data: { agentProfileId: params.agentProfileId } }),
-      listAgentModelsFn({ data: deps.projectId ? { projectId: deps.projectId } : {} }),
+      listAgentModelsFn({ data: {} }),
     ]);
     return { profile, models };
   },
@@ -127,7 +126,6 @@ function AgentDetailPage() {
       <AgentEditForm
         profile={profile}
         initialCatalog={models}
-        projectId={search.fromProjectId}
         onSaved={() => void router.invalidate()}
       />
     </PageFrame>

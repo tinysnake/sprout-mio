@@ -9,15 +9,16 @@ try {
   const config = JSON.parse(readFileSync(0, "utf8"));
   if (typeof config?.agentDir !== "string" || config.agentDir.length === 0)
     throw new Error("缺少 Pi agentDir");
-  if (typeof config?.profileDir !== "string" || config.profileDir.length === 0)
-    throw new Error("缺少 Pi profileDir");
+  if (typeof config?.providerDir !== "string" || config.providerDir.length === 0)
+    throw new Error("缺少 Pi providerDir");
   const selected = typeof config.model === "string" ? config.model.trim() : "";
   if (!selected) {
     process.stdout.write(JSON.stringify({ available: false }) + "\n");
   } else {
     const base = await createPiModelBaseRuntime({
       agentDir: config.agentDir,
-      profileDir: config.profileDir,
+      profileDir: config.providerDir,
+      providerDir: config.providerDir,
     });
     runtime = base.runtime;
     const { provider, modelId } = resolvePiModelSource(selected, base.defaults);

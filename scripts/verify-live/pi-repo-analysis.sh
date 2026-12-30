@@ -25,11 +25,23 @@ const evidence = []
 const children = new Set()
 const delay = ms => new Promise(done => setTimeout(done, ms))
 const agentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), '.pi', 'agent')
-// 仅为 live 验证把宿主运行配置复制进 Project profile；产品路径不读取宿主配置，Phase 3 再提供导入。
+// 仅为 live 验证把宿主运行配置分别复制到当前账号 provider 与 Project profile。
+function seedProviderFiles(userId) {
+  const providerDir = join(environment.SPROUT_PI_DATA_DIR, 'users', userId, 'provider')
+  mkdirSync(providerDir, { recursive: true, mode: 0o700 })
+  chmodSync(providerDir, 0o700)
+  for (const file of ['auth.json', 'models.json', 'models-store.json']) {
+    const source = join(agentDir, file)
+    if (!existsSync(source)) continue
+    const target = join(providerDir, file)
+    copyFileSync(source, target)
+    chmodSync(target, 0o600)
+  }
+}
 function seedProjectProfile(projectId) {
   const profileDir = join(environment.SPROUT_PI_DATA_DIR, 'projects', projectId, 'profile')
   mkdirSync(profileDir, { recursive: true, mode: 0o700 })
-  for (const file of ['auth.json', 'models.json', 'settings.json', 'models-store.json', 'pi-magpie.json']) {
+  for (const file of ['settings.json', 'pi-magpie.json']) {
     const source = join(agentDir, file)
     if (!existsSync(source)) continue
     const target = join(profileDir, file)
@@ -198,6 +210,7 @@ try {
     const source = seedRemote('live-repo', { 'NOTES.md': marker, 'src/main.ts': 'export const MAIN = true;' })
     const remoteHead = git(['--git-dir', source.remote, 'rev-parse', 'refs/heads/main']).trim()
     const projectId = (await call('createProjectFn', { name: 'Live repo analysis' })).id
+    seedProviderFiles(userId)
     seedProjectProfile(projectId)
     const agentProfileId = (await call('createAgentProfileFn', { name: 'Live repo agent', persona: 'Reply concisely. Use tools when asked for repository content.', model, effort: 'off' })).id
     await call('addProjectMemberFn', { projectId, agentProfileId })

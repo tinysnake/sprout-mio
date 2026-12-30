@@ -19,7 +19,11 @@ import { resolve } from "node:path";
 import { ensurePiSessionDirectory, PiSessionProcess } from "./pi-host/process";
 import type { OpenSession } from "./pi-host/protocol";
 import { resolveSideRuntime } from "./pi-host/side-runtime";
-import { hostPiAgentDir, projectPiProfileDirectory } from "../lib/pi-instance-path";
+import {
+  hostPiAgentDir,
+  projectPiProfileDirectory,
+  userPiProviderDirectory,
+} from "../lib/pi-instance-path";
 import type { SchedulerClock } from "./scheduler";
 
 const realClock: SchedulerClock = {
@@ -92,6 +96,7 @@ async function buildSummaryOpenSession(job: SessionSummaryJob, now: number): Pro
     cwd: snapshot.cwd,
     agentDir: snapshot.resources?.hostAgentDir ?? hostPiAgentDir(),
     profileDir: snapshot.resources?.profileDir ?? projectPiProfileDirectory(job.projectId),
+    providerDir: snapshot.resources?.providerDir ?? userPiProviderDirectory(projectRow.createdBy),
     extensionPath: resolve("pi/sprout-extension.ts"),
     resources,
     ...(projectExtensions ? { projectExtensions: [...projectExtensions] } : {}),

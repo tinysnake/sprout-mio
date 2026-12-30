@@ -17,17 +17,17 @@ import type {
   PiCustomProvider,
   PiProvider,
   PiProviderValidation,
-  ProjectPiState,
-} from "../../contracts/project-pi";
-import type { ProjectPiResult } from "../../contracts/project-pi";
+  PiProviderState,
+} from "../../contracts/pi-provider";
+import type { PiProviderResult } from "../../contracts/pi-provider";
 import type { AppError } from "../../contracts/result";
 import { fuzzySubsequenceMatch } from "../../lib/fuzzy-match";
 import {
-  listProjectPiStateFn,
-  logoutProjectPiProviderFn,
-  removeProjectPiCustomProviderFn,
-  validateProjectPiProviderFn,
-} from "../../server/functions/project-pi";
+  listPiProviderStateFn,
+  logoutPiProviderFn,
+  removePiCustomProviderFn,
+  validatePiProviderFn,
+} from "../../server/functions/pi-provider";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Icon } from "../ui/icon";
@@ -35,8 +35,8 @@ import { Input } from "../ui/input";
 import { CustomProviderDialog } from "./custom-provider-dialog";
 import { PiLoginDialog } from "./pi-login-dialog";
 import { customProviderApiLabel } from "./pi-provider-api";
-import { ResultError } from "./result-error";
-import { SettingsSection } from "./settings-section";
+import { ResultError } from "../project/result-error";
+import { SettingsSection } from "../project/settings-section";
 
 type LoginTarget = { provider: PiProvider; authType: PiAuthType };
 type ValidationState =
@@ -137,8 +137,7 @@ function BuiltinProviderRow({
         )}
         {provider.status.configured && !provider.hasStoredCredential && (
           <p className={providerMetaClass}>
-            当前 Project 没有单独保存的登录凭据；凭据可能来自 Project
-            配置或宿主环境，本页不会读取或移除外部的密钥。
+            当前账号没有单独保存的登录凭据；凭据可能来自环境变量，本页不会读取或移除外部的密钥。
           </p>
         )}
         {validation?.status === "ok" && (
@@ -327,7 +326,7 @@ function AddProviderMenu({
     <Menu.FilterProvider filter={providerMenuFilter}>
       <Menu.Root>
         <Menu.Trigger
-          render={<Button type="button" size="sm" data-testid="project-models-add-provider" />}
+          render={<Button type="button" size="sm" data-testid="agent-providers-add-provider" />}
         >
           <Icon as={Plus} size={13} />
           添加 Provider
@@ -335,7 +334,7 @@ function AddProviderMenu({
         </Menu.Trigger>
         <Menu.Portal>
           <Menu.Positioner side="bottom" align="end" sideOffset={6} className="z-50">
-            <Menu.Popup data-testid="project-models-add-provider-menu" className={menuPopupClass}>
+            <Menu.Popup data-testid="agent-providers-add-provider-menu" className={menuPopupClass}>
               <div className="relative mb-1.5">
                 <Icon
                   as={Search}
@@ -345,7 +344,7 @@ function AddProviderMenu({
                 <Menu.Input
                   aria-label="搜索 Provider 名称或 ID"
                   placeholder="搜索 Provider 名称或 ID"
-                  data-testid="project-models-add-provider-search"
+                  data-testid="agent-providers-add-provider-search"
                   className={menuSearchClass}
                 />
               </div>
@@ -421,7 +420,7 @@ function AddProviderMenu({
                 )}
                 <Menu.Item
                   label={"自定义 Provider\ncustom"}
-                  data-testid="project-models-add-custom"
+                  data-testid="agent-providers-add-custom"
                   className={`${menuItemClass} mt-1`}
                   onClick={onAddCustom}
                 >
@@ -444,8 +443,8 @@ function AddProviderMenu({
   );
 }
 
-export function ProjectModelsPanel({ projectId }: { projectId: string }) {
-  const [listResult, setListResult] = useState<ProjectPiResult<ProjectPiState> | null>(null);
+export function AgentProvidersPanel() {
+  const [listResult, setListResult] = useState<PiProviderResult<PiProviderState> | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState<AppError | null>(null);
   const [providerQuery, setProviderQuery] = useState("");
@@ -468,7 +467,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
     setLoading(true);
     setActionError(null);
     try {
-      const result = await listProjectPiStateFn({ data: { projectId } });
+      const result = await listPiProviderStateFn({ data: {} });
       setListResult(result);
     } catch {
       setListResult({ ok: false, error: requestFailure(), requestId: "client" });
@@ -484,7 +483,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
     setListResult(null);
     void (async () => {
       try {
-        const result = await listProjectPiStateFn({ data: { projectId } });
+        const result = await listPiProviderStateFn({ data: {} });
         if (!cancelled) setListResult(result);
       } catch {
         if (!cancelled) setListResult({ ok: false, error: requestFailure(), requestId: "client" });
@@ -495,14 +494,14 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
     return () => {
       cancelled = true;
     };
-  }, [projectId]);
+  }, []);
 
   function openCustomDialog(provider: PiCustomProvider | null) {
     customKeyRef.current += 1;
     setCustomDialog({ provider, key: customKeyRef.current });
   }
 
-  function applyState(state: ProjectPiState) {
+  function applyState(state: PiProviderState) {
     setListResult({ ok: true, data: state, requestId: "client" });
     setActionError(null);
   }
@@ -511,7 +510,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
     setValidatingId(providerId);
     setActionError(null);
     try {
-      const result = await validateProjectPiProviderFn({ data: { projectId, providerId } });
+      const result = await validatePiProviderFn({ data: { providerId } });
       if (!result.ok) {
         setValidations((current) => ({
           ...current,
@@ -538,8 +537,8 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
     setLoggingOut(true);
     setLogoutError(null);
     try {
-      const result = await logoutProjectPiProviderFn({
-        data: { projectId, providerId: logoutTarget.id },
+      const result = await logoutPiProviderFn({
+        data: { providerId: logoutTarget.id },
       });
       if (!result.ok) {
         setLogoutError(result.error);
@@ -564,8 +563,8 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
     setRemoving(true);
     setRemoveError(null);
     try {
-      const result = await removeProjectPiCustomProviderFn({
-        data: { projectId, providerId: removeTarget.id },
+      const result = await removePiCustomProviderFn({
+        data: { providerId: removeTarget.id },
       });
       if (!result.ok) {
         setRemoveError(result.error);
@@ -611,10 +610,10 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
 
   return (
     <SettingsSection
-      title="Pi 模型"
-      description="管理当前 Project 的 Provider 登录与自定义模型。登录凭据写入当前 Project 的 Pi profile，不会修改宿主配置。"
-      testId="project-models-section"
-      divided={false}
+      title="模型供应商"
+      description="管理当前账号的模型供应商登录与自定义模型。登录凭据与模型配置写入当前账号目录，在所有 Project 中共享，不会修改宿主配置。"
+      testId="agent-providers-section"
+      className="mt-2"
       actions={
         <>
           <Button
@@ -623,7 +622,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
             size="sm"
             loading={loading}
             onClick={() => void load()}
-            data-testid="project-models-refresh"
+            data-testid="agent-providers-refresh"
           >
             <Icon as={RefreshCw} size={13} />
             刷新
@@ -639,11 +638,11 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
       }
     >
       {loading && listResult === null && (
-        <p className="text-xs text-muted-foreground">正在读取当前 Project 的 Pi 模型配置…</p>
+        <p className="text-xs text-muted-foreground">正在读取当前账号的模型供应商配置…</p>
       )}
 
       {listResult && !listResult.ok && (
-        <ResultError error={listResult.error} testId="project-models-load-error" />
+        <ResultError error={listResult.error} testId="agent-providers-load-error" />
       )}
 
       {unavailable && (
@@ -656,12 +655,13 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
         <div className="flex flex-col gap-5">
           <div
             role="note"
-            data-testid="project-models-isolation-note"
+            data-testid="agent-providers-isolation-note"
             className="flex gap-2.5 rounded-container border border-border bg-muted/30 px-4 py-3 text-xs leading-6"
           >
             <Icon as={KeyRound} size={15} className="mt-1 shrink-0 text-muted-foreground" />
             <p>
-              Provider 登录与自定义模型只作用于当前 Project。OAuth 回调由 Sprout
+              Provider 登录与自定义模型作用于当前账号，在所有 Project
+              中共享，不会修改宿主配置。OAuth 回调由 Sprout
               完成校验后交回登录对话框；密钥只显示掩码，取消登录不会保存凭据。
             </p>
           </div>
@@ -669,7 +669,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
           {ready.warning && (
             <div
               role="alert"
-              data-testid="project-models-warning"
+              data-testid="agent-providers-warning"
               className="flex gap-2.5 rounded-container border border-status-warning/40 bg-status-warning/5 px-4 py-3 text-xs leading-6"
             >
               <Icon as={AlertTriangle} size={15} className="mt-1 shrink-0 text-status-warning" />
@@ -677,9 +677,9 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
             </div>
           )}
 
-          {actionError && <ResultError error={actionError} testId="project-models-action-error" />}
+          {actionError && <ResultError error={actionError} testId="agent-providers-action-error" />}
 
-          <section data-testid="project-models-providers">
+          <section data-testid="agent-providers-providers">
             <div className="mb-2 flex flex-wrap items-center gap-2">
               {unifiedProviders.length > 0 && (
                 <div className="relative min-w-0 flex-1">
@@ -694,7 +694,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                     placeholder="搜索 Provider 名称或 ID"
                     aria-label="搜索 Provider 名称或 ID"
                     className="pl-8"
-                    data-testid="project-models-provider-search"
+                    data-testid="agent-providers-provider-search"
                   />
                 </div>
               )}
@@ -704,7 +704,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                   variant="ghost"
                   size="sm"
                   onClick={() => setProviderQuery("")}
-                  data-testid="project-models-provider-clear-search"
+                  data-testid="agent-providers-provider-clear-search"
                 >
                   清除
                 </Button>
@@ -713,7 +713,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                 className={`font-mono text-[11px] text-muted-foreground ${
                   unifiedProviders.length > 0 ? "" : "ml-auto"
                 }`}
-                data-testid="project-models-provider-count"
+                data-testid="agent-providers-provider-count"
               >
                 {unifiedProviders.length > 0 && providerQuery.trim()
                   ? `${filteredProviders.length} / ${unifiedProviders.length} 个 Provider`
@@ -722,14 +722,14 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
             </div>
             {unifiedProviders.length === 0 ? (
               <div
-                data-testid="project-models-empty"
+                data-testid="agent-providers-empty"
                 className="rounded-container border border-dashed border-border px-4 py-6 text-xs text-muted-foreground"
               >
                 还没有已连接的 Provider。使用「添加 Provider」添加内置 Provider 或自定义 Provider。
               </div>
             ) : filteredProviders.length === 0 ? (
               <div
-                data-testid="project-models-provider-search-empty"
+                data-testid="agent-providers-provider-search-empty"
                 className="flex flex-col items-center gap-2 rounded-container border border-dashed border-border px-4 py-6 text-xs text-muted-foreground"
               >
                 <p>没有匹配的 Provider。</p>
@@ -738,13 +738,13 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
                   variant="secondary"
                   size="sm"
                   onClick={() => setProviderQuery("")}
-                  data-testid="project-models-provider-search-reset"
+                  data-testid="agent-providers-provider-search-reset"
                 >
                   清除搜索
                 </Button>
               </div>
             ) : (
-              <ul className="flex flex-col" data-testid="project-models-provider-list">
+              <ul className="flex flex-col" data-testid="agent-providers-provider-list">
                 {filteredProviders.map((entry) => (
                   <li
                     key={`${entry.kind}:${entry.provider.id}`}
@@ -787,7 +787,6 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
       {loginTarget && (
         <PiLoginDialog
           key={`${loginTarget.provider.id}:${loginTarget.authType}`}
-          projectId={projectId}
           provider={loginTarget.provider}
           authType={loginTarget.authType}
           open={true}
@@ -810,8 +809,8 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
         <DialogContent data-testid="pi-provider-logout-dialog">
           <DialogTitle>退出 {logoutTarget?.name} 登录</DialogTitle>
           <DialogDescription>
-            将从当前 Project 的 Pi profile 凭据存储中移除该 Provider 的登录凭据；不会影响宿主或其他
-            Project。
+            将从当前账号的共享 provider 凭据存储中移除该 Provider
+            的登录凭据；不会影响宿主或其他账号。
           </DialogDescription>
           {logoutError && <ResultError error={logoutError} testId="pi-provider-logout-error" />}
           <DialogFooter>
@@ -842,7 +841,6 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
       {customDialog && (
         <CustomProviderDialog
           key={customDialog.key}
-          projectId={projectId}
           provider={customDialog.provider}
           open={true}
           onOpenChange={(open) => {
@@ -870,7 +868,7 @@ export function ProjectModelsPanel({ projectId }: { projectId: string }) {
             {removeTarget && <span className="font-mono break-all">{removeTarget.name}</span>}
           </DialogDescription>
           <p className="text-xs leading-6 text-muted-foreground">
-            将从当前 Project 的 models.json 移除该 Provider 及其模型，并删除对应的 Project API
+            将从当前账号的 models.json 移除该 Provider 及其模型，并删除对应的账号 API
             Key。此操作不会影响其他 Provider。
           </p>
           {removeError && (

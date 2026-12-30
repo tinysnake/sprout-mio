@@ -155,6 +155,40 @@ await check("create_agent_profile_appears_in_list", async () => {
 let agentPath = "";
 let agentId = "";
 
+await check("agents_page_shows_provider_section", async () => {
+  await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-providers-section"]', { timeout: 20000 });
+  await page.waitForFunction(
+    () => {
+      const section = document.querySelector('[data-testid="agent-providers-section"]');
+      return (
+        Boolean(section) &&
+        !section.querySelector('[data-testid="agent-providers-load-error"]') &&
+        !section.textContent?.includes("正在读取当前账号")
+      );
+    },
+    undefined,
+    { timeout: 20000 },
+  );
+  const providerSection = await page.evaluate(() => {
+    const section = document.querySelector('[data-testid="agent-providers-section"]');
+    return {
+      heading: section?.querySelector("h2")?.textContent ?? "",
+      ready: Boolean(section?.querySelector('[data-testid="agent-providers-providers"]')),
+      loadError: Boolean(section?.querySelector('[data-testid="agent-providers-load-error"]')),
+      text: section?.textContent ?? "",
+    };
+  });
+  await shot(page, "p2-h-agents-providers");
+  record(
+    "agents_page_shows_provider_section",
+    providerSection.heading === "模型供应商" &&
+      !providerSection.loadError &&
+      (providerSection.ready || providerSection.text.includes("当前宿主无法加载")),
+    `Agents 页面模型供应商区块：${JSON.stringify(providerSection.heading)}，ready=${providerSection.ready}`,
+  );
+});
+
 await check("edit_persona_persists_with_same_id", async () => {
   await page.click(`[data-testid="agent-item-name"] >> text=${agentName}`);
   await page.waitForSelector('[data-testid="agent-detail-name"]', { timeout: 20000 });
@@ -186,30 +220,6 @@ await check("edit_persona_persists_with_same_id", async () => {
       afterReload.path === agentPath &&
       /^agp_[0-9a-f]{8,16}$/.test(agentId),
     `id ${agentId} 未变，URL ${afterReload.path}，人设 ${JSON.stringify(afterReload.persona)}`,
-  );
-});
-
-await check("agent_detail_without_project_keeps_manual_model_entry", async () => {
-  await page.goto(`${BASE}${agentPath}`, { waitUntil: "domcontentloaded" });
-  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
-  await page.click('[data-testid="agent-edit-model"]');
-  const popup = page.locator('[data-testid="agent-edit-model-popup"]');
-  await popup.waitFor({ state: "visible" });
-  const unavailableText = (await popup.innerText()).trim();
-  const retryCount = await page.locator('[data-testid="agent-edit-model-retry"]').count();
-  await page.fill('[data-testid="agent-edit-model"]', "magpie/auto/manual-model");
-  const typed = await page.inputValue('[data-testid="agent-edit-model"]');
-  const testDisabled = await page.isDisabled('[data-testid="agent-edit-model-test"]');
-  await shot(page, "p2-h-agent-manual-model");
-  record(
-    "agent_detail_without_project_keeps_manual_model_entry",
-    /从 Project 成员页进入后可加载模型列表，也可直接输入/.test(unavailableText) &&
-      !/模型列表加载失败/.test(unavailableText) &&
-      retryCount === 0 &&
-      typed === "magpie/auto/manual-model" &&
-      testDisabled &&
-      pathOf() === agentPath,
-    `无 Project 上下文提示手动输入，输入保留=${typed === "magpie/auto/manual-model"}，测试按钮禁用=${testDisabled}`,
   );
 });
 
@@ -329,6 +339,39 @@ await check("deep_link_agent_renders", async () => {
     "deep_link_agent_renders",
     persona === updatedPersona && pathOf() === `/agents/${agentId}`,
     `深链直达 profile ${agentId}`,
+  );
+});
+
+await check("project_settings_has_no_models_tab", async () => {
+  await page.goto(`${BASE}${projectPath}/settings`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="config-project-source"]', { timeout: 20000 });
+  const settingsNav = await page.evaluate(() => ({
+    modelTab: Boolean(document.querySelector('[data-testid="tab-models"]')),
+    piModelLinks: [...document.querySelectorAll('nav[aria-label="Project 设置分类"] a')]
+      .map((node) => node.textContent?.trim() ?? "")
+      .filter((label) => label.includes("Pi 模型")),
+  }));
+  record(
+    "project_settings_has_no_models_tab",
+    !settingsNav.modelTab && settingsNav.piModelLinks.length === 0,
+    `Project 设置分类不再包含 Pi 模型：${JSON.stringify(settingsNav)}`,
+  );
+});
+
+await check("agent_model_edit_without_project_context", async () => {
+  await page.goto(`${BASE}/agents/${agentId}`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
+  await page.fill('[data-testid="agent-edit-model"]', "browser-fixture/plain");
+  await page.click('[data-testid="agent-edit-save"]');
+  await page.waitForSelector('[data-testid="agent-edit-saved"]', { timeout: 20000 });
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
+  const model = await page.inputValue('[data-testid="agent-edit-model"]');
+  await shot(page, "p2-h-agent-model-edit");
+  record(
+    "agent_model_edit_without_project_context",
+    model === "browser-fixture/plain" && pathOf() === `/agents/${agentId}`,
+    `无 Project 上下文编辑模型并刷新后保持 ${JSON.stringify(model)}`,
   );
 });
 

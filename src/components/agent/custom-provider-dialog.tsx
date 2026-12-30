@@ -3,19 +3,19 @@ import { AlertTriangle, CheckCircle2, Pencil, Plus, RefreshCw, Search, Trash2 } 
 import type { FieldErrors } from "../../contracts/project";
 import {
   isValidPiBaseUrl,
-  PROJECT_PI_CUSTOM_MODEL_LIMIT,
-  saveProjectPiCustomProviderInput,
+  PI_CUSTOM_MODEL_LIMIT,
+  savePiCustomProviderInput,
   type PiCustomProvider,
   type PiCustomProviderApi,
-  type ProjectPiState,
-  type SaveProjectPiCustomProviderInput,
-} from "../../contracts/project-pi";
+  type PiProviderState,
+  type SavePiCustomProviderInput,
+} from "../../contracts/pi-provider";
 import type { AppError } from "../../contracts/result";
 import { fuzzySubsequenceMatch } from "../../lib/fuzzy-match";
 import {
-  fetchProjectPiModelsFn,
-  saveProjectPiCustomProviderFn,
-} from "../../server/functions/project-pi";
+  fetchPiCustomProviderModelsFn,
+  savePiCustomProviderFn,
+} from "../../server/functions/pi-provider";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Field } from "../ui/field";
@@ -23,7 +23,7 @@ import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
 import { Select } from "../ui/select";
 import { PI_CUSTOM_PROVIDER_API_OPTIONS, customProviderApiOption } from "./pi-provider-api";
-import { ResultError } from "./result-error";
+import { ResultError } from "../project/result-error";
 
 type ModelDraft = {
   id: string;
@@ -103,17 +103,15 @@ function hasModelErrors(fieldErrors: FieldErrors): boolean {
 }
 
 export function CustomProviderDialog({
-  projectId,
   provider,
   open,
   onOpenChange,
   onSaved,
 }: {
-  projectId: string;
   provider: PiCustomProvider | null;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onSaved: (state: ProjectPiState) => void;
+  onSaved: (state: PiProviderState) => void;
 }) {
   const [form, setForm] = useState<FormState>(() => initialForm(provider));
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
@@ -190,7 +188,7 @@ export function CustomProviderDialog({
   }
 
   function addManualModel() {
-    if (form.models.length >= PROJECT_PI_CUSTOM_MODEL_LIMIT) return;
+    if (form.models.length >= PI_CUSTOM_MODEL_LIMIT) return;
     const index = form.models.length;
     setForm((current) => ({
       ...current,
@@ -256,9 +254,8 @@ export function CustomProviderDialog({
     setFetchingModels(true);
     setFetchError(null);
     try {
-      const result = await fetchProjectPiModelsFn({
+      const result = await fetchPiCustomProviderModelsFn({
         data: {
-          projectId,
           ...(existing ? { providerId: existing.id } : {}),
           api: form.api,
           baseUrl,
@@ -327,8 +324,7 @@ export function CustomProviderDialog({
   }
 
   async function save() {
-    const payload: SaveProjectPiCustomProviderInput = {
-      projectId,
+    const payload: SavePiCustomProviderInput = {
       ...(existing ? { previousProviderId: existing.id } : {}),
       id: form.id.trim(),
       name: form.name.trim(),
@@ -343,7 +339,7 @@ export function CustomProviderDialog({
         reasoning: model.reasoning,
       })),
     };
-    const checked = saveProjectPiCustomProviderInput.safeParse(payload);
+    const checked = savePiCustomProviderInput.safeParse(payload);
     const errors: FieldErrors = checked.success ? {} : issuesToFieldErrors(checked.error);
     if (!form.apiKey.trim() && !(editing && existing?.hasApiKey)) {
       errors.apiKey = "请填写 API Key";
@@ -366,7 +362,7 @@ export function CustomProviderDialog({
     setSaveError(null);
     setFieldErrors({});
     try {
-      const result = await saveProjectPiCustomProviderFn({ data: payload });
+      const result = await savePiCustomProviderFn({ data: payload });
       if (!result.ok) {
         if (result.fieldErrors) {
           setFieldErrors(result.fieldErrors);
@@ -399,8 +395,8 @@ export function CustomProviderDialog({
       <DialogContent className="w-[680px]" data-testid="pi-custom-provider-dialog">
         <DialogTitle>{editing ? "编辑自定义 Provider" : "添加自定义 Provider"}</DialogTitle>
         <DialogDescription>
-          配置会写入当前 Project 的 Pi profile。API Key 只保存到 Project
-          的凭据存储，不会在页面或日志中明文返回。
+          配置会写入当前账号的共享 provider 配置。API Key
+          只保存到当前账号的凭据存储，不会在页面或日志中明文返回。
         </DialogDescription>
 
         <form
@@ -470,7 +466,7 @@ export function CustomProviderDialog({
                 ? existing?.hasApiKey
                   ? `当前已保存 API Key${existing.credential?.masked ? `（${existing.credential.masked}）` : ""}；留空保持不变。`
                   : "当前未保存 API Key，请填写后再保存。"
-                : "保存到当前 Project 的 auth.json，不会写入宿主 profile。"
+                : "保存到当前账号的 auth.json，不会修改宿主配置。"
             }
             error={fieldErrors.apiKey}
           >
@@ -493,7 +489,7 @@ export function CustomProviderDialog({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  disabled={saving || form.models.length >= PROJECT_PI_CUSTOM_MODEL_LIMIT}
+                  disabled={saving || form.models.length >= PI_CUSTOM_MODEL_LIMIT}
                   onClick={addManualModel}
                   data-testid="pi-custom-model-add"
                 >

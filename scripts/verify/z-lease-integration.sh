@@ -61,7 +61,7 @@ const clientReq = createRequire(req.resolve('@tanstack/start-client-core/package
 const { fromCrossJSON, toJSON } = clientReq('seroval');
 function walk(path) { return readdirSync(path, { withFileTypes: true }).flatMap(i => i.isDirectory() ? walk(join(path, i.name)) : i.name.endsWith('.mjs') ? [readFileSync(join(path, i.name), 'utf8')] : []); }
 const ids = Object.fromEntries([...walk('.output/server').join('\n').matchAll(/id: "([0-9a-f]{64})",\s*\n\s*name: "(\w+)"/g)].map(m => [m[2], m[1]]));
-let cookie, browser, context, page, projectId, machineId, environmentId, cleanupPid;
+let cookie, browser, context, page, projectId, machineId, environmentId, cleanupPid, humanId;
 const passes = [];
 function pass(name) { passes.push(name); writeFileSync(join(evidence, 'results.json'), JSON.stringify({ base, passes }, null, 2)); console.log(`PASS ${name}`); }
 function profileModel(role) { return modelFixture ? { model: modelFixture.model(role) } : process.env.SPROUT_VERIFY_PI_MODEL ? { model: process.env.SPROUT_VERIFY_PI_MODEL } : {}; }
@@ -93,6 +93,8 @@ async function call(name, data) { const result = await rpc(name, data); if (!res
 async function seedAccount(name) {
   const tag = name === 'Integration Human' ? 'z-integration-human' : 'z-other-human';
   const account = await seedTestAccount(env, tag, { name, email: `${randomUUID()}@lease.test` });
+  humanId = account.userId;
+  assert(typeof humanId === 'string' && humanId.length > 0, 'seeded human id');
   return account.cookie;
 }
 async function browserRpc(page, name, data) {
@@ -135,6 +137,7 @@ try {
   projectId = (await call('createProjectFn', {name:'Lease integration', description:'Real Machine and Chat'})).id;
   const projectB = (await call('createProjectFn', {name:'Independent Project'})).id;
   if (modelFixture) {
+    modelFixture.materializeProvider(join(env.SPROUT_PI_DATA_DIR, 'users', humanId, 'provider'));
     for (const id of [projectId, projectB]) modelFixture.materializeProfile(join(env.SPROUT_PI_DATA_DIR, 'projects', id, 'profile'));
   }
   const profile = await call('createAgentProfileFn', {name:'Lease operator', persona:'Use the named Sprout remote tools exactly as requested. Never substitute host tools for remote tools. Report tool errors faithfully and do not retry changed generations.', ...profileModel('operator'), effort:'off'});

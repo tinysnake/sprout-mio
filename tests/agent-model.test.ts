@@ -13,13 +13,13 @@ const { createAgentModelCatalogReader, readAgentModelCatalog, testAgentModel } =
 const directory = mkdtempSync(join(tmpdir(), "agent-model-"));
 const sourceAgentDir = process.env.PI_CODING_AGENT_DIR ?? join(homedir(), ".pi", "agent");
 const agentDir = join(directory, "agent");
-const profileDir = join(directory, "profile");
+const providerDir = join(directory, "provider");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 process.env.PI_CODING_AGENT_DIR = agentDir;
 mkdirSync(join(agentDir, "bin"), { recursive: true });
 mkdirSync(join(agentDir, "extensions"), { recursive: true });
 symlinkSync(join(sdkRoot(sourceAgentDir), "dist", "cli.js"), join(agentDir, "bin", "pi"));
-// 宿主 agentDir 故意放一套不同的配置与扩展，证明运行时只使用 Project profile。
+// 宿主 agentDir 故意放一套不同的配置与扩展，证明运行时只使用 provider dir。
 writeFileSync(
   join(agentDir, "models.json"),
   JSON.stringify({
@@ -48,7 +48,7 @@ writeFileSync(
   join(agentDir, "extensions", "host-leak.ts"),
   "throw new Error('host extension must not load');",
 );
-mkdirSync(profileDir, { recursive: true });
+mkdirSync(providerDir, { recursive: true });
 function model(id: string, thinkingLevelMap?: Record<string, string | null>) {
   return {
     id,
@@ -65,7 +65,7 @@ function model(id: string, thinkingLevelMap?: Record<string, string | null>) {
   };
 }
 writeFileSync(
-  join(profileDir, "models.json"),
+  join(providerDir, "models.json"),
   JSON.stringify({
     providers: {
       "fixture-local": {
@@ -93,7 +93,7 @@ writeFileSync(
   }),
 );
 writeFileSync(
-  join(profileDir, "settings.json"),
+  join(providerDir, "settings.json"),
   JSON.stringify({
     defaultProvider: "fixture-local",
     defaultModel: "deepseek-v4.1-flash",
@@ -101,7 +101,7 @@ writeFileSync(
   }),
 );
 writeFileSync(
-  join(profileDir, "auth.json"),
+  join(providerDir, "auth.json"),
   JSON.stringify({ "fixture-local": { type: "api_key", key: "fixture-local-key" } }),
 );
 const scriptEnv = () => {
@@ -125,7 +125,7 @@ afterAll(() => {
 
 describe("宿主 Pi 模型目录", () => {
   it("catalog 脚本只列出已配置凭据的 chat 模型，并保留 Pi 支持的档位（含 max）", () => {
-    const wire = JSON.parse(runScript("pi-model-catalog.mjs", { agentDir, profileDir }));
+    const wire = JSON.parse(runScript("pi-model-catalog.mjs", { agentDir, providerDir }));
     expect(wire.models).toEqual([
       { value: "fixture-local/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
       { value: "fixture-local/plain", efforts: ["off"] },
@@ -141,7 +141,7 @@ describe("宿主 Pi 模型目录", () => {
   });
 
   it("readAgentModelCatalog 读取脚本结果并校验 shape", async () => {
-    const models = await readAgentModelCatalog({ profileDir });
+    const models = await readAgentModelCatalog({ providerDir });
     expect(models.map((item) => item.value)).toEqual([
       "fixture-local/deepseek-v4.1-flash",
       "fixture-local/plain",
@@ -149,9 +149,9 @@ describe("宿主 Pi 模型目录", () => {
     expect(models[0]?.efforts).toEqual(["low", "high", "max"]);
   });
 
-  it("目录缓存按 Project profile 隔离复用 60s、合并并发请求且不缓存失败", async () => {
+  it("目录缓存按 provider dir 隔离复用 60s、合并并发请求且不缓存失败", async () => {
     const fixture = { value: "fixture-local/plain", efforts: ["off" as const] };
-    const otherProfileDir = join(directory, "profile-other");
+    const otherProviderDir = join(directory, "profile-other");
     let clock = 1_000;
     let calls = 0;
     let release: (() => void) | undefined;
@@ -169,31 +169,32 @@ describe("宿主 Pi 模型目录", () => {
         return [fixture];
       },
     });
-    const first = reader({ profileDir });
-    const second = reader({ profileDir });
+    const first = reader({ providerDir });
+    const second = reader({ providerDir });
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     expect(calls).toBe(1);
     release?.();
     await expect(Promise.all([first, second])).resolves.toEqual([[fixture], [fixture]]);
     clock += 30_000;
-    await expect(reader({ profileDir })).resolves.toEqual([fixture]);
+    await expect(reader({ providerDir })).resolves.toEqual([fixture]);
     expect(calls).toBe(1);
-    await expect(reader({ profileDir: otherProfileDir })).resolves.toEqual([fixture]);
+    await expect(reader({ providerDir: otherProviderDir })).resolves.toEqual([fixture]);
     expect(calls).toBe(2);
     clock += 30_001;
-    await expect(reader({ profileDir })).resolves.toEqual([fixture]);
+    await expect(reader({ providerDir })).resolves.toEqual([fixture]);
     expect(calls).toBe(3);
     clock += 60_001;
     failure = new Error("temporary");
-    await expect(reader({ profileDir })).rejects.toThrow("temporary");
-    await expect(reader({ profileDir })).resolves.toEqual([fixture]);
+    await expect(reader({ providerDir })).rejects.toThrow("temporary");
+    await expect(reader({ providerDir })).resolves.toEqual([fixture]);
     expect(calls).toBe(5);
   });
 
   it("运行时接受 max 档位，不再把 max 判为不支持", async () => {
     const runtime = await createPiModelRuntime({
       agentDir,
-      profileDir,
+      profileDir: providerDir,
+      providerDir,
       profile: { model: "fixture-local/deepseek-v4.1-flash", effort: "max" },
     });
     try {
@@ -210,14 +211,14 @@ describe("测试模型脚本", () => {
   it("对不存在的模型或未配置凭据的 provider 快速返回 available:false 且不请求网络", () => {
     for (const candidate of ["fixture-local/does-not-exist", "fixture-noauth/hidden"]) {
       const started = Date.now();
-      const output = runScript("pi-model-test.mjs", { agentDir, profileDir, model: candidate });
+      const output = runScript("pi-model-test.mjs", { agentDir, providerDir, model: candidate });
       expect(output).toBe(JSON.stringify({ available: false }) + "\n");
       expect(Date.now() - started).toBeLessThan(10_000);
     }
   });
 
   it("server testAgentModel 对不存在模型返回 available:false", async () => {
-    await expect(testAgentModel("fixture-local/does-not-exist", profileDir)).resolves.toEqual({
+    await expect(testAgentModel("fixture-local/does-not-exist", providerDir)).resolves.toEqual({
       available: false,
     });
   });

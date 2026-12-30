@@ -48,7 +48,7 @@ export function ProjectMembers({
   forceRemove,
   onChanged,
 }: {
-  /** 从 Project 进入 Agent profile 时带上来源 Project，用于读取该 Project 的模型目录。 */
+  /** 从 Project 进入 Agent profile 时带上来源 Project，用于返回链接。 */
   projectId?: string;
   members: ProjectMember[];
   profiles: AgentProfile[];

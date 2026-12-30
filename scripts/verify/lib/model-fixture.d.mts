@@ -35,6 +35,7 @@ export function startModelFixture(options: {
 }): Promise<{
   agentDir: string;
   profileDir: string;
+  materializeProvider(targetDir: string): void;
   materializeProfile(targetDir: string): void;
   model(role: FixtureRole): string;
   arm(role: FixtureRole, turn: TurnPlan): void;

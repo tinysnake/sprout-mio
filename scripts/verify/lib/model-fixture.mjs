@@ -185,13 +185,8 @@ export async function startModelFixture({
   const sdk = installedSdk(sourceAgentDir);
   const agentDir = join(privateDir, "model-fixture-agent");
   const profileDir = join(privateDir, "model-fixture-profile");
-  const profileFiles = [
-    "models.json",
-    "auth.json",
-    "settings.json",
-    "models-store.json",
-    "pi-magpie.json",
-  ];
+  const providerFiles = ["models.json", "auth.json", "models-store.json"];
+  const projectFiles = ["settings.json", "pi-magpie.json"];
   const states = new Map(
     Object.values(fixtureModels).map((model) => [
       model,
@@ -267,7 +262,7 @@ export async function startModelFixture({
       if (plan.expectedTools)
         assert.deepEqual(
           input.tools.map((tool) => tool.function.name).sort(),
-          [...plan.expectedTools].sort(),
+          [...plan.expectedTools].sort((left, right) => left.localeCompare(right)),
           "actual model-exposed tool registry",
         );
       if (plan.expectedContextIds) {
@@ -431,10 +426,22 @@ export async function startModelFixture({
   return {
     agentDir,
     profileDir,
+    materializeProvider(targetDir) {
+      assert(!closed, "fixture must be open");
+      mkdirSync(targetDir, { recursive: true, mode: 0o700 });
+      chmodSync(targetDir, 0o700);
+      for (const file of providerFiles) {
+        const source = join(profileDir, file);
+        if (!existsSync(source)) continue;
+        const target = join(targetDir, file);
+        copyFileSync(source, target);
+        chmodSync(target, 0o600);
+      }
+    },
     materializeProfile(targetDir) {
       assert(!closed, "fixture must be open");
       mkdirSync(targetDir, { recursive: true, mode: 0o700 });
-      for (const file of profileFiles) {
+      for (const file of projectFiles) {
         const source = join(profileDir, file);
         if (!existsSync(source)) continue;
         const target = join(targetDir, file);

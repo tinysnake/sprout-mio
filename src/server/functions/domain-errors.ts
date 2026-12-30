@@ -63,7 +63,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     approvalCard,
     collab,
     instanceSetup,
-    projectPi,
+    piProvider,
   ] = await Promise.all([
     import("../../domain/project"),
     import("../../domain/agent"),
@@ -86,7 +86,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     import("../../domain/approval-card"),
     import("../../domain/collab"),
     import("../../domain/instance-setup"),
-    import("../../domain/project-pi"),
+    import("../../domain/pi-provider"),
   ]);
   return [
     project.ProjectError,
@@ -111,7 +111,7 @@ async function loadDomainErrorClasses(): Promise<readonly DomainErrorClass[]> {
     approvalCard.ApprovalError,
     collab.CollabError,
     instanceSetup.InstanceSetupError,
-    projectPi.ProjectPiError,
+    piProvider.PiProviderError,
   ];
 }
 

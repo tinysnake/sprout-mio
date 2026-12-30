@@ -47,13 +47,14 @@
 ### Pi 配置与认证来源
 
 - 宿主全局 Pi agent 目录（`PI_CODING_AGENT_DIR` 或 `~/.pi/agent`）只提供全局安装的 Pi SDK 与版本，以及宿主自身使用；不作为 Project 运行配置来源。
-- 每个 Project 使用独立的 Pi profile 目录（`SPROUT_PI_DATA_DIR/projects/<projectId>/profile`）保存 `settings.json`、`auth.json`、`models.json`、`models-store.json`、`pi-magpie.json`、profile packages/extensions 与 profile prompts；模型认证和模型目录按 Project 隔离，profile 负责选择 model 和 effort。
-- Project extension 与 native magpie provider 只从该 Project profile 的 packages/local 路径解析，例如 profile 内 npm 安装的 `npm:pi-magpie`；不读取宿主全局 packages 或宿主 settings。`SPROUT_PI_PROVIDER_ROOT` 仅可保留为测试/开发 override，不是产品配置方式。
+- 每个 Project 仍使用独立的 Pi profile 目录（`SPROUT_PI_DATA_DIR/projects/<projectId>/profile`）保存 `settings.json`、`pi-magpie.json`、profile packages/extensions 与 profile prompts；Project 运行只从这里读取默认设置、Pi 扩展与 native magpie 配置。
+- 当前账号的 provider 目录（`SPROUT_PI_DATA_DIR/users/<userId>/provider`，目录 0700、文件 0600）保存 `auth.json`、`models.json` 与 `models-store.json`。Provider 登录凭据、自定义 Provider 与模型目录按账号隔离，在所有 Project 中共享；旧 Project profile 中的 `auth.json`/`models.json` 直接忽略，不做迁移或双读。
+- Project extension 与 native magpie provider 只从该 Project profile 的 packages/local 路径解析，例如 profile 内 npm 安装的 `npm:pi-magpie`；不读取宿主全局 packages 或宿主 settings。`SPROUT_PI_PROVIDER_ROOT` 仅可保留为测试/开发 override，不是产品配置方式。native `magpie` provider 仍是 Project 级能力，账号级自定义 Provider 始终保留 SDK 内置 ID 与 `magpie`。
 - 宿主 extensions、themes、context files 不继承，宿主 prompts 也不继承；prompts 只使用 Project profile 的 prompts（若存在）。技能来源按 Project 隔离：Project profile `skills/` 管理技能覆盖工作区 `.agents/skills`，两者始终加载；per-Project `globalSkillsEnabled` 默认关闭，打开后只额外加载宿主 agent 目录 `skills/`（`~/.pi/agent/skills`，支持 `PI_CODING_AGENT_DIR`）与 `~/.agents/skills`，不加载宿主 Pi packages 或任意配置路径。Project 设置页的 ZIP/npx 安装是简单安装器，不保留修订历史、不建安装表、不做容器隔离。旧快照重开按当前有效技能重新解析，不重放陈旧路径。
-- 模型目录与模型测试按 Project profile 读取和缓存，并要求 Project 授权。Agent profile 仍是账号级资源；没有 Project 上下文（例如 `/agents` 详情）时保留手动输入模型，目录返回 `unavailable`、测试返回 `available:false`，不调用宿主或 Project 的 SDK 配置。
-- 会话与摘要快照记录当轮 Project profile 目录；读取旧快照缺少该字段时按 `projectId` 回退到当前 Project profile。
-- Phase 3 在 Project 设置「Pi 模型」标签页提供本项目 provider 的登录/退出与认证管理：认证只写入 Project profile 的 `auth.json`，不读取或修改宿主 `auth.json`；支持 API key 与 OAuth 交互提示/事件、浏览器回调捕获及手工授权码回退，并可取消清理会话。浏览器只看到掩码或非敏感元数据，原始密钥与令牌不返回、不记日志。
-- 同一页面支持添加、编辑与删除第三方自定义 provider：API 类型覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini；配置写入 Project profile 的 `models.json`，API key 写入同一 Project 的 `auth.json`，模型目录、模型测试与 runner 都按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。支持通过各协议模型列表接口自动获取并筛选模型、批量选择与逐模型调整参数，无需逐个手工添加；内置 Provider 账户列表支持名称/ID 子序列 fuzzy 搜索。Phase 3 不做全局 Pi 配置导入界面（属于 Phase 4），也不改变宿主环境变量凭据的回退语义。
+- 模型目录与模型测试按当前账号 provider 目录读取和缓存，边界只需登录会话，不要求 Project 授权；Agent profile 与 `/agents` 详情因此可以在没有 Project 上下文时列出并测试模型。
+- 会话与摘要快照记录当轮 Project profile 目录与账号 provider 目录；读取旧快照缺少 provider 字段时按 Project 所有者回退到当前账号 provider 目录，缺少 profile 字段时按 `projectId` 回退到当前 Project profile。
+- `/agents` 页面的「模型供应商」区块提供当前账号 provider 的登录/退出与认证管理：认证只写入账号 provider 的 `auth.json`，在所有 Project 共享，不读取或修改宿主 `auth.json`；支持 API key 与 OAuth 交互提示/事件、浏览器回调捕获及手工授权码回退，并可取消清理会话。浏览器只看到掩码或非敏感元数据，原始密钥与令牌不返回、不记日志。
+- 同一区块支持添加、编辑与删除第三方自定义 provider：API 类型覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini；配置写入账号 provider 的 `models.json`，API key 写入同一账号的 `auth.json`，账号级模型目录、模型测试与 Project runner 的凭据/模型文件都按账号 provider 读取，Project runner 的默认设置与 native pi-magpie 仍按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。支持通过各协议模型列表接口自动获取并筛选模型、批量选择与逐模型调整参数，无需逐个手工添加；内置 Provider 账户列表支持名称/ID 子序列 fuzzy 搜索。不提供宿主 Pi 配置导入界面，也不改变宿主环境变量凭据的回退语义。
 - Project 配置隔离不改变各对话分身的独立身份、历史和租约归属。
 
 ### 本地与远端工具

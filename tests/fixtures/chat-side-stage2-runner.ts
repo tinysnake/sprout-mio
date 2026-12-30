@@ -169,6 +169,7 @@ async function main() {
       cwd: directory,
       agentDir: fixture.agentDir,
       profileDir: fixture.profileDir,
+      providerDir: fixture.profileDir,
       extensionPath: join(root, "pi/sprout-extension.ts"),
       purpose: "assistant",
       situation: { kind: "assistant" },

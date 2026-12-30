@@ -2,31 +2,29 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  chmodSync,
   renameSync,
   unlinkSync,
   writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
-import { projectPiProfileDirectory } from "../lib/pi-instance-path";
+import { userPiProviderDirectory } from "../lib/pi-instance-path";
 import {
   piCustomProviderApiSchema,
   type PiCustomProvider,
   type PiCustomProviderApi,
-  type ProjectPiCustomModel,
-  type ProjectPiCustomModelData,
-  type SaveProjectPiCustomProviderData,
-} from "../contracts/project-pi";
-import type { ProjectContext } from "./access";
-import { publishProjectChange } from "./change-feed";
-import { getProjectProfile } from "./project-config";
+  type PiCustomModel,
+  type PiCustomModelData,
+  type SavePiCustomProviderData,
+} from "../contracts/pi-provider";
 
-export class ProjectPiError extends Error {
+export class PiProviderError extends Error {
   constructor(
     readonly code: "validation_failed" | "not_found" | "conflict" | "internal",
     message: string,
   ) {
     super(message);
-    this.name = "ProjectPiError";
+    this.name = "PiProviderError";
   }
 }
 
@@ -40,69 +38,60 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function modelsPath(projectId: string): string {
-  return join(projectPiProfileDirectory(projectId), "models.json");
+function modelsPath(userId: string): string {
+  return join(userPiProviderDirectory(userId), "models.json");
 }
 
-function parseModelsFile(projectId: string): unknown {
-  const path = modelsPath(projectId);
+function parseModelsFile(userId: string): unknown {
+  const path = modelsPath(userId);
   if (!existsSync(path)) return { providers: {} };
   const text = readFileSync(path, "utf8").replace(/^\uFEFF/, "");
   try {
     return JSON.parse(text);
   } catch {
-    throw new ProjectPiError("internal", "当前 Project 的 models.json 无法解析，请先修复该文件。");
+    throw new PiProviderError("internal", "当前账号的 models.json 无法解析，请先修复该文件。");
   }
 }
 
 function assertModelsConfig(value: unknown): PiModelsConfig {
   if (!isRecord(value)) {
-    throw new ProjectPiError(
-      "internal",
-      "当前 Project 的 models.json 格式不正确，根节点需要是对象。",
-    );
+    throw new PiProviderError("internal", "当前账号的 models.json 格式不正确，根节点需要是对象。");
   }
   if (value.providers !== undefined && !isRecord(value.providers)) {
-    throw new ProjectPiError(
+    throw new PiProviderError(
       "internal",
-      "当前 Project 的 models.json 格式不正确，providers 需要是对象。",
+      "当前账号的 models.json 格式不正确，providers 需要是对象。",
     );
   }
   return { ...value, providers: (value.providers as Record<string, unknown> | undefined) ?? {} };
 }
 
-/** 读取当前 Project profile 的 models.json；调用前先做 Project 授权。 */
-export function readProjectPiModelsConfig(projectId: string, ctx: ProjectContext): PiModelsConfig {
-  getProjectProfile(projectId, ctx);
-  return assertModelsConfig(parseModelsFile(projectId));
+/** 读取当前账号 provider 目录的 models.json。 */
+export function readPiProviderModelsConfig(userId: string): PiModelsConfig {
+  return assertModelsConfig(parseModelsFile(userId));
 }
 
 /** 列表展示用：损坏的 models.json 只返回 warning，不阻断内置 Provider 管理。 */
-export function inspectProjectPiModelsConfig(
-  projectId: string,
-  ctx: ProjectContext,
-): { providers: Record<string, unknown>; warning?: string } {
-  getProjectProfile(projectId, ctx);
+export function inspectPiProviderModelsConfig(userId: string): {
+  providers: Record<string, unknown>;
+  warning?: string;
+} {
   try {
-    return { providers: assertModelsConfig(parseModelsFile(projectId)).providers };
+    return { providers: assertModelsConfig(parseModelsFile(userId)).providers };
   } catch (error) {
     return {
       providers: {},
       warning:
-        error instanceof ProjectPiError ? error.message : "当前 Project 的 models.json 无法读取。",
+        error instanceof PiProviderError ? error.message : "当前账号的 models.json 无法读取。",
     };
   }
 }
 
 /** 原子写 models.json，权限 0600，父目录 0700；保留顶层其它字段。 */
-export function writeProjectPiModelsConfig(
-  projectId: string,
-  ctx: ProjectContext,
-  config: PiModelsConfig,
-): void {
-  getProjectProfile(projectId, ctx);
-  const path = modelsPath(projectId);
+export function writePiProviderModelsConfig(userId: string, config: PiModelsConfig): void {
+  const path = modelsPath(userId);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
+  chmodSync(dirname(path), 0o700);
   const payload = `${JSON.stringify({ ...config, providers: config.providers }, null, 2)}\n`;
   const temporary = `${path}.${process.pid}.${Math.random().toString(36).slice(2)}.tmp`;
   try {
@@ -111,10 +100,9 @@ export function writeProjectPiModelsConfig(
   } finally {
     if (existsSync(temporary)) unlinkSync(temporary);
   }
-  publishProjectChange(projectId);
 }
 
-function displayModel(value: unknown): ProjectPiCustomModel | undefined {
+function displayModel(value: unknown): PiCustomModel | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || value.id.trim().length === 0) {
     return undefined;
   }
@@ -142,7 +130,7 @@ export type StoredCustomProvider = {
   name: string;
   api: PiCustomProviderApi;
   baseUrl: string;
-  models: ProjectPiCustomModel[];
+  models: PiCustomModel[];
 };
 
 function storedProviderApi(value: unknown): PiCustomProviderApi {
@@ -175,7 +163,7 @@ export function listStoredCustomProviders(
   );
 }
 
-function normalizeModel(input: ProjectPiCustomModelData): ProjectPiCustomModel {
+function normalizeModel(input: PiCustomModelData): PiCustomModel {
   return {
     id: input.id,
     ...(input.name ? { name: input.name } : {}),
@@ -187,27 +175,27 @@ function normalizeModel(input: ProjectPiCustomModelData): ProjectPiCustomModel {
 
 /** 校验自定义 Provider 与现有 models.json 的冲突，返回要写入的 SDK 配置条目。 */
 export function buildCustomProviderEntry(
-  input: SaveProjectPiCustomProviderData,
+  input: SavePiCustomProviderData,
   existing: PiModelsConfig,
   reservedProviderIds: ReadonlySet<string>,
-): { providerId: string; entry: Record<string, unknown>; models: ProjectPiCustomModel[] } {
+): { providerId: string; entry: Record<string, unknown>; models: PiCustomModel[] } {
   const editing = input.previousProviderId !== undefined;
   if (editing) {
     if (input.previousProviderId !== input.id) {
-      throw new ProjectPiError("validation_failed", "Provider ID 不可修改，请删除后重新添加。");
+      throw new PiProviderError("validation_failed", "Provider ID 不可修改，请删除后重新添加。");
     }
     if (reservedProviderIds.has(input.id) || !isRecord(existing.providers[input.id])) {
-      throw new ProjectPiError("not_found", "要编辑的自定义 Provider 不存在。");
+      throw new PiProviderError("not_found", "要编辑的自定义 Provider 不存在。");
     }
   } else {
     if (reservedProviderIds.has(input.id)) {
-      throw new ProjectPiError(
+      throw new PiProviderError(
         "validation_failed",
         "Provider ID 与内置 Provider 冲突，请换一个 ID。",
       );
     }
     if (existing.providers[input.id] !== undefined) {
-      throw new ProjectPiError("conflict", `Provider ID "${input.id}" 已存在。`);
+      throw new PiProviderError("conflict", `Provider ID "${input.id}" 已存在。`);
     }
   }
   const models = input.models.map(normalizeModel);
