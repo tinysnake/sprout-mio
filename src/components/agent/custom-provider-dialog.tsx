@@ -4,10 +4,14 @@ import type { FieldErrors } from "../../contracts/project";
 import {
   isValidPiBaseUrl,
   PI_CUSTOM_MODEL_LIMIT,
+  PI_THINKING_LEVELS,
   savePiCustomProviderInput,
+  thinkingLevelMapFromLevels,
+  thinkingLevelsFromMap,
   type PiCustomProvider,
   type PiCustomProviderApi,
   type PiProviderState,
+  type PiThinkingLevel,
   type SavePiCustomProviderInput,
 } from "../../contracts/pi-provider";
 import type { AppError } from "../../contracts/result";
@@ -31,6 +35,7 @@ type ModelDraft = {
   contextWindow: string;
   maxTokens: string;
   reasoning: boolean;
+  thinkingLevels: string;
   selected: boolean;
 };
 
@@ -49,6 +54,30 @@ function requestFailure(): AppError {
 
 function stringify(value: number | undefined): string {
   return value === undefined ? "" : String(value);
+}
+
+function formatThinkingLevels(map: PiCustomProvider["models"][number]["thinkingLevelMap"]): string {
+  return thinkingLevelsFromMap(map).join(", ");
+}
+
+function parseThinkingLevels(value: string): { levels: PiThinkingLevel[]; invalid: string[] } {
+  const tokens = value
+    .split(/[\s,，、]+/)
+    .map((token) => token.trim())
+    .filter(Boolean);
+  const selected = new Set<PiThinkingLevel>();
+  const invalid: string[] = [];
+  for (const token of tokens) {
+    if ((PI_THINKING_LEVELS as readonly string[]).includes(token)) {
+      selected.add(token as PiThinkingLevel);
+    } else {
+      invalid.push(token);
+    }
+  }
+  return {
+    levels: PI_THINKING_LEVELS.filter((level) => selected.has(level)),
+    invalid,
+  };
 }
 
 function initialForm(provider: PiCustomProvider | null): FormState {
@@ -73,7 +102,8 @@ function initialForm(provider: PiCustomProvider | null): FormState {
       name: model.name ?? "",
       contextWindow: stringify(model.contextWindow),
       maxTokens: stringify(model.maxTokens),
-      reasoning: model.reasoning ?? true,
+      reasoning: model.reasoning ?? false,
+      thinkingLevels: formatThinkingLevels(model.thinkingLevelMap),
       selected: true,
     })),
   };
@@ -199,7 +229,8 @@ export function CustomProviderDialog({
           name: "",
           contextWindow: "",
           maxTokens: "",
-          reasoning: true,
+          reasoning: false,
+          thinkingLevels: "",
           selected: true,
         },
       ],
@@ -285,9 +316,11 @@ export function CustomProviderDialog({
           return {
             id: model.id,
             name: previous?.name ? previous.name : (model.name ?? ""),
-            contextWindow: previous?.contextWindow ?? "",
-            maxTokens: previous?.maxTokens ?? "",
-            reasoning: previous?.reasoning ?? true,
+            contextWindow: previous?.contextWindow ?? stringify(model.contextWindow),
+            maxTokens: previous?.maxTokens ?? stringify(model.maxTokens),
+            reasoning: previous?.reasoning ?? model.reasoning ?? false,
+            thinkingLevels:
+              previous?.thinkingLevels || formatThinkingLevels(model.thinkingLevelMap),
             selected: previous ? previous.selected : true,
           };
         });
@@ -324,6 +357,7 @@ export function CustomProviderDialog({
   }
 
   async function save() {
+    const levelErrors: FieldErrors = {};
     const payload: SavePiCustomProviderInput = {
       ...(existing ? { previousProviderId: existing.id } : {}),
       id: form.id.trim(),
@@ -331,16 +365,31 @@ export function CustomProviderDialog({
       api: form.api,
       baseUrl: form.baseUrl.trim(),
       ...(form.apiKey.trim() ? { apiKey: form.apiKey.trim() } : {}),
-      models: selectedModels.map((model) => ({
-        id: model.id.trim(),
-        ...(model.name.trim() ? { name: model.name.trim() } : {}),
-        ...(model.contextWindow.trim() ? { contextWindow: model.contextWindow.trim() } : {}),
-        ...(model.maxTokens.trim() ? { maxTokens: model.maxTokens.trim() } : {}),
-        reasoning: model.reasoning,
-      })),
+      models: selectedModels.map((model, index) => {
+        const parsedLevels = parseThinkingLevels(model.thinkingLevels);
+        if (model.reasoning && parsedLevels.invalid.length > 0) {
+          levelErrors[`models.${index}.thinkingLevels`] =
+            `不支持的思考档位：${parsedLevels.invalid.join(", ")}`;
+        }
+        const thinkingLevelMap =
+          model.reasoning && parsedLevels.levels.length > 0
+            ? thinkingLevelMapFromLevels(parsedLevels.levels, form.api)
+            : undefined;
+        return {
+          id: model.id.trim(),
+          ...(model.name.trim() ? { name: model.name.trim() } : {}),
+          ...(model.contextWindow.trim() ? { contextWindow: model.contextWindow.trim() } : {}),
+          ...(model.maxTokens.trim() ? { maxTokens: model.maxTokens.trim() } : {}),
+          reasoning: model.reasoning,
+          ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+        };
+      }),
     };
     const checked = savePiCustomProviderInput.safeParse(payload);
-    const errors: FieldErrors = checked.success ? {} : issuesToFieldErrors(checked.error);
+    const errors: FieldErrors = {
+      ...(checked.success ? {} : issuesToFieldErrors(checked.error)),
+      ...levelErrors,
+    };
     if (!form.apiKey.trim() && !(editing && existing?.hasApiKey)) {
       errors.apiKey = "请填写 API Key";
     }
@@ -788,6 +837,23 @@ export function CustomProviderDialog({
                               />
                               支持推理（reasoning）
                             </label>
+                            {model.reasoning && (
+                              <Field
+                                label="思考档位（可选）"
+                                error={fieldErrors[`models.${index}.thinkingLevels`]}
+                              >
+                                <Input
+                                  value={model.thinkingLevels}
+                                  onChange={(event) =>
+                                    updateModel(index, { thinkingLevels: event.target.value })
+                                  }
+                                  placeholder="例如 off, low, high, xhigh"
+                                  autoComplete="off"
+                                  spellCheck={false}
+                                  data-testid={`pi-custom-model-thinking-levels-${index}`}
+                                />
+                              </Field>
+                            )}
                           </div>
                         )}
                       </div>

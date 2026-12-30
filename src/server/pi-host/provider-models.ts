@@ -1,6 +1,7 @@
 import {
   PI_MODEL_ID_PATTERN,
   PI_CUSTOM_MODEL_LIMIT,
+  thinkingLevelMapFromEfforts,
   type PiCustomProviderApi,
   type PiFetchedModel,
 } from "../../contracts/pi-provider";
@@ -94,10 +95,32 @@ const cleanModelName = (value: unknown): string | undefined => {
   return name.length > 0 && name.length <= 120 ? name : undefined;
 };
 
-function collectModels(push: (id: unknown, name?: unknown) => void, entries: unknown[]): void {
+const positiveTokenCount = (value: unknown): number | undefined =>
+  typeof value === "number" && Number.isSafeInteger(value) && value > 0 && value <= 10_000_000
+    ? value
+    : undefined;
+
+function reasoningEfforts(entry: Record<string, unknown>): string[] {
+  const supported = Array.isArray(entry.supported_reasoning_levels)
+    ? entry.supported_reasoning_levels
+    : [];
+  const fallback = Array.isArray(entry.reasoning_levels) ? entry.reasoning_levels : [];
+  const raw = supported.length > 0 ? supported : fallback;
+  const efforts = raw.flatMap((item) => {
+    if (typeof item === "string") return [item.trim()];
+    if (isRecord(item) && typeof item.effort === "string") return [item.effort.trim()];
+    return [];
+  });
+  return [...new Set(efforts.filter((effort) => effort.length > 0))];
+}
+
+function collectModels(
+  push: (entry: Record<string, unknown>, id: unknown, name?: unknown) => void,
+  entries: unknown[],
+): void {
   for (const entry of entries) {
     if (!isRecord(entry)) continue;
-    push(entry.id ?? entry.name, entry.display_name ?? entry.displayName ?? entry.name);
+    push(entry, entry.id ?? entry.name, entry.display_name ?? entry.displayName ?? entry.name);
   }
 }
 
@@ -110,7 +133,7 @@ export async function discoverProviderModels(input: {
   const endpoint = modelsEndpoint(input.api, input.baseUrl);
   const models: PiFetchedModel[] = [];
   const seen = new Set<string>();
-  const push = (idValue: unknown, nameValue?: unknown) => {
+  const push = (entry: Record<string, unknown>, idValue: unknown, nameValue?: unknown) => {
     const id = cleanModelId(idValue);
     if (!id || seen.has(id)) return;
     if (models.length >= PI_CUSTOM_MODEL_LIMIT) {
@@ -121,7 +144,32 @@ export async function discoverProviderModels(input: {
     }
     seen.add(id);
     const name = cleanModelName(nameValue);
-    models.push({ id, ...(name && name !== id ? { name } : {}) });
+    const contextWindow =
+      positiveTokenCount(entry.context_length) ??
+      positiveTokenCount(entry.context_window) ??
+      positiveTokenCount(entry.max_input_tokens) ??
+      positiveTokenCount(entry.inputTokenLimit) ??
+      positiveTokenCount(entry.input_token_limit);
+    const maxTokens =
+      positiveTokenCount(entry.max_output_tokens) ??
+      positiveTokenCount(entry.maxTokens) ??
+      positiveTokenCount(entry.outputTokenLimit) ??
+      positiveTokenCount(entry.output_token_limit);
+    const efforts = reasoningEfforts(entry);
+    const thinkingLevelMap = thinkingLevelMapFromEfforts(efforts, input.api);
+    const reasoning = thinkingLevelMap
+      ? true
+      : typeof entry.reasoning === "boolean"
+        ? entry.reasoning
+        : undefined;
+    models.push({
+      id,
+      ...(name && name !== id ? { name } : {}),
+      ...(contextWindow === undefined ? {} : { contextWindow }),
+      ...(maxTokens === undefined ? {} : { maxTokens }),
+      ...(reasoning === undefined ? {} : { reasoning }),
+      ...(thinkingLevelMap ? { thinkingLevelMap } : {}),
+    });
   };
 
   if (input.api === "anthropic-messages") {
@@ -151,7 +199,7 @@ export async function discoverProviderModels(input: {
         if (!isRecord(entry)) continue;
         const rawName =
           typeof entry.name === "string" ? entry.name.replace(/^models\//, "") : undefined;
-        push(rawName ?? entry.id, entry.displayName ?? entry.display_name);
+        push(entry, rawName ?? entry.id, entry.displayName ?? entry.display_name);
       }
       const next = typeof payload.nextPageToken === "string" ? payload.nextPageToken : undefined;
       if (!next || next === pageToken) break;

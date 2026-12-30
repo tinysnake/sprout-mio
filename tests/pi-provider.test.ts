@@ -588,6 +588,15 @@ describe("账号 Provider 登录与隔离", () => {
             contextWindow: 64000,
             maxTokens: 4096,
             reasoning: true,
+            thinkingLevelMap: {
+              off: "none",
+              minimal: null,
+              low: "low",
+              medium: null,
+              high: "high",
+              xhigh: "xhigh",
+              max: null,
+            },
           },
           { id: "gw-model-b" },
         ],
@@ -626,8 +635,18 @@ describe("账号 Provider 登录与隔离", () => {
       contextWindow: 64000,
       maxTokens: 4096,
       reasoning: true,
+      thinkingLevelMap: {
+        off: "none",
+        minimal: null,
+        low: "low",
+        medium: null,
+        high: "high",
+        xhigh: "xhigh",
+        max: null,
+      },
     });
-    expect(rawModels[1]).toMatchObject({ id: "gw-model-b", reasoning: true });
+    expect(rawModels[1]).toMatchObject({ id: "gw-model-b" });
+    expect(rawModels[1]).not.toHaveProperty("reasoning");
     expect(
       JSON.parse(readFileSync(join(providerDir, "auth.json"), "utf8"))["team-gateway"],
     ).toEqual({
@@ -655,12 +674,14 @@ describe("账号 Provider 登录与隔离", () => {
     const catalog = await readAgentModelCatalog({ providerDir });
     expect(catalog.map((item) => item.value)).toContain("team-gateway/gw-model-a");
     expect(catalog.map((item) => item.value)).toContain("team-gateway/gw-model-b");
+    expect(catalog.find((item) => item.value === "team-gateway/gw-model-a")?.efforts).toEqual([
+      "off",
+      "low",
+      "high",
+      "xhigh",
+    ]);
     expect(catalog.find((item) => item.value === "team-gateway/gw-model-b")?.efforts).toEqual([
       "off",
-      "minimal",
-      "low",
-      "medium",
-      "high",
     ]);
 
     const edited = await savePiCustomProvider(
@@ -857,7 +878,27 @@ describe("账号 Provider 登录与隔离", () => {
           response.writeHead(401).end(JSON.stringify({ error: "unauthorized" }));
           return;
         }
-        response.end(JSON.stringify({ data: [{ id: "gpt-a" }, { id: "gpt-b" }] }));
+        response.end(
+          JSON.stringify({
+            data: [
+              { id: "gpt-a" },
+              { id: "gpt-b" },
+              {
+                id: "snake-tower/qwen4-35b-a3b-strata",
+                display_name: "qwen4-35b-a3b-strata",
+                context_length: 192000,
+                max_output_tokens: 32000,
+                reasoning: true,
+                supported_reasoning_levels: [
+                  { effort: "none" },
+                  { effort: "low" },
+                  { effort: "high" },
+                  { effort: "xhigh" },
+                ],
+              },
+            ],
+          }),
+        );
         return;
       }
       if (url.startsWith("/anthropic/v1/models")) {
@@ -954,7 +995,26 @@ describe("账号 Provider 登录与隔离", () => {
         },
         ctx,
       );
-      expect(openaiModels).toEqual([{ id: "gpt-a" }, { id: "gpt-b" }]);
+      expect(openaiModels).toEqual([
+        { id: "gpt-a" },
+        { id: "gpt-b" },
+        {
+          id: "snake-tower/qwen4-35b-a3b-strata",
+          name: "qwen4-35b-a3b-strata",
+          contextWindow: 192000,
+          maxTokens: 32000,
+          reasoning: true,
+          thinkingLevelMap: {
+            off: "none",
+            minimal: null,
+            low: "low",
+            medium: null,
+            high: "high",
+            xhigh: "xhigh",
+            max: null,
+          },
+        },
+      ]);
       expect(
         requests.some(
           (item) =>

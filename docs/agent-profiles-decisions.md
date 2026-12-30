@@ -54,7 +54,7 @@
 - 模型目录与模型测试按当前账号 provider 目录读取和缓存，边界只需登录会话，不要求 Project 授权；Agent profile 与 `/agents` 详情因此可以在没有 Project 上下文时列出并测试模型。
 - 会话与摘要快照记录当轮 Project profile 目录与账号 provider 目录；读取旧快照缺少 provider 字段时按 Project 所有者回退到当前账号 provider 目录，缺少 profile 字段时按 `projectId` 回退到当前 Project profile。
 - `/agents` 页面的「模型供应商」区块提供当前账号 provider 的登录/退出与认证管理：认证只写入账号 provider 的 `auth.json`，在所有 Project 共享，不读取或修改宿主 `auth.json`；支持 API key 与 OAuth 交互提示/事件、浏览器回调捕获及手工授权码回退，并可取消清理会话。浏览器只看到掩码或非敏感元数据，原始密钥与令牌不返回、不记日志。
-- 同一区块支持添加、编辑与删除第三方自定义 provider：API 类型覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini；配置写入账号 provider 的 `models.json`，API key 写入同一账号的 `auth.json`，账号级模型目录、模型测试与 Project runner 的凭据/模型文件都按账号 provider 读取，Project runner 的默认设置仍按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。支持通过各协议模型列表接口自动获取并筛选模型、批量选择与逐模型调整参数，无需逐个手工添加；内置 Provider 账户列表支持名称/ID 子序列 fuzzy 搜索。不提供宿主 Pi 配置导入界面，也不改变宿主环境变量凭据的回退语义。
+- 同一区块支持添加、编辑与删除第三方自定义 provider：API 类型覆盖 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 与 Google Gemini；配置写入账号 provider 的 `models.json`，API key 写入同一账号的 `auth.json`，账号级模型目录、模型测试与 Project runner 的凭据/模型文件都按账号 provider 读取，Project runner 的默认设置仍按 Project profile 读取；保留预置 provider 与模型 ID/URL/重复项校验。支持通过各协议模型列表接口自动获取并筛选模型、批量选择与逐模型调整参数（包括从模型列表读取上下文窗口、最大输出、reasoning 与 `supported_reasoning_levels` 映射为 `thinkingLevelMap`，以及逐模型编辑思考档位），无需逐个手工添加；内置 Provider 账户列表支持名称/ID 子序列 fuzzy 搜索。不提供宿主 Pi 配置导入界面，也不改变宿主环境变量凭据的回退语义。
 - Project 配置隔离不改变各对话分身的独立身份、历史和租约归属。
 
 ### 本地与远端工具
