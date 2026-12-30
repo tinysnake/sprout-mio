@@ -24,6 +24,7 @@ export function AgentEditForm({
       key={profile.id}
       profile={profile}
       initialCatalog={initialCatalog}
+      hasProjectContext={projectId !== undefined}
       loadModels={() => listAgentModelsFn({ data: projectId ? { projectId } : {} })}
       testModel={(model) =>
         testAgentModelFn({ data: { model, ...(projectId ? { projectId } : {}) } })

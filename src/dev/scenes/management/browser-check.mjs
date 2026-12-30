@@ -616,6 +616,35 @@ await check("agent_model_catalog_failure_and_retry", async () => {
   await context.close();
 });
 
+await check("agent_model_catalog_without_project_context", async () => {
+  const { context, page, errors } = await open({ scene: "agent-detail" });
+  const model = test(page, "agent-edit-model");
+  await model.waitFor();
+  await test(page, "scene-catalog-no-project").check();
+  await model.scrollIntoViewIfNeeded();
+  await model.click();
+  const popup = test(page, "agent-edit-model-popup");
+  await popup.waitFor({ state: "visible" });
+  const unavailableText = await popup.innerText();
+  const retryCount = await test(page, "agent-edit-model-retry").count();
+  await model.fill("magpie/auto/manual-model");
+  const typed = await model.inputValue();
+  const testDisabled = await test(page, "agent-edit-model-test").isDisabled();
+  await shot(page, "light-1440-agent-no-project-manual-model");
+
+  record(
+    "agent_model_catalog_without_project_context",
+    /从 Project 成员页进入后可加载模型列表，也可直接输入/.test(unavailableText) &&
+      !/模型列表加载失败/.test(unavailableText) &&
+      retryCount === 0 &&
+      typed === "magpie/auto/manual-model" &&
+      testDisabled &&
+      errors.length === 0,
+    `无 Project 上下文提示手动输入，无重试按钮，输入保留=${typed === "magpie/auto/manual-model"}，测试按钮禁用=${testDisabled}；errors=${errors.length}`,
+  );
+  await context.close();
+});
+
 await check("agent_picker_visual_matrix", async () => {
   const matrix = [
     ["light", 1440, 1000],

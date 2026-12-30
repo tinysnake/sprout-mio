@@ -65,9 +65,15 @@ function sameDraft(left: AgentProfileDraft, right: AgentProfileDraft) {
   );
 }
 
-function catalogViewFromResult(result: AppResult<AgentModelCatalogState>): AgentModelCatalogView {
+function catalogViewFromResult(
+  result: AppResult<AgentModelCatalogState>,
+  hasProjectContext: boolean,
+): AgentModelCatalogView {
   if (result.ok && result.data.state === "ready") {
     return { status: "ready", models: result.data.models };
+  }
+  if (!hasProjectContext && result.ok && result.data.state === "unavailable") {
+    return { status: "unavailable" };
   }
   return { status: "error" };
 }
@@ -79,6 +85,7 @@ function catalogViewFromResult(result: AppResult<AgentModelCatalogState>): Agent
 export function AgentProfileEditor({
   profile,
   initialCatalog,
+  hasProjectContext,
   loadModels,
   testModel,
   submit,
@@ -86,6 +93,7 @@ export function AgentProfileEditor({
 }: {
   profile: AgentProfile;
   initialCatalog: AppResult<AgentModelCatalogState>;
+  hasProjectContext: boolean;
   loadModels: () => Promise<AppResult<AgentModelCatalogState>>;
   testModel: (model: string) => Promise<AppResult<AgentModelTestOutcome>>;
   submit: (draft: AgentProfileDraft) => Promise<AgentResult<AgentProfile>>;
@@ -99,7 +107,7 @@ export function AgentProfileEditor({
   const [error, setError] = useState<AppError | null>(null);
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [catalog, setCatalog] = useState<AgentModelCatalogView>(() =>
-    catalogViewFromResult(initialCatalog),
+    catalogViewFromResult(initialCatalog, hasProjectContext),
   );
   const catalogRef = useRef(catalog);
   catalogRef.current = catalog;
@@ -161,7 +169,7 @@ export function AgentProfileEditor({
     try {
       const result = await loadModels();
       if (!mountedRef.current || catalogRequestRef.current !== token) return;
-      setCatalog(catalogViewFromResult(result));
+      setCatalog(catalogViewFromResult(result, hasProjectContext));
     } catch {
       if (!mountedRef.current || catalogRequestRef.current !== token) return;
       setCatalog({ status: "error" });

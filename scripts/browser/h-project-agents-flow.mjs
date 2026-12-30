@@ -189,6 +189,30 @@ await check("edit_persona_persists_with_same_id", async () => {
   );
 });
 
+await check("agent_detail_without_project_keeps_manual_model_entry", async () => {
+  await page.goto(`${BASE}${agentPath}`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-edit-model"]', { timeout: 20000 });
+  await page.click('[data-testid="agent-edit-model"]');
+  const popup = page.locator('[data-testid="agent-edit-model-popup"]');
+  await popup.waitFor({ state: "visible" });
+  const unavailableText = (await popup.innerText()).trim();
+  const retryCount = await page.locator('[data-testid="agent-edit-model-retry"]').count();
+  await page.fill('[data-testid="agent-edit-model"]', "magpie/auto/manual-model");
+  const typed = await page.inputValue('[data-testid="agent-edit-model"]');
+  const testDisabled = await page.isDisabled('[data-testid="agent-edit-model-test"]');
+  await shot(page, "p2-h-agent-manual-model");
+  record(
+    "agent_detail_without_project_keeps_manual_model_entry",
+    /从 Project 成员页进入后可加载模型列表，也可直接输入/.test(unavailableText) &&
+      !/模型列表加载失败/.test(unavailableText) &&
+      retryCount === 0 &&
+      typed === "magpie/auto/manual-model" &&
+      testDisabled &&
+      pathOf() === agentPath,
+    `无 Project 上下文提示手动输入，输入保留=${typed === "magpie/auto/manual-model"}，测试按钮禁用=${testDisabled}`,
+  );
+});
+
 await check("add_and_remove_member_roundtrip", async () => {
   const removableName = `P2-H Member ${stamp}`;
   await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
