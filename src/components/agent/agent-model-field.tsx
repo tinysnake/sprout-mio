@@ -12,7 +12,8 @@ import type { MatchedAgentModel } from "./agent-model-match";
 export type AgentModelCatalogView =
   | { status: "ready"; models: AgentModelOption[] }
   | { status: "loading" }
-  | { status: "error" };
+  | { status: "error" }
+  | { status: "unavailable" };
 
 type TestPhase = "idle" | "starting" | "running" | "success" | "failure";
 
@@ -239,7 +240,9 @@ export function AgentModelField({
       ? "正在加载模型列表…"
       : catalog.status === "error"
         ? "模型列表加载失败"
-        : "没有匹配的模型";
+        : catalog.status === "unavailable"
+          ? "从 Project 成员页进入后可加载模型列表，也可直接输入"
+          : "没有匹配的模型";
 
   return (
     <Field label={label} htmlFor={idPrefix} error={error}>
@@ -388,7 +391,10 @@ export function AgentModelField({
             type="button"
             variant="secondary"
             data-testid={`${idPrefix}-test`}
-            disabled={disabled || value.trim() === "" || busy}
+            disabled={disabled || value.trim() === "" || busy || catalog.status === "unavailable"}
+            title={
+              catalog.status === "unavailable" ? "从 Project 成员页进入后可测试模型" : undefined
+            }
             className="self-stretch px-2.25 text-[13px]"
             onClick={() => void handleTest()}
           >
