@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNotNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lte, or, sql } from "drizzle-orm";
 import type { AgentSide } from "../contracts/agent-execution";
 import { AGENT_SIDE } from "../contracts/agent-execution";
 import { ID_PREFIXES, newId } from "../contracts/ids";
@@ -482,6 +482,19 @@ function failOperationInTx(
 
 /** 到期的 running 操作标为失败，并丢弃其全部摘要结果（迟到结果不可再用）。 */
 export function expireChatCommandOperations(now: number): number {
+  // 读路径和调度心跳都会调用这里；没有到期操作时不能开写事务，避免跨进程 SQLITE_BUSY。
+  const expired = db
+    .select({ id: chatCommandOperation.id })
+    .from(chatCommandOperation)
+    .where(
+      and(
+        eq(chatCommandOperation.state, "running"),
+        lte(chatCommandOperation.deadlineAt, new Date(now)),
+      ),
+    )
+    .limit(1)
+    .get();
+  if (!expired) return 0;
   let changed = 0;
   sqlite.transaction(() => {
     const running = db
@@ -506,6 +519,13 @@ export function expireChatCommandOperations(now: number): number {
 
 /** runtime 重启：所有未终态命令直接失败，不卡进行中；摘要结果一并丢弃。 */
 export function recoverChatCommandOperations(now: number): number {
+  const running = db
+    .select({ id: chatCommandOperation.id })
+    .from(chatCommandOperation)
+    .where(eq(chatCommandOperation.state, "running"))
+    .limit(1)
+    .get();
+  if (!running) return 0;
   let changed = 0;
   sqlite.transaction(() => {
     const running = db
