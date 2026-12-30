@@ -33,10 +33,7 @@ import {
 type ProviderContext = { userId: string; requestId: string };
 
 async function reservedProviderIds(): Promise<Set<string>> {
-  const builtin = await readPiBuiltinProviderIds();
-  const reserved = new Set(builtin);
-  reserved.add("magpie");
-  return reserved;
+  return new Set(await readPiBuiltinProviderIds());
 }
 
 async function storedCredentialIds(credentials: PiCredentialStore): Promise<Set<string>> {
@@ -62,7 +59,6 @@ async function readCredential(
 async function buildState(userId: string, base: PiBaseRuntime): Promise<PiProviderState> {
   const inspect = inspectPiProviderModelsConfig(userId);
   const reserved = new Set(base.builtinProviderIds);
-  reserved.add("magpie");
   const storedIds = await storedCredentialIds(base.credentials);
   const builtinIds = new Set(base.builtinProviderIds);
 
