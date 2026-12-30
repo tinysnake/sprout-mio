@@ -405,6 +405,36 @@ await check("back_forward_keep_target_and_project_context", async () => {
   );
 });
 
+await check("custom_provider_model_edit_keeps_row_visible", async () => {
+  await page.goto(`${BASE}/agents`, { waitUntil: "domcontentloaded" });
+  await page.waitForSelector('[data-testid="agent-providers-section"]', { timeout: 20000 });
+  await page.click('[data-testid="agent-providers-add-provider"]');
+  await page.click('[data-testid="agent-providers-add-custom"]');
+  await page.waitForSelector('[data-testid="pi-custom-provider-dialog"]', { timeout: 20000 });
+  await page.fill('[data-testid="pi-custom-provider-id-input"]', "filter-edit-provider");
+  await page.fill('[data-testid="pi-custom-provider-name-input"]', "Filter Edit Provider");
+  await page.fill('[data-testid="pi-custom-provider-url-input"]', "http://example.test/v1");
+  await page.fill('[data-testid="pi-custom-provider-key-input"]', "sk-test-value");
+  await page.click('[data-testid="pi-custom-model-add"]');
+  const modelIdInput = page.locator('[data-testid="pi-custom-model-id-0"]');
+  await modelIdInput.pressSequentially("alpha-model", { delay: 5 });
+  await page.click('[data-testid="pi-custom-model-done"]');
+  await page.click('[data-testid="pi-custom-model-adjust"]');
+  await page.fill('[data-testid="pi-custom-model-search"]', "alpha-model");
+  await page.click('[data-testid="pi-custom-model-edit-0"]');
+  const editInput = page.locator('[data-testid="pi-custom-model-id-0"]');
+  await editInput.click();
+  await page.keyboard.press("Control+A");
+  await editInput.pressSequentially("beta-model", { delay: 10 });
+  const editedId = await editInput.inputValue();
+  await page.getByRole("button", { name: "取消", exact: true }).click();
+  record(
+    "custom_provider_model_edit_keeps_row_visible",
+    editedId === "beta-model",
+    `筛选后编辑模型 ID 保持可见并可输入 ${JSON.stringify(editedId)}`,
+  );
+});
+
 await check("missing_project_settings_shows_not_found", async () => {
   await page.goto(`${BASE}/projects/prj_00000000/settings`, {
     waitUntil: "domcontentloaded",
