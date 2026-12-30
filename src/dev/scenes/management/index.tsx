@@ -250,7 +250,6 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
   const [profiles, setProfiles] = useState<AgentProfile[]>(demoProfiles);
   const [fail, setFail] = useState(false);
   const [catalogFail, setCatalogFail] = useState(false);
-  const [catalogNoProject, setCatalogNoProject] = useState(false);
   const [status, setStatus] = useState("");
   const profile = agentProfileId
     ? profiles.find((item) => item.id === agentProfileId)
@@ -356,14 +355,11 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
           />
         </SettingsSection>
         <AgentProfileEditor
-          key={`${profile.id}-${catalogFail ? "catalog-unavailable" : "catalog-ready"}-${catalogNoProject ? "no-project" : "project"}`}
+          key={`${profile.id}-${catalogFail ? "catalog-unavailable" : "catalog-ready"}`}
           profile={profile}
           initialCatalog={demoSuccess(
-            catalogFail || catalogNoProject
-              ? ({ state: "unavailable" } as const)
-              : demoAgentCatalogState,
+            catalogFail ? ({ state: "unavailable" } as const) : demoAgentCatalogState,
           )}
-          hasProjectContext={!catalogNoProject}
           loadModels={loadModels}
           testModel={testModel}
           submit={submit}
@@ -379,15 +375,6 @@ function AgentDetailScene({ embedded }: { embedded: boolean }) {
             onChange={(event) => setCatalogFail(event.target.checked)}
           />
           模拟模型列表不可用
-        </label>
-        <label className="mt-2 flex items-center gap-2">
-          <input
-            type="checkbox"
-            checked={catalogNoProject}
-            data-testid="scene-catalog-no-project"
-            onChange={(event) => setCatalogNoProject(event.target.checked)}
-          />
-          无 Project 上下文
         </label>
         <label className="mt-2 flex items-center gap-2">
           切换 profile

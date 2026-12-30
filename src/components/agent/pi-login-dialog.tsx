@@ -7,19 +7,19 @@ import type {
   PiLoginPrompt,
   PiLoginSnapshot,
   PiProvider,
-} from "../../contracts/project-pi";
+} from "../../contracts/pi-provider";
 import {
-  answerProjectPiLoginPromptFn,
-  cancelProjectPiLoginFn,
-  getProjectPiLoginFn,
-  startProjectPiLoginFn,
-} from "../../server/functions/project-pi";
+  answerPiProviderLoginPromptFn,
+  cancelPiProviderLoginFn,
+  getPiProviderLoginFn,
+  startPiProviderLoginFn,
+} from "../../server/functions/pi-provider";
 import { Button } from "../ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogTitle } from "../ui/dialog";
 import { Field } from "../ui/field";
 import { Icon } from "../ui/icon";
 import { Input } from "../ui/input";
-import { ResultError } from "./result-error";
+import { ResultError } from "../project/result-error";
 
 const POLL_INTERVAL_MS = 900;
 
@@ -262,14 +262,12 @@ function PromptForm({
 }
 
 export function PiLoginDialog({
-  projectId,
   provider,
   authType,
   open,
   onOpenChange,
   onCompleted,
 }: {
-  projectId: string;
   provider: PiProvider;
   authType: PiAuthType;
   open: boolean;
@@ -304,12 +302,11 @@ export function PiLoginDialog({
     setError(null);
     void (async () => {
       try {
-        const result = await startProjectPiLoginFn({
-          data: { projectId, providerId: provider.id, authType },
+        const result = await startPiProviderLoginFn({
+          data: { providerId: provider.id, authType },
         });
         if (cancelled) {
-          if (result.ok)
-            void cancelProjectPiLoginFn({ data: { projectId, loginId: result.data.loginId } });
+          if (result.ok) void cancelPiProviderLoginFn({ data: { loginId: result.data.loginId } });
           return;
         }
         if (!result.ok) {
@@ -327,7 +324,7 @@ export function PiLoginDialog({
     return () => {
       cancelled = true;
     };
-  }, [open, projectId, provider.id, authType]);
+  }, [open, provider.id, authType]);
 
   useEffect(() => {
     if (!open) {
@@ -352,7 +349,7 @@ export function PiLoginDialog({
     const poll = async () => {
       if (stopped) return;
       try {
-        const result = await getProjectPiLoginFn({ data: { projectId, loginId } });
+        const result = await getPiProviderLoginFn({ data: { loginId } });
         if (stopped) return;
         if (result.ok) {
           setSnapshot(result.data);
@@ -375,7 +372,7 @@ export function PiLoginDialog({
       stopped = true;
       window.clearTimeout(timer);
     };
-  }, [open, projectId, snapshot?.loginId, snapshot?.status]);
+  }, [open, snapshot?.loginId, snapshot?.status]);
 
   async function answer(value: string) {
     const current = snapshot;
@@ -383,9 +380,8 @@ export function PiLoginDialog({
     setAnswering(true);
     setError(null);
     try {
-      const result = await answerProjectPiLoginPromptFn({
+      const result = await answerPiProviderLoginPromptFn({
         data: {
-          projectId,
           loginId: current.loginId,
           promptId: current.prompt.id,
           answer: value,
@@ -409,7 +405,7 @@ export function PiLoginDialog({
     setCancelling(true);
     setError(null);
     try {
-      const result = await cancelProjectPiLoginFn({ data: { projectId, loginId } });
+      const result = await cancelPiProviderLoginFn({ data: { loginId } });
       if (result.ok) setSnapshot(result.data);
       else setError(result.error);
     } catch {
@@ -425,7 +421,7 @@ export function PiLoginDialog({
     const loginId = loginIdRef.current ?? snapshot?.loginId;
     const status = statusRef.current;
     if (loginId && (status === "starting" || status === "pending")) {
-      void cancelProjectPiLoginFn({ data: { projectId, loginId } }).catch(() => undefined);
+      void cancelPiProviderLoginFn({ data: { loginId } }).catch(() => undefined);
     }
     onOpenChange(false);
   }
@@ -450,7 +446,7 @@ export function PiLoginDialog({
           {authType === "oauth" ? (provider.oauthLabel ?? "OAuth") : "API Key"}
         </DialogTitle>
         <DialogDescription>
-          登录凭据只会写入当前 Project 的 Pi profile，不会写入宿主账号或返回浏览器明文。
+          登录凭据只会写入当前账号的共享配置，不会修改宿主配置或返回浏览器明文。
         </DialogDescription>
 
         {starting && (

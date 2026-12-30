@@ -1,4 +1,4 @@
-import type { PiCustomProviderApi } from "../../contracts/project-pi";
+import type { PiCustomProviderApi } from "../../contracts/pi-provider";
 
 export type PiCustomProviderApiOption = {
   value: PiCustomProviderApi;

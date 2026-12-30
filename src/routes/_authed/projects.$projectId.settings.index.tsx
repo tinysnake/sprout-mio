@@ -16,7 +16,6 @@ import { WebhookSettings } from "../../components/project/webhook-settings";
 import { CronSettings } from "../../components/project/cron-settings";
 import { FeishuSettings } from "../../components/project/feishu-settings";
 import { ProjectExtensionsPanel } from "../../components/project/project-extensions-panel";
-import { ProjectModelsPanel } from "../../components/project/project-models-panel";
 import { ProjectSkillsPanel } from "../../components/project/project-skills-panel";
 import { ProjectMcpPanel } from "../../components/project/project-mcp-panel";
 import { listProjectExtensionsFn } from "../../server/functions/project-extension";
@@ -104,7 +103,7 @@ function ProjectSettingsPage() {
     return (
       <PageFrame
         title="Project settings"
-        description="管理当前 Project 的 Pi 扩展、技能、模型、MCP 配置、自动化规则与飞书接入。"
+        description="管理当前 Project 的 Pi 扩展、技能、MCP 配置、自动化规则与飞书接入。"
         back={
           <PageBackLink to="/projects/$projectId/chats" params={{ projectId }}>
             <Icon as={ArrowLeft} />
@@ -125,8 +124,6 @@ function ProjectSettingsPage() {
             />
           ) : tab === "skills" ? (
             <ProjectSkillsPanel key={projectId} projectId={projectId} />
-          ) : tab === "models" ? (
-            <ProjectModelsPanel key={projectId} projectId={projectId} />
           ) : tab === "mcp" ? (
             <ProjectMcpPanel key={projectId} projectId={projectId} initial={projectMcp} />
           ) : tab === "webhooks" ? (

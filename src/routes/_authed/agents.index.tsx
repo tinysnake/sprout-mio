@@ -1,5 +1,6 @@
 import { createFileRoute, useRouter } from "@tanstack/react-router";
 import { AgentProfileList } from "../../components/agent/agent-profile-list";
+import { AgentProvidersPanel } from "../../components/agent/agent-provider-panel";
 import { CreateAgentDialog } from "../../components/agent/create-agent-dialog";
 import { PageFrame } from "../../components/layout/page-frame";
 import { ResultError } from "../../components/project/result-error";
@@ -33,6 +34,7 @@ function AgentsIndexPage() {
       <p className="mt-4 text-xs leading-6 text-muted-foreground">
         职位是人设的展示标签；没有额外的权限含义。
       </p>
+      <AgentProvidersPanel />
     </PageFrame>
   );
 }

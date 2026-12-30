@@ -9,13 +9,10 @@ import { AgentProfileEditor } from "./agent-profile-editor";
 export function AgentEditForm({
   profile,
   initialCatalog,
-  projectId,
   onSaved,
 }: {
   profile: AgentProfile;
   initialCatalog: AppResult<AgentModelCatalogState>;
-  /** Project 上下文只在从 Project 页面进入时存在；没有时手动输入模型仍可用。 */
-  projectId?: string;
   onSaved: () => void;
 }) {
   return (
@@ -24,11 +21,8 @@ export function AgentEditForm({
       key={profile.id}
       profile={profile}
       initialCatalog={initialCatalog}
-      hasProjectContext={projectId !== undefined}
-      loadModels={() => listAgentModelsFn({ data: projectId ? { projectId } : {} })}
-      testModel={(model) =>
-        testAgentModelFn({ data: { model, ...(projectId ? { projectId } : {}) } })
-      }
+      loadModels={() => listAgentModelsFn({ data: {} })}
+      testModel={(model) => testAgentModelFn({ data: { model } })}
       onSaved={onSaved}
       submit={(draft) =>
         updateAgentProfileFn({

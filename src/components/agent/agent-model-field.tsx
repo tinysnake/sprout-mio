@@ -241,7 +241,7 @@ export function AgentModelField({
       : catalog.status === "error"
         ? "模型列表加载失败"
         : catalog.status === "unavailable"
-          ? "从 Project 成员页进入后可加载模型列表，也可直接输入"
+          ? "模型列表暂不可用，可直接输入"
           : "没有匹配的模型";
 
   return (
@@ -393,7 +393,7 @@ export function AgentModelField({
             data-testid={`${idPrefix}-test`}
             disabled={disabled || value.trim() === "" || busy || catalog.status === "unavailable"}
             title={
-              catalog.status === "unavailable" ? "从 Project 成员页进入后可测试模型" : undefined
+              catalog.status === "unavailable" ? "模型列表暂不可用，暂时无法测试模型" : undefined
             }
             className="self-stretch px-2.25 text-[13px]"
             onClick={() => void handleTest()}
