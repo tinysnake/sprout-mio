@@ -29,6 +29,28 @@ if launchd_installed "$instance"; then
   exit 0
 fi
 mkdir -p "$dir/logs"
+if systemd_installed; then
+  unit="$(systemd_unit "$instance")"
+  if systemctl --user is-active --quiet "$unit"; then
+    fail "实例 $instance 已经在跑（systemd ${unit}）"
+  fi
+  assert_port_free "$port"
+  systemctl --user stop "$unit" >/dev/null 2>&1 || true
+  systemctl --user reset-failed "$unit" >/dev/null 2>&1 || true
+  systemd-run --user --unit="${unit%.service}" --collect \
+    --property=WorkingDirectory="$app" \
+    --property=EnvironmentFile="$(instance_dir "$instance")/env" \
+    --property=StandardOutput="append:$log_file" \
+    --property=StandardError="append:$log_file" \
+    --setenv="PATH=$PATH" \
+    --setenv="PORT=$port" \
+    -- "$(realpath "$(command -v node)")" "$app/.output/server/index.mjs" >/dev/null
+  wait_health "$port"
+  pid="$(systemctl --user show -p MainPID --value "$unit")"
+  printf '%s\n' "$pid" > "$pid_file"
+  say "PASS 实例 ${instance} 由 systemd 托管，在 ${port} 上启动，pid ${pid}，日志 ${log_file}"
+  exit 0
+fi
 if [[ -f "$pid_file" ]] && kill -0 "$(cat "$pid_file")" 2>/dev/null; then
   fail "实例 $instance 已经在跑（pid $(cat "$pid_file")）"
 fi

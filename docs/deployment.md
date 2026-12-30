@@ -197,9 +197,9 @@ node ~/sprout-worker/dist/worker/main.js run --state-dir ~/sprout-worker-state
 
 依赖只在构建时用。`dist/worker/main.js` 与 `dist/worker/runner.js` 只 import node 内置模块，两个文件放同一目录就能运行，所以想搬到没有 `node_modules` 的地方拷这两个文件即可；`scripts/worker/package.sh <输出目录>` 会把它们连同 `VERSION` 一起打出来。`worker-artifact` 门禁每次都重新构建、在空目录里跑 `version`（确认运行期不依赖 `node_modules`）、检查 `init`/`run` 出现在 help 里、并对缺失参数报错，同时校验 `docs/deployment.md` 写的命令与 `package.json` 真实存在。
 
-## 常驻：launchd
+## 常驻：launchd / systemd
 
-prod 交给 launchd 托管，`start.sh` 与 `stop.sh` 自动认这条路：
+prod 交给 launchd 托管，`start.sh` 与 `stop.sh` 自动认这条路。Linux 上如果 `systemctl --user` 可用，`start.sh` 会用 `systemd-run --user` 把实例放进独立的 transient unit（名字含实例名与运行根目录哈希），避免进程跟着调用者 shell 或 agent scope 一起被 systemd 收掉；`stop.sh` 会停止该 unit。没有 user systemd 的环境仍退回 `nohup`。
 
 ```bash
 bash scripts/deploy/launchd.sh install prod     # 写 ~/Library/LaunchAgents/dev.sprout.prod.plist 并加载
