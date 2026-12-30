@@ -73,7 +73,7 @@ function initialForm(provider: PiCustomProvider | null): FormState {
       name: model.name ?? "",
       contextWindow: stringify(model.contextWindow),
       maxTokens: stringify(model.maxTokens),
-      reasoning: model.reasoning ?? false,
+      reasoning: model.reasoning ?? true,
       selected: true,
     })),
   };
@@ -199,7 +199,7 @@ export function CustomProviderDialog({
           name: "",
           contextWindow: "",
           maxTokens: "",
-          reasoning: false,
+          reasoning: true,
           selected: true,
         },
       ],
@@ -287,7 +287,7 @@ export function CustomProviderDialog({
             name: previous?.name ? previous.name : (model.name ?? ""),
             contextWindow: previous?.contextWindow ?? "",
             maxTokens: previous?.maxTokens ?? "",
-            reasoning: previous?.reasoning ?? false,
+            reasoning: previous?.reasoning ?? true,
             selected: previous ? previous.selected : true,
           };
         });

@@ -627,6 +627,7 @@ describe("账号 Provider 登录与隔离", () => {
       maxTokens: 4096,
       reasoning: true,
     });
+    expect(rawModels[1]).toMatchObject({ id: "gw-model-b", reasoning: true });
     expect(
       JSON.parse(readFileSync(join(providerDir, "auth.json"), "utf8"))["team-gateway"],
     ).toEqual({
@@ -654,6 +655,13 @@ describe("账号 Provider 登录与隔离", () => {
     const catalog = await readAgentModelCatalog({ providerDir });
     expect(catalog.map((item) => item.value)).toContain("team-gateway/gw-model-a");
     expect(catalog.map((item) => item.value)).toContain("team-gateway/gw-model-b");
+    expect(catalog.find((item) => item.value === "team-gateway/gw-model-b")?.efforts).toEqual([
+      "off",
+      "minimal",
+      "low",
+      "medium",
+      "high",
+    ]);
 
     const edited = await savePiCustomProvider(
       {
