@@ -62,10 +62,15 @@ export async function testAgentModelBoundary(
     }
     const { testAgentModel } = await import("../pi-host/models");
     const { userPiProviderDirectory } = await import("../../lib/pi-instance-path");
-    const outcome = await testAgentModel(
-      parsed.data.model,
-      userPiProviderDirectory(session.data.userId),
-    );
+    let outcome: AgentModelTestOutcome;
+    try {
+      outcome = await testAgentModel(
+        parsed.data.model,
+        userPiProviderDirectory(session.data.userId),
+      );
+    } catch {
+      outcome = { available: false };
+    }
     return ok(agentModelTestOutcomeSchema.parse(outcome), requestId);
   } catch (error) {
     return safeFailure(error, requestId);

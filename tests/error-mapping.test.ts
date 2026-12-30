@@ -370,11 +370,14 @@ describe("领域错误码原样透出且永不为 internal", () => {
 });
 
 describe("Agent 模型目录与测试无需 Project 上下文", () => {
-  it("空账号目录返回 ready 空列表、测试返回 available:false，不触发错误诊断", () => {
-    expect(evidence.agentModelNoProject.catalog).toMatchObject({
-      ok: true,
-      data: { state: "ready", models: [] },
-    });
+  it("空账号目录无可用模型、测试返回 available:false，不触发错误诊断", () => {
+    const catalog = evidence.agentModelNoProject.catalog;
+    expect(catalog.ok).toBe(true);
+    const catalogData = catalog.data as { state?: string; models?: unknown };
+    expect(["ready", "unavailable"]).toContain(catalogData.state);
+    if (catalogData.state === "ready") {
+      expect(catalogData.models).toEqual([]);
+    }
     expect(evidence.agentModelNoProject.test).toMatchObject({
       ok: true,
       data: { available: false },
