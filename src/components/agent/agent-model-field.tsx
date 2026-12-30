@@ -1,4 +1,3 @@
-import { Autocomplete } from "@base-ui/react/autocomplete";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, MouseEvent } from "react";
 import type { AgentModelOption, AgentModelTestOutcome } from "../../contracts/agent-model";
@@ -7,7 +6,6 @@ import { cn } from "cn";
 import { Button } from "../ui/button";
 import { Field, useFieldControl } from "../ui/field";
 import { filterAgentModels, highlightModelSegments } from "./agent-model-match";
-import type { MatchedAgentModel } from "./agent-model-match";
 
 export type AgentModelCatalogView =
   | { status: "ready"; models: AgentModelOption[] }
@@ -65,16 +63,16 @@ export function AgentModelField({
   const listboxId = `${idPrefix}-listbox`;
   const hintId = `${idPrefix}-hint`;
   const field = useFieldControl();
+  const containerRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const anchorRef = useRef<HTMLDivElement>(null);
   const quietFocusRef = useRef(false);
-  const highlightedRef = useRef<string | null>(null);
   const testingRef = useRef(false);
   const requestTokenRef = useRef(0);
   const runningTimerRef = useRef<number | null>(null);
   const dismissTimerRef = useRef<number | null>(null);
   const [open, setOpen] = useState(false);
   const [filterActive, setFilterActive] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
   const [phase, setPhase] = useState<TestPhase>("idle");
 
   const visible = useMemo(
@@ -84,19 +82,9 @@ export function AgentModelField({
         : [],
     [catalog, filterActive, value],
   );
+  const activeIndex =
+    highlightedIndex !== null && highlightedIndex < visible.length ? highlightedIndex : null;
   const busy = phase === "starting" || phase === "running";
-  const clearRunningTimer = () => {
-    if (runningTimerRef.current !== null) {
-      window.clearTimeout(runningTimerRef.current);
-      runningTimerRef.current = null;
-    }
-  };
-  const clearDismissTimer = () => {
-    if (dismissTimerRef.current !== null) {
-      window.clearTimeout(dismissTimerRef.current);
-      dismissTimerRef.current = null;
-    }
-  };
 
   useEffect(() => {
     // 输入或模型值一变就取消进行中的测试并收起旧结果，避免结果落到新模型上。
@@ -127,6 +115,19 @@ export function AgentModelField({
     if (disabled) setOpen(false);
   }, [disabled]);
 
+  useEffect(() => {
+    if (!open) return;
+    function handleOutsidePointer(event: PointerEvent) {
+      if (!containerRef.current?.contains(event.target as Node)) {
+        setOpen(false);
+        setHighlightedIndex(null);
+        onCommit(value);
+      }
+    }
+    document.addEventListener("pointerdown", handleOutsidePointer, true);
+    return () => document.removeEventListener("pointerdown", handleOutsidePointer, true);
+  }, [open, onCommit, value]);
+
   function focusInputQuietly() {
     quietFocusRef.current = true;
     inputRef.current?.focus({ preventScroll: true });
@@ -137,61 +138,81 @@ export function AgentModelField({
     event.preventDefault();
   }
 
-  function handleOpenChange(nextOpen: boolean, details: { reason: string }) {
-    if (nextOpen) {
-      setOpen(true);
-      if (details.reason !== "input-change") setFilterActive(false);
-      return;
-    }
+  function closePopup() {
     setOpen(false);
-    highlightedRef.current = null;
-    if (details.reason === "outside-press" || details.reason === "focus-out") {
-      onCommit(value);
-    }
+    setHighlightedIndex(null);
   }
 
-  function handleInputValueChange(nextValue: string, details: { reason: string }) {
-    if (details.reason === "item-press") {
-      setOpen(false);
-      onSelect(nextValue);
-      focusInputQuietly();
-      return;
-    }
-    if (disabled) return;
-    setFilterActive(true);
-    setOpen(true);
-    onInputChange(nextValue);
-  }
-
-  function handleInputFocus() {
+  function handleFocus() {
     if (quietFocusRef.current || disabled) return;
     setOpen(true);
     setFilterActive(false);
   }
 
-  function handleInputBlur() {
+  function handleInputChange(nextValue: string) {
+    if (disabled) return;
+    setFilterActive(true);
+    setOpen(true);
+    setHighlightedIndex(null);
+    onInputChange(nextValue);
+  }
+
+  function handleBlur() {
     if (disabled) return;
     onCommit(value);
   }
 
-  function handleRowKeyDownCapture(event: KeyboardEvent<HTMLDivElement>) {
-    if (event.target !== inputRef.current) return;
-    if (event.key !== "Enter" || event.nativeEvent.isComposing) return;
-    if (open && highlightedRef.current !== null) return;
-    event.preventDefault();
-    event.stopPropagation();
-    setOpen(false);
-    onCommit(value);
+  function selectOption(nextValue: string) {
+    closePopup();
+    onSelect(nextValue);
+    focusInputQuietly();
+  }
+
+  function handleKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key === "Enter") {
+      if (event.nativeEvent.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (open && activeIndex !== null) {
+        const item = visible[activeIndex];
+        if (item) selectOption(item.value);
+      } else {
+        closePopup();
+        onCommit(value);
+      }
+      return;
+    }
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closePopup();
+      return;
+    }
+    if (event.key === "ArrowDown" && visible.length > 0) {
+      event.preventDefault();
+      setOpen(true);
+      setHighlightedIndex((current) =>
+        current === null || current >= visible.length - 1 ? 0 : current + 1,
+      );
+      return;
+    }
+    if (event.key === "ArrowUp" && visible.length > 0) {
+      event.preventDefault();
+      setOpen(true);
+      setHighlightedIndex((current) =>
+        current === null || current <= 0 ? visible.length - 1 : current - 1,
+      );
+    }
   }
 
   function handleClear() {
     setFilterActive(false);
+    setHighlightedIndex(null);
     onClear();
     focusInputQuietly();
   }
 
   function handleRestore() {
-    setOpen(false);
+    closePopup();
     onRestore();
     focusInputQuietly();
   }
@@ -205,7 +226,7 @@ export function AgentModelField({
     const model = value.trim();
     if (disabled || testingRef.current || model === "") return;
     testingRef.current = true;
-    setOpen(false);
+    closePopup();
     clearDismissTimer();
     clearRunningTimer();
     const token = ++requestTokenRef.current;
@@ -234,6 +255,20 @@ export function AgentModelField({
     }
   }
 
+  function clearRunningTimer() {
+    if (runningTimerRef.current !== null) {
+      window.clearTimeout(runningTimerRef.current);
+      runningTimerRef.current = null;
+    }
+  }
+
+  function clearDismissTimer() {
+    if (dismissTimerRef.current !== null) {
+      window.clearTimeout(dismissTimerRef.current);
+      dismissTimerRef.current = null;
+    }
+  }
+
   const describedBy = [field?.describedBy, hintId].filter(Boolean).join(" ") || undefined;
   const popupNote =
     catalog.status === "loading"
@@ -249,143 +284,135 @@ export function AgentModelField({
       <div className="flex min-w-0 flex-col">
         <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2">
           <div
-            ref={anchorRef}
+            ref={containerRef}
             className={cn(
-              "flex min-h-9.5 min-w-0 items-center rounded-control border border-input bg-background",
+              "relative flex min-h-9.5 min-w-0 items-center rounded-control border border-input bg-background",
               "focus-within:border-ring focus-within:shadow-[0_0_0_1px_var(--ring)]",
               open && "border-ring shadow-[0_0_0_1px_var(--ring)]",
               field?.invalid && "border-destructive",
               disabled && "bg-muted opacity-65",
               "max-desktop:min-h-11",
             )}
-            onKeyDownCapture={handleRowKeyDownCapture}
           >
-            <Autocomplete.Root
-              items={visible}
-              mode="none"
-              filter={null}
+            <input
+              ref={inputRef}
+              id={idPrefix}
+              data-testid={idPrefix}
+              role="combobox"
+              aria-autocomplete="list"
+              aria-expanded={open}
+              aria-controls={open && visible.length > 0 ? listboxId : undefined}
+              aria-activedescendant={
+                activeIndex !== null ? `${idPrefix}-option-${activeIndex}` : undefined
+              }
+              aria-invalid={field?.invalid || undefined}
+              aria-describedby={describedBy}
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              placeholder={placeholder}
+              title={value}
               value={value}
-              onValueChange={handleInputValueChange}
-              itemToStringValue={(item) => item.value}
-              open={open}
-              onOpenChange={handleOpenChange}
-              openOnInputClick
-              onItemHighlighted={(item) => {
-                highlightedRef.current = item?.value ?? null;
+              disabled={disabled}
+              className="min-w-0 flex-1 self-stretch border-0 bg-transparent px-2 py-[5px] font-mono text-xs text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground disabled:cursor-not-allowed"
+              onFocus={handleFocus}
+              onBlur={handleBlur}
+              onClick={() => {
+                if (disabled || open) return;
+                setFilterActive(false);
+                setOpen(true);
               }}
-            >
-              <Autocomplete.Input
-                ref={inputRef}
-                id={idPrefix}
-                data-testid={idPrefix}
-                role="combobox"
-                aria-autocomplete="list"
-                aria-expanded={open}
-                aria-controls={
-                  open && catalog.status === "ready" && visible.length > 0 ? listboxId : undefined
-                }
-                aria-invalid={field?.invalid || undefined}
-                aria-describedby={describedBy}
-                autoComplete="off"
-                autoCapitalize="off"
-                spellCheck={false}
-                placeholder={placeholder}
-                title={value}
-                value={value}
+              onChange={(event) => handleInputChange(event.currentTarget.value)}
+              onKeyDown={handleKeyDown}
+            />
+            {value !== "" && (
+              <button
+                type="button"
+                data-testid={`${idPrefix}-clear`}
+                aria-label="清空模型"
+                title="清空模型"
                 disabled={disabled}
-                className="min-w-0 flex-1 self-stretch border-0 bg-transparent px-2 py-[5px] font-mono text-xs text-foreground outline-none placeholder:font-sans placeholder:text-muted-foreground disabled:cursor-not-allowed"
-                onFocus={handleInputFocus}
-                onBlur={handleInputBlur}
-              />
-              {value !== "" && (
-                <button
-                  type="button"
-                  data-testid={`${idPrefix}-clear`}
-                  aria-label="清空模型"
-                  title="清空模型"
-                  disabled={disabled}
-                  className="flex w-9 flex-none items-center justify-center self-stretch rounded-e-[5px] border-0 bg-transparent p-0 text-[19px] leading-none text-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
-                  onMouseDown={preventMouseDown}
-                  onClick={handleClear}
-                >
-                  ×
-                </button>
-              )}
-              <Autocomplete.Portal>
-                <Autocomplete.Positioner
-                  anchor={anchorRef}
-                  side="bottom"
-                  align="start"
-                  sideOffset={4}
-                  className="z-50"
-                >
-                  <Autocomplete.Popup
-                    data-testid={`${idPrefix}-popup`}
-                    aria-busy={catalog.status === "loading" || undefined}
-                    className="max-h-[154px] w-[var(--anchor-width)] max-w-[var(--available-width)] overflow-auto overscroll-contain rounded-control border border-border bg-popover text-popover-foreground shadow-lg outline-hidden [scrollbar-color:var(--input)_transparent] [scrollbar-width:thin]"
+                className="flex w-9 flex-none items-center justify-center self-stretch rounded-e-[5px] border-0 bg-transparent p-0 text-[19px] leading-none text-foreground hover:bg-hover focus-visible:outline-2 focus-visible:outline-offset-[-3px] focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-45"
+                onMouseDown={preventMouseDown}
+                onClick={handleClear}
+              >
+                ×
+              </button>
+            )}
+            {open && (
+              <div
+                data-testid={`${idPrefix}-popup`}
+                aria-busy={catalog.status === "loading" || undefined}
+                className="absolute top-full left-0 z-50 mt-1 max-h-[154px] w-full overflow-auto overscroll-contain rounded-control border border-border bg-popover text-popover-foreground shadow-lg [scrollbar-color:var(--input)_transparent] [scrollbar-width:thin]"
+              >
+                {catalog.status !== "ready" || visible.length === 0 ? (
+                  <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
+                    <span role="status">{popupNote}</span>
+                    {catalog.status === "error" && (
+                      <Button
+                        type="button"
+                        variant="link"
+                        size="sm"
+                        data-testid={`${idPrefix}-retry`}
+                        disabled={disabled}
+                        className="text-xs"
+                        onMouseDown={preventMouseDown}
+                        onClick={handleRetry}
+                      >
+                        重试
+                      </Button>
+                    )}
+                  </div>
+                ) : (
+                  <div
+                    id={listboxId}
+                    role="listbox"
+                    aria-label="Pi 模型"
+                    className="m-0 list-none p-1"
                   >
-                    {catalog.status !== "ready" || visible.length === 0 ? (
-                      <div className="flex items-center justify-between gap-2 px-3 py-2 text-xs text-muted-foreground">
-                        <span role="status">{popupNote}</span>
-                        {catalog.status === "error" && (
-                          <Button
-                            type="button"
-                            variant="link"
-                            size="sm"
-                            data-testid={`${idPrefix}-retry`}
-                            disabled={disabled}
-                            className="text-xs"
-                            onMouseDown={preventMouseDown}
-                            onClick={handleRetry}
-                          >
-                            重试
-                          </Button>
+                    {visible.map((item, index) => (
+                      <div
+                        key={item.value}
+                        id={`${idPrefix}-option-${index}`}
+                        role="option"
+                        tabIndex={-1}
+                        data-testid={`${idPrefix}-option`}
+                        data-value={item.value}
+                        title={item.value}
+                        aria-selected={item.value === value}
+                        className={cn(
+                          "flex min-h-9 cursor-pointer items-center justify-between gap-1.5 rounded-[4px] px-2 py-1.5 outline-hidden select-none hover:bg-hover max-desktop:min-h-11",
+                          index === activeIndex && "bg-selected",
+                        )}
+                        onMouseDown={preventMouseDown}
+                        onMouseEnter={() => setHighlightedIndex(index)}
+                        onClick={() => selectOption(item.value)}
+                      >
+                        <span className="min-w-0 truncate font-mono text-xs leading-5">
+                          {highlightModelSegments(item.value, item.hits).map((segment, i) =>
+                            segment.marked ? (
+                              <mark
+                                key={i}
+                                className="bg-transparent font-bold text-inherit underline decoration-primary underline-offset-3"
+                              >
+                                {segment.text}
+                              </mark>
+                            ) : (
+                              <span key={i}>{segment.text}</span>
+                            ),
+                          )}
+                        </span>
+                        {item.value === value && (
+                          <span aria-hidden="true" className="flex-none text-xs">
+                            ✓
+                          </span>
                         )}
                       </div>
-                    ) : (
-                      <Autocomplete.List
-                        id={listboxId}
-                        aria-label="Pi 模型"
-                        className="m-0 list-none p-1"
-                      >
-                        {(item: MatchedAgentModel) => (
-                          <Autocomplete.Item
-                            key={item.value}
-                            value={item}
-                            data-testid={`${idPrefix}-option`}
-                            data-value={item.value}
-                            title={item.value}
-                            aria-selected={item.value === value}
-                            className="flex min-h-9 cursor-pointer items-center justify-between gap-1.5 rounded-[4px] px-2 py-1.5 outline-hidden select-none hover:bg-hover data-highlighted:bg-selected max-desktop:min-h-11"
-                          >
-                            <span className="min-w-0 truncate font-mono text-xs leading-5">
-                              {highlightModelSegments(item.value, item.hits).map(
-                                (segment, index) =>
-                                  segment.marked ? (
-                                    <mark
-                                      key={index}
-                                      className="bg-transparent font-bold text-inherit underline decoration-primary underline-offset-3"
-                                    >
-                                      {segment.text}
-                                    </mark>
-                                  ) : (
-                                    <span key={index}>{segment.text}</span>
-                                  ),
-                              )}
-                            </span>
-                            {item.value === value && (
-                              <span aria-hidden="true" className="flex-none text-xs">
-                                ✓
-                              </span>
-                            )}
-                          </Autocomplete.Item>
-                        )}
-                      </Autocomplete.List>
-                    )}
-                  </Autocomplete.Popup>
-                </Autocomplete.Positioner>
-              </Autocomplete.Portal>
-            </Autocomplete.Root>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
           <Button
             type="button"
