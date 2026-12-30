@@ -17,6 +17,64 @@ export const PI_CUSTOM_PROVIDER_APIS = [
 export const piCustomProviderApiSchema = z.enum(PI_CUSTOM_PROVIDER_APIS);
 export type PiCustomProviderApi = z.infer<typeof piCustomProviderApiSchema>;
 
+export const PI_THINKING_LEVELS = [
+  "off",
+  "minimal",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+] as const;
+export const piThinkingLevelSchema = z.enum(PI_THINKING_LEVELS);
+export type PiThinkingLevel = z.infer<typeof piThinkingLevelSchema>;
+const piThinkingMappingSchema = z.string().trim().min(1).max(64).nullable();
+export const piThinkingLevelMapSchema = z
+  .object({
+    off: piThinkingMappingSchema.optional(),
+    minimal: piThinkingMappingSchema.optional(),
+    low: piThinkingMappingSchema.optional(),
+    medium: piThinkingMappingSchema.optional(),
+    high: piThinkingMappingSchema.optional(),
+    xhigh: piThinkingMappingSchema.optional(),
+    max: piThinkingMappingSchema.optional(),
+  })
+  .strict();
+export type PiThinkingLevelMap = z.infer<typeof piThinkingLevelMapSchema>;
+
+export function thinkingLevelMapFromEfforts(
+  efforts: readonly string[],
+  api: PiCustomProviderApi,
+): PiThinkingLevelMap | undefined {
+  if (efforts.length === 0) return undefined;
+  const map: PiThinkingLevelMap = {};
+  for (const level of PI_THINKING_LEVELS) {
+    const effort = level === "off" ? "none" : level;
+    const supported = efforts.includes(effort);
+    if (level === "off" && api === "anthropic-messages" && !supported) continue;
+    map[level] = supported ? effort : null;
+  }
+  return map;
+}
+
+export function thinkingLevelsFromMap(map: PiThinkingLevelMap | undefined): PiThinkingLevel[] {
+  if (!map) return [];
+  return PI_THINKING_LEVELS.filter((level) => {
+    const value = map[level];
+    return value === undefined ? level === "off" : value !== null;
+  });
+}
+
+export function thinkingLevelMapFromLevels(
+  levels: readonly PiThinkingLevel[],
+  api: PiCustomProviderApi,
+): PiThinkingLevelMap | undefined {
+  return thinkingLevelMapFromEfforts(
+    levels.map((level) => (level === "off" ? "none" : level)),
+    api,
+  );
+}
+
 export const PI_CUSTOM_MODEL_LIMIT = 2000;
 
 export const piAuthTypeSchema = z.enum(["api_key", "oauth"]);
@@ -85,6 +143,7 @@ export const piCustomModelInputSchema = z.object({
   contextWindow: optionalPositiveInt("上下文窗口"),
   maxTokens: optionalPositiveInt("最大输出 Token"),
   reasoning: z.boolean().optional(),
+  thinkingLevelMap: piThinkingLevelMapSchema.optional(),
 });
 export type PiCustomModelInput = z.input<typeof piCustomModelInputSchema>;
 export type PiCustomModelData = z.output<typeof piCustomModelInputSchema>;
@@ -95,12 +154,17 @@ export const piCustomModelSchema = z.object({
   contextWindow: z.number().int().positive().optional(),
   maxTokens: z.number().int().positive().optional(),
   reasoning: z.boolean().optional(),
+  thinkingLevelMap: piThinkingLevelMapSchema.optional(),
 });
 export type PiCustomModel = z.infer<typeof piCustomModelSchema>;
 
 export const piFetchedModelSchema = z.object({
   id: piCustomModelInputSchema.shape.id,
   name: z.string().max(120).optional(),
+  contextWindow: z.number().int().positive().optional(),
+  maxTokens: z.number().int().positive().optional(),
+  reasoning: z.boolean().optional(),
+  thinkingLevelMap: piThinkingLevelMapSchema.optional(),
 });
 export type PiFetchedModel = z.infer<typeof piFetchedModelSchema>;
 

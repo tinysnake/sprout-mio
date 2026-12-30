@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 const { sdkRoot } = await import(new URL("../scripts/pi-host-skills.mjs", import.meta.url).href);
@@ -99,8 +99,17 @@ writeFileSync(
         baseUrl: "http://127.0.0.1:1/v1",
         api: "openai-completions",
         models: [
-          unmarkedModel("default-reasoning"),
+          unmarkedModel("unmarked-off"),
           { ...model("explicit-off"), reasoning: false },
+          model("qwen-map", {
+            off: "none",
+            minimal: null,
+            low: "low",
+            medium: null,
+            high: "high",
+            xhigh: "xhigh",
+            max: null,
+          }),
         ],
       },
     },
@@ -140,17 +149,12 @@ describe("宿主 Pi 模型目录", () => {
   it("catalog 脚本只列出已配置凭据的 chat 模型，并保留 Pi 支持的档位（含 max）", () => {
     const wire = JSON.parse(runScript("pi-model-catalog.mjs", { agentDir, providerDir }));
     expect(wire.models).toEqual([
-      {
-        value: "fixture-custom/default-reasoning",
-        efforts: ["off", "minimal", "low", "medium", "high"],
-      },
       { value: "fixture-custom/explicit-off", efforts: ["off"] },
+      { value: "fixture-custom/qwen-map", efforts: ["off", "low", "high", "xhigh"] },
+      { value: "fixture-custom/unmarked-off", efforts: ["off"] },
       { value: "fixture-local/deepseek-v4.1-flash", efforts: ["low", "high", "max"] },
       { value: "fixture-local/plain", efforts: ["off"] },
     ]);
-    const normalized = JSON.parse(readFileSync(join(providerDir, "models.json"), "utf8"));
-    expect(normalized.providers["fixture-custom"].models[0].reasoning).toBe(true);
-    expect(normalized.providers["fixture-custom"].models[1].reasoning).toBe(false);
     const deepseek = wire.models.find(
       (item: { value: string }) => item.value === "fixture-local/deepseek-v4.1-flash",
     );
@@ -164,12 +168,18 @@ describe("宿主 Pi 模型目录", () => {
   it("readAgentModelCatalog 读取脚本结果并校验 shape", async () => {
     const models = await readAgentModelCatalog({ providerDir });
     expect(models.map((item) => item.value)).toEqual([
-      "fixture-custom/default-reasoning",
       "fixture-custom/explicit-off",
+      "fixture-custom/qwen-map",
+      "fixture-custom/unmarked-off",
       "fixture-local/deepseek-v4.1-flash",
       "fixture-local/plain",
     ]);
-    expect(models[0]?.efforts).toEqual(["off", "minimal", "low", "medium", "high"]);
+    expect(models.find((item) => item.value === "fixture-custom/qwen-map")?.efforts).toEqual([
+      "off",
+      "low",
+      "high",
+      "xhigh",
+    ]);
   });
 
   it("目录缓存按 provider dir 隔离复用 60s、合并并发请求且不缓存失败", async () => {

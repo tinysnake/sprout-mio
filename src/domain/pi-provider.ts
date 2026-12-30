@@ -11,6 +11,7 @@ import { dirname, join } from "node:path";
 import { userPiProviderDirectory } from "../lib/pi-instance-path";
 import {
   piCustomProviderApiSchema,
+  piThinkingLevelMapSchema,
   type PiCustomProvider,
   type PiCustomProviderApi,
   type PiCustomModel,
@@ -106,6 +107,8 @@ function displayModel(value: unknown): PiCustomModel | undefined {
   if (!isRecord(value) || typeof value.id !== "string" || value.id.trim().length === 0) {
     return undefined;
   }
+  const thinkingLevelMap = piThinkingLevelMapSchema.safeParse(value.thinkingLevelMap);
+  const map = thinkingLevelMap.success ? thinkingLevelMap.data : undefined;
   return {
     id: value.id,
     ...(typeof value.name === "string" && value.name.trim().length > 0
@@ -121,7 +124,8 @@ function displayModel(value: unknown): PiCustomModel | undefined {
     value.maxTokens > 0
       ? { maxTokens: value.maxTokens }
       : {}),
-    reasoning: value.reasoning !== false,
+    ...(value.reasoning === true || map ? { reasoning: true } : {}),
+    ...(map ? { thinkingLevelMap: map } : {}),
   };
 }
 
@@ -164,12 +168,14 @@ export function listStoredCustomProviders(
 }
 
 function normalizeModel(input: PiCustomModelData): PiCustomModel {
+  const reasoning = input.reasoning === true || input.thinkingLevelMap !== undefined;
   return {
     id: input.id,
     ...(input.name ? { name: input.name } : {}),
     ...(input.contextWindow !== undefined ? { contextWindow: input.contextWindow } : {}),
     ...(input.maxTokens !== undefined ? { maxTokens: input.maxTokens } : {}),
-    reasoning: input.reasoning !== false,
+    ...(reasoning ? { reasoning: true } : {}),
+    ...(input.thinkingLevelMap ? { thinkingLevelMap: input.thinkingLevelMap } : {}),
   };
 }
 
