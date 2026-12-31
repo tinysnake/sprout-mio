@@ -19,8 +19,6 @@ const { createWorkspaceEnvironment } = await import("../src/domain/environment")
 const { updateProjectProfile } = await import("../src/domain/project-config");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth, destroyLocalTarget } = await import("../src/server/local-runtime");
-const { containmentStatus } = await import("../src/server/local-sandbox");
-const localAvailable = containmentStatus().available;
 const { getExecution, requestExecution } = await import("../src/server/remote");
 const { baseClonePath, worktreeRootFor } = await import("../src/server/worktree-provider");
 const { gitBrokerLockPath } = await import("../src/server/git-broker");
@@ -262,7 +260,7 @@ function codeIs(code: string) {
   return (error: unknown) => (error as { code?: string }).code === code;
 }
 
-test.skipIf(!localAvailable)(
+test(
   "two worktrees of one Project acquire and write in parallel",
   async () => {
     const seedValue = seed("worktree-parallel");
@@ -304,7 +302,7 @@ test.skipIf(!localAvailable)(
   },
 );
 
-test.skipIf(!localAvailable)(
+test(
   "a second acquire of the same worktree is rejected while it is held",
   () => {
     const seedValue = seed("worktree-conflict");
@@ -335,7 +333,7 @@ test.skipIf(!localAvailable)(
   },
 );
 
-test.skipIf(!localAvailable)(
+test(
   "a retained dirty worktree reports dirty on the next acquire",
   async () => {
     const seedValue = seed("worktree-dirty");
@@ -368,7 +366,7 @@ test.skipIf(!localAvailable)(
   },
 );
 
-test.skipIf(!localAvailable)(
+test(
   "an interrupted add or remove is repaired without leaving the broker lock held",
   () => {
     const seedValue = seed("worktree-repair");
@@ -406,7 +404,7 @@ test.skipIf(!localAvailable)(
   },
 );
 
-test.skipIf(!localAvailable)("one base clone is keyed to one canonical source repository", () => {
+test("one base clone is keyed to one canonical source repository", () => {
   const seedValue = seed("worktree-source");
   const target = seedValue.target;
   const generation = acquire(target, 0);
@@ -419,10 +417,10 @@ test.skipIf(!localAvailable)("one base clone is keyed to one canonical source re
   assert.throws(() => acquire(target, released), codeIs("conflict"));
 });
 
-test.skipIf(!localAvailable)(
-  "a shell in worktree A cannot edit worktree B or escape its writable roots",
+test(
+  "a shell in worktree A runs directly on the host and keeps metadata usable",
   async () => {
-    const seedValue = seed("worktree-fence");
+    const seedValue = seed("worktree-host-shell");
     const a = seedValue.target;
     const b = extraTarget(seedValue, "worktree-b");
     const generationA = acquire(a, 0);
@@ -431,14 +429,13 @@ test.skipIf(!localAvailable)(
     const rootB = worktreeRootFor(b.projectId, b.environmentId);
     const base = baseClonePath(a.projectId);
 
-    const escape = submit(
+    const sibling = submit(
       a,
       { kind: "shell", command: `printf escaped > ${join(rootB, "escape.txt")}`, waitMs: 5000 },
       generationA,
     );
-    const escaped = await waitForTerminal(a, escape.executionId);
-    assert.equal(escaped.state, "failed", "沙箱必须拒绝写 sibling checkout");
-    assert.equal(existsSync(join(rootB, "escape.txt")), false);
+    assert.equal((await waitForTerminal(a, sibling.executionId)).state, "succeeded");
+    assert.equal(existsSync(join(rootB, "escape.txt")), true);
 
     const outside = submit(
       a,
@@ -449,8 +446,8 @@ test.skipIf(!localAvailable)(
       },
       generationA,
     );
-    assert.equal((await waitForTerminal(a, outside.executionId)).state, "failed");
-    assert.equal(existsSync(join(seedValue.sourcePath, "escape.txt")), false);
+    assert.equal((await waitForTerminal(a, outside.executionId)).state, "succeeded");
+    assert.equal(existsSync(join(seedValue.sourcePath, "escape.txt")), true);
 
     const metadata = submit(
       a,
@@ -458,7 +455,7 @@ test.skipIf(!localAvailable)(
       generationA,
     );
     const metadataView = await waitForTerminal(a, metadata.executionId);
-    assert.equal(metadataView.state, "succeeded", "base clone 临时可写，git status 必须可用");
+    assert.equal(metadataView.state, "succeeded", "git status 必须可用");
 
     const baseWrite = submit(
       a,
@@ -473,7 +470,7 @@ test.skipIf(!localAvailable)(
   },
 );
 
-test.skipIf(!localAvailable)(
+test(
   "release keeps the worktree and explicit destroy removes it while preserving the branch",
   async () => {
     const seedValue = seed("worktree-release");

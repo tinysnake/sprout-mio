@@ -53,16 +53,6 @@ jobs:
         if: matrix.group == 'base' || matrix.group == 'tooling'
         run: command -v lsof
 
-      - name: Install Linux containment dependency
-        if: matrix.group == 'contracts'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          command -v bwrap
-
       - name: Verify assigned gates
         env:
           VERIFY_GROUP: ${{ matrix.group }}
@@ -189,15 +179,6 @@ jobs:
 
       - name: Check Linux test tools
         run: command -v lsof
-
-      - name: Install Linux containment dependency
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq bubblewrap
-          if [ -e /proc/sys/kernel/apparmor_restrict_unprivileged_userns ]; then
-            sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
-          fi
-          command -v bwrap
 
       - name: Verify portable unit shard
         env:

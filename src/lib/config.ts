@@ -62,18 +62,6 @@ const environmentSchema = z.object({
     .min(1)
     .refine(isAbsolute, "必须是绝对路径")
     .default(join(homedir(), ".local", "share", "sprout-mio", "environments")),
-  /** macOS containment 入口；不可用或缺失时 localmachine 目标 fail closed。 */
-  SPROUT_SANDBOX_EXEC: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "必须是绝对路径")
-    .default("/usr/bin/sandbox-exec"),
-  /** Linux containment 入口（bubblewrap）；不可用或缺失时 localmachine 目标 fail closed。 */
-  SPROUT_BWRAP_EXEC: z
-    .string()
-    .min(1)
-    .refine(isAbsolute, "必须是绝对路径")
-    .default("/usr/bin/bwrap"),
   SPROUT_PI_RUNNER: z
     .string()
     .min(1)

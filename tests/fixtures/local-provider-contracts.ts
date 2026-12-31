@@ -24,7 +24,6 @@ const { hashCredential } = await import("../../src/domain/machine");
 const { localEnvironmentId } = await import("../../src/domain/environment");
 const { acquireLease, releaseLease } = await import("../../src/server/lease");
 const { environmentHealth } = await import("../../src/server/local-runtime");
-const { containmentStatus } = await import("../../src/server/local-sandbox");
 const { getExecution, requestExecution } = await import("../../src/server/remote");
 type AgentRemoteContext = import("../../src/server/lease").AgentRemoteContext;
 
@@ -154,11 +153,6 @@ async function terminal(executionId: string) {
     if (Date.now() > deadline) throw new Error(`执行 ${executionId} 未在 10s 内结束`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
-}
-
-if (!containmentStatus().available) {
-  console.log("SKIP localmachine provider contracts: containment unavailable");
-  process.exit(77);
 }
 
 const generation = mutate("acquire", 0);

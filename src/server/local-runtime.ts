@@ -26,7 +26,6 @@ import { environmentRootBase } from "./environment-root";
 import { environmentTarget } from "./environment-target";
 import {
   assertInsideRoot,
-  containmentStatus,
   liveProcessesFor,
   localProcessFor,
   LocalProviderError,
@@ -111,7 +110,7 @@ function resourceRealRoot(row: typeof environmentResource.$inferSelect): string 
 }
 
 /**
- * 健康判定不猜：能读到 root 且 containment 可用才是 ready；权限或事实冲突是 ambiguous；
+ * 健康判定不猜：能读到 root 才是 ready；权限或事实冲突是 ambiguous；
  * 确认不存在才是 missing。confirmed missing 之后不允许继承上一次授权。
  */
 export function environmentHealth(projectId: string, environmentId: string): EnvironmentHealth {
@@ -159,10 +158,6 @@ export function environmentHealth(projectId: string, environmentId: string): Env
       return { environmentId, state: worktree.state, detail: worktree.detail };
     }
   }
-  const containment = containmentStatus();
-  if (!containment.available) {
-    return { environmentId, state: "unreachable", detail: containment.detail };
-  }
   try {
     if (!statSync(realRoot).isDirectory()) {
       return { environmentId, state: "ambiguous", detail: "root 不是目录" };
@@ -198,10 +193,6 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
     throw new LocalProviderError("forbidden", "environment 不是本机或 worktree target");
   }
   const { hostId } = ensureLocalTarget(key, now, kind);
-  const containment = containmentStatus();
-  if (!containment.available) {
-    throw new LocalProviderError("machine_unavailable", containment.detail);
-  }
   const base = localRootBase();
   mkdirSync(base, { recursive: true, mode: 0o700 });
   const realBase = realpathSync(base);
@@ -444,7 +435,6 @@ function claimResource(
 export function readyLocalRoot(key: TargetKey): {
   realRoot: string;
   incarnation: number;
-  worktreeBase?: string;
 } {
   const health = environmentHealth(key.projectId, key.environmentId);
   if (health.state !== "ready") {
@@ -467,12 +457,7 @@ export function readyLocalRoot(key: TargetKey): {
   if (!current || !realRoot || current.incarnation !== lease.incarnation) {
     throw new LocalProviderError("directory_unavailable", "lease 的 incarnation 没有对应 resource");
   }
-  const providerRef = current.providerRef;
-  const worktreeBase =
-    providerRef && providerRef.kind === "worktree" && typeof providerRef.baseClone === "string"
-      ? providerRef.baseClone
-      : undefined;
-  return { realRoot, incarnation: current.incarnation, worktreeBase };
+  return { realRoot, incarnation: current.incarnation };
 }
 
 function terminalFailure(

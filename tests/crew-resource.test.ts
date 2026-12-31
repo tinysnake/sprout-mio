@@ -23,7 +23,6 @@ const {
   listCrewResources,
 } = await import("../src/domain/crew-resource");
 const { cancelExecution, getExecution, requestExecution } = await import("../src/server/remote");
-const { containmentStatus } = await import("../src/server/local-sandbox");
 const { recoverAgentRuns, queuedRunWork, transitionAgentRun } =
   await import("../src/domain/agent-run");
 const { dispatchDelegation } = await import("../src/domain/delegation");
@@ -1116,7 +1115,7 @@ test("Project lease capacity and FIFO queue distinct workspace requests", () => 
   assert.equal(row(second.id).environmentId, secondEnv);
 });
 
-test.skipIf(!containmentStatus().available)(
+test(
   "worktree lead requests approves executes read/write and reopens retained workspace",
   async () => {
     const source = mkdtempSync(join(tmpdir(), "crew-resource-worktree-source-"));
