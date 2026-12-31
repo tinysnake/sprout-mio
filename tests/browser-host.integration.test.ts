@@ -1,7 +1,7 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from "node:child_process";
 import { existsSync, readdirSync, statSync } from "node:fs";
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { homedir, networkInterfaces, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createServer, type Server } from "node:http";
 import { afterAll, beforeAll, describe, expect, it } from "vite-plus/test";
@@ -330,7 +330,7 @@ function ensureBrowserHostArtifact() {
 }
 
 async function listen(server: Server): Promise<number> {
-  await new Promise<void>((resolveListen) => server.listen(0, "127.0.0.1", resolveListen));
+  await new Promise<void>((resolveListen) => server.listen(0, "0.0.0.0", resolveListen));
   const address = server.address();
   if (!address || typeof address === "string") throw new Error("Server has no TCP address.");
   return address.port;
@@ -933,6 +933,30 @@ describe("browser host integration (real chrome-headless-shell)", () => {
       await host.request("close", {}, { tabId: tab.tabId });
     }
     await host.request("close", {}, { tabId });
+
+    const privateAddress = Object.values(networkInterfaces())
+      .flat()
+      .find(
+        (entry) =>
+          entry?.family === "IPv4" &&
+          !entry.internal &&
+          (entry.address.startsWith("10.") ||
+            entry.address.startsWith("192.168.") ||
+            /^172\.(1[6-9]|2\d|3[01])\./.test(entry.address)),
+      )?.address;
+    if (privateAddress) {
+      const port = new URL(baseUrl).port;
+      const privateTab = browserAutomationStatusSchema.parse(
+        await host.request("open", {
+          url: `http://${privateAddress}:${port}/page2`,
+          reuseExistingTab: false,
+        }),
+      );
+      expect(privateTab.url).toBe(`http://${privateAddress}:${port}/page2`);
+      expect(privateTab.title).toBe("Second Page");
+      await host.request("close", {}, { tabId: privateTab.tabId! });
+    }
+
     const exit = await host.stop();
     expect(exit).toEqual({ code: 0, signal: null });
 
