@@ -25,9 +25,8 @@ try {
   const sdk = await import(pathToFileURL(join(sdkRoot(config.agentDir), "dist/index.js")).href);
   const diagnostics = [];
   const byName = new Map();
-  for (const source of config.sources ?? []) {
-    const loaded = sdk.loadSkillsFromDir({ dir: source.dir, source: "path" });
-    for (const item of loaded.diagnostics) diagnostics.push(item.message);
+  const processEntries = (kind, loaded) => {
+    for (const item of loaded.diagnostics ?? []) diagnostics.push(item.message);
     const loadedSkills = [...loaded.skills].sort((left, right) =>
       left.name.localeCompare(right.name),
     );
@@ -53,14 +52,14 @@ try {
       }
       const existing = byName.get(skill.name);
       if (existing) {
-        if (existing.source !== "global" && source.kind === "global") {
+        if (existing.source !== "global" && kind === "global") {
           existing.overridesGlobal = true;
         }
         continue;
       }
       const body = sdk.stripFrontmatter(raw).trim();
       byName.set(skill.name, {
-        source: source.kind,
+        source: kind,
         overridesGlobal: false,
         option: { name: skill.name, description: skill.description },
         filePath: skill.filePath,
@@ -68,7 +67,29 @@ try {
         block: `<skill name="${escape(skill.name)}" location="${escape(skill.filePath)}">\nReferences are relative to ${dirname(skill.filePath)}.\n\n${body}\n</skill>`,
       });
     }
+  };
+  const sources = config.sources ?? [];
+  const packageSkills = Array.isArray(config.packageSkills) ? config.packageSkills : [];
+  let loadedPackageSkills = false;
+  const loadPackageSkills = () => {
+    if (loadedPackageSkills) return;
+    loadedPackageSkills = true;
+    if (packageSkills.length === 0) return;
+    processEntries(
+      "project",
+      sdk.loadSkills({
+        cwd: config.cwd,
+        agentDir: config.agentDir,
+        skillPaths: packageSkills,
+        includeDefaults: false,
+      }),
+    );
+  };
+  for (const source of sources) {
+    processEntries(source.kind, sdk.loadSkillsFromDir({ dir: source.dir, source: "path" }));
+    if (source.kind === "project") loadPackageSkills();
   }
+  if (!loadedPackageSkills) loadPackageSkills();
   const skills = [...byName.values()];
   const skillPaths = skills.map((skill) => skill.filePath);
   const result = {
@@ -78,6 +99,7 @@ try {
     revision: hash(
       JSON.stringify({
         sources: (config.sources ?? []).map((source) => ({ kind: source.kind, dir: source.dir })),
+        packageSkills,
         skills,
       }),
     ),

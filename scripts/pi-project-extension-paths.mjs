@@ -57,7 +57,15 @@ try {
         (extension) => extension.enabled && matchesConfirmed(extension.metadata?.source, confirmed),
       )
       .map((extension) => extension.path);
-    process.stdout.write(JSON.stringify({ extensions }) + "\n");
+    const skills = resolved.skills
+      .filter(
+        (skill) =>
+          skill.enabled &&
+          skill.metadata?.origin === "package" &&
+          matchesConfirmed(skill.metadata?.source, confirmed),
+      )
+      .map((skill) => skill.path);
+    process.stdout.write(JSON.stringify({ extensions, skills }) + "\n");
   }
 } catch (error) {
   process.stderr.write(String(error) + "\n");

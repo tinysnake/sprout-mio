@@ -41,7 +41,7 @@ const INSTALL_TIMEOUT_MS = 30 * 60_000;
 
 type ProjectExtensionRow = typeof projectExtension.$inferSelect;
 
-const resolvedSchema = z.object({ extensions: z.array(z.string()) });
+const resolvedSchema = z.object({ extensions: z.array(z.string()), skills: z.array(z.string()) });
 const matchSchema = z.object({ matches: z.array(z.string()) });
 const unconfirmedSchema = z.object({ unconfirmedSources: z.array(z.string()) });
 
@@ -61,7 +61,7 @@ function pruneTransientJobs(now: () => number = Date.now): void {
   }
 }
 
-function installedSourcesForProject(projectId: string): string[] {
+export function confirmedProjectExtensionSources(projectId: string): string[] {
   return db
     .select({ source: projectExtension.source })
     .from(projectExtension)
@@ -147,7 +147,7 @@ export async function addProjectExtension(
     sourceKind === "local"
       ? normalizeLocalExtensionSource(input.source, installCwd(input.projectId, profile, ctx))
       : input.source;
-  const installedSources = installedSourcesForProject(input.projectId);
+  const installedSources = confirmedProjectExtensionSources(input.projectId);
   if (installedSources.length > 0) {
     let matches: string[];
     try {
@@ -475,7 +475,7 @@ async function installProjectExtension(
       return;
     }
     try {
-      const confirmed = installedSourcesForProject(row.projectId);
+      const confirmed = confirmedProjectExtensionSources(row.projectId);
       const unconfirmed = (
         await runExtensionHelper(
           {
@@ -668,7 +668,11 @@ export function discardIncompleteProjectExtensions(): number {
   return rows.length;
 }
 
-const resolutionCache = new Map<string, { stamp: string; sourcesKey: string; paths: string[] }>();
+type ResolvedProjectExtensionResources = { extensions: string[]; skills: string[] };
+const resolutionCache = new Map<
+  string,
+  { stamp: string; sourcesKey: string; resources: ResolvedProjectExtensionResources }
+>();
 
 function settingsStamp(path: string): string | undefined {
   try {
@@ -679,37 +683,49 @@ function settingsStamp(path: string): string | undefined {
   }
 }
 
-export async function resolveProjectExtensionPaths(
+async function resolveProjectExtensionResources(
   projectId: string,
-  hostAgentDir: string = hostPiAgentDir(),
-): Promise<string[]> {
-  const confirmedSources = installedSourcesForProject(projectId);
+  hostAgentDir: string,
+): Promise<ResolvedProjectExtensionResources> {
+  const confirmedSources = confirmedProjectExtensionSources(projectId);
   if (confirmedSources.length === 0) {
     resolutionCache.delete(projectId);
-    return [];
+    return { extensions: [], skills: [] };
   }
   const profileDir = projectPiProfileDirectory(projectId);
   const settingsPath = join(profileDir, "settings.json");
   const stamp = settingsStamp(settingsPath);
   if (!stamp) {
     resolutionCache.delete(projectId);
-    return [];
+    return { extensions: [], skills: [] };
   }
   const sourcesKey = [...confirmedSources].sort().join("\u0000");
   const cached = resolutionCache.get(projectId);
-  if (cached?.stamp === stamp && cached.sourcesKey === sourcesKey) return cached.paths;
+  if (cached?.stamp === stamp && cached.sourcesKey === sourcesKey) return cached.resources;
 
-  const paths = (
-    await runExtensionHelper(
-      {
-        action: "resolve",
-        agentDir: profileDir,
-        hostAgentDir,
-        confirmedSources,
-      },
-      resolvedSchema,
-    )
-  ).extensions;
-  resolutionCache.set(projectId, { stamp, sourcesKey, paths });
-  return paths;
+  const resources = await runExtensionHelper(
+    {
+      action: "resolve",
+      agentDir: profileDir,
+      hostAgentDir,
+      confirmedSources,
+    },
+    resolvedSchema,
+  );
+  resolutionCache.set(projectId, { stamp, sourcesKey, resources });
+  return resources;
+}
+
+export async function resolveProjectExtensionPaths(
+  projectId: string,
+  hostAgentDir: string = hostPiAgentDir(),
+): Promise<string[]> {
+  return (await resolveProjectExtensionResources(projectId, hostAgentDir)).extensions;
+}
+
+export async function resolveProjectExtensionSkillPaths(
+  projectId: string,
+  hostAgentDir: string = hostPiAgentDir(),
+): Promise<string[]> {
+  return (await resolveProjectExtensionResources(projectId, hostAgentDir)).skills;
 }

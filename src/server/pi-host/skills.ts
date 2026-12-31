@@ -12,6 +12,10 @@ import {
 } from "../../contracts/skill";
 import { getProjectRepoState, projectHostWorkspace } from "../../domain/repository";
 import { getProjectProfile } from "../../domain/project-config";
+import {
+  confirmedProjectExtensionSources,
+  resolveProjectExtensionSkillPaths,
+} from "../../domain/project-extension";
 import { getChat } from "../../domain/chat";
 import type { ProjectContext } from "../../domain/access";
 import { projectPiProfileDirectory } from "../../lib/pi-instance-path";
@@ -43,6 +47,7 @@ export type SkillScope = Readonly<{
   workspaceSkillsDir: string;
   globalSkillDirs: readonly string[];
   globalSkillsEnabled: boolean;
+  projectPackageSources: readonly string[];
   sourceKey: string;
 }>;
 export type SkillCatalog = Readonly<{
@@ -73,6 +78,9 @@ export function resolveSkillScope(projectId: string, ctx: ProjectContext): Skill
     canonical(join(homedir(), ".agents", "skills")),
   ] as const;
   const globalSkillsEnabled = profile.globalSkillsEnabled;
+  const projectPackageSources = Object.freeze(
+    [...confirmedProjectExtensionSources(projectId)].sort(),
+  );
   const sourceKey = createHash("sha256")
     .update(
       JSON.stringify({
@@ -84,6 +92,7 @@ export function resolveSkillScope(projectId: string, ctx: ProjectContext): Skill
         workspaceSkillsDir,
         globalSkillDirs,
         globalSkillsEnabled,
+        projectPackageSources,
         profile,
       }),
     )
@@ -97,6 +106,7 @@ export function resolveSkillScope(projectId: string, ctx: ProjectContext): Skill
     workspaceSkillsDir,
     globalSkillDirs,
     globalSkillsEnabled,
+    projectPackageSources,
     sourceKey,
   });
 }
@@ -129,38 +139,47 @@ export async function readSkillCatalog(
   cache.set(scope.sourceKey, entry);
   // An empty namespace is enough before the first run; never clone or fetch for discovery.
   if (!existsSync(scope.resourceCwd)) mkdirSync(scope.resourceCwd, { recursive: true });
-  const pending = new Promise<SkillCatalog>((accept, reject) => {
-    const child = execFile(
-      process.execPath,
-      [resolve("scripts/pi-host-skill-catalog.mjs")],
-      { timeout: 10_000, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" },
-      (error, stdout) => {
-        if (error) return reject(new Error("skill_catalog_unavailable", { cause: error }));
-        try {
-          const wire = catalogSchema.parse(JSON.parse(stdout));
-          accept(
-            Object.freeze({
-              scope,
-              revision: wire.revision,
-              loadedAt: now(),
-              byName: new Map(wire.skills.map((item) => [item.option.name, Object.freeze(item)])),
-              skillPaths: Object.freeze(wire.skillPaths),
-              diagnostics: Object.freeze(wire.diagnostics),
-            }),
-          );
-        } catch (error) {
-          reject(new Error("skill_catalog_unavailable", { cause: error }));
-        }
-      },
-    );
-    child.stdin?.end(
-      JSON.stringify({
-        cwd: scope.resourceCwd,
-        agentDir: scope.agentDir,
-        sources: scopeSources(scope),
-      }) + "\n",
-    );
-  });
+  const pending = (async () => {
+    let packageSkills: string[];
+    try {
+      packageSkills = await resolveProjectExtensionSkillPaths(scope.projectId, scope.agentDir);
+    } catch (error) {
+      throw new Error("skill_catalog_unavailable", { cause: error });
+    }
+    return await new Promise<SkillCatalog>((accept, reject) => {
+      const child = execFile(
+        process.execPath,
+        [resolve("scripts/pi-host-skill-catalog.mjs")],
+        { timeout: 10_000, maxBuffer: 8 * 1024 * 1024, killSignal: "SIGKILL" },
+        (error, stdout) => {
+          if (error) return reject(new Error("skill_catalog_unavailable", { cause: error }));
+          try {
+            const wire = catalogSchema.parse(JSON.parse(stdout));
+            accept(
+              Object.freeze({
+                scope,
+                revision: wire.revision,
+                loadedAt: now(),
+                byName: new Map(wire.skills.map((item) => [item.option.name, Object.freeze(item)])),
+                skillPaths: Object.freeze(wire.skillPaths),
+                diagnostics: Object.freeze(wire.diagnostics),
+              }),
+            );
+          } catch (error) {
+            reject(new Error("skill_catalog_unavailable", { cause: error }));
+          }
+        },
+      );
+      child.stdin?.end(
+        JSON.stringify({
+          cwd: scope.resourceCwd,
+          agentDir: scope.agentDir,
+          sources: scopeSources(scope),
+          packageSkills,
+        }) + "\n",
+      );
+    });
+  })();
   entry.pending = pending;
   try {
     const value = await pending;

@@ -43,7 +43,7 @@
 4. 直接打开 Chat 深链，检查同一历史；用不存在的 Chat 与另一用户会话检查失败和隔离结果。
 5. 若涉及运行行为，实际发送一次触发运行的消息，观察状态变化和最终结果。对失败、中止、运行中追加输入及 Repo 错误，按对应脚本覆盖具体分支。
 
-技能专项：`bash scripts/verify/chat-skills.sh`（local，需要已安装 Pi SDK）覆盖 scope/package 开关、无 run 候选、token 插入、事务/span、chip 原文、prompt/steer 与故障边界；原始输出在 `.verify/chat-skills/gate.log`。投递 fixture 不调用付费模型。技能来源、开关、优先级与安装由 `pnpm exec vp test run tests/project-skills-runtime.test.ts tests/project-skills-install.test.ts` 覆盖（后者在 CI target），摘要重开技能解析由 `tests/session-summary-pi.test.ts` 覆盖。页面评审在真实 dev server 的 Chat 中输入 `$`，鼠标与键盘各选择一个技能，发送后核对 `[data-testid=message-skill]` 的 `textContent` 与原 token 完全相同；保留首次运行前候选及发送后截图，最终观感交 Human Review。
+技能专项：`bash scripts/verify/chat-skills.sh`（local，需要已安装 Pi SDK）覆盖 scope/package 开关、无 run 候选、token 插入、事务/span、chip 原文、prompt/steer 与故障边界；原始输出在 `.verify/chat-skills/gate.log`。投递 fixture 不调用付费模型。技能来源、开关、优先级与安装由 `pnpm exec vp test run tests/project-skills-runtime.test.ts tests/project-skills-install.test.ts` 覆盖（后者在 CI target），已确认 Project extension package 的 `pi.skills` 来源与隔离由 `tests/chat-skills-foundation.test.ts` 覆盖，摘要重开技能解析由 `tests/session-summary-pi.test.ts` 覆盖。技能来源优先级为 Project profile `skills/` > 已确认 Project profile package skills > 工作区 `.agents/skills` > 打开全局开关后的宿主 skills 目录；宿主 packages 与未确认的 profile packages 不贡献技能。页面评审在真实 dev server 的 Chat 中输入 `$`，鼠标与键盘各选择一个技能，发送后核对 `[data-testid=message-skill]` 的 `textContent` 与原 token 完全相同；保留首次运行前候选及发送后截图，最终观感交 Human Review。
 
 按改动选择入口。
 
