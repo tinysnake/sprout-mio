@@ -6,8 +6,10 @@ import { Button } from "../../components/ui/button";
 import { ResultError } from "../../components/project/result-error";
 import { Icon } from "../../components/ui/icon";
 import { listProjectsFn } from "../../server/functions/project";
+import { headTitle } from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/projects/")({
+  head: () => headTitle("Projects"),
   loader: async () => {
     const result = await listProjectsFn();
     if (result.ok && result.data.length === 1)

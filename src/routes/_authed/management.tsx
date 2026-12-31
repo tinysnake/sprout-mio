@@ -6,6 +6,7 @@ import { Facts, SettingsSection } from "../../components/project/settings-sectio
 import { Button } from "../../components/ui/button";
 import { authenticate } from "../../server/session";
 import { clearOfflineReads } from "../../lib/pwa";
+import { headTitle } from "../../lib/page-title";
 
 type Health = {
   version: string;
@@ -19,7 +20,10 @@ type Summary = {
   pendingResourceNotices: number;
   mcpFrames: { state: string; count: number; bytes: number }[];
 };
-export const Route = createFileRoute("/_authed/management")({ component: Management });
+export const Route = createFileRoute("/_authed/management")({
+  head: () => headTitle("Management"),
+  component: Management,
+});
 
 function Management() {
   const { human } = Route.useRouteContext();

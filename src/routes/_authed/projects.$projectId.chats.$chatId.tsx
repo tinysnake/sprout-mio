@@ -17,6 +17,8 @@ import {
 } from "../../server/functions/chat";
 import { listChildSessionsFn } from "../../server/functions/child-sessions";
 import { getCollabSummaryFn, listSystemEventsFn } from "../../server/functions/collab";
+import { headTitle, projectPageTitle, routeLoaderData } from "../../lib/page-title";
+import { sessionDisplayTitle } from "../../components/chat/chat-session-display";
 
 /** Project 上下文从 URL 推导：chat 不属于 URL 中的 projectId 时按 not_found 呈现。 */
 export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId")({
@@ -90,6 +92,18 @@ export const Route = createFileRoute("/_authed/projects/$projectId/chats/$chatId
       ...(collabSummary ? { collabSummary } : {}),
       ...(systemEvents ? { systemEvents } : {}),
     };
+  },
+  head: ({ matches }) => {
+    const loaderData = routeLoaderData<ChatDetailLoaderData>(
+      matches,
+      "/_authed/projects/$projectId/chats/$chatId",
+    );
+    if (!loaderData?.ok) return headTitle(projectPageTitle("Chat", matches));
+    const title = sessionDisplayTitle(
+      loaderData.session,
+      loaderData.info.ok ? loaderData.info.data : undefined,
+    );
+    return headTitle(projectPageTitle(title, matches));
   },
   pendingComponent: ChatDetailPending,
   component: Outlet,

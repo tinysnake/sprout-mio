@@ -5,6 +5,12 @@ import { encodeOpenFiles } from "../../components/chat/chat-search";
 import { Icon } from "../../components/ui/icon";
 import { fileUrlOf } from "../../components/workspace/workspace-api";
 import { WorkspacePreview } from "../../components/workspace/workspace-preview";
+import {
+  fileNameFromPath,
+  headTitle,
+  projectPageTitle,
+  routeSearchString,
+} from "../../lib/page-title";
 
 /**
  * 机器上的文件在新标签页里的样子：与 Chat 右栏同一个预览器，满页显示。
@@ -15,6 +21,19 @@ export const Route = createFileRoute("/_authed/projects/$projectId/machines/$mac
     path: z.string().min(1),
     chatId: z.string().min(1).optional(),
   }),
+  head: ({ matches }) =>
+    headTitle(
+      projectPageTitle(
+        fileNameFromPath(
+          routeSearchString(
+            matches,
+            "/_authed/projects/$projectId/machines/$machineId/files",
+            "path",
+          ) ?? "",
+        ),
+        matches,
+      ),
+    ),
   component: MachineFilePage,
 });
 

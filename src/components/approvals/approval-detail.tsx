@@ -40,6 +40,7 @@ import {
 } from "./approval-format";
 import { useApprovalLive } from "./approval-live";
 import { chatTimeLabel } from "../chat/format";
+import { pageTitle, usePageTitle } from "../../lib/page-title";
 
 /** 来源信息：Agent、来源 Chat；系统事件条目可直接回到触发事件。 */
 function Provenance({ card }: { card: ApprovalCardView }) {
@@ -153,11 +154,13 @@ function Versions({ detail }: { detail: ApprovalCardDetail }) {
 /** 当前 Project 的审批详情页；由路由参数给出 cardId，状态统一从服务端重读。 */
 export function ApprovalCardDetailLive({
   cardId,
+  projectName,
   variant = "page",
   onClose,
   clock = Date.now,
 }: {
   cardId: string;
+  projectName?: string;
   variant?: "page" | "sheet";
   onClose?: () => void;
   clock?: () => number;
@@ -207,6 +210,11 @@ export function ApprovalCardDetailLive({
     draftKeyRef.current = null;
     void loadDetail();
   }, [cardId, loadDetail]);
+
+  const currentDetail = detail?.id === cardId ? detail : null;
+  usePageTitle(
+    projectName ? pageTitle(currentDetail?.title.trim() || "Inbox", projectName) : undefined,
+  );
 
   const lastLiveRevision = React.useRef(liveRevision);
   React.useEffect(() => {

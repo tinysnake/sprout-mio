@@ -20,6 +20,13 @@ import { useMachineEnrollment } from "../../components/machine/machine-enrollmen
 import { useMachineRelations } from "../../components/machine/use-machine-relations";
 import { listProjectLeasesFn } from "../../server/functions/lease";
 import { listProjectExecutionsFn } from "../../server/functions/remote";
+import {
+  headTitle,
+  pageTitle,
+  projectNameById,
+  routeLoaderData,
+  routeSearchString,
+} from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/machines/$machineId/")({
   // Project 上下文只用于绑定编辑；租约由独立路由承载。
@@ -52,6 +59,21 @@ export const Route = createFileRoute("/_authed/machines/$machineId/")({
       leases: leaseResults.flatMap((result) => (result.ok ? result.data : [])),
       executions: executionResults.flatMap((result) => (result.ok ? result.data : [])),
     };
+  },
+  head: ({ matches }) => {
+    const loaderData = routeLoaderData<{
+      detail: { ok: true; data: { machine: { name: string } } } | { ok: false };
+    }>(matches, "/_authed/machines/$machineId/");
+    const projectName = projectNameById(
+      matches,
+      routeSearchString(matches, "/_authed/machines/$machineId/", "projectId"),
+    );
+    return headTitle(
+      pageTitle(
+        loaderData?.detail.ok ? loaderData.detail.data.machine.name : "Machine",
+        projectName,
+      ),
+    );
   },
   component: MachinePage,
 });

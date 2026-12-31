@@ -1,4 +1,5 @@
 import { createFileRoute, Outlet } from "@tanstack/react-router";
+import { headTitle, projectPageTitle } from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/settings")({
   validateSearch: (
@@ -16,5 +17,6 @@ export const Route = createFileRoute("/_authed/projects/$projectId/settings")({
         ? search.tab
         : "general",
   }),
+  head: ({ matches }) => headTitle(projectPageTitle("Project settings", matches)),
   component: Outlet,
 });
