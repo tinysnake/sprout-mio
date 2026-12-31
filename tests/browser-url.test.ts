@@ -178,5 +178,4 @@ describe("browser host classification", () => {
     expect(isLoopbackHostname("0.0.0.0")).toBe(true);
     expect(isLoopbackHostname("example.com")).toBe(false);
   });
-
 });

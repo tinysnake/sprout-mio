@@ -1115,203 +1115,191 @@ test("Project lease capacity and FIFO queue distinct workspace requests", () => 
   assert.equal(row(second.id).environmentId, secondEnv);
 });
 
-test(
-  "worktree lead requests approves executes read/write and reopens retained workspace",
-  async () => {
-    const source = mkdtempSync(join(tmpdir(), "crew-resource-worktree-source-"));
-    execFileSync("git", ["init", "-q", "-b", "main", source]);
-    writeFileSync(join(source, "README.md"), "base\n");
-    execFileSync("git", ["-C", source, "add", "."]);
-    execFileSync("git", [
-      "-C",
-      source,
-      "-c",
-      "user.email=test@example.test",
-      "-c",
-      "user.name=Test",
-      "commit",
-      "-q",
-      "-m",
-      "base",
-    ]);
-    const commit = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
-      encoding: "utf8",
-    }).trim();
-    const projectId = newId(ID_PREFIXES.project);
-    const crewChatId = newId(ID_PREFIXES.chat);
-    const profileId = accountAssistantId;
-    sqlite
-      .prepare(
-        "INSERT INTO project(id,name,created_by,lead_profile_id) VALUES (?,'Worktree Crew','owner',?)",
-      )
-      .run(projectId, profileId);
-    sqlite
-      .prepare(
-        "INSERT INTO project_profile(project_id,environment_kind,environment_settings_json,environment_revision,updated_at) VALUES (?,'worktree','{}',1,1)",
-      )
-      .run(projectId);
-    sqlite
-      .prepare(
-        "INSERT INTO repo_checkout(id,project_id,path,source_kind,source,ref,\"commit\",resolved_at,size_bytes,status) VALUES (?,?,?,'bound_copy',?,'main',?,?,1,'ready')",
-      )
-      .run(newId(ID_PREFIXES.repoCheckout), projectId, source, source, commit, 1);
-    sqlite
-      .prepare(
-        "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,lead_profile_id) VALUES (?,?,'crew','human','owner','owner',?)",
-      )
-      .run(crewChatId, projectId, profileId);
-    sqlite
-      .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'human','owner')")
-      .run(crewChatId);
-    sqlite
-      .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'agent',?)")
-      .run(crewChatId, profileId);
-    sqlite
-      .prepare(
-        "INSERT OR IGNORE INTO project_member(project_id,agent_profile_id,added_by) VALUES (?,?,'owner')",
-      )
-      .run(projectId, profileId);
-    const instanceId = newId(ID_PREFIXES.instance);
-    const runId = newId(ID_PREFIXES.run);
-    sqlite
-      .prepare(
-        "INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES (?,?,?,?)",
-      )
-      .run(instanceId, profileId, crewChatId, projectId);
-    sqlite
-      .prepare(
-        "INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,started_at,session_id) VALUES (?,?,?,?,?,'running',1,?)",
-      )
-      .run(
-        runId,
-        instanceId,
-        crewChatId,
-        projectId,
-        newId(ID_PREFIXES.request),
-        crypto.randomUUID(),
-      );
-    const actor = { projectId, instanceId, runId };
-    const request = requestCrewResource(
-      {
-        crewChatId,
-        crewEpoch: 0,
-        subjectKind: "lead_run",
-        runId,
-        operations: ["shell", "file_read", "file_write"],
-        clientRequestId: "worktree-request",
-      },
-      actor,
-    );
-    assert.equal(request.state, "queued");
-    const approved = approveCrewResource(
-      { resourceRequestId: request.id, crewEpoch: 0, expectedRevision: request.revision },
-      actor,
-    );
-    assert.equal(approved.approval, "approved");
-    assert.equal(advanceCrewResources(), 1);
-    const active = row(request.id);
-    assert.equal(active.state, "active");
-    const workspace = listCrewResources(actor).workspaces.find(
-      (item) => item.environmentId === active.environmentId,
-    );
-    assert.equal(workspace?.kind, "worktree");
-    assert.equal(workspace?.resourceState, "ready");
-    const grantId = newId(ID_PREFIXES.remoteToolGrant);
-    sqlite
-      .prepare(
-        "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,'owner',?,?,?,?,?,?)",
-      )
-      .run(
-        grantId,
-        crypto.randomUUID().replaceAll("-", "").repeat(2),
-        projectId,
-        crewChatId,
-        instanceId,
-        runId,
-        Date.now(),
-        Date.now() + 3_600_000,
-      );
-    const ctx = {
-      userId: "owner",
+test("worktree lead requests approves executes read/write and reopens retained workspace", async () => {
+  const source = mkdtempSync(join(tmpdir(), "crew-resource-worktree-source-"));
+  execFileSync("git", ["init", "-q", "-b", "main", source]);
+  writeFileSync(join(source, "README.md"), "base\n");
+  execFileSync("git", ["-C", source, "add", "."]);
+  execFileSync("git", [
+    "-C",
+    source,
+    "-c",
+    "user.email=test@example.test",
+    "-c",
+    "user.name=Test",
+    "commit",
+    "-q",
+    "-m",
+    "base",
+  ]);
+  const commit = execFileSync("git", ["-C", source, "rev-parse", "HEAD"], {
+    encoding: "utf8",
+  }).trim();
+  const projectId = newId(ID_PREFIXES.project);
+  const crewChatId = newId(ID_PREFIXES.chat);
+  const profileId = accountAssistantId;
+  sqlite
+    .prepare(
+      "INSERT INTO project(id,name,created_by,lead_profile_id) VALUES (?,'Worktree Crew','owner',?)",
+    )
+    .run(projectId, profileId);
+  sqlite
+    .prepare(
+      "INSERT INTO project_profile(project_id,environment_kind,environment_settings_json,environment_revision,updated_at) VALUES (?,'worktree','{}',1,1)",
+    )
+    .run(projectId);
+  sqlite
+    .prepare(
+      "INSERT INTO repo_checkout(id,project_id,path,source_kind,source,ref,\"commit\",resolved_at,size_bytes,status) VALUES (?,?,?,'bound_copy',?,'main',?,?,1,'ready')",
+    )
+    .run(newId(ID_PREFIXES.repoCheckout), projectId, source, source, commit, 1);
+  sqlite
+    .prepare(
+      "INSERT INTO chat(id,project_id,kind,owner_kind,owner_id,created_by,lead_profile_id) VALUES (?,?,'crew','human','owner','owner',?)",
+    )
+    .run(crewChatId, projectId, profileId);
+  sqlite
+    .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'human','owner')")
+    .run(crewChatId);
+  sqlite
+    .prepare("INSERT INTO chat_member(chat_id,member_kind,member_id) VALUES (?,'agent',?)")
+    .run(crewChatId, profileId);
+  sqlite
+    .prepare(
+      "INSERT OR IGNORE INTO project_member(project_id,agent_profile_id,added_by) VALUES (?,?,'owner')",
+    )
+    .run(projectId, profileId);
+  const instanceId = newId(ID_PREFIXES.instance);
+  const runId = newId(ID_PREFIXES.run);
+  sqlite
+    .prepare("INSERT INTO agent_instance(id,agent_profile_id,chat_id,project_id) VALUES (?,?,?,?)")
+    .run(instanceId, profileId, crewChatId, projectId);
+  sqlite
+    .prepare(
+      "INSERT INTO agent_run(id,instance_id,chat_id,project_id,request_id,status,started_at,session_id) VALUES (?,?,?,?,?,'running',1,?)",
+    )
+    .run(runId, instanceId, crewChatId, projectId, newId(ID_PREFIXES.request), crypto.randomUUID());
+  const actor = { projectId, instanceId, runId };
+  const request = requestCrewResource(
+    {
+      crewChatId,
+      crewEpoch: 0,
+      subjectKind: "lead_run",
+      runId,
+      operations: ["shell", "file_read", "file_write"],
+      clientRequestId: "worktree-request",
+    },
+    actor,
+  );
+  assert.equal(request.state, "queued");
+  const approved = approveCrewResource(
+    { resourceRequestId: request.id, crewEpoch: 0, expectedRevision: request.revision },
+    actor,
+  );
+  assert.equal(approved.approval, "approved");
+  assert.equal(advanceCrewResources(), 1);
+  const active = row(request.id);
+  assert.equal(active.state, "active");
+  const workspace = listCrewResources(actor).workspaces.find(
+    (item) => item.environmentId === active.environmentId,
+  );
+  assert.equal(workspace?.kind, "worktree");
+  assert.equal(workspace?.resourceState, "ready");
+  const grantId = newId(ID_PREFIXES.remoteToolGrant);
+  sqlite
+    .prepare(
+      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,'owner',?,?,?,?,?,?)",
+    )
+    .run(
+      grantId,
+      crypto.randomUUID().replaceAll("-", "").repeat(2),
       projectId,
-      chatId: crewChatId,
+      crewChatId,
       instanceId,
       runId,
-      grantId,
-      bootId,
-      now: new Date(),
-      requestId: newId(ID_PREFIXES.request),
-    };
-    const wait = async (executionId: string) => {
-      const deadline = Date.now() + 10_000;
-      for (;;) {
-        const view = getExecution(
-          { projectId, environmentId: active.environmentId, executionId },
-          ctx,
-        );
-        if (view.terminalAt !== null) return view;
-        if (Date.now() > deadline) throw new Error("worktree execution timeout");
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    };
-    const submit = (operation: Parameters<typeof requestExecution>[0]["operation"]) =>
-      wait(
-        requestExecution(
-          {
-            projectId,
-            environmentId: active.environmentId,
-            requestId: newId(ID_PREFIXES.request),
-            authorizationGeneration: active.generation!,
-            operation,
-          },
-          ctx,
-        ).executionId,
+      Date.now(),
+      Date.now() + 3_600_000,
+    );
+  const ctx = {
+    userId: "owner",
+    projectId,
+    chatId: crewChatId,
+    instanceId,
+    runId,
+    grantId,
+    bootId,
+    now: new Date(),
+    requestId: newId(ID_PREFIXES.request),
+  };
+  const wait = async (executionId: string) => {
+    const deadline = Date.now() + 10_000;
+    for (;;) {
+      const view = getExecution(
+        { projectId, environmentId: active.environmentId, executionId },
+        ctx,
       );
-    const write = await submit({
-      kind: "file_write",
-      path: "notes.txt",
-      content: "hello\n",
-      mode: "overwrite",
-    });
-    assert.equal(write.state, "succeeded");
-    const read = await submit({ kind: "file_read", path: "notes.txt", maxBytes: 65536 });
-    assert.equal(read.state, "succeeded");
-    assert.equal(
-      read.result && "content" in read.result ? read.result.content : undefined,
-      "hello\n",
+      if (view.terminalAt !== null) return view;
+      if (Date.now() > deadline) throw new Error("worktree execution timeout");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  };
+  const submit = (operation: Parameters<typeof requestExecution>[0]["operation"]) =>
+    wait(
+      requestExecution(
+        {
+          projectId,
+          environmentId: active.environmentId,
+          requestId: newId(ID_PREFIXES.request),
+          authorizationGeneration: active.generation!,
+          operation,
+        },
+        ctx,
+      ).executionId,
     );
-    const shell = await submit({ kind: "shell", command: "cat notes.txt", waitMs: 1000 });
-    assert.equal(shell.state, "succeeded");
-    assert.equal(
-      shell.result && "stdout" in shell.result ? shell.result.stdout : undefined,
-      "hello\n",
-    );
-    releaseCrewResource(request.id, actor);
-    reconcileCrewResources();
-    assert.equal(row(request.id).state, "released");
-    const retained = listCrewResources(actor).workspaces.find(
-      (item) => item.environmentId === active.environmentId,
-    );
-    assert.equal(retained?.state, "free");
-    assert.equal(retained?.resourceState, "retained");
-    const reopened = requestCrewResource(
-      {
-        crewChatId,
-        crewEpoch: 0,
-        subjectKind: "lead_run",
-        runId,
-        environmentId: active.environmentId,
-        operations: ["shell", "file_read", "file_write"],
-        clientRequestId: "worktree-reopen",
-      },
-      actor,
-    );
-    approveCrewResource(
-      { resourceRequestId: reopened.id, crewEpoch: 0, expectedRevision: reopened.revision },
-      actor,
-    );
-    assert.equal(advanceCrewResources(), 1);
-    assert.equal(row(reopened.id).state, "active");
-    assert.equal(row(reopened.id).incarnation, active.incarnation);
-  },
-);
+  const write = await submit({
+    kind: "file_write",
+    path: "notes.txt",
+    content: "hello\n",
+    mode: "overwrite",
+  });
+  assert.equal(write.state, "succeeded");
+  const read = await submit({ kind: "file_read", path: "notes.txt", maxBytes: 65536 });
+  assert.equal(read.state, "succeeded");
+  assert.equal(
+    read.result && "content" in read.result ? read.result.content : undefined,
+    "hello\n",
+  );
+  const shell = await submit({ kind: "shell", command: "cat notes.txt", waitMs: 1000 });
+  assert.equal(shell.state, "succeeded");
+  assert.equal(
+    shell.result && "stdout" in shell.result ? shell.result.stdout : undefined,
+    "hello\n",
+  );
+  releaseCrewResource(request.id, actor);
+  reconcileCrewResources();
+  assert.equal(row(request.id).state, "released");
+  const retained = listCrewResources(actor).workspaces.find(
+    (item) => item.environmentId === active.environmentId,
+  );
+  assert.equal(retained?.state, "free");
+  assert.equal(retained?.resourceState, "retained");
+  const reopened = requestCrewResource(
+    {
+      crewChatId,
+      crewEpoch: 0,
+      subjectKind: "lead_run",
+      runId,
+      environmentId: active.environmentId,
+      operations: ["shell", "file_read", "file_write"],
+      clientRequestId: "worktree-reopen",
+    },
+    actor,
+  );
+  approveCrewResource(
+    { resourceRequestId: reopened.id, crewEpoch: 0, expectedRevision: reopened.revision },
+    actor,
+  );
+  assert.equal(advanceCrewResources(), 1);
+  assert.equal(row(reopened.id).state, "active");
+  assert.equal(row(reopened.id).incarnation, active.incarnation);
+});

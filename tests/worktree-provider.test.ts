@@ -20,9 +20,8 @@ const { updateProjectProfile } = await import("../src/domain/project-config");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth, destroyLocalTarget } = await import("../src/server/local-runtime");
 const { getExecution, requestExecution } = await import("../src/server/remote");
-const { worktreeHealthState, releaseWorktree, worktreeProjectRoot, worktreeRootFor } = await import(
-  "../src/server/worktree-provider"
-);
+const { worktreeHealthState, releaseWorktree, worktreeProjectRoot, worktreeRootFor } =
+  await import("../src/server/worktree-provider");
 const { gitBrokerLockPath } = await import("../src/server/git-broker");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
 
@@ -268,154 +267,139 @@ function codeIs(code: string) {
   return (error: unknown) => (error as { code?: string }).code === code;
 }
 
-test(
-  "two worktrees of one Project acquire and write in parallel",
-  async () => {
-    const seedValue = seed("worktree-parallel");
-    const a = seedValue.target;
-    const b = extraTarget(seedValue, "worktree-b");
-    const generationA = acquire(a, 0);
-    const generationB = acquire(b, 0);
+test("two worktrees of one Project acquire and write in parallel", async () => {
+  const seedValue = seed("worktree-parallel");
+  const a = seedValue.target;
+  const b = extraTarget(seedValue, "worktree-b");
+  const generationA = acquire(a, 0);
+  const generationB = acquire(b, 0);
 
-    const writeA = submit(
-      a,
-      { kind: "shell", command: "printf a > a.txt", waitMs: 5000 },
-      generationA,
-    );
-    const writeB = submit(
-      b,
-      { kind: "shell", command: "printf b > b.txt", waitMs: 5000 },
-      generationB,
-    );
-    const [viewA, viewB] = await Promise.all([
-      waitForTerminal(a, writeA.executionId),
-      waitForTerminal(b, writeB.executionId),
-    ]);
-    assert.equal(viewA.state, "succeeded");
-    assert.equal(viewB.state, "succeeded");
+  const writeA = submit(
+    a,
+    { kind: "shell", command: "printf a > a.txt", waitMs: 5000 },
+    generationA,
+  );
+  const writeB = submit(
+    b,
+    { kind: "shell", command: "printf b > b.txt", waitMs: 5000 },
+    generationB,
+  );
+  const [viewA, viewB] = await Promise.all([
+    waitForTerminal(a, writeA.executionId),
+    waitForTerminal(b, writeB.executionId),
+  ]);
+  assert.equal(viewA.state, "succeeded");
+  assert.equal(viewB.state, "succeeded");
 
-    const rootA = worktreeRootFor(a.projectId, a.environmentId);
-    const rootB = worktreeRootFor(b.projectId, b.environmentId);
-    assert.ok(existsSync(join(rootA, "a.txt")), "worktree A 写入自己的 checkout");
-    assert.ok(existsSync(join(rootB, "b.txt")), "worktree B 写入自己的 checkout");
-    assert.equal(existsSync(join(rootA, "b.txt")), false, "两个 checkout 互不覆盖");
-    assert.equal(existsSync(join(rootB, "a.txt")), false, "两个 checkout 互不覆盖");
+  const rootA = worktreeRootFor(a.projectId, a.environmentId);
+  const rootB = worktreeRootFor(b.projectId, b.environmentId);
+  assert.ok(existsSync(join(rootA, "a.txt")), "worktree A 写入自己的 checkout");
+  assert.ok(existsSync(join(rootB, "b.txt")), "worktree B 写入自己的 checkout");
+  assert.equal(existsSync(join(rootA, "b.txt")), false, "两个 checkout 互不覆盖");
+  assert.equal(existsSync(join(rootB, "a.txt")), false, "两个 checkout 互不覆盖");
 
-    const branches = execFileSync("git", ["-C", seedValue.sourcePath, "branch", "--list"], {
-      encoding: "utf8",
-    });
-    assert.ok(branches.includes("sprout/"), "每个 worktree 都有自己的分支");
-    assert.equal(
-      existsSync(join(worktreeProjectRoot(a.projectId), "base.git")),
-      false,
-      "不创建隔离的 base.git",
-    );
-    release(a, generationA);
-    release(b, generationB);
-  },
-);
+  const branches = execFileSync("git", ["-C", seedValue.sourcePath, "branch", "--list"], {
+    encoding: "utf8",
+  });
+  assert.ok(branches.includes("sprout/"), "每个 worktree 都有自己的分支");
+  assert.equal(
+    existsSync(join(worktreeProjectRoot(a.projectId), "base.git")),
+    false,
+    "不创建隔离的 base.git",
+  );
+  release(a, generationA);
+  release(b, generationB);
+});
 
-test(
-  "a second acquire of the same worktree is rejected while it is held",
-  () => {
-    const seedValue = seed("worktree-conflict");
-    const generation = acquire(seedValue.target, 0);
-    const other = actor(seedValue.projectId, seedValue.chatId);
-    assert.throws(
-      () =>
-        acquireLease(
-          {
-            projectId: seedValue.projectId,
-            environmentId: seedValue.environmentId,
-            action: "acquire",
-            expectedGeneration: generation,
-            requestId: newId(ID_PREFIXES.request),
-          },
-          other,
-        ),
-      codeIs("lease_conflict"),
-    );
-    assert.equal(
-      getLease(
-        { projectId: seedValue.projectId, environmentId: seedValue.environmentId },
-        seedValue.ctx,
-      ).lease.state,
-      "held",
-    );
-    release(seedValue.target, generation);
-  },
-);
+test("a second acquire of the same worktree is rejected while it is held", () => {
+  const seedValue = seed("worktree-conflict");
+  const generation = acquire(seedValue.target, 0);
+  const other = actor(seedValue.projectId, seedValue.chatId);
+  assert.throws(
+    () =>
+      acquireLease(
+        {
+          projectId: seedValue.projectId,
+          environmentId: seedValue.environmentId,
+          action: "acquire",
+          expectedGeneration: generation,
+          requestId: newId(ID_PREFIXES.request),
+        },
+        other,
+      ),
+    codeIs("lease_conflict"),
+  );
+  assert.equal(
+    getLease(
+      { projectId: seedValue.projectId, environmentId: seedValue.environmentId },
+      seedValue.ctx,
+    ).lease.state,
+    "held",
+  );
+  release(seedValue.target, generation);
+});
 
-test(
-  "a retained dirty worktree reports dirty on the next acquire",
-  async () => {
-    const seedValue = seed("worktree-dirty");
-    const target = seedValue.target;
-    const generation = acquire(target, 0);
-    const write = submit(
-      target,
-      { kind: "file_write", path: "changed.txt", content: "dirty", mode: "overwrite" },
-      generation,
-    );
-    assert.equal((await waitForTerminal(target, write.executionId)).state, "succeeded");
-    const afterRelease = release(target, generation);
+test("a retained dirty worktree reports dirty on the next acquire", async () => {
+  const seedValue = seed("worktree-dirty");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const write = submit(
+    target,
+    { kind: "file_write", path: "changed.txt", content: "dirty", mode: "overwrite" },
+    generation,
+  );
+  assert.equal((await waitForTerminal(target, write.executionId)).state, "succeeded");
+  const afterRelease = release(target, generation);
 
-    const retained = resource(target.environmentId);
-    assert.equal(retained.state, "retained");
-    assert.equal(JSON.parse(retained.providerRef).dirty, true);
+  const retained = resource(target.environmentId);
+  assert.equal(retained.state, "retained");
+  assert.equal(JSON.parse(retained.providerRef).dirty, true);
 
-    const again = acquire(target, afterRelease);
-    const acquired = resource(target.environmentId);
-    assert.equal(
-      JSON.parse(acquired.providerRef).dirty,
-      true,
-      "再次 acquire 必须看到 retained 的脏内容",
-    );
-    assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
-    assert.ok(
-      existsSync(join(worktreeRootFor(target.projectId, target.environmentId), "changed.txt")),
-    );
-    release(target, again);
-  },
-);
+  const again = acquire(target, afterRelease);
+  const acquired = resource(target.environmentId);
+  assert.equal(
+    JSON.parse(acquired.providerRef).dirty,
+    true,
+    "再次 acquire 必须看到 retained 的脏内容",
+  );
+  assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
+  assert.ok(
+    existsSync(join(worktreeRootFor(target.projectId, target.environmentId), "changed.txt")),
+  );
+  release(target, again);
+});
 
-test(
-  "an interrupted add or remove is repaired without leaving the broker lock held",
-  () => {
-    const seedValue = seed("worktree-repair");
-    const target = seedValue.target;
-    const lockPath = gitBrokerLockPath(target.projectId);
-    mkdirSync(join(process.env.SPROUT_ENVIRONMENT_ROOT!, target.projectId), { recursive: true });
-    writeFileSync(
-      lockPath,
-      JSON.stringify({ pid: 999_999, startedAt: Date.now() - 120_000, token: "stale" }),
-    );
+test("an interrupted add or remove is repaired without leaving the broker lock held", () => {
+  const seedValue = seed("worktree-repair");
+  const target = seedValue.target;
+  const lockPath = gitBrokerLockPath(target.projectId);
+  mkdirSync(join(process.env.SPROUT_ENVIRONMENT_ROOT!, target.projectId), { recursive: true });
+  writeFileSync(
+    lockPath,
+    JSON.stringify({ pid: 999_999, startedAt: Date.now() - 120_000, token: "stale" }),
+  );
 
-    const generation = acquire(target, 0);
-    assert.equal(existsSync(lockPath), false, "崩溃残留的 broker 锁必须被回收");
-    const root = worktreeRootFor(target.projectId, target.environmentId);
-    assert.ok(existsSync(root));
+  const generation = acquire(target, 0);
+  assert.equal(existsSync(lockPath), false, "崩溃残留的 broker 锁必须被回收");
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  assert.ok(existsSync(root));
 
-    const released = release(target, generation);
-    assert.equal(existsSync(lockPath), false, "release 后 broker 锁必须释放");
+  const released = release(target, generation);
+  assert.equal(existsSync(lockPath), false, "release 后 broker 锁必须释放");
 
-    // Interrupted remove: the admin entry survives while the checkout is gone.
-    rmSync(root, { recursive: true, force: true });
-    const again = acquire(target, released);
-    assert.ok(existsSync(root), "acquire 必须 prune 孤立 admin 记录并重建 checkout");
-    assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
-    const branch = execFileSync(
-      "git",
-      ["-C", seedValue.sourcePath, "branch", "--list", "--format=%(refname:short)"],
-      { encoding: "utf8" },
-    );
-    assert.ok(
-      branch.includes(`sprout/${target.projectId}/${target.environmentId}`),
-      "分支引用保留",
-    );
-    release(target, again);
-  },
-);
+  // Interrupted remove: the admin entry survives while the checkout is gone.
+  rmSync(root, { recursive: true, force: true });
+  const again = acquire(target, released);
+  assert.ok(existsSync(root), "acquire 必须 prune 孤立 admin 记录并重建 checkout");
+  assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
+  const branch = execFileSync(
+    "git",
+    ["-C", seedValue.sourcePath, "branch", "--list", "--format=%(refname:short)"],
+    { encoding: "utf8" },
+  );
+  assert.ok(branch.includes(`sprout/${target.projectId}/${target.environmentId}`), "分支引用保留");
+  release(target, again);
+});
 
 test("a worktree linked to another source repository is rejected", () => {
   const seedValue = seed("worktree-source");
@@ -485,90 +469,84 @@ test("a worktree inherits origin and can fetch and push from inside", async () =
   release(target, generation);
 });
 
-test(
-  "a shell in worktree A runs directly on the host and keeps metadata usable",
-  async () => {
-    const seedValue = seed("worktree-host-shell");
-    const a = seedValue.target;
-    const b = extraTarget(seedValue, "worktree-b");
-    const generationA = acquire(a, 0);
-    const generationB = acquire(b, 0);
-    const rootA = worktreeRootFor(a.projectId, a.environmentId);
-    const rootB = worktreeRootFor(b.projectId, b.environmentId);
+test("a shell in worktree A runs directly on the host and keeps metadata usable", async () => {
+  const seedValue = seed("worktree-host-shell");
+  const a = seedValue.target;
+  const b = extraTarget(seedValue, "worktree-b");
+  const generationA = acquire(a, 0);
+  const generationB = acquire(b, 0);
+  const rootA = worktreeRootFor(a.projectId, a.environmentId);
+  const rootB = worktreeRootFor(b.projectId, b.environmentId);
 
-    const sibling = submit(
-      a,
-      { kind: "shell", command: `printf escaped > ${join(rootB, "escape.txt")}`, waitMs: 5000 },
-      generationA,
-    );
-    assert.equal((await waitForTerminal(a, sibling.executionId)).state, "succeeded");
-    assert.equal(existsSync(join(rootB, "escape.txt")), true);
+  const sibling = submit(
+    a,
+    { kind: "shell", command: `printf escaped > ${join(rootB, "escape.txt")}`, waitMs: 5000 },
+    generationA,
+  );
+  assert.equal((await waitForTerminal(a, sibling.executionId)).state, "succeeded");
+  assert.equal(existsSync(join(rootB, "escape.txt")), true);
 
-    const outside = submit(
-      a,
-      {
-        kind: "shell",
-        command: `printf escaped > ${join(seedValue.sourcePath, "escape.txt")}`,
-        waitMs: 5000,
-      },
-      generationA,
-    );
-    assert.equal((await waitForTerminal(a, outside.executionId)).state, "succeeded");
-    assert.equal(existsSync(join(seedValue.sourcePath, "escape.txt")), true);
+  const outside = submit(
+    a,
+    {
+      kind: "shell",
+      command: `printf escaped > ${join(seedValue.sourcePath, "escape.txt")}`,
+      waitMs: 5000,
+    },
+    generationA,
+  );
+  assert.equal((await waitForTerminal(a, outside.executionId)).state, "succeeded");
+  assert.equal(existsSync(join(seedValue.sourcePath, "escape.txt")), true);
 
-    const metadata = submit(
-      a,
-      { kind: "shell", command: "git status --porcelain", waitMs: 5000 },
-      generationA,
-    );
-    const metadataView = await waitForTerminal(a, metadata.executionId);
-    assert.equal(metadataView.state, "succeeded", "git status 必须可用");
-    assert.ok(existsSync(join(rootA, ".git")), "worktree checkout 仍保留");
-    release(a, generationA);
-    release(b, generationB);
-  },
-);
+  const metadata = submit(
+    a,
+    { kind: "shell", command: "git status --porcelain", waitMs: 5000 },
+    generationA,
+  );
+  const metadataView = await waitForTerminal(a, metadata.executionId);
+  assert.equal(metadataView.state, "succeeded", "git status 必须可用");
+  assert.ok(existsSync(join(rootA, ".git")), "worktree checkout 仍保留");
+  release(a, generationA);
+  release(b, generationB);
+});
 
-test(
-  "release keeps the worktree and explicit destroy removes it while preserving the branch",
-  async () => {
-    const seedValue = seed("worktree-release");
-    const target = seedValue.target;
-    const root = worktreeRootFor(target.projectId, target.environmentId);
+test("release keeps the worktree and explicit destroy removes it while preserving the branch", async () => {
+  const seedValue = seed("worktree-release");
+  const target = seedValue.target;
+  const root = worktreeRootFor(target.projectId, target.environmentId);
 
-    const first = acquire(target, 0);
-    const write = submit(
-      target,
-      { kind: "file_write", path: "dirty.txt", content: "x", mode: "overwrite" },
-      first,
-    );
-    assert.equal((await waitForTerminal(target, write.executionId)).state, "succeeded");
-    const afterFirst = release(target, first);
-    assert.equal(resource(target.environmentId).state, "retained");
-    assert.equal(existsSync(root), true, "release 保留未提交改动");
-    assert.equal(JSON.parse(resource(target.environmentId).providerRef).dirty, true);
+  const first = acquire(target, 0);
+  const write = submit(
+    target,
+    { kind: "file_write", path: "dirty.txt", content: "x", mode: "overwrite" },
+    first,
+  );
+  assert.equal((await waitForTerminal(target, write.executionId)).state, "succeeded");
+  const afterFirst = release(target, first);
+  assert.equal(resource(target.environmentId).state, "retained");
+  assert.equal(existsSync(root), true, "release 保留未提交改动");
+  assert.equal(JSON.parse(resource(target.environmentId).providerRef).dirty, true);
 
-    // 重新打开已有工作空间继续之前的改动。
-    const second = acquire(target, afterFirst);
-    assert.equal(existsSync(join(root, "dirty.txt")), true);
-    release(target, second);
-    destroyLocalTarget({ projectId: target.projectId, environmentId: target.environmentId }, now);
-    assert.equal(resource(target.environmentId).state, "destroyed");
-    assert.equal(existsSync(root), false);
-    assert.ok(
-      execFileSync(
-        "git",
-        [
-          "-C",
-          seedValue.sourcePath,
-          "show-ref",
-          "--verify",
-          "--quiet",
-          `refs/heads/sprout/${target.projectId}/${target.environmentId}`,
-        ],
-        { encoding: "utf8" },
-      ) === "",
-      "移除 worktree 后分支引用仍在",
-    );
-  },
-);
+  // 重新打开已有工作空间继续之前的改动。
+  const second = acquire(target, afterFirst);
+  assert.equal(existsSync(join(root, "dirty.txt")), true);
+  release(target, second);
+  destroyLocalTarget({ projectId: target.projectId, environmentId: target.environmentId }, now);
+  assert.equal(resource(target.environmentId).state, "destroyed");
+  assert.equal(existsSync(root), false);
+  assert.ok(
+    execFileSync(
+      "git",
+      [
+        "-C",
+        seedValue.sourcePath,
+        "show-ref",
+        "--verify",
+        "--quiet",
+        `refs/heads/sprout/${target.projectId}/${target.environmentId}`,
+      ],
+      { encoding: "utf8" },
+    ) === "",
+    "移除 worktree 后分支引用仍在",
+  );
+});
