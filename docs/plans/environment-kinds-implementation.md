@@ -77,7 +77,7 @@ Branch: `env/4-worktree`, base `env/3-local` (worktree reuses the local executio
 
 Scope:
 
-- Add a provider-managed base clone and linked worktrees.
+- Add direct linked worktrees of the host repo checkout, inheriting its config and origin.
 - Serialize Git metadata operations through the shared Git broker lock; keep each worktree's writable checkout separate.
 - Implement retain, dirty detection, destroy and `git worktree repair` / `prune` recovery.
 - Claim each worktree root through `environment_boundary`.

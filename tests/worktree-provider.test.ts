@@ -20,7 +20,9 @@ const { updateProjectProfile } = await import("../src/domain/project-config");
 const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
 const { environmentHealth, destroyLocalTarget } = await import("../src/server/local-runtime");
 const { getExecution, requestExecution } = await import("../src/server/remote");
-const { baseClonePath, worktreeRootFor } = await import("../src/server/worktree-provider");
+const { worktreeHealthState, releaseWorktree, worktreeProjectRoot, worktreeRootFor } = await import(
+  "../src/server/worktree-provider"
+);
 const { gitBrokerLockPath } = await import("../src/server/git-broker");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
 
@@ -99,7 +101,9 @@ function actor(projectId: string, chatId: string): AgentRemoteContext {
   };
 }
 
-function createSourceRepo(): { path: string; commit: string } {
+function createSourceRepo(): { path: string; commit: string; remotePath: string } {
+  const remotePath = mkdtempSync(join(root, "remote-"));
+  execFileSync("git", ["init", "-q", "--bare", remotePath]);
   const path = mkdtempSync(join(root, "source-"));
   execFileSync("git", ["init", "-q", "-b", "main", path]);
   writeFileSync(join(path, "README.md"), "base\n");
@@ -116,10 +120,12 @@ function createSourceRepo(): { path: string; commit: string } {
     "-m",
     "base",
   ]);
+  execFileSync("git", ["-C", path, "remote", "add", "origin", remotePath]);
+  execFileSync("git", ["-C", path, "push", "-q", "-u", "origin", "main"]);
   const commit = execFileSync("git", ["-C", path, "rev-parse", "HEAD"], {
     encoding: "utf8",
   }).trim();
-  return { path, commit };
+  return { path, commit, remotePath };
 }
 
 type Seed = {
@@ -127,6 +133,7 @@ type Seed = {
   environmentId: string;
   chatId: string;
   sourcePath: string;
+  remotePath: string;
   ctx: AgentRemoteContext;
   target: Focus;
 };
@@ -161,6 +168,7 @@ function seed(name: string): Seed {
     environmentId,
     chatId,
     sourcePath: source.path,
+    remotePath: source.remotePath,
     ctx,
     target: { projectId, environmentId, ctx },
   };
@@ -293,10 +301,15 @@ test(
     assert.equal(existsSync(join(rootA, "b.txt")), false, "两个 checkout 互不覆盖");
     assert.equal(existsSync(join(rootB, "a.txt")), false, "两个 checkout 互不覆盖");
 
-    const branches = execFileSync("git", ["-C", baseClonePath(a.projectId), "branch", "--list"], {
+    const branches = execFileSync("git", ["-C", seedValue.sourcePath, "branch", "--list"], {
       encoding: "utf8",
     });
     assert.ok(branches.includes("sprout/"), "每个 worktree 都有自己的分支");
+    assert.equal(
+      existsSync(join(worktreeProjectRoot(a.projectId), "base.git")),
+      false,
+      "不创建隔离的 base.git",
+    );
     release(a, generationA);
     release(b, generationB);
   },
@@ -393,7 +406,7 @@ test(
     assert.equal(environmentHealth(target.projectId, target.environmentId).state, "ready");
     const branch = execFileSync(
       "git",
-      ["-C", baseClonePath(target.projectId), "branch", "--list", "--format=%(refname:short)"],
+      ["-C", seedValue.sourcePath, "branch", "--list", "--format=%(refname:short)"],
       { encoding: "utf8" },
     );
     assert.ok(
@@ -404,7 +417,7 @@ test(
   },
 );
 
-test("one base clone is keyed to one canonical source repository", () => {
+test("a worktree linked to another source repository is rejected", () => {
   const seedValue = seed("worktree-source");
   const target = seedValue.target;
   const generation = acquire(target, 0);
@@ -415,6 +428,61 @@ test("one base clone is keyed to one canonical source repository", () => {
     .prepare('UPDATE repo_checkout SET path=?,source=?,"commit"=? WHERE project_id=?')
     .run(other.path, other.path, other.commit, target.projectId);
   assert.throws(() => acquire(target, released), codeIs("conflict"));
+  assert.equal(existsSync(join(worktreeProjectRoot(target.projectId), "base.git")), false);
+});
+
+test("old providerRef rows without source repository metadata do not crash health or destroy", async () => {
+  const seedValue = seed("worktree-legacy-ref");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  release(target, generation);
+  const legacyRef = {
+    kind: "worktree",
+    projectId: target.projectId,
+    baseClone: join(worktreeProjectRoot(target.projectId), "base.git"),
+    branch: `sprout/${target.projectId}/${target.environmentId}`,
+    realRoot: root,
+  };
+  assert.equal(worktreeHealthState(legacyRef).state, "missing");
+  const outcome = releaseWorktree({
+    projectId: target.projectId,
+    environmentId: target.environmentId,
+    policy: "force_remove",
+    providerRef: legacyRef,
+  });
+  assert.equal(outcome.state, "destroyed");
+  assert.equal(existsSync(root), false);
+  assert.equal(environmentHealth(target.projectId, target.environmentId).state, "missing");
+});
+
+test("a worktree inherits origin and can fetch and push from inside", async () => {
+  const seedValue = seed("worktree-origin");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  assert.equal(
+    execFileSync("git", ["-C", root, "remote", "get-url", "origin"], { encoding: "utf8" }).trim(),
+    seedValue.remotePath,
+  );
+  const pushed = submit(
+    target,
+    {
+      kind: "shell",
+      command: "git fetch -q origin && git push -q origin HEAD:refs/heads/worktree-push",
+      waitMs: 5000,
+    },
+    generation,
+  );
+  assert.equal((await waitForTerminal(target, pushed.executionId)).state, "succeeded");
+  const pushedRef = execFileSync(
+    "git",
+    ["--git-dir", seedValue.remotePath, "rev-parse", "--verify", "refs/heads/worktree-push"],
+    { encoding: "utf8" },
+  ).trim();
+  assert.ok(pushedRef.length > 0, "worktree 内 push 到达临时 bare remote");
+  assert.equal(existsSync(join(worktreeProjectRoot(target.projectId), "base.git")), false);
+  release(target, generation);
 });
 
 test(
@@ -427,7 +495,6 @@ test(
     const generationB = acquire(b, 0);
     const rootA = worktreeRootFor(a.projectId, a.environmentId);
     const rootB = worktreeRootFor(b.projectId, b.environmentId);
-    const base = baseClonePath(a.projectId);
 
     const sibling = submit(
       a,
@@ -456,14 +523,6 @@ test(
     );
     const metadataView = await waitForTerminal(a, metadata.executionId);
     assert.equal(metadataView.state, "succeeded", "git status 必须可用");
-
-    const baseWrite = submit(
-      a,
-      { kind: "shell", command: `printf escaped > ${join(base, "escape")}`, waitMs: 5000 },
-      generationA,
-    );
-    assert.equal((await waitForTerminal(a, baseWrite.executionId)).state, "succeeded");
-    assert.equal(existsSync(join(base, "escape")), true);
     assert.ok(existsSync(join(rootA, ".git")), "worktree checkout 仍保留");
     release(a, generationA);
     release(b, generationB);
@@ -476,7 +535,6 @@ test(
     const seedValue = seed("worktree-release");
     const target = seedValue.target;
     const root = worktreeRootFor(target.projectId, target.environmentId);
-    const base = baseClonePath(target.projectId);
 
     const first = acquire(target, 0);
     const write = submit(
@@ -502,7 +560,7 @@ test(
         "git",
         [
           "-C",
-          base,
+          seedValue.sourcePath,
           "show-ref",
           "--verify",
           "--quiet",

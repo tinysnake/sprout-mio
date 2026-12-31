@@ -208,7 +208,6 @@ export function provisionLocalTarget(key: TargetKey, now: Date): LocalProvision 
     providerExtra = {
       kind: "worktree",
       projectId: key.projectId,
-      baseClone: prepared.basePath,
       branch: prepared.branch,
       sourceCommonDir: prepared.sourceCommonDir,
       dirty: prepared.dirty,
@@ -557,7 +556,7 @@ export function drainLocalTarget(key: TargetKey, now: Date): void {
 
 /**
  * 租约释放永远保留目录：worktree 保留检出与未提交改动，localmachine 保留 Project 目录。
- * 只有人类显式销毁（destroyLocalTarget）才删除数据；销毁 worktree 时保留分支与 base clone。
+ * 只有人类显式销毁（destroyLocalTarget）才删除数据；销毁 worktree 时保留源仓库中的分支。
  */
 export function releaseLocalTarget(key: TargetKey, now: Date): void {
   const resources = latestResource(key);
@@ -582,7 +581,7 @@ export function releaseLocalTarget(key: TargetKey, now: Date): void {
     .run();
 }
 
-/** 显式销毁：删除 worktree 检出（分支与 base clone 保留）或本机目录；Project 自身目录不动。 */
+/** 显式销毁：删除 worktree 检出（源仓库中的分支保留）或本机目录；Project 自身目录不动。 */
 export function destroyLocalTarget(key: TargetKey, now: Date): void {
   const resources = latestResource(key);
   const live = resources.find(

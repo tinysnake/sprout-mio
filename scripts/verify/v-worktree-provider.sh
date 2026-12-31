@@ -10,4 +10,4 @@ export NO_PROXY=localhost,127.0.0.1
 export no_proxy="$NO_PROXY"
 node --import tsx src/db/migrate.ts
 pnpm exec vp test run tests/worktree-provider.test.ts
-printf 'PASS worktree provider base clone, broker lock, dirty retention, repair and confinement\n'
+printf 'PASS worktree provider direct linked worktree, origin push, broker lock, dirty retention and repair\n'

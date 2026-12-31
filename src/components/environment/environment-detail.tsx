@@ -19,7 +19,6 @@ import {
 const PROVIDER_LABELS: Record<string, string> = {
   branch: "分支",
   realRoot: "实际目录",
-  baseClone: "base clone",
   dirty: "有未提交改动",
   containerId: "容器 ID",
   volumeName: "卷名",
