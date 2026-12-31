@@ -77,7 +77,6 @@ function git(cwd: string, args: string[]): string {
     encoding: "utf8",
     timeout: 60_000,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
   if (result.status !== 0) {
     const detail = (result.stderr || result.error?.message || result.stdout || "").trim();
@@ -95,7 +94,6 @@ function gitResult(cwd: string, args: string[]): { ok: boolean; stdout: string }
     encoding: "utf8",
     timeout: 60_000,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
   return { ok: result.status === 0, stdout: (result.stdout ?? "").trim() };
 }

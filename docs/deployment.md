@@ -76,7 +76,7 @@ prod 的代码 checkout（`$SPROUT_RUNTIME_ROOT/prod/app`）从远端 clone，�
 
 ## 实例出网
 
-实例的 git 子进程继承实例进程的环境变量。launchd 托管的实例只拿到 plist 里的 `PATH`、`SPROUT_RUNTIME_ROOT` 与实例 `env` 里的变量，所以跑在需要代理的网络上的实例，代理必须写进该实例的 `env`；写在开发者 shell 里的 `https_proxy` 对 prod 无效。用 `promote.sh` 以 nohup 起的实例会额外带上传入 shell 的环境，两者的代理来源不同。git 自己仍会读 `$HOME/.gitconfig`，`GIT_CONFIG_NOSYSTEM=1` 只关掉 system config。
+实例的 git 子进程继承实例进程的环境变量。launchd 托管的实例只拿到 plist 里的 `PATH`、`SPROUT_RUNTIME_ROOT` 与实例 `env` 里的变量，所以跑在需要代理的网络上的实例，代理必须写进该实例的 `env`；写在开发者 shell 里的 `https_proxy` 对 prod 无效。用 `promote.sh` 以 nohup 起的实例会额外带上传入 shell 的环境，两者的代理来源不同。git 子进程继承实例环境并读取系统与 `$HOME/.gitconfig`，包括宿主的 credential helper 与 ssh 配置。
 
 直连被拦时看到的是这类报错：`Error in the HTTP2 framing layer`，或 `Failed to connect to github.com port 443 after <n> ms`。拦截是间歇的，同一个入口可能一会儿通一会儿不通，所以判断实例自己的出网要看探针结果与 `repo_checkout` 有没有建成，不能看某一次 curl。
 
