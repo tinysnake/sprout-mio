@@ -1,6 +1,6 @@
 import { afterAll, expect, it } from "vite-plus/test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, symlinkSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { tmpdir, homedir } from "node:os";
 const directory = mkdtempSync(join(tmpdir(), "chat-skills-"));
 process.env.DATABASE_URL = join(directory, "test.sqlite");
@@ -9,7 +9,9 @@ process.env.SPROUT_REPO_DIR = join(directory, "repos");
 process.env.SPROUT_PI_ENABLED = "false";
 const { migrateDatabase } = await import("../src/db/migrate");
 migrateDatabase();
-const { sqlite } = await import("../src/db");
+const { sqlite, db } = await import("../src/db");
+const { projectExtension } = await import("../src/db/schema");
+const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
 const { createProject } = await import("../src/domain/project");
 const { updateProjectProfile, getProjectProfile } = await import("../src/domain/project-config");
 const { setProjectGlobalSkillsEnabled } = await import("../src/domain/project-skills");
@@ -37,6 +39,30 @@ const writeSkill = (base: string, name: string, body: string) => {
     join(folder, "SKILL.md"),
     `---\nname: ${name}\ndescription: selected fixture\n---\n${body}\n`,
   );
+};
+const writePackage = (folder: string, name: string, skills: [string, string][]) => {
+  mkdirSync(folder, { recursive: true });
+  writeFileSync(
+    join(folder, "package.json"),
+    JSON.stringify({ name, pi: { skills: ["./skills"] } }),
+  );
+  for (const [skillName, body] of skills) writeSkill(folder, skillName, body);
+};
+const confirmExtension = (projectId: string, source: string) => {
+  const now = new Date();
+  db.insert(projectExtension)
+    .values({
+      id: newId(ID_PREFIXES.projectExtension),
+      projectId,
+      source,
+      status: "installed",
+      message: "安装完成",
+      output: "",
+      startedAt: now,
+      updatedAt: now,
+      finishedAt: now,
+    })
+    .run();
 };
 
 it("fresh catalogs separate Project scopes before any run; display coalesce; global toggle defaults off", async () => {
@@ -231,6 +257,160 @@ it("global toggle loads only host agentDir skills and ~/.agents/skills; project 
     expect(offAgain.byName.has("global-home")).toBe(false);
     console.log(
       "PASS foundation: toggle off/on, profile/workspace/global precedence, isolated global dirs, package exclusion, fresh rescan",
+    );
+  } finally {
+    if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+    else process.env.PI_CODING_AGENT_DIR = originalAgentDir;
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+  }
+});
+
+it("confirmed Project package skills are project-scoped; unconfirmed, filtered and host packages excluded", async () => {
+  const originalAgentDir = process.env.PI_CODING_AGENT_DIR;
+  const originalHome = process.env.HOME;
+  const home = join(directory, "package-home");
+  mkdirSync(home, { recursive: true });
+  const hostInstall = join(
+    originalAgentDir ?? join(originalHome ?? homedir(), ".pi/agent"),
+    "install",
+  );
+  process.env.HOME = home;
+  const agentDir = join(directory, "package-agent");
+  mkdirSync(agentDir, { recursive: true });
+  symlinkSync(hostInstall, join(agentDir, "install"), "dir");
+  process.env.PI_CODING_AGENT_DIR = agentDir;
+  try {
+    const project = createProject({ name: "Package skills" }, ctx);
+    mkdirSync(join(directory, "repos", project.id), { recursive: true });
+    updateProjectProfile(project.id, { workDirectory: project.id, defaultBranch: "main" }, ctx);
+    const scope = resolveSkillScope(project.id, ctx);
+    mkdirSync(join(scope.resourceCwd, ".git"), { recursive: true });
+    mkdirSync(scope.profileDir, { recursive: true });
+
+    const confirmedPackage = join(directory, "project-confirmed-package");
+    writePackage(confirmedPackage, "project-confirmed-package", [
+      ["package-only", "PACKAGE_ONLY_BODY"],
+      ["profile-shadowed", "PACKAGE_SHADOWED_BODY"],
+      ["package-over-workspace", "PACKAGE_OVER_WORKSPACE_BODY"],
+      ["package-over-global", "PACKAGE_OVER_GLOBAL_BODY"],
+    ]);
+    const unconfirmedPackage = join(directory, "project-unconfirmed-package");
+    writePackage(unconfirmedPackage, "project-unconfirmed-package", [
+      ["unconfirmed-proof", "UNCONFIRMED_BODY"],
+    ]);
+    const filteredPackage = join(directory, "project-filtered-package");
+    writePackage(filteredPackage, "project-filtered-package", [
+      ["filtered-proof", "FILTERED_BODY"],
+    ]);
+    const hostPackage = join(directory, "host-package");
+    writePackage(hostPackage, "host-package", [["host-package-proof", "HOST_PACKAGE_BODY"]]);
+    writeFileSync(
+      join(agentDir, "settings.json"),
+      JSON.stringify({ packages: [{ source: hostPackage }] }),
+    );
+    writeFileSync(
+      join(scope.profileDir, "settings.json"),
+      JSON.stringify({
+        packages: [
+          relative(scope.profileDir, confirmedPackage),
+          relative(scope.profileDir, unconfirmedPackage),
+          { source: relative(scope.profileDir, filteredPackage), skills: [] },
+        ],
+      }),
+    );
+    writeSkill(scope.profileDir, "profile-shadowed", "PROFILE_BODY");
+    writeSkill(scope.profileDir, "profile-only", "PROFILE_ONLY_BODY");
+    writeSkill(join(scope.resourceCwd, ".agents"), "workspace-only", "WORKSPACE_ONLY_BODY");
+    writeSkill(
+      join(scope.resourceCwd, ".agents"),
+      "package-over-workspace",
+      "WORKSPACE_SHADOWED_BODY",
+    );
+    writeSkill(agentDir, "global-only", "GLOBAL_ONLY_BODY");
+    writeSkill(agentDir, "package-over-global", "GLOBAL_SHADOWED_BODY");
+
+    expect(scope.projectPackageSources).toEqual([]);
+    const before = await readSkillCatalog(scope, "fresh");
+    expect(before.byName.has("package-only")).toBe(false);
+    expect(before.byName.has("unconfirmed-proof")).toBe(false);
+    expect(before.byName.has("filtered-proof")).toBe(false);
+    expect(before.byName.has("host-package-proof")).toBe(false);
+    expect(before.byName.get("profile-shadowed")?.block).toContain("PROFILE_BODY");
+    expect(before.byName.get("workspace-only")?.source).toBe("workspace");
+
+    confirmExtension(project.id, confirmedPackage);
+    confirmExtension(project.id, filteredPackage);
+    const confirmedScope = resolveSkillScope(project.id, ctx);
+    expect(confirmedScope.sourceKey).not.toBe(scope.sourceKey);
+    expect(confirmedScope.projectPackageSources).toEqual(
+      [confirmedPackage, filteredPackage].sort(),
+    );
+    const fresh = await readSkillCatalog(confirmedScope, "fresh");
+    const packageSkillPath = join(confirmedPackage, "skills", "package-only", "SKILL.md");
+    expect(fresh.byName.get("package-only")).toMatchObject({
+      source: "project",
+      overridesGlobal: false,
+      filePath: packageSkillPath,
+    });
+    expect(fresh.byName.get("package-only")?.block).toContain("PACKAGE_ONLY_BODY");
+    expect(fresh.byName.has("unconfirmed-proof")).toBe(false);
+    expect(fresh.byName.has("filtered-proof")).toBe(false);
+    expect(fresh.byName.has("host-package-proof")).toBe(false);
+    expect(fresh.byName.has("global-only")).toBe(false);
+    expect(fresh.byName.get("profile-shadowed")?.block).toContain("PROFILE_BODY");
+    expect(fresh.byName.get("profile-shadowed")?.block).not.toContain("PACKAGE_SHADOWED_BODY");
+    expect(fresh.skillPaths).not.toContain(
+      join(confirmedPackage, "skills", "profile-shadowed", "SKILL.md"),
+    );
+    expect(fresh.byName.get("package-over-workspace")?.source).toBe("project");
+    expect(fresh.byName.get("package-over-workspace")?.block).toContain(
+      "PACKAGE_OVER_WORKSPACE_BODY",
+    );
+    expect(fresh.byName.get("package-over-workspace")?.overridesGlobal).toBe(false);
+    expect(fresh.skillPaths).not.toContain(
+      join(scope.resourceCwd, ".agents", "skills", "package-over-workspace", "SKILL.md"),
+    );
+    expect(await readSkillCatalog(confirmedScope, "display")).toBe(fresh);
+
+    const listed = await listProjectSkills(project.id, ctx);
+    expect(listed.skills.find((skill) => skill.name === "package-only")).toMatchObject({
+      source: "project",
+      overridesGlobal: false,
+    });
+    expect(listed.skills.some((skill) => skill.name === "unconfirmed-proof")).toBe(false);
+    expect(listed.skills.some((skill) => skill.name === "filtered-proof")).toBe(false);
+    expect(listed.skills.some((skill) => skill.name === "host-package-proof")).toBe(false);
+
+    const prepared = await prepareInheritedResources(project.id, ctx);
+    expect(prepared.kind).toBe("enabled");
+    if (prepared.kind === "enabled") {
+      expect(prepared.skillPaths).toContain(packageSkillPath);
+      expect(prepared.skillPaths).toContain(
+        join(scope.profileDir, "skills", "profile-shadowed", "SKILL.md"),
+      );
+      expect(prepared.skillPaths).toContain(
+        join(scope.resourceCwd, ".agents", "skills", "workspace-only", "SKILL.md"),
+      );
+      expect(prepared.skillPaths.some((path) => path.includes("unconfirmed-package"))).toBe(false);
+      expect(prepared.skillPaths.some((path) => path.includes("filtered-package"))).toBe(false);
+      expect(prepared.skillPaths.some((path) => path.includes("host-package"))).toBe(false);
+    }
+
+    expect(setProjectGlobalSkillsEnabled({ projectId: project.id, enabled: true }, ctx)).toBe(true);
+    const onScope = resolveSkillScope(project.id, ctx);
+    const on = await readSkillCatalog(onScope, "fresh");
+    expect(on.byName.get("package-over-global")).toMatchObject({
+      source: "project",
+      overridesGlobal: true,
+    });
+    expect(on.byName.get("package-over-global")?.block).toContain("PACKAGE_OVER_GLOBAL_BODY");
+    expect(on.skillPaths).not.toContain(
+      join(agentDir, "skills", "package-over-global", "SKILL.md"),
+    );
+    expect(on.byName.get("global-only")?.source).toBe("global");
+    console.log(
+      "PASS foundation: Project package skills, confirm/filter isolation, precedence, overridesGlobal",
     );
   } finally {
     if (originalAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
