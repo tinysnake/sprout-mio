@@ -1,6 +1,5 @@
 import { spawn } from "node:child_process";
-import { closeSync, mkdirSync, openSync, statSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { statSync } from "node:fs";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
@@ -38,15 +37,13 @@ import {
   localProcessFor,
   readRootRelative,
   registerLocalProcess,
-  removeSandboxProfile,
   resolveRootRelativePath,
-  sandboxLaunch,
   signalProcessGroup,
   startTokenOf,
   unregisterLocalProcess,
   writeRootRelative,
 } from "./local-sandbox";
-import { environmentHealth, localRootBase, readyLocalRoot } from "./local-runtime";
+import { environmentHealth, readyLocalRoot } from "./local-runtime";
 import { execContainer, spawnContainerExec } from "./container-runtime";
 import {
   ContainerProviderError,
@@ -180,7 +177,6 @@ type SupervisorTarget =
       kind: "localmachine" | "worktree";
       incarnation: number;
       realRoot: string;
-      worktreeBase?: string;
     }
   | { kind: "container"; incarnation: number; containerId: string; workDirectory: string };
 
@@ -214,7 +210,6 @@ function resolveSupervisorTarget(key: {
     kind: kind === "worktree" ? "worktree" : "localmachine",
     incarnation: ready.incarnation,
     realRoot: ready.realRoot,
-    worktreeBase: ready.worktreeBase,
   };
 }
 
@@ -828,54 +823,19 @@ function runShell(
   if (!statSync(cwd).isDirectory()) {
     throw new LocalProviderError("directory_unavailable", "cwd 不是目录");
   }
-  const tmp = join(realRoot, ".tmp");
-  mkdirSync(tmp, { recursive: true, mode: 0o700 });
-  const nodeBin = join(dirname(dirname(process.execPath)), "bin");
-  const basePath = process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin";
-  const launch = sandboxLaunch({
-    root: realRoot,
-    base: localRootBase(),
-    name: `${row.environmentId}-${row.incarnation}-${row.id}`,
-    command: operation.command,
-    cwd,
-    worktreeBase: target.worktreeBase,
-    // The supervisor's environment contains credentials and database URLs.
-    // A leased shell gets only what a normal non-interactive process needs.
-    env: {
-      PATH: `${nodeBin}:${basePath}`,
-      HOME: realRoot,
-      TMPDIR: tmp,
-      LANG: process.env.LANG ?? "en_US.UTF-8",
-      LC_ALL: process.env.LC_ALL ?? process.env.LANG ?? "en_US.UTF-8",
-      TERM: "dumb",
-      SHELL: "/bin/sh",
-    },
-  });
-  const cleanup = () => {
-    for (const path of launch.cleanupPaths) removeSandboxProfile(path);
-  };
-  const seccompFd =
-    launch.seccompPath === undefined ? undefined : openSync(launch.seccompPath, "r");
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(launch.exec, launch.args, {
+    child = spawn("/bin/sh", ["-c", operation.command], {
       cwd,
       detached: true,
-      stdio:
-        seccompFd === undefined
-          ? ["ignore", "pipe", "pipe"]
-          : ["ignore", "pipe", "pipe", seccompFd],
-      env: launch.env,
+      stdio: ["ignore", "pipe", "pipe"],
+      env: process.env,
     });
   } catch (error) {
-    cleanup();
     throw error;
-  } finally {
-    if (seccompFd !== undefined) closeSync(seccompFd);
   }
   const pid = child.pid;
   if (pid === undefined) {
-    cleanup();
     throw new LocalProviderError("machine_unavailable", "无法启动本机进程");
   }
   const startToken = startTokenOf(pid) ?? "";
@@ -903,7 +863,6 @@ function runShell(
     stderrTruncated = appendChunk(stderr, chunk, STDERR_LIMIT) || stderrTruncated;
   });
   child.on("error", () => {
-    cleanup();
     finalize(row.id, {
       state: "failed",
       failureReason: "executor_error",
@@ -912,7 +871,6 @@ function runShell(
     });
   });
   child.on("close", (code) => {
-    cleanup();
     const current = db.select().from(localExecution).where(eq(localExecution.id, row.id)).get();
     if (!current || current.terminalAt !== null) {
       unregisterLocalProcess(row.id);

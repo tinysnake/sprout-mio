@@ -52,7 +52,6 @@ import {
 } from "../contracts/browser-automation.ts";
 import { normalizeBrowserUrl, resolveBrowserTarget } from "../domain/browser-url.ts";
 import { BrowserHostControlInterrupted, BrowserHostOperationError } from "./errors.ts";
-import { checkBrowserNetworkUrl } from "./network-policy.ts";
 import { rawAsset } from "./raw-asset.ts";
 import {
   ACTION_TIMELINE_LIMIT,
@@ -776,21 +775,9 @@ export class BrowserTab {
     const cdp = this.cdp;
     try {
       cdp.on("Fetch.requestPaused", (event: any) => {
-        void (async () => {
-          const decision = await checkBrowserNetworkUrl(String(event.request?.url ?? ""));
-          if (!decision.allowed) {
-            await cdp
-              .send("Fetch.failRequest", {
-                requestId: event.requestId,
-                errorReason: "BlockedByClient",
-              })
-              .catch(() => undefined);
-            return;
-          }
-          await cdp
-            .send("Fetch.continueRequest", { requestId: event.requestId })
-            .catch(() => undefined);
-        })();
+        void cdp
+          .send("Fetch.continueRequest", { requestId: event.requestId })
+          .catch(() => undefined);
       });
       cdp.on("Fetch.authRequired", (event: any) => {
         const challenge = event.authChallenge;

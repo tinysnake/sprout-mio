@@ -2,24 +2,17 @@ import { execFileSync, spawnSync } from "node:child_process";
 import {
   closeSync,
   constants,
-  existsSync,
   fstatSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   openSync,
   readFileSync,
   readSync,
   realpathSync,
-  rmSync,
-  writeFileSync,
   writeSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { AppErrorCode } from "../contracts/result";
-import { config } from "../lib/config";
-import { linuxSeccompFilter } from "./linux-seccomp";
 
 /**
  * 本机 provider 的错误码借用 remote 的错误词汇；调用方（lease / remote 边界）按需翻译，
@@ -36,102 +29,6 @@ export class LocalProviderError extends Error {
 }
 
 export const LOCAL_PATH_MAX_LENGTH = 4096;
-
-/** containment 是否可用。不可用时本机 provider 必须 fail closed，不能退化成「直接在主机上跑」。 */
-export type ContainmentStatus = { available: boolean; detail: string };
-
-export function sandboxExecPath(): string {
-  return process.env.SPROUT_SANDBOX_EXEC ?? config.SPROUT_SANDBOX_EXEC;
-}
-
-export function bwrapExecPath(): string {
-  return process.env.SPROUT_BWRAP_EXEC ?? config.SPROUT_BWRAP_EXEC;
-}
-
-const containmentProbeCache = new Map<string, ContainmentStatus>();
-
-function linuxContainmentStatus(): ContainmentStatus {
-  const bwrap = bwrapExecPath();
-  if (!existsSync(bwrap)) {
-    return { available: false, detail: `缺少 bubblewrap：${bwrap}` };
-  }
-  const filter = linuxSeccompFilter(process.arch);
-  if (!filter) {
-    return {
-      available: false,
-      detail: `本机 containment 不支持该架构的 seccomp 过滤（${process.arch}）`,
-    };
-  }
-  const cacheKey = `${bwrap}:${process.arch}`;
-  const cached = containmentProbeCache.get(cacheKey);
-  if (cached) return cached;
-  const probeDir = mkdtempSync(join(tmpdir(), "sprout-containment-"));
-  const filterPath = join(probeDir, "seccomp.bpf");
-  writeFileSync(filterPath, filter, { mode: 0o600 });
-  const fd = openSync(filterPath, "r");
-  let status: ContainmentStatus;
-  try {
-    const result = spawnSync(
-      bwrap,
-      [
-        "--unshare-user",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--unshare-net",
-        "--unshare-uts",
-        "--unshare-cgroup-try",
-        "--disable-userns",
-        "--die-with-parent",
-        "--new-session",
-        "--cap-drop",
-        "ALL",
-        "--ro-bind",
-        "/",
-        "/",
-        "--dev",
-        "/dev",
-        "--proc",
-        "/proc",
-        "--tmpfs",
-        "/tmp",
-        "--seccomp",
-        "3",
-        "--",
-        "/bin/true",
-      ],
-      {
-        stdio: ["ignore", "ignore", "pipe", fd],
-        timeout: 5000,
-      },
-    );
-    if (result.status === 0) {
-      status = { available: true, detail: bwrap };
-    } else {
-      const detail =
-        result.stderr?.toString("utf8").trim() || result.error?.message || "bubblewrap 探测失败";
-      status = { available: false, detail: `bubblewrap containment 不可用：${detail}` };
-    }
-  } finally {
-    closeSync(fd);
-    rmSync(probeDir, { recursive: true, force: true });
-  }
-  containmentProbeCache.set(cacheKey, status);
-  return status;
-}
-
-export function containmentStatus(): ContainmentStatus {
-  if (process.platform === "darwin") {
-    const sandbox = sandboxExecPath();
-    return existsSync(sandbox)
-      ? { available: true, detail: sandbox }
-      : { available: false, detail: `缺少 sandbox-exec：${sandbox}` };
-  }
-  if (process.platform === "linux") return linuxContainmentStatus();
-  return {
-    available: false,
-    detail: `本机 containment 尚未在该平台提供（${process.platform}），localmachine 目标不可用`,
-  };
-}
 
 /**
  * 路径是 root-relative 的。绝对路径、`..` 段和越过 root 的规范化结果都拒绝：
@@ -286,164 +183,6 @@ function writeAll(fd: number, bytes: Buffer): number {
   return offset;
 }
 
-function quote(value: string): string {
-  return JSON.stringify(value);
-}
-
-/**
- * 白名单式沙箱：默认拒绝一切，放行进程/信号（限自身）、mach 查询、sysctl、普通读取，
- * 然后收回 HOME 与 environment 根目录下其它目标的可读性，只放开本 root。
- * 写入只允许 root 与几个设备节点。规则顺序有意义：后出现的 allow 覆盖先前的 deny。
- */
-export function sandboxProfile(input: { root: string; base: string; home?: string }): string {
-  const canonical = (path: string) => {
-    try {
-      return realpathSync(path);
-    } catch {
-      return path;
-    }
-  };
-  // sandbox 按 canonical 路径匹配：/var 与 /private/var 是两条路径，规则也必须用同一份。
-  const home = canonical(input.home ?? homedir());
-  const base = canonical(input.base);
-  const root = canonical(input.root);
-  return [
-    "(version 1)",
-    "(deny default)",
-    "(allow process*)",
-    "(allow signal (target self))",
-    "(allow mach-lookup)",
-    "(allow sysctl-read)",
-    "(allow file-read*)",
-    `(deny file-read* (subpath ${quote(home)}))`,
-    `(deny file-read* (subpath ${quote(base)}))`,
-    `(allow file-read* (subpath ${quote(root)}))`,
-    `(allow file-write* (subpath ${quote(root)}) (literal "/dev/null") (literal "/dev/stdout") (literal "/dev/stderr") (literal "/dev/dtracehelper"))`,
-  ].join("\n");
-}
-
-/** profile 落在 base 下的 supervisor 目录：root 被销毁后 profile 仍可覆盖下一次 incarnation。 */
-export function writeSandboxProfile(root: string, base: string, name: string): string {
-  const dir = join(base, ".sandbox");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, `${name}.sb`);
-  writeFileSync(path, sandboxProfile({ root, base }), { mode: 0o600 });
-  return path;
-}
-
-export function writeLinuxSeccompFilter(base: string, name: string): string {
-  const filter = linuxSeccompFilter(process.arch);
-  if (!filter)
-    throw new LocalProviderError("machine_unavailable", `不支持的 seccomp 架构：${process.arch}`);
-  const dir = join(base, ".sandbox");
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  const path = join(dir, `${name}.bpf`);
-  writeFileSync(path, filter, { mode: 0o600 });
-  return path;
-}
-
-export type SandboxLaunch = {
-  exec: string;
-  args: string[];
-  env: NodeJS.ProcessEnv;
-  /** Extra fd passed to the supervisor process (number 3 in stdio). */
-  seccompPath?: string;
-  cleanupPaths: string[];
-};
-
-function canonicalPath(path: string): string {
-  try {
-    return realpathSync(path);
-  } catch {
-    return resolve(path);
-  }
-}
-
-export function sandboxLaunch(input: {
-  root: string;
-  base: string;
-  name: string;
-  command: string;
-  cwd: string;
-  env: NodeJS.ProcessEnv;
-  home?: string;
-  worktreeBase?: string;
-}): SandboxLaunch {
-  if (process.platform === "darwin") {
-    const profile = writeSandboxProfile(input.root, input.base, input.name);
-    return {
-      exec: sandboxExecPath(),
-      args: ["-f", profile, "/bin/sh", "-c", input.command],
-      env: input.env,
-      cleanupPaths: [profile],
-    };
-  }
-  if (process.platform !== "linux") {
-    throw new LocalProviderError(
-      "machine_unavailable",
-      `本机 containment 尚未在该平台提供（${process.platform}）`,
-    );
-  }
-  const containment = linuxContainmentStatus();
-  if (!containment.available) {
-    throw new LocalProviderError("machine_unavailable", containment.detail);
-  }
-  const root = canonicalPath(input.root);
-  const base = canonicalPath(input.base);
-  const home = canonicalPath(input.home ?? homedir());
-  const worktreeBase = input.worktreeBase ? canonicalPath(input.worktreeBase) : undefined;
-  if (!existsSync(root)) {
-    throw new LocalProviderError("directory_unavailable", `sandbox root 不存在：${root}`);
-  }
-  if (worktreeBase && !existsSync(worktreeBase)) {
-    throw new LocalProviderError(
-      "directory_unavailable",
-      `sandbox worktree base 不存在：${worktreeBase}`,
-    );
-  }
-  const filter = writeLinuxSeccompFilter(base, input.name);
-  const args = [
-    "--unshare-user",
-    "--unshare-pid",
-    "--unshare-ipc",
-    "--unshare-net",
-    "--unshare-uts",
-    "--unshare-cgroup-try",
-    "--disable-userns",
-    "--die-with-parent",
-    "--new-session",
-    "--cap-drop",
-    "ALL",
-    "--ro-bind",
-    "/",
-    "/",
-    "--dev",
-    "/dev",
-    "--proc",
-    "/proc",
-  ];
-  const masked = new Set<string>([dirname(home), "/root", "/tmp", "/run", "/var/tmp"]);
-  masked.add(dirname(root));
-  if (worktreeBase) masked.add(dirname(worktreeBase));
-  for (const path of masked) {
-    if (path !== "/" && existsSync(path)) args.push("--tmpfs", path);
-  }
-  const nodeBinRoot = dirname(dirname(process.execPath));
-  if (nodeBinRoot.startsWith(home + sep) && existsSync(nodeBinRoot)) {
-    args.push("--ro-bind", nodeBinRoot, nodeBinRoot);
-  }
-  args.push("--bind", root, root);
-  if (worktreeBase) args.push("--bind", worktreeBase, worktreeBase);
-  args.push("--chdir", input.cwd, "--seccomp", "3", "--", "/bin/sh", "-c", input.command);
-  return {
-    exec: bwrapExecPath(),
-    args,
-    env: input.env,
-    seccompPath: filter,
-    cleanupPaths: [filter],
-  };
-}
-
 export function startTokenOf(pid: number): string | null {
   if (process.platform === "linux") {
     try {
@@ -555,9 +294,4 @@ export function liveProcessesFor(projectId: string, environmentId: string): Live
   return [...live.values()].filter(
     (entry) => entry.projectId === projectId && entry.environmentId === environmentId,
   );
-}
-
-/** 测试与运维共用的孤儿清理：只删 supervisor 自己建的 profile 目录内容。 */
-export function removeSandboxProfile(path: string): void {
-  rmSync(path, { force: true });
 }

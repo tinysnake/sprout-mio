@@ -130,7 +130,6 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/workspace-fence.test.ts",
     "tests/workspace-root.test.ts",
     "tests/local-process-registry.test.ts",
-    "tests/linux-seccomp.test.ts",
     "tests/stray-processes.test.ts",
   ],
   local: [

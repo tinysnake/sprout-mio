@@ -24,11 +24,10 @@ export async function prepareMachineRepository(
     .slice(0, 24);
   const checkout = join(root, `sprout-project-${key}`);
   const git = (args: string[]) =>
-    exec("git", ["-c", "protocol.ext.allow=never", ...args], {
+    exec("git", args, {
       cwd: root,
       signal,
       timeout: 60000,
-      env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
     });
   const isReady = async () => {
     const directory = await lstat(checkout).catch((error: NodeJS.ErrnoException) => {

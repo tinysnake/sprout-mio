@@ -22,9 +22,9 @@
 3. **同 tab 的 agent 动作串行。** 人类接管时 generation 递增，旧 agent 动作返回失效错误。快照和查看不夺控制权。并行子 agent 默认各自开新 tab，不复用其他 agent 的 tab；agent 与 server 分别有 8 与 32 个 tab 上限。
 4. **画面与输入用 SSE 加 POST。** `/api/browser/events` 推送会话、帧、状态和浏览器事件，POST 发送命令与输入。SSE 沿用 Chat 权限检查，没有 `project_environment` 行时回落到该 Project 的本地 environment。没有复用 `/api/events` 变更流。
 5. **工具走既有 remote tool 流程。** `browser_*` 的 Project、Chat 和 run 身份由 grant 注入，参数不能伪造。browser capability 关闭时不注册工具，网关也拒绝浏览器请求。截图的 image block 与文本元数据分开；保存截图到文件时不重复返回 image block。
-6. **只启动 sprout 管理的浏览器。** 不使用系统 Chrome，不读取桌面 profile。URL 仅允许 web 协议；拒绝非 web 协议并按策略处理 loopback、内网与链路本地地址。本机和 remote_machine 保留 Chromium sandbox，拒绝 root 直接运行；container 由容器边界隔离，仅在容器内显式关闭嵌套 sandbox。
+6. **只启动 sprout 管理的浏览器。** 不使用系统 Chrome，不读取桌面 profile。URL 仅允许 web 协议；拒绝非 web 协议，不按地址类型拦截浏览器出网。本机和 remote_machine 保留 Chromium sandbox，拒绝 root 直接运行；container 由容器边界隔离，仅在容器内显式关闭嵌套 sandbox。
 7. **BrowserHost 安装物与 Chromium 分开。** BrowserHost 是带版本和 SHA-256 的 `host.zip`，内含 `main.js` 与 `playwright-core`；Chromium 用固定版本 manifest 按平台和架构下载。host 首次启动可自动安装固定的 headless shell；安装超时默认 120 秒，避免下载过程中被父进程提前杀掉。
-8. **container 不修改用户镜像。** 浏览器运行时固定在 `/opt/sprout-browser`，来自固定 digest 镜像或预先准备好的 Docker 命名卷；启动前校验 metadata、协议版本、版本、平台、架构、文件权限和只读/非 root 容器约束。容器默认网络为 `none`，`environment-port` 目标映射为容器内 `http://localhost:<port>`。运行时下载被禁止，`keep` 策略保容器时也清理临时浏览器根。
+8. **container 不修改用户镜像。** 浏览器运行时固定在 `/opt/sprout-browser`，来自固定 digest 镜像或预先准备好的 Docker 命名卷；启动前校验 metadata、协议版本、版本、平台、架构、文件权限和只读/非 root 容器约束。容器默认网络为 `egress`（可显式设为 `none`），`environment-port` 目标映射为容器内 `http://localhost:<port>`。运行时下载被禁止，`keep` 策略保容器时也清理临时浏览器根。
 9. **worker 安装失败不撤销 worker 注册。** 只把 browser capability 报成不可用并给出原因。安装器校验 manifest、checksum 和版本目录；`setup` 只修复 runtime 目录与用户权限下的配置，不调用 sudo，不安装系统包。缺库、root 沙箱和 userns 限制分别返回可操作的诊断。
 10. **面板的轮询不覆盖用户输入。** 对话框 prompt 只在 dialog 身份变化时初始化，viewport 选择只在服务端设置身份变化时同步；录制按钮使用实际输出格式，不写死 WebM。切换到「自适应」视口立即发送 fill resize，因为该模式没有单独的「应用」按钮。
 11. **真实浏览器 gate 使用生产构建和独立数据。** `scripts/verify/builtin-browser.sh` 构建生产服务与 BrowserHost，启动独立 SQLite 和 runtime 根，使用 Playwright Chromium 作为显式 executable，驱动真实 UI 打开标签页、导航、点击、输入、上传、原生 prompt、元素选择、外观、录制、viewport 和最大化布局。

@@ -34,7 +34,6 @@ const PROVIDER_REF_KEYS = [
   "gid",
   "branch",
   "realRoot",
-  "baseClone",
   "dirty",
 ] as const;
 

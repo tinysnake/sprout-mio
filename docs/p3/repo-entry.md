@@ -48,7 +48,7 @@ provenance 在 runner `open` 成功之后、run 进入 `running` 之前写入，
 
 ## git 错误分类表
 
-所有 git 操作经 `src/server/git/git.ts` 的同一子进程入口：`GIT_TERMINAL_PROMPT=0`、`GIT_ASKPASS`/`SSH_ASKPASS` 置空、`GIT_SSH_COMMAND` 带 `BatchMode=yes`、`-c credential.helper=`（绕开本机凭据助手）、`LC_ALL=C` 固定英文输出、默认 120 秒超时强杀。stderr 按模式分类，run 失败时 `errorMessage` 取 `fatal:` 首行。
+所有 git 操作经 `src/server/git/git.ts` 的同一子进程入口：继承宿主环境与 Git 凭据配置（credential helper、ssh、gh 在宿主环境可用时直接生效）、`LC_ALL=C` 固定英文输出、默认 120 秒超时强杀。stderr 按模式分类，run 失败时 `errorMessage` 取 `fatal:` 首行。
 
 | code                      | 触发                             | hermetic 复现方式                |
 | ------------------------- | -------------------------------- | -------------------------------- |

@@ -1,14 +1,5 @@
 import { spawnSync } from "node:child_process";
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-  statSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { eq } from "drizzle-orm";
 import { db } from "../db";
@@ -18,14 +9,14 @@ import { withGitBrokerLock } from "./git-broker";
 import { LocalProviderError } from "./local-sandbox";
 
 /**
- * A worktree target shares one provider-managed bare clone. Only Git metadata operations
- * are serialized; each linked worktree keeps its own writable checkout.
+ * A worktree target is a direct linked worktree of the Project's host repo checkout.
+ * It shares the host checkout's Git common directory, config and origin; only Git
+ * metadata operations are serialized through the broker lock.
  */
 export type WorktreeProvision = {
   projectId: string;
   root: string;
   realRoot: string;
-  basePath: string;
   branch: string;
   sourceCommonDir: string;
   dirty: boolean;
@@ -44,10 +35,6 @@ export type WorktreeHealth = { state: "ready" | "missing" | "ambiguous"; detail:
 
 export function worktreeProjectRoot(projectId: string): string {
   return join(environmentRootBase(), projectId);
-}
-
-export function baseClonePath(projectId: string): string {
-  return join(worktreeProjectRoot(projectId), "base.git");
 }
 
 export function worktreeRootFor(projectId: string, environmentId: string): string {
@@ -77,7 +64,6 @@ function git(cwd: string, args: string[]): string {
     encoding: "utf8",
     timeout: 60_000,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
   if (result.status !== 0) {
     const detail = (result.stderr || result.error?.message || result.stdout || "").trim();
@@ -95,7 +81,6 @@ function gitResult(cwd: string, args: string[]): { ok: boolean; stdout: string }
     encoding: "utf8",
     timeout: 60_000,
     stdio: ["ignore", "pipe", "pipe"],
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
   });
   return { ok: result.status === 0, stdout: (result.stdout ?? "").trim() };
 }
@@ -123,58 +108,10 @@ function sourceCommonDir(checkoutPath: string): string {
   return canonicalPath(common);
 }
 
-function baseCommitRef(commit: string): string {
-  return `refs/sprout/base/${commit.slice(0, 16)}`;
-}
-
-const SOURCE_MARKER = "sprout-source.json";
-
-/** A base clone belongs to exactly one canonical source repository. */
-function assertSourceIdentity(base: string, commonDir: string): void {
-  const marker = join(base, SOURCE_MARKER);
-  if (existsSync(marker)) {
-    let recorded: { sourceCommonDir?: string };
-    try {
-      recorded = JSON.parse(readFileSync(marker, "utf8")) as { sourceCommonDir?: string };
-    } catch {
-      throw new LocalProviderError("conflict", "base clone 的源仓库标记不可读");
-    }
-    if (!recorded.sourceCommonDir || canonicalPath(recorded.sourceCommonDir) !== commonDir) {
-      throw new LocalProviderError("conflict", "base clone 属于另一份源仓库，不能混用");
-    }
-    return;
-  }
-  writeFileSync(marker, JSON.stringify({ sourceCommonDir: commonDir }), { mode: 0o600 });
-}
-
-function ensureBaseClone(
-  checkoutPath: string,
-  commit: string,
-  commonDir: string,
-  base: string,
-): string {
-  mkdirSync(dirname(base), { recursive: true, mode: 0o700 });
-  if (!existsSync(join(base, "HEAD"))) {
-    if (existsSync(base)) {
-      throw new LocalProviderError("conflict", "base clone 路径已被占用且不是 Git 仓库");
-    }
-    git(dirname(base), ["init", "--bare", base]);
-  }
-  assertSourceIdentity(base, commonDir);
-  const ref = baseCommitRef(commit);
-  const current = gitResult(base, ["rev-parse", "--verify", "--quiet", ref]);
-  if (!current.ok || current.stdout !== commit) {
-    // Push the exact commit instead of fetching by ref: a bound copy may be detached.
-    git(checkoutPath, ["push", "--quiet", "--force", base, `${commit}:${ref}`]);
-  }
-  git(base, ["cat-file", "-e", `${commit}^{commit}`]);
-  return canonicalPath(base);
-}
-
 type WorktreeEntry = { path: string; branch: string | null };
 
-function listWorktrees(base: string): WorktreeEntry[] {
-  const raw = git(base, ["worktree", "list", "--porcelain"]);
+function listWorktrees(commonDir: string): WorktreeEntry[] {
+  const raw = git(commonDir, ["worktree", "list", "--porcelain"]);
   const entries: WorktreeEntry[] = [];
   for (const block of raw.split("\n\n")) {
     let path: string | null = null;
@@ -188,15 +125,15 @@ function listWorktrees(base: string): WorktreeEntry[] {
   return entries;
 }
 
-function branchExists(base: string, branch: string): boolean {
-  return gitResult(base, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
+function branchExists(commonDir: string, branch: string): boolean {
+  return gitResult(commonDir, ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`]).ok;
 }
 
-function isValidWorktree(root: string, base: string): boolean {
+function isValidWorktree(root: string, commonDir: string): boolean {
   if (!existsSync(join(root, ".git"))) return false;
   if (gitResult(root, ["rev-parse", "--is-inside-work-tree"]).stdout !== "true") return false;
   const common = gitResult(root, ["rev-parse", "--path-format=absolute", "--git-common-dir"]);
-  return common.ok && canonicalPath(common.stdout) === base;
+  return common.ok && canonicalPath(common.stdout) === canonicalPath(commonDir);
 }
 
 function currentBranch(root: string): string | null {
@@ -215,25 +152,25 @@ function isEmptyDirectory(path: string): boolean {
 /**
  * Reconcile an interrupted add or remove before deciding what to do:
  * orphan admin entries are pruned, a valid linked tree with a stale admin file is repaired,
- * and only then is a missing checkout re-added from the preserved branch or the imported commit.
+ * and only then is a missing checkout re-added from the preserved branch or the source commit.
  */
 function reconcileWorktree(input: {
-  base: string;
+  commonDir: string;
   root: string;
   branch: string;
   commit: string;
 }): boolean {
-  git(input.base, ["worktree", "prune"]);
-  const entry = listWorktrees(input.base).find(
+  git(input.commonDir, ["worktree", "prune"]);
+  const entry = listWorktrees(input.commonDir).find(
     (candidate) => canonicalPath(candidate.path) === canonicalPath(input.root),
   );
   if (existsSync(input.root) && !statSync(input.root).isDirectory()) {
     throw new LocalProviderError("conflict", "worktree 路径不是目录");
   }
   if (entry) {
-    if (!isValidWorktree(input.root, input.base)) {
-      gitResult(input.base, ["worktree", "repair", input.root]);
-      if (!isValidWorktree(input.root, input.base)) {
+    if (!isValidWorktree(input.root, input.commonDir)) {
+      gitResult(input.commonDir, ["worktree", "repair", input.root]);
+      if (!isValidWorktree(input.root, input.commonDir)) {
         throw new LocalProviderError("conflict", "worktree admin 文件不一致且无法修复");
       }
     }
@@ -244,22 +181,27 @@ function reconcileWorktree(input: {
     return true;
   }
   if (existsSync(input.root)) {
-    // A pruned admin record can still be rebuilt from the linked tree's own `.git` file.
-    gitResult(input.base, ["worktree", "repair", input.root]);
-    const repaired = listWorktrees(input.base).find(
+    gitResult(input.commonDir, ["worktree", "repair", input.root]);
+    const repaired = listWorktrees(input.commonDir).find(
       (candidate) => canonicalPath(candidate.path) === canonicalPath(input.root),
     );
-    if (repaired && isValidWorktree(input.root, input.base)) return true;
+    if (repaired && isValidWorktree(input.root, input.commonDir)) {
+      const branch = currentBranch(input.root);
+      if (branch !== input.branch) {
+        throw new LocalProviderError("conflict", `worktree 检出的分支不是 ${input.branch}`);
+      }
+      return true;
+    }
     if (!isEmptyDirectory(input.root)) {
       throw new LocalProviderError("conflict", "worktree 目录存在但不是有效的 linked worktree");
     }
     rmSync(input.root, { recursive: true, force: true });
   }
   mkdirSync(dirname(input.root), { recursive: true, mode: 0o700 });
-  if (branchExists(input.base, input.branch)) {
-    git(input.base, ["worktree", "add", input.root, input.branch]);
+  if (branchExists(input.commonDir, input.branch)) {
+    git(input.commonDir, ["worktree", "add", input.root, input.branch]);
   } else {
-    git(input.base, ["worktree", "add", "-b", input.branch, input.root, input.commit]);
+    git(input.commonDir, ["worktree", "add", "-b", input.branch, input.root, input.commit]);
   }
   return false;
 }
@@ -291,24 +233,18 @@ export function provisionWorktree(input: {
     .get();
   const revision = profile?.environmentRevision ?? 1;
   const projectRoot = worktreeProjectRoot(input.projectId);
-  const basePath =
-    revision === 1
-      ? baseClonePath(input.projectId)
-      : join(projectRoot, `source-${revision}`, "base.git");
   return withGitBrokerLock(input.projectId, () => {
-    const base = ensureBaseClone(checkout.path, checkout.commit, commonDir, basePath);
     const root =
       revision === 1
         ? worktreeRootFor(input.projectId, input.environmentId)
         : join(projectRoot, `source-${revision}`, input.environmentId, "worktree");
     const branch = worktreeBranchFor(input.projectId, input.environmentId);
-    const adopted = reconcileWorktree({ base, root, branch, commit: checkout.commit });
+    const adopted = reconcileWorktree({ commonDir, root, branch, commit: checkout.commit });
     const realRoot = canonicalPath(root);
     return {
       projectId: input.projectId,
       root,
       realRoot,
-      basePath: base,
       branch,
       sourceCommonDir: commonDir,
       dirty: worktreeDirty(root),
@@ -318,7 +254,7 @@ export function provisionWorktree(input: {
 }
 
 /**
- * Removal never touches the base clone or the branch ref. Release always keeps the
+ * Removal never touches the source repository's branch ref. Release always keeps the
  * checkout; only an explicit destroy forces removal of a dirty tree.
  */
 export function releaseWorktree(input: {
@@ -328,13 +264,12 @@ export function releaseWorktree(input: {
   providerRef: Record<string, unknown> | null;
 }): WorktreeReleaseOutcome {
   const ref = input.providerRef ?? {};
-  const base = typeof ref.baseClone === "string" ? ref.baseClone : baseClonePath(input.projectId);
   const root =
     typeof ref.realRoot === "string"
       ? ref.realRoot
       : worktreeRootFor(input.projectId, input.environmentId);
-  if (!existsSync(join(base, "HEAD"))) {
-    // Without the base clone no Git check can attest the tree, so release keeps it.
+  const commonDir = typeof ref.sourceCommonDir === "string" ? ref.sourceCommonDir : null;
+  if (!commonDir || !existsSync(join(commonDir, "HEAD"))) {
     const dirty = existsSync(root) ? worktreeDirty(root) : false;
     if (input.policy === "keep") return { state: "retained", dirty };
     rmSync(root, { recursive: true, force: true });
@@ -344,7 +279,7 @@ export function releaseWorktree(input: {
     const dirty = existsSync(root) ? worktreeDirty(root) : false;
     if (input.policy === "keep") return { state: "retained", dirty };
     if (existsSync(root)) {
-      const removed = gitResult(base, ["worktree", "remove", "--force", root]);
+      const removed = gitResult(commonDir, ["worktree", "remove", "--force", root]);
       if (!removed.ok) {
         if (input.policy === "force_remove") {
           rmSync(root, { recursive: true, force: true });
@@ -353,7 +288,7 @@ export function releaseWorktree(input: {
         }
       }
     }
-    git(base, ["worktree", "prune"]);
+    git(commonDir, ["worktree", "prune"]);
     return { state: "destroyed", dirty: false };
   });
 }
@@ -365,11 +300,13 @@ export function releaseWorktree(input: {
 export function worktreeHealthState(providerRef: Record<string, unknown> | null): WorktreeHealth {
   const ref = providerRef ?? {};
   const projectId = typeof ref.projectId === "string" ? ref.projectId : null;
-  const base = typeof ref.baseClone === "string" ? ref.baseClone : null;
+  const commonDir = typeof ref.sourceCommonDir === "string" ? ref.sourceCommonDir : null;
   const root = typeof ref.realRoot === "string" ? ref.realRoot : null;
-  if (!base || !root)
-    return { state: "missing", detail: "resource 缺少 base clone 或 worktree 路径" };
-  if (!existsSync(join(base, "HEAD"))) return { state: "missing", detail: "base clone 缺失" };
+  if (!commonDir || !root)
+    return { state: "missing", detail: "resource 缺少源仓库或 worktree 路径" };
+  if (!existsSync(join(commonDir, "HEAD"))) {
+    return { state: "missing", detail: "源仓库 Git 目录缺失" };
+  }
   if (!existsSync(root)) return { state: "missing", detail: "worktree 目录不存在" };
   try {
     if (!statSync(root).isDirectory()) {
@@ -378,18 +315,18 @@ export function worktreeHealthState(providerRef: Record<string, unknown> | null)
   } catch {
     return { state: "missing", detail: "worktree 目录不可读" };
   }
-  if (isValidWorktree(root, canonicalPath(base))) return { state: "ready", detail: null };
+  if (isValidWorktree(root, commonDir)) return { state: "ready", detail: null };
   if (projectId) {
     try {
       withGitBrokerLock(projectId, () => {
-        gitResult(base, ["worktree", "prune"]);
-        gitResult(base, ["worktree", "repair", root]);
+        gitResult(commonDir, ["worktree", "prune"]);
+        gitResult(commonDir, ["worktree", "repair", root]);
       });
     } catch {
       // Repair failure is reported as missing below, never as ready.
     }
   }
-  return isValidWorktree(root, canonicalPath(base))
+  return isValidWorktree(root, commonDir)
     ? { state: "ready", detail: null }
     : { state: "missing", detail: "worktree admin 文件不一致" };
 }

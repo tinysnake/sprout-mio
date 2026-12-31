@@ -2,14 +2,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   BROWSER_SEARCH_URL_TEMPLATES,
   BrowserUrlNormalizationError,
-  isBenchmarkingAddressHost,
   isBrowserUrlNormalizationError,
   isLocalLoopbackHost,
-  isLoopbackHost,
   isLoopbackHostname,
-  isPrivateNetworkHost,
-  isSharedAddressSpaceHost,
-  isTailnetHost,
   isWildcardHost,
   isValidSearchUrlTemplate,
   normalizeBrowserUrl,
@@ -170,13 +165,6 @@ describe("browser host classification", () => {
   it("normalizes hostnames and identifies loopback and wildcard hosts", () => {
     expect(normalizeHostname("[::1]")).toBe("::1");
     expect(normalizeHostname("LOCALHOST...")).toBe("localhost");
-    expect(isLoopbackHost("localhost")).toBe(true);
-    expect(isLoopbackHost("127.0.0.1")).toBe(true);
-    expect(isLoopbackHost("0.0.0.0")).toBe(true);
-    expect(isLoopbackHost("::1")).toBe(true);
-    expect(isLoopbackHost("[::1]")).toBe(true);
-    expect(isLoopbackHost("example.com")).toBe(false);
-    expect(isLoopbackHost("[::]")).toBe(false);
     expect(isWildcardHost("0.0.0.0")).toBe(true);
     expect(isWildcardHost("::")).toBe(true);
     expect(isWildcardHost("[::]")).toBe(true);
@@ -189,64 +177,5 @@ describe("browser host classification", () => {
     expect(isLoopbackHostname("app.localhost")).toBe(true);
     expect(isLoopbackHostname("0.0.0.0")).toBe(true);
     expect(isLoopbackHostname("example.com")).toBe(false);
-  });
-
-  it("classifies private, shared, benchmarking, and tailnet addresses", () => {
-    for (const host of [
-      "localhost",
-      "127.0.0.1",
-      "10.1.2.3",
-      "172.16.0.1",
-      "172.31.255.254",
-      "192.168.0.1",
-      "169.254.1.2",
-      "100.64.0.1",
-      "100.127.255.254",
-      "198.18.0.1",
-      "198.19.255.254",
-      "::",
-      "::1",
-      "fc00::1",
-      "fd12:3456::1",
-      "fe80::1",
-      "::ffff:10.0.0.1",
-      "::ffff:7f00:1",
-      "app.localhost",
-      "printer.local",
-      "home.arpa",
-      "box.ts.net",
-      "intranet",
-    ]) {
-      expect(isPrivateNetworkHost(host), host).toBe(true);
-    }
-    for (const host of [
-      "example.com",
-      "8.8.8.8",
-      "172.32.0.1",
-      "100.63.255.255",
-      "198.20.0.1",
-      "::ffff:8.8.8.8",
-      "2001:4860:4860::8888",
-      "localhost.com",
-    ]) {
-      expect(isPrivateNetworkHost(host), host).toBe(false);
-    }
-
-    expect(isTailnetHost("box.tailnet.ts.net")).toBe(true);
-    expect(isTailnetHost("box.ts.net.")).toBe(true);
-    expect(isTailnetHost("fd7a:115c:a1e0::1")).toBe(true);
-    expect(isTailnetHost("100.64.0.1")).toBe(false);
-    expect(isTailnetHost("example.com")).toBe(false);
-
-    expect(isSharedAddressSpaceHost("100.64.0.1")).toBe(true);
-    expect(isSharedAddressSpaceHost("100.127.255.254")).toBe(true);
-    expect(isSharedAddressSpaceHost("100.63.0.1")).toBe(false);
-    expect(isSharedAddressSpaceHost("100.128.0.1")).toBe(false);
-    expect(isSharedAddressSpaceHost("::ffff:100.64.0.1")).toBe(false);
-
-    expect(isBenchmarkingAddressHost("198.18.0.1")).toBe(true);
-    expect(isBenchmarkingAddressHost("198.19.255.254")).toBe(true);
-    expect(isBenchmarkingAddressHost("198.20.0.1")).toBe(false);
-    expect(isBenchmarkingAddressHost("198.17.0.1")).toBe(false);
   });
 });

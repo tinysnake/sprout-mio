@@ -178,7 +178,7 @@ export function readContainerSettings(projectId: string): ContainerSettings {
     uid: container?.uid ?? 1000,
     gid: container?.gid ?? 1000,
     pidsLimit: container?.pidsLimit ?? 256,
-    network: container?.network ?? "none",
+    network: container?.network ?? "egress",
     workDirectory,
     browserVolume: container?.browserVolume ?? null,
   };

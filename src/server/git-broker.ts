@@ -13,10 +13,10 @@ import { environmentRootBase } from "./environment-root";
 import { isProcessAlive, LocalProviderError } from "./local-sandbox";
 
 /**
- * Git metadata is shared by a base clone and all of its linked worktrees. Every provider
- * process must take the same file lock before add/repair/status/remove, so two supervisor
- * processes cannot interleave mutations of one bare repository. The lock lives under the
- * Project's managed root because that base clone is per Project.
+ * Git metadata is shared by the host repo checkout and all of its linked worktrees. Every
+ * provider process must take the same file lock before add/repair/status/remove, so two
+ * supervisor processes cannot interleave mutations of one repository. The lock lives under
+ * the Project's managed root.
  */
 export function gitBrokerLockPath(projectId: string): string {
   return join(environmentRootBase(), projectId, ".git-broker.lock");
