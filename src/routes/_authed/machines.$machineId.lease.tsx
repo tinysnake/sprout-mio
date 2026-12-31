@@ -24,6 +24,13 @@ import { getMachineFn, renewMachineEnrollmentFn } from "../../server/functions/m
 import { getProjectInfoHubFn } from "../../server/functions/info-hub";
 import { listProjectExecutionsFn } from "../../server/functions/remote";
 import { listProjectsFn } from "../../server/functions/project";
+import {
+  headTitle,
+  pageTitle,
+  projectNameById,
+  routeLoaderData,
+  routeSearchString,
+} from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/machines/$machineId/lease")({
   validateSearch: z.object({ projectId: z.string().min(1).optional() }),
@@ -45,6 +52,17 @@ export const Route = createFileRoute("/_authed/machines/$machineId/lease")({
         })
       : ok([], newId(ID_PREFIXES.request));
     return { detail, info, executions, projects };
+  },
+  head: ({ matches }) => {
+    const loaderData = routeLoaderData<{
+      detail: { ok: true; data: { machine: { name: string } } } | { ok: false };
+    } | null>(matches, "/_authed/machines/$machineId/lease");
+    const projectName = projectNameById(
+      matches,
+      routeSearchString(matches, "/_authed/machines/$machineId/lease", "projectId"),
+    );
+    const machineName = loaderData?.detail.ok ? loaderData.detail.data.machine.name : "Machine";
+    return headTitle(pageTitle(machineName, projectName));
   },
   component: MachineLeasePage,
 });

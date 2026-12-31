@@ -5,6 +5,12 @@ import { encodeOpenFiles } from "../../components/chat/chat-search";
 import { Icon } from "../../components/ui/icon";
 import { fileUrlOf } from "../../components/workspace/workspace-api";
 import { WorkspacePreview } from "../../components/workspace/workspace-preview";
+import {
+  fileNameFromPath,
+  headTitle,
+  projectPageTitle,
+  routeSearchString,
+} from "../../lib/page-title";
 
 /**
  * 文件在新标签页里的样子：与中栏同一套预览器，满页显示。
@@ -13,6 +19,15 @@ import { WorkspacePreview } from "../../components/workspace/workspace-preview";
  */
 export const Route = createFileRoute("/_authed/projects/$projectId/files")({
   validateSearch: z.object({ chatId: z.string().min(1), path: z.string().min(1) }),
+  head: ({ matches }) =>
+    headTitle(
+      projectPageTitle(
+        fileNameFromPath(
+          routeSearchString(matches, "/_authed/projects/$projectId/files", "path") ?? "",
+        ),
+        matches,
+      ),
+    ),
   component: WorkspaceFilePage,
 });
 

@@ -10,6 +10,7 @@ import { getDevLoginStatus } from "../server/dev-login";
 import { getInstanceEntryGateFn } from "../server/functions/instance-setup";
 import { authenticate, getSessionInfo } from "../server/session";
 import { clearOfflineReads } from "../lib/pwa";
+import { headTitle } from "../lib/page-title";
 
 const LOGIN_NOTICES = {
   "admin-created": "管理员账号已创建，请使用新密码登录。",
@@ -20,6 +21,7 @@ type LoginNotice = keyof typeof LOGIN_NOTICES;
 type LoginSearch = { next?: string; notice?: LoginNotice };
 
 export const Route = createFileRoute("/login")({
+  head: () => headTitle("登录"),
   validateSearch: (search: Record<string, unknown>): LoginSearch => {
     const next = safeReturnTarget(search.next);
     const notice =

@@ -11,9 +11,11 @@ import type { CreateTaskInput } from "../../contracts/task";
 import type { AppError } from "../../contracts/result";
 import { Icon } from "../../components/ui/icon";
 import { createTaskFn, getProjectTasksFn } from "../../server/functions/task";
+import { headTitle, projectPageTitle } from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/tasks")({
   loader: ({ params }) => getProjectTasksFn({ data: { projectId: params.projectId } }),
+  head: ({ matches }) => headTitle(projectPageTitle("Tasks", matches)),
   component: ProjectTasksPage,
 });
 

@@ -12,6 +12,13 @@ import { Facts, SettingsSection } from "../../components/project/settings-sectio
 import { Icon } from "../../components/ui/icon";
 import { getAgentProfileFn } from "../../server/functions/agent";
 import { listAgentModelsFn } from "../../server/functions/agent-model";
+import {
+  headTitle,
+  pageTitle,
+  projectNameById,
+  routeLoaderData,
+  routeSearchString,
+} from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/agents/$agentProfileId")({
   validateSearch: agentDetailSearchSchema,
@@ -21,6 +28,17 @@ export const Route = createFileRoute("/_authed/agents/$agentProfileId")({
       listAgentModelsFn({ data: {} }),
     ]);
     return { profile, models };
+  },
+  head: ({ matches }) => {
+    const loaderData = routeLoaderData<{
+      profile: { ok: true; data: { name: string } } | { ok: false };
+    }>(matches, "/_authed/agents/$agentProfileId");
+    if (!loaderData?.profile.ok) return headTitle("Agent profile");
+    const projectName = projectNameById(
+      matches,
+      routeSearchString(matches, "/_authed/agents/$agentProfileId", "fromProjectId"),
+    );
+    return headTitle(pageTitle(loaderData.profile.data.name, projectName));
   },
   component: AgentDetailPage,
 });

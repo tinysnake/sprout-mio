@@ -11,12 +11,25 @@ import {
   getProjectEnvironmentFn,
   releaseProjectEnvironmentFn,
 } from "../../server/functions/environments";
+import { headTitle, projectPageTitle, routeLoaderData } from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/environments/$environmentId")({
   loader: ({ params }) =>
     getProjectEnvironmentFn({
       data: { projectId: params.projectId, environmentId: params.environmentId },
     }),
+  head: ({ matches }) => {
+    const loaderData = routeLoaderData<Awaited<ReturnType<typeof getProjectEnvironmentFn>>>(
+      matches,
+      "/_authed/projects/$projectId/environments/$environmentId",
+    );
+    return headTitle(
+      projectPageTitle(
+        loaderData?.ok ? environmentKindLabel(loaderData.data.kind) : "环境详情",
+        matches,
+      ),
+    );
+  },
   component: EnvironmentPage,
 });
 

@@ -30,6 +30,7 @@ import {
   removeTaskChecklistItemFn,
   appendTaskRecordFn,
 } from "../../server/functions/task";
+import { headTitle, projectPageTitle, routeLoaderData } from "../../lib/page-title";
 
 const commands = {
   update: updateTaskFn,
@@ -69,6 +70,14 @@ export const Route = createFileRoute("/_authed/projects/$projectId/tasks/$taskId
       listMachinesFn({ data: {} }),
     ]);
     return { detail, chatInfo, infoHub, machines };
+  },
+  head: ({ matches }) => {
+    const loaderData = routeLoaderData<{
+      detail: { ok: true; data: { task: { title: string } } } | { ok: false };
+    }>(matches, "/_authed/projects/$projectId/tasks/$taskId");
+    return headTitle(
+      projectPageTitle(loaderData?.detail.ok ? loaderData.detail.data.task.title : "Task", matches),
+    );
   },
   component: ProjectTaskDetailPage,
 });

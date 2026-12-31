@@ -96,6 +96,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/pi-host-failure.test.ts",
     "tests/pi-request-usage.test.ts",
     "tests/project.test.ts",
+    "tests/page-title.test.ts",
     "tests/project-lead-collab.test.ts",
     "tests/project-assistant-lead.test.ts",
     "tests/project-lead-migration.test.ts",

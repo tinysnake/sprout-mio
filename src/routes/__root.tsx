@@ -4,6 +4,7 @@ import { RouteReadError } from "../components/layout/route-error";
 import { PwaRegistration } from "../components/layout/connectivity-status";
 import { APP_VERSION } from "../contracts/version";
 import { THEME_COLOR } from "../lib/pwa";
+import { usePageTitle } from "../lib/page-title";
 import { THEME_INIT_SCRIPT } from "../lib/theme";
 import appCss from "../styles.css?url";
 
@@ -25,22 +26,29 @@ export const Route = createRootRoute({
     links: [
       { rel: "stylesheet", href: appCss },
       { rel: "manifest", href: "/manifest.webmanifest" },
+      { rel: "icon", type: "image/png", sizes: "192x192", href: "/icons/icon-192.png" },
+      { rel: "icon", type: "image/png", sizes: "512x512", href: "/icons/icon-512.png" },
       { rel: "apple-touch-icon", href: "/icons/icon-192.png" },
     ],
     // 首屏样式前应用已保存的主题，避免浅色闪一下再变暗。
     scripts: [{ children: THEME_INIT_SCRIPT }],
   }),
   errorComponent: RouteReadError,
-  notFoundComponent: () => (
+  notFoundComponent: NotFoundPage,
+  shellComponent: RootDocument,
+});
+
+function NotFoundPage() {
+  usePageTitle("页面不存在");
+  return (
     <main className="mx-auto max-w-xl px-6 py-16">
       <h1 className="text-2xl font-semibold">页面不存在</h1>
       <Link to="/" className="mt-4 inline-block underline">
         返回首页
       </Link>
     </main>
-  ),
-  shellComponent: RootDocument,
-});
+  );
+}
 
 function RootDocument({ children }: { children: ReactNode }) {
   return (

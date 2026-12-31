@@ -6,12 +6,14 @@ import { ID_PREFIXES, newId } from "../contracts/ids";
 import type { AppError } from "../contracts/result";
 import { toAppError } from "../contracts/result";
 import { clearOfflineReads } from "../lib/pwa";
+import { headTitle } from "../lib/page-title";
 import {
   getInstanceEntryGateFn,
   redeemAdminPasswordResetFn,
 } from "../server/functions/instance-setup";
 
 export const Route = createFileRoute("/reset-password")({
+  head: () => headTitle("重置密码"),
   beforeLoad: async () => {
     if (import.meta.env.SSR) return;
     const gate = await getInstanceEntryGateFn();

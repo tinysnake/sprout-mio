@@ -7,6 +7,7 @@ import type { AppError } from "../contracts/result";
 import { toAppError } from "../contracts/result";
 import { safeReturnTarget } from "../lib/return-target";
 import { clearOfflineReads } from "../lib/pwa";
+import { headTitle } from "../lib/page-title";
 import {
   getInstanceEntryGateFn,
   initializeAdministratorFn,
@@ -16,6 +17,7 @@ import { getSessionInfo } from "../server/session";
 type SetupSearch = { next?: string };
 
 export const Route = createFileRoute("/setup")({
+  head: () => headTitle("初始化"),
   validateSearch: (search: Record<string, unknown>): SetupSearch => {
     const next = safeReturnTarget(search.next);
     return next === "/" ? {} : { next };

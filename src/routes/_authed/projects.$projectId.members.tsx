@@ -12,6 +12,7 @@ import {
   listProjectMembersFn,
   removeProjectMemberFn,
 } from "../../server/functions/agent";
+import { headTitle, projectPageTitle } from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/projects/$projectId/members")({
   loader: async ({ params, context }) => {
@@ -21,6 +22,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/members")({
     ]);
     return { members, profiles, humanName: context.human?.name ?? "当前账号" };
   },
+  head: ({ matches }) => headTitle(projectPageTitle("Members", matches)),
   component: ProjectMembersPage,
 });
 

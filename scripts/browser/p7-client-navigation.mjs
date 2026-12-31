@@ -1,58 +1,95 @@
 import { runProduction, pass, assert } from "./p7-client-harness.mjs";
 await runProduction(async ({ page, context, base, seeded: s, login, directory }) => {
+  const waitTitle = (expected) =>
+    page.waitForFunction((value) => document.title === value, expected, { timeout: 5000 });
+  const icons = page.locator('link[rel="icon"]');
+  assert.equal(await icons.count(), 2);
+  assert.equal(await icons.nth(0).getAttribute("href"), "/icons/icon-192.png");
+  assert.equal(await icons.nth(1).getAttribute("href"), "/icons/icon-512.png");
+  for (const href of ["/icons/icon-192.png", "/icons/icon-512.png"]) {
+    const response = await page.request.get(base + href);
+    assert.equal(response.status(), 200, href);
+    assert.match(response.headers()["content-type"] ?? "", /image\/png/, href);
+  }
+  await waitTitle("Management");
+  pass("favicon_and_management_title");
   const targets = [
-    [`/projects/${s.projectId}/settings`, "P7 深链 Project"],
-    [`/agents/${s.agentId}`, "P7 Agent"],
-    [`/machines/${s.machineId}`, "P7 Machine"],
-    [`/projects/${s.projectId}/tasks/${s.taskId}`, "P7 Task"],
-    [`/projects/${s.projectId}/chats/${s.dmId}?info=1`, "P7 Agent"],
-    [`/projects/${s.projectId}/chats/${s.groupId}?info=1`, "P7 Group"],
-    [`/projects/${s.projectId}/chats/${s.channelId}?info=1`, "P7 Group"],
+    [`/projects/${s.projectId}/settings`, "P7 深链 Project", `Project settings-${s.projectName}`],
+    [`/agents/${s.agentId}`, "P7 Agent", "P7 Agent"],
+    [`/machines/${s.machineId}`, "P7 Machine", "P7 Machine"],
+    [`/projects/${s.projectId}/tasks/${s.taskId}`, "P7 Task", `P7 Task-${s.projectName}`],
+    [`/projects/${s.projectId}/chats/${s.dmId}?info=1`, "P7 Agent", `P7 Agent-${s.projectName}`],
+    [`/projects/${s.projectId}/chats/${s.groupId}?info=1`, "P7 Group", `P7 Group-${s.projectName}`],
+    [
+      `/projects/${s.projectId}/chats/${s.channelId}?info=1`,
+      "P7 Group",
+      `P7 Group-${s.projectName}`,
+    ],
   ];
-  for (const [path, text] of targets) {
+  for (const [path, text, title] of targets) {
     const expectedPath = path.endsWith("/settings") ? `${path}?tab=general` : path;
     await page.goto(base + path, { waitUntil: "domcontentloaded" });
     await page.getByText(text, { exact: false }).first().waitFor();
+    await waitTitle(title);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, expectedPath);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByText(text, { exact: false }).first().waitFor();
+    await waitTitle(title);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, expectedPath);
     await page.goto(base + "/management", { waitUntil: "domcontentloaded" });
     await page.getByTestId("management-page").waitFor();
+    await waitTitle("Management");
     await page.goBack({ waitUntil: "domcontentloaded" });
     await page.getByText(text, { exact: false }).first().waitFor();
+    await waitTitle(title);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, expectedPath);
     await page.goForward({ waitUntil: "domcontentloaded" });
     await page.getByTestId("management-page").waitFor();
-    pass("detail_direct_refresh_back_forward", { path });
+    await waitTitle("Management");
+    pass("detail_direct_refresh_back_forward", { path, title });
   }
   await page.goto(base + `/projects/${s.projectId}`, { waitUntil: "domcontentloaded" });
   await page.waitForURL((url) => url.pathname === `/projects/${s.projectId}/chats`);
   await page.getByTestId("chat-list-content").waitFor();
+  await waitTitle(`Chats-${s.projectName}`);
   pass("project_root_redirects_to_chats", { projectId: s.projectId });
   const contextTargets = [
-    [`/machines/${s.machineId}?projectId=${s.projectId}`, "machine-detail-name"],
-    [`/machines/${s.machineId}/lease?projectId=${s.projectId}`, "machine-lease-page"],
+    [
+      `/machines/${s.machineId}?projectId=${s.projectId}`,
+      "machine-detail-name",
+      `P7 Machine-${s.projectName}`,
+    ],
+    [
+      `/machines/${s.machineId}/lease?projectId=${s.projectId}`,
+      "machine-lease-page",
+      `P7 Machine-${s.projectName}`,
+    ],
     [
       `/agents/${s.agentId}?fromProjectId=${s.projectId}&fromChatId=${s.dmId}`,
       "agent-detail-back-to-chat",
+      `P7 Agent-${s.projectName}`,
     ],
   ];
-  for (const [path, testId] of contextTargets) {
+  for (const [path, testId, title] of contextTargets) {
     await page.goto(base + path, { waitUntil: "domcontentloaded" });
     await page.getByTestId(testId).waitFor();
+    await waitTitle(title);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, path);
     await page.reload({ waitUntil: "domcontentloaded" });
     await page.getByTestId(testId).waitFor();
+    await waitTitle(title);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, path);
     await page.goto(base + "/management", { waitUntil: "domcontentloaded" });
     await page.getByTestId("management-page").waitFor();
+    await waitTitle("Management");
     await page.goBack({ waitUntil: "domcontentloaded" });
     await page.getByTestId(testId).waitFor();
+    await waitTitle(title);
     assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, path);
     await page.goForward({ waitUntil: "domcontentloaded" });
     await page.getByTestId("management-page").waitFor();
-    pass("context_deep_link_refresh_back_forward", { path });
+    await waitTitle("Management");
+    pass("context_deep_link_refresh_back_forward", { path, title });
   }
   for (const width of [1440, 980, 390]) {
     await page.setViewportSize({ width, height: 900 });
@@ -90,6 +127,7 @@ await runProduction(async ({ page, context, base, seeded: s, login, directory })
     ]) {
       await nav.getByRole("link", { name, exact: true }).click();
       await page.waitForURL(base + path);
+      await waitTitle(name);
       await page.getByTestId(width <= 900 ? "mobile-management" : "nav-management").click();
       await page.getByTestId("management-page").waitFor();
     }
@@ -124,6 +162,7 @@ await runProduction(async ({ page, context, base, seeded: s, login, directory })
     documents = 0;
     await page.getByTestId("project-submenu").getByRole("link", { name, exact: true }).click();
     await page.waitForURL((url) => pattern.test(url.pathname));
+    await waitTitle(`${name}-${s.projectName}`);
     assert.equal(documents, 0, `${name} 站内跳转触发整页重新加载`);
     assert.equal(await marker(), "kept", `${name} 站内跳转丢失页面状态`);
     pass("in_app_navigation_stays_client_side", { name });
@@ -141,11 +180,13 @@ await runProduction(async ({ page, context, base, seeded: s, login, directory })
     documents = 0;
     await card.click();
     await page.waitForURL((url) => /\/tasks\/tsk_/.test(url.pathname));
+    await waitTitle(`P7 Task-${s.projectName}`);
     assert.equal(documents, 0, "Task 卡片跳转触发整页重新加载");
     assert.equal(await marker(), "kept");
     documents = 0;
     await page.getByTestId("task-detail-back").click();
     await page.waitForURL((url) => url.pathname.endsWith("/tasks"));
+    await waitTitle(`Tasks-${s.projectName}`);
     assert.equal(documents, 0, "返回 Tasks 触发整页重新加载");
     assert.equal(await marker(), "kept");
     pass("task_card_and_back_stay_client_side");
@@ -155,16 +196,19 @@ await runProduction(async ({ page, context, base, seeded: s, login, directory })
   await context.clearCookies();
   await page.goto(base + target, { waitUntil: "domcontentloaded" });
   await page.locator('input[name="email"]').waitFor();
+  await waitTitle("登录");
   assert.equal(new URL(page.url()).pathname, "/login");
   assert.equal(new URL(page.url()).searchParams.get("next"), target);
   await login();
   await page.getByTestId("message-send").waitFor();
+  await waitTitle(`P7 Agent-${s.projectName}`);
   assert.equal(new URL(page.url()).pathname + new URL(page.url()).search, target);
   pass("login_restores_deep_target_and_query", { target });
   await context.clearCookies();
   await page.goto(base + "/login?next=https%3A%2F%2Fevil.example", {
     waitUntil: "domcontentloaded",
   });
+  await waitTitle("登录");
   await login();
   await page.waitForURL((url) => url.pathname === "/projects", { timeout: 30000 });
   assert.equal(new URL(page.url()).origin, base);
@@ -184,6 +228,7 @@ await runProduction(async ({ page, context, base, seeded: s, login, directory })
       .getByText(/不存在|已删除|格式|无权|找不到|无效/)
       .first()
       .waitFor();
+    if (path === "/this-page-does-not-exist") await waitTitle("页面不存在");
     pass("invalid_or_deleted_target_explained", { path });
   }
 });

@@ -40,6 +40,7 @@ const task = createTask({ projectId: project.id, title: "P7 Task" }, ctx);
 console.log(
   JSON.stringify({
     projectId: project.id,
+    projectName: project.name,
     agentId: agent.id,
     dmId: dm.id,
     groupId: group.id,

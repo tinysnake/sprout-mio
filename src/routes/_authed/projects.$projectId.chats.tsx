@@ -57,6 +57,7 @@ import {
 import { mergeChatRuns, mergeProjectChats } from "../../components/info-hub/merge-info-hub";
 import { listAgentProfilesFn, listProjectMembersFn } from "../../server/functions/agent";
 import { listChatsFn } from "../../server/functions/chat";
+import { headTitle, projectPageTitle } from "../../lib/page-title";
 
 const DETAIL_ROUTE_ID = "/_authed/projects/$projectId/chats/$chatId";
 
@@ -94,6 +95,7 @@ export const Route = createFileRoute("/_authed/projects/$projectId/chats")({
       machines,
     } satisfies ChatsLoaderData & { executions: typeof executions; machines: typeof machines };
   },
+  head: ({ matches }) => headTitle(projectPageTitle("Chats", matches)),
   component: ChatsLayout,
 });
 

@@ -5,8 +5,10 @@ import { CreateAgentDialog } from "../../components/agent/create-agent-dialog";
 import { PageFrame } from "../../components/layout/page-frame";
 import { ResultError } from "../../components/project/result-error";
 import { listAgentProfilesFn } from "../../server/functions/agent";
+import { headTitle } from "../../lib/page-title";
 
 export const Route = createFileRoute("/_authed/agents/")({
+  head: () => headTitle("Agents"),
   loader: () => listAgentProfilesFn(),
   component: AgentsIndexPage,
 });
