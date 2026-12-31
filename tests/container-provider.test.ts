@@ -121,7 +121,7 @@ function settingsJson(
       uid: overrides.uid ?? 1000,
       gid: overrides.gid ?? 1000,
       pidsLimit: overrides.pidsLimit ?? 64,
-      network: overrides.network ?? "none",
+      ...(overrides.network === undefined ? {} : { network: overrides.network }),
       workDirectory: overrides.workDirectory ?? ".",
     },
   });
@@ -367,7 +367,8 @@ test("container create uses labels, pinned image, non-root and no host surface",
 
   assert.ok(call.includes("--read-only"));
   assert.ok(call.includes("--network"));
-  assert.equal(call[call.indexOf("--network") + 1], "none");
+  assert.equal(call[call.indexOf("--network") + 1], "bridge");
+  assert.equal(ref.network, "egress");
   assert.ok(call.includes("--cap-drop"));
   assert.equal(call[call.indexOf("--cap-drop") + 1], "ALL");
   assert.ok(call.includes("--security-opt"));
@@ -411,7 +412,7 @@ test("container create uses labels, pinned image, non-root and no host surface",
   assert.equal(container.labels["sprout.environment.incarnation"], "1");
   assert.equal(container.labels["sprout.image.digest"], `sha256:${DIGEST}`);
   assert.equal(container.user, "1000:1000");
-  assert.equal(container.network, "none");
+  assert.equal(container.network, "bridge");
   assert.equal(container.mounts[0]?.Destination, "/workspace");
   assert.equal(boundaryKey(value.environmentId), `container:${ref.containerId}`);
   assert.equal(

@@ -263,7 +263,9 @@ function createContainer(args) {
   if (!values.get("--user") || values.get("--user").startsWith("0:")) {
     fail("fake docker requires a non-root --user");
   }
-  if (values.get("--network") !== "none") fail("fake docker requires --network none");
+  if (!["none", "bridge"].includes(values.get("--network"))) {
+    fail("fake docker requires --network none or bridge");
+  }
   if (values.get("--cap-drop") !== "ALL") fail("fake docker requires --cap-drop ALL");
   if (values.get("--security-opt") !== "no-new-privileges") {
     fail("fake docker requires no-new-privileges");

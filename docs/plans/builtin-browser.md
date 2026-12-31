@@ -49,7 +49,7 @@ agent 请求沿用 sprout remote tool 流程，身份和 Project 由 run grant �
 
 - 只启动 sprout 管理的浏览器二进制，不使用系统 Chrome，不读取桌面 profile。
 - 本机和 remote_machine 保持 Chromium sandbox，拒绝 root 运行；container 单独验证容器边界内的启动策略。
-- 拒绝非 web 协议。允许 loopback 以访问环境内开发服务，内网和链路本地访问按明确策略处理。
+- 拒绝非 web 协议。允许 loopback 访问环境内开发服务，也允许内网与链路本地地址，不按地址类型拦截浏览器出网。
 - URL、工具参数、安装清单、checksum 和沙箱参数在边界校验。
 - 截图、可访问性树、控制台和网络诊断都有大小上限。密码字段掩码，`data:` URI 载荷不进入快照。
 - BrowserHost 进程、context、profile 和录制文件归 environment 生命周期管理；环境释放和 runtime 停止时不得留下进程或临时文件。
@@ -62,7 +62,7 @@ agent 请求沿用 sprout remote tool 流程，身份和 Project 由 run grant �
 - 预装载命名 Docker volume 以只读方式挂载到 `/opt/sprout-browser`。项目容器设置 `container.browserVolume` 只接受本地 Docker 命名卷（`sprout.browser=true`、`sprout.browser.protocol=1` label，`local` driver），拒绝宿主路径、bind mount 和任意额外挂载。
 - `/opt/sprout-browser/metadata.json` 声明 `schemaVersion: 1`、`protocolVersion`、`platform: "linux"`、`arch`（`x64`/`arm64`）、与 server 一致的 `hostVersion`、固定版本 `browserVersion`，以及 `paths` 下安全相对路径 `node`、`entry`、`executable`。三个路径必须位于根内，且对容器 uid 可读/可执行；根目录还需提供 `node_modules/playwright-core`（与 BrowserHost 包内的运行时依赖一致）。
 - capability 探测在启动 BrowserHost 前校验容器状态、镜像、可选 volume、容器架构、metadata、协议版本、平台、版本和文件权限；任一项不满足返回 `unavailable` 与原因，不启动 BrowserHost，也不回退到宿主机。
-- BrowserHost 通过 `docker exec -i` 在容器内以容器 uid 启动，runtime/profile 根固定在容器临时目录 `/tmp/sprout-browser/<environmentId>`，使用容器内显式 executable 路径和 `--no-install`。容器已配置只读根、非 root、`--cap-drop ALL` 与 `no-new-privileges`，无法依赖嵌套 Chromium sandbox，因此容器内以 `--sandbox-disable` 启动，由容器边界承担隔离；容器网络策略保持原样（默认 `none`），容器内 `environment-port` 目标解析为 `http://localhost:<port>`。`/tmp` 使用 `256m` tmpfs，容纳 BrowserHost profile、下载和最长 50 MiB 的录制文件。
+- BrowserHost 通过 `docker exec -i` 在容器内以容器 uid 启动，runtime/profile 根固定在容器临时目录 `/tmp/sprout-browser/<environmentId>`，使用容器内显式 executable 路径和 `--no-install`。容器已配置只读根、非 root、`--cap-drop ALL` 与 `no-new-privileges`，无法依赖嵌套 Chromium sandbox，因此容器内以 `--sandbox-disable` 启动，由容器边界承担隔离；容器默认网络为 `egress`（可显式设为 `none`），容器内 `environment-port` 目标解析为 `http://localhost:<port>`。`/tmp` 使用 `256m` tmpfs，容纳 BrowserHost profile、下载和最长 50 MiB 的录制文件。
 - 容器释放、Broker 关闭和 server 关闭都停止 `docker exec`、终止容器内 BrowserHost/Chromium 进程并删除临时 runtime 根；`keep` 策略保留容器时同样清理。
 
 ## 交付单元
@@ -105,7 +105,7 @@ worker 增加 BrowserHost capability 探测、安装清单下载、checksum 校�
 
 ### PR 6 Container BrowserHost
 
-container provider 增加 browser capability 检测。支持带 BrowserHost 和 Chromium 的固定 digest 镜像或预装载命名卷，不修改任意已有镜像，不在 `network: none` 容器里运行时下载。验证容器内开发服务可访问，容器释放后进程、volume 内临时 profile 和端口无残留。验证 environment 内浏览器不能读取宿主机不应暴露的内容。
+container provider 增加 browser capability 检测。支持带 BrowserHost 和 Chromium 的固定 digest 镜像或预装载命名卷，不修改任意已有镜像，容器默认网络为 `egress`（可显式设为 `none`）。验证容器内开发服务可访问，容器释放后进程、volume 内临时 profile 和端口无残留。验证 environment 内浏览器不能读取宿主机不应暴露的内容。
 
 ### PR 7 Chat 一侧 Browser 面板
 
