@@ -696,15 +696,7 @@ test("DM lease retains instance ownership and Human write semantics", () => {
     .prepare(
       "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,'owner',?,?,?,?,?)",
     )
-    .run(
-      grantId,
-      "a".repeat(64),
-      f.projectId,
-      dmId,
-      f.lead.instanceId,
-      f.lead.runId,
-      1,
-    );
+    .run(grantId, "a".repeat(64), f.projectId, dmId, f.lead.instanceId, f.lead.runId, 1);
   acquireLease(
     { ...f.key, action: "acquire", expectedGeneration: 0, requestId: newId(ID_PREFIXES.request) },
     {

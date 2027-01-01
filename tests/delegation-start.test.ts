@@ -633,9 +633,7 @@ describe("persisted start failures and early settlement", () => {
       | undefined;
     for (let attempt = 0; attempt < 100; attempt += 1) {
       row = sqlite
-        .prepare(
-          "SELECT status, terminal_reason, terminal_summary FROM delegation WHERE id=?",
-        )
+        .prepare("SELECT status, terminal_reason, terminal_summary FROM delegation WHERE id=?")
         .get(sent.delegationId) as typeof row;
       if (row?.status === "completed") break;
       await new Promise((resolve) => setTimeout(resolve, 10));

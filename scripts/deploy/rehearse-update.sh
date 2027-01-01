@@ -15,8 +15,9 @@ export SPROUT_DEPLOY_REMOTE="$work/remote.git"
 assert_port_free "$(port_for prod)"
 git init --quiet --bare --initial-branch=main "$SPROUT_DEPLOY_REMOTE"
 git clone --quiet --shared . "$work/src"
+# 从当前分支克隆时 HEAD 指向该分支，演练基线必须是 main，再把工作树覆盖上去验证待提交改动。
+git -C "$work/src" checkout --quiet -B main refs/remotes/origin/main
 git -C "$work/src" remote set-url origin "$SPROUT_DEPLOY_REMOTE"
-git -C "$work/src" checkout --quiet -B main
 # 以当前工作树（含未提交改动）作为更新源，演练的就是这份待验代码。
 tar --exclude=.git --exclude=node_modules --exclude=.output --exclude=.verify \
   --exclude=./data --exclude=./dist --exclude=.env --exclude=.env.local -cf - . \

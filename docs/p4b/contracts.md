@@ -271,7 +271,7 @@ remoteReportSchema.parse({
 | worker_exchange_frame / workerExchangeFrame | PK(machine,connection_generation,seq)，FK connection；connection_generation/seq为N；hash为H，response_json必须是JSON object，created_at非负整数                                                                                                      |
 | remote_execution / remoteExecution          | id PK；holder+requestId唯一；复合唯一含Project/Machine/代次/holder；授权历史及run精确复合FK；delivery frame延迟FK；代次为N；directory_revision为N或NULL；operation_json必须object；投递列全空或完整；drained/terminal及failure_reason按状态组合CHECK |
 | execution_result / executionResult          | execution_id PK；精确execution/Project/Machine/代次/holder FK；封闭outcome；H hash、object JSON；recorded_at非负整数。结果不可覆盖由事务实现，DB不额外加UPDATE trigger                                                                               |
-| remote_tool_grant / remoteToolGrant         | id PK；secret_hash H且唯一、run唯一；Project owner/run身份复合FK；issued_at非负整数；revoked_at NULL或整数且≥issued_at                                                                                                         |
+| remote_tool_grant / remoteToolGrant         | id PK；secret_hash H且唯一、run唯一；Project owner/run身份复合FK；issued_at非负整数；revoked_at NULL或整数且≥issued_at                                                                                                                               |
 
 完整 CHECK SQL 以新增迁移为准。所有新 FK 为 NO ACTION；不使用 CASCADE。时间在 Drizzle 为 `integer(...,{mode:'timestamp_ms'})`，读写使用 Date；其他数值为 number。JSON 列使用 json mode：`operationJson:RemoteOperation`、`payloadJson:RemoteResultPayload`、`responseJson:WorkerExchangeResponse` 成功 data 类型；底层 SQL 仍为 TEXT。状态列使用 enum 类型，并保留真实 CHECK。
 

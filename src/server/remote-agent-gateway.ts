@@ -235,8 +235,7 @@ function authenticate(
       .from(remoteToolGrant)
       .where(eq(remoteToolGrant.secretHash, hashCredential(bearer[1])))
       .get();
-  if (!grant || grant.revokedAt)
-    throw new RemoteError("remote_grant_invalid");
+  if (!grant || grant.revokedAt) throw new RemoteError("remote_grant_invalid");
   const live = registry.get(grant.id);
   if (!live || live.runId !== grant.runId || live.bootId !== ctx.bootId || !live.process.pid)
     throw new RemoteError("remote_run_inactive");

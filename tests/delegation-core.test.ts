@@ -244,11 +244,7 @@ describe("Crew delegation", () => {
 
   it("settles a completed worker run that never reported a delegation result", () => {
     const result = dispatch("client-silent-complete");
-    const run = db
-      .select()
-      .from(agentRun)
-      .where(eq(agentRun.chatId, result.childChatId))
-      .get()!;
+    const run = db.select().from(agentRun).where(eq(agentRun.chatId, result.childChatId)).get()!;
     const ctx = workerContext(result.delegationId);
     transitionAgentRun(
       run.id,
@@ -277,11 +273,7 @@ describe("Crew delegation", () => {
       },
       ctx,
     );
-    const input = db
-      .select()
-      .from(agentRunInput)
-      .where(eq(agentRunInput.runId, run.id))
-      .get()!;
+    const input = db.select().from(agentRunInput).where(eq(agentRunInput.runId, run.id)).get()!;
     markRunInputDelivered(run.id, input.messageId, ctx);
     completeAgentRun(run.id, "做完了，但忘了调用 delegation complete", "stop", ctx);
     expect(reconcileDelegations()).toBeGreaterThan(0);
