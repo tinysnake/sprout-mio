@@ -322,7 +322,8 @@ export function ChatListPanel({
             data-testid="chats-empty"
             className="px-2 py-3 text-xs leading-6 text-muted-foreground"
           >
-            还没有对话。从下面的 Agent 成员里发起第一条。
+            这个 Project 还没有对话。新建 Project 不再自动建 Crew；可以从下面的 Agent 成员发起
+            DM，或点上方「新建对话」（＋）选择「新建 Crew」建一条 Crew。
           </p>
         ) : shown.length === 0 ? (
           <p

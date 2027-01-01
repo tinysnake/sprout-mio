@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import type { FormEvent } from "react";
 import { Link, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ChevronRight, PanelRightClose, ShieldCheck } from "lucide-react";
@@ -763,6 +763,13 @@ function RemoveMemberButton({
   );
 }
 
+type LeadChangeNotice = {
+  fromName: string;
+  toName: string;
+  crewEpoch: number;
+  governanceRevision: number;
+};
+
 /**
  * 改任 lead：候选取当前 Crew 的 Agent 成员。
  * 失败不吞成一句通用错误：领域层抛出的成员移除 blocker（活动 run / 租约 / 负责人职责 /
@@ -785,12 +792,21 @@ function LeadChangeDialog({
   const [selected, setSelected] = useState(currentLeadProfileId ?? agents[0]?.id ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
+  const [changed, setChanged] = useState<LeadChangeNotice | null>(null);
+  const agentName = (profileId?: string) =>
+    profileId ? (agents.find((agent) => agent.id === profileId)?.name ?? "Agent") : "未指定 lead";
+
+  useEffect(() => {
+    setChanged(null);
+    setError(null);
+  }, [chatId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!selected || pending) return;
     setPending(true);
     setError(null);
+    setChanged(null);
     try {
       const result = await setCrewLeadFn({
         data: { chatId, leadProfileId: selected, expectedRevision: revision },
@@ -799,6 +815,12 @@ function LeadChangeDialog({
         setError(result.error);
         return;
       }
+      setChanged({
+        fromName: agentName(currentLeadProfileId),
+        toName: agentName(result.data.leadProfileId),
+        crewEpoch: result.data.crewEpoch,
+        governanceRevision: result.data.governanceRevision,
+      });
       setOpen(false);
       onChanged();
     } catch (cause) {
@@ -809,63 +831,87 @@ function LeadChangeDialog({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (pending) return;
-        setOpen(next);
-        if (!next) setError(null);
-      }}
-    >
-      <DialogTrigger
-        data-testid="crew-lead-change"
-        data-governance-action="lead_change"
-        render={<Button type="button" variant="secondary" size="sm" />}
+    <>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (pending) return;
+          setOpen(next);
+          if (next) setChanged(null);
+          if (!next) setError(null);
+        }}
       >
-        改任 lead
-      </DialogTrigger>
-      <DialogContent data-testid="crew-lead-dialog">
-        <DialogHeader>
-          <DialogTitle>改任 lead</DialogTitle>
-          <DialogDescription>
-            只能从当前 Crew 的 Agent 成员中选择。改任会推进 crew epoch，旧委派与资源授权随之失效。
-          </DialogDescription>
-        </DialogHeader>
-        <form onSubmit={submit} className="space-y-4">
-          {agents.length === 0 ? (
-            <p className="text-[11px] text-muted-foreground">这个 Crew 还没有 Agent 成员。</p>
-          ) : (
-            <select
-              data-testid="crew-lead-select"
-              value={selected}
-              onChange={(event) => setSelected(event.target.value)}
-              className="min-h-8.5 w-full rounded-control border border-input bg-background px-2.5 text-xs"
-            >
-              {agents.map((agent) => (
-                <option key={agent.id} value={agent.id}>
-                  {agent.name}
-                  {agent.id === currentLeadProfileId ? "（当前 lead）" : ""}
-                </option>
-              ))}
-            </select>
-          )}
-          {error &&
-            (error.code === "project_member_removal_blocked" ? (
-              <div className="space-y-2">
-                <p className="text-xs leading-6">换下当前 lead 前，先处理以下事项：</p>
-                <MemberRemovalBlockers details={error.details} />
-              </div>
+        <DialogTrigger
+          data-testid="crew-lead-change"
+          data-governance-action="lead_change"
+          render={<Button type="button" variant="secondary" size="sm" />}
+        >
+          改任 lead
+        </DialogTrigger>
+        <DialogContent data-testid="crew-lead-dialog">
+          <DialogHeader>
+            <DialogTitle>改任 lead</DialogTitle>
+            <DialogDescription>
+              只能从当前 Crew 的 Agent 成员中选择。改任会推进 crew epoch，旧委派与资源授权随之失效。
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submit} className="space-y-4">
+            {agents.length === 0 ? (
+              <p className="text-[11px] text-muted-foreground">这个 Crew 还没有 Agent 成员。</p>
             ) : (
-              <ChatErrorNotice error={error} testId="crew-lead-error" />
-            ))}
-          <div className="flex justify-end">
-            <Button type="submit" data-testid="crew-lead-submit" loading={pending}>
-              改任
-            </Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+              <select
+                data-testid="crew-lead-select"
+                value={selected}
+                onChange={(event) => setSelected(event.target.value)}
+                className="min-h-8.5 w-full rounded-control border border-input bg-background px-2.5 text-xs"
+              >
+                {agents.map((agent) => (
+                  <option key={agent.id} value={agent.id}>
+                    {agent.name}
+                    {agent.id === currentLeadProfileId ? "（当前 lead）" : ""}
+                  </option>
+                ))}
+              </select>
+            )}
+            {error && (
+              <div className="space-y-2">
+                {error.code === "project_member_removal_blocked" ? (
+                  <>
+                    <p className="text-xs leading-6">换下当前 lead 前，先处理以下事项：</p>
+                    <MemberRemovalBlockers details={error.details} />
+                  </>
+                ) : (
+                  <ChatErrorNotice error={error} testId="crew-lead-error" />
+                )}
+                <p
+                  data-testid="crew-lead-no-write"
+                  className="text-xs leading-6 text-muted-foreground"
+                >
+                  本次没有写入任何数据：lead、crew_epoch 与治理版本都未变。
+                </p>
+              </div>
+            )}
+            <div className="flex justify-end">
+              <Button type="submit" data-testid="crew-lead-submit" loading={pending}>
+                改任
+              </Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
+      {changed && (
+        <p
+          role="status"
+          data-testid="crew-lead-changed"
+          data-crew-epoch={changed.crewEpoch}
+          data-governance-revision={changed.governanceRevision}
+          className="w-full text-[11px] leading-5 text-muted-foreground"
+        >
+          已改任 {changed.fromName} → {changed.toName}；crew_epoch {changed.crewEpoch}，治理版本{" "}
+          {changed.governanceRevision}。
+        </p>
+      )}
+    </>
   );
 }
 
