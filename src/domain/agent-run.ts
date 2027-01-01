@@ -544,6 +544,20 @@ export function attachDelegationInput(
   return run.id;
 }
 
+/** 撤销一条尚未 admit 的准入行；判为不可投递的输入靠它让选择循环前进。 */
+export function dropRunInput(runId: string, messageId: string): void {
+  db.delete(agentRunInput)
+    .where(
+      and(
+        eq(agentRunInput.runId, runId),
+        eq(agentRunInput.messageId, messageId),
+        eq(agentRunInput.disposition, "pending"),
+        isNull(agentRunInput.admittedAt),
+      ),
+    )
+    .run();
+}
+
 /** Worker dispatch input: the handoff message and the worker run commit together. */
 export function ensureDelegationWorkerRun(
   childChatId: string,

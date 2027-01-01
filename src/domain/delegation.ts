@@ -31,7 +31,12 @@ import {
   project,
 } from "../db/schema";
 import type { ProjectContext } from "./access";
-import { abortAgentRun, attachDelegationInput, ensureDelegationWorkerRun } from "./agent-run";
+import {
+  abortAgentRun,
+  attachDelegationInput,
+  dropRunInput,
+  ensureDelegationWorkerRun,
+} from "./agent-run";
 import { ensureInstance, getChat, readCrewLeadId } from "./chat";
 
 export type DelegationErrorCode = "invalid" | "forbidden" | "not_found" | "conflict";
@@ -488,6 +493,7 @@ export function confirmDelegationDelivery(
       const invalid = deliveryInvalidReason(parent, items[0]!.leadProfileId, items[0]!.crewEpoch);
       if (invalid) {
         for (const item of items) markAttention(item.id, invalid);
+        dropRunInput(runId, messageId);
         return "invalid" as const;
       }
       const now = new Date();

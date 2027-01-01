@@ -465,9 +465,11 @@ export function executeRun(
               const delegationMessageId = selected.message.delegationPromptForChatId
                 ? selected.message.id
                 : null;
+              // invalid 时投递与准入行已在同一事务里撤销；absent 表示这条消息不来自委派投递
+              // （crew 资源请求也借 delegationPromptForChatId 路由到 lead 对话），照常发送。
               if (
                 delegationMessageId &&
-                confirmDelegationDelivery(run.id, delegationMessageId) !== "ok"
+                confirmDelegationDelivery(run.id, delegationMessageId) === "invalid"
               )
                 continue;
               const send = () => {
@@ -586,7 +588,7 @@ export function executeRun(
                             : null;
                           if (
                             delegationMessageId &&
-                            confirmDelegationDelivery(run.id, delegationMessageId) !== "ok"
+                            confirmDelegationDelivery(run.id, delegationMessageId) === "invalid"
                           )
                             continue;
                           sent.add(pending.messageId);
