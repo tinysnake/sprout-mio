@@ -1206,6 +1206,7 @@ export const message = sqliteTable(
         "assistant_event",
         "assistant_work",
         "assistant_work_input",
+        "crew_resource_event",
         "delegation_event",
         "system_event",
       ],
@@ -1245,7 +1246,7 @@ export const message = sqliteTable(
     }),
     check(
       "message_sender_kind_check",
-      sql`${table.senderKind} in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'assistant_work_input', 'delegation_event', 'system_event')`,
+      sql`${table.senderKind} in ('human', 'agent', 'automation', 'assistant_event', 'assistant_work', 'assistant_work_input', 'crew_resource_event', 'delegation_event', 'system_event')`,
     ),
     check(
       "message_assistant_work_input_shape_check",

@@ -1,5 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   environmentTarget,
@@ -66,7 +66,7 @@ import {
 } from "./access";
 import type { MachineContext } from "./machine";
 import { getChat, listChatMembers, listChats, readCrewLeadId } from "./chat";
-import { visibleMessageCondition } from "./message-visibility";
+import { publicMessageKindCondition, visibleMessageCondition } from "./message-visibility";
 
 export class InfoHubError extends Error {
   constructor(
@@ -735,7 +735,7 @@ export function getChatInfo(chatId: string, ctx: ProjectContext): ChatInfoView {
       and(
         eq(message.chatId, chatId),
         eq(message.historyRevision, chat.historyRevision ?? 0),
-        ne(message.senderKind, "assistant_work_input"),
+        publicMessageKindCondition(),
         visibleMessageCondition(chatId, chat.projectId, ctx),
       ),
     )
