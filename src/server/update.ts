@@ -118,7 +118,7 @@ async function remoteMainSha(ctx: InstanceContext): Promise<string | null> {
 
 let inflightCheck: Promise<CheckRecord | null> | null = null;
 
-export async function runCheck(): Promise<CheckRecord | null> {
+export async function runCheck(now: () => number = Date.now): Promise<CheckRecord | null> {
   const ctx = instanceContext();
   if (!ctx || !existsSync(join(ctx.appDir, ".git"))) return null;
   if (inflightCheck) return inflightCheck;
@@ -132,7 +132,7 @@ export async function runCheck(): Promise<CheckRecord | null> {
     } catch (cause) {
       error = errorMessage(cause);
     }
-    const record: CheckRecord = { checkedAt: Date.now(), deployedSha, mainSha, error };
+    const record: CheckRecord = { checkedAt: now(), deployedSha, mainSha, error };
     writeJsonFile(checkPath(ctx), record);
     return record;
   })();
@@ -140,7 +140,7 @@ export async function runCheck(): Promise<CheckRecord | null> {
   try {
     return await task;
   } catch (error) {
-    return { checkedAt: Date.now(), deployedSha: null, mainSha: null, error: errorMessage(error) };
+    return { checkedAt: now(), deployedSha: null, mainSha: null, error: errorMessage(error) };
   } finally {
     if (inflightCheck === task) inflightCheck = null;
   }
@@ -171,7 +171,7 @@ async function listRunningRuns(): Promise<RunningRunSummary[]> {
   }
 }
 
-export async function updateStatus(): Promise<UpdateStatus> {
+export async function updateStatus(now: () => number = Date.now): Promise<UpdateStatus> {
   const ctx = instanceContext();
   if (!ctx || !existsSync(ctx.appDir)) {
     return {
@@ -192,9 +192,9 @@ export async function updateStatus(): Promise<UpdateStatus> {
   let stored = readJsonFile<CheckRecord>(checkPath(ctx));
   if (!stored) {
     // 第一次没有缓存时同步查一次，页面首次打开就能看到有没有更新。
-    stored = await runCheck();
-  } else if (Date.now() - stored.checkedAt >= CHECK_INTERVAL_MS) {
-    void runCheck().catch(() => undefined);
+    stored = await runCheck(now);
+  } else if (now() - stored.checkedAt >= CHECK_INTERVAL_MS) {
+    void runCheck(now).catch(() => undefined);
   }
   const stage = readJsonFile<UpdateStageState>(stagePath(ctx));
   const last = readJsonFile<UpdateLastState>(lastPath(ctx));
@@ -225,6 +225,7 @@ function dispatchScript(
   ctx: InstanceContext,
   kind: "stage" | "activate",
   args: string[],
+  now: () => number = Date.now,
 ): UpdateActionResult {
   const script = deployScript(ctx, kind);
   if (!existsSync(script))
@@ -237,7 +238,7 @@ function dispatchScript(
   };
   const bash = existsSync("/bin/bash") ? "/bin/bash" : "/usr/bin/bash";
   if (platform() === "linux") {
-    const unit = `sprout-update-${kind}-${ctx.instance}-${Date.now()}`;
+    const unit = `sprout-update-${kind}-${ctx.instance}-${now()}`;
     const result = spawnSync(
       "systemd-run",
       [
@@ -271,7 +272,7 @@ function dispatchScript(
   }
 }
 
-export async function startDownload(): Promise<UpdateActionResult> {
+export async function startDownload(now: () => number = Date.now): Promise<UpdateActionResult> {
   const ctx = instanceContext();
   if (!ctx || !existsSync(ctx.appDir)) {
     return { ok: false, code: "internal", message: "当前运行的不是部署实例" };
@@ -280,7 +281,7 @@ export async function startDownload(): Promise<UpdateActionResult> {
   if (stage?.status === "staging") {
     return { ok: false, code: "conflict", message: "已经有一个下载在进行" };
   }
-  const check = await runCheck();
+  const check = await runCheck(now);
   const mainSha = check?.mainSha ?? null;
   if (!mainSha) {
     return { ok: false, code: "conflict", message: check?.error ?? "无法读取远端主干" };
@@ -293,23 +294,23 @@ export async function startDownload(): Promise<UpdateActionResult> {
     status: "staging",
     sha: mainSha,
     error: "",
-    updatedAt: Date.now(),
+    updatedAt: now(),
     log: join(ctx.dir, "logs", "stage.log"),
   });
-  const launched = dispatchScript(ctx, "stage", [ctx.instance, mainSha]);
+  const launched = dispatchScript(ctx, "stage", [ctx.instance, mainSha], now);
   if (!launched.ok) {
     writeJsonFile(stagePath(ctx), {
       status: "failed",
       sha: mainSha,
       error: launched.message,
-      updatedAt: Date.now(),
+      updatedAt: now(),
       log: join(ctx.dir, "logs", "stage.log"),
     });
   }
   return launched;
 }
 
-export async function startActivate(): Promise<UpdateActionResult> {
+export async function startActivate(now: () => number = Date.now): Promise<UpdateActionResult> {
   const ctx = instanceContext();
   if (!ctx || !existsSync(ctx.appDir)) {
     return { ok: false, code: "internal", message: "当前运行的不是部署实例" };
@@ -321,16 +322,16 @@ export async function startActivate(): Promise<UpdateActionResult> {
   if (!existsSync(join(ctx.dir, "app.next"))) {
     return { ok: false, code: "conflict", message: "新版本目录不存在，请重新下载" };
   }
-  return dispatchScript(ctx, "activate", [ctx.instance]);
+  return dispatchScript(ctx, "activate", [ctx.instance], now);
 }
 
 let checkTimer: ReturnType<typeof setInterval> | null = null;
 
-export function startUpdateScheduler(): void {
+export function startUpdateScheduler(now: () => number = Date.now): void {
   const ctx = instanceContext();
   if (!ctx || !existsSync(join(ctx.appDir, ".git")) || checkTimer) return;
   const stored = readJsonFile<CheckRecord>(checkPath(ctx));
-  if (!stored || Date.now() - stored.checkedAt >= CHECK_INTERVAL_MS) {
+  if (!stored || now() - stored.checkedAt >= CHECK_INTERVAL_MS) {
     const initial = setTimeout(() => void runCheck().catch(() => undefined), 3_000);
     initial.unref?.();
   }

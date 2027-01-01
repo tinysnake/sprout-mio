@@ -54,9 +54,10 @@ function Management() {
   const [updateAction, setUpdateAction] = useState<UpdateAction | null>(null);
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [confirmOpen, setConfirmOpen] = useState(false);
-  const [restarting, setRestarting] = useState<{ targetSha: string; startedAt: number } | null>(
-    null,
-  );
+  const [restarting, setRestarting] = useState<{
+    targetSha: string;
+    previousLastAt: number;
+  } | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     let inFlight = false;
@@ -111,7 +112,9 @@ function Management() {
   useEffect(() => {
     if (!restarting) return;
     let cancelled = false;
+    let attempts = 0;
     const poll = async () => {
+      attempts += 1;
       try {
         const response = await fetch("/api/update");
         const body = await response.json();
@@ -120,7 +123,7 @@ function Management() {
         setUpdate(next);
         const done = next.deployedSha === restarting.targetSha;
         const failed =
-          next.last?.status === "failed" && next.last.updatedAt >= restarting.startedAt;
+          next.last?.status === "failed" && next.last.updatedAt > restarting.previousLastAt;
         if (done || failed) {
           setRestarting(null);
           if (failed) setUpdateError(`更新失败：${next.last?.error || "未知原因"}`);
@@ -129,7 +132,7 @@ function Management() {
       } catch {
         // 实例正在停机，下一轮再试。
       }
-      if (!cancelled && Date.now() - restarting.startedAt > 180000) {
+      if (!cancelled && attempts >= 90) {
         setRestarting(null);
         setUpdateError("重启超时，请查看宿主机服务日志");
       }
@@ -166,11 +169,11 @@ function Management() {
   async function confirmActivate() {
     if (updateAction || !update?.stage) return;
     const targetSha = update.stage.sha.slice(0, 8);
-    const startedAt = Date.now();
+    const previousLastAt = update.last?.updatedAt ?? 0;
     const result = await callUpdate("activate");
     if (!result) return;
     setConfirmOpen(false);
-    setRestarting({ targetSha, startedAt });
+    setRestarting({ targetSha, previousLastAt });
   }
 
   const stage = update?.stage ?? null;
