@@ -74,7 +74,7 @@ function terminal(
     .run();
   audit(ctx, row.projectId, "mcp.session.ended");
 }
-function authorized(row: SessionRow, ctx: AuthenticatedWorkerContext): McpSession["endReason"] {
+function authorized(row: SessionRow): McpSession["endReason"] {
   const key = and(
     eq(environmentLease.projectId, row.projectId),
     eq(environmentLease.environmentId, row.environmentId),
@@ -100,8 +100,7 @@ function authorized(row: SessionRow, ctx: AuthenticatedWorkerContext): McpSessio
   )
     return "authorization_revoked";
   const grant = db.select().from(remoteToolGrant).where(eq(remoteToolGrant.id, row.grantId)).get();
-  if (!grant || grant.revokedAt || grant.expiresAt.getTime() <= ctx.now.getTime())
-    return "grant_expired";
+  if (!grant || grant.revokedAt) return "grant_expired";
   const run = db.select().from(agentRun).where(eq(agentRun.id, row.runId)).get();
   if (!run || run.settledAt !== null) return "run_ended";
   const process = db
@@ -128,7 +127,7 @@ function sessionFor(item: ReturnType<typeof mcpBound>, ctx: AuthenticatedWorkerC
 
 function reconciliation(rows: SessionRow[], ctx: AuthenticatedWorkerContext) {
   const retained = rows.filter(
-    (row) => ctx.mode === "normal" && active(row.state) && !authorized(row, ctx),
+    (row) => ctx.mode === "normal" && active(row.state) && !authorized(row),
   );
   const ids = new Set(retained.map((row) => row.id));
   return {
@@ -405,7 +404,7 @@ export function applyMcpExchange(
         }
       } else if (item.type === "frame") {
         const row = sessionFor(item, ctx);
-        if (!active(row.state) || authorized(row, ctx)) fail("MCP frame authorization rejected");
+        if (!active(row.state) || authorized(row)) fail("MCP frame authorization rejected");
         const payload = Buffer.from(item.payloadBase64, "base64");
         if (
           payload.length !== item.payloadBytes ||
@@ -583,7 +582,7 @@ export function applyMcpExchange(
       .all()
       .map((row: SessionRow) => {
         if (!active(row.state)) return row;
-        const reason = authorized(row, ctx);
+        const reason = authorized(row);
         if (reason || ctx.mode === "drain") {
           terminal(
             row,

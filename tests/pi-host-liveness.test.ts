@@ -221,7 +221,6 @@ function open(transport: PiSessionProcess) {
     remote: {
       endpoint: "http://127.0.0.1:1/api/remote/agent",
       secret: "q".repeat(64),
-      expiresAt: "2026-11-12T00:00:00Z",
       projectId: "prj_probe",
     },
   });

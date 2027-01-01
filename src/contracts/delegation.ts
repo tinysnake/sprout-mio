@@ -50,6 +50,7 @@ const terminalReasonSchema = z.enum([
   "interrupted",
   "crew_stopped",
   "resource_unavailable",
+  "completed_without_report",
 ]);
 
 export const dispatchDelegationInput = z.strictObject({

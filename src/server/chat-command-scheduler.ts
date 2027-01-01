@@ -68,7 +68,7 @@ export function createChatCommandScheduler(options: ChatCommandSchedulerOptions 
     let timedOut = false;
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
-      const openConfig = await buildSummaryOpenSession(job, time.now().getTime());
+      const openConfig = await buildSummaryOpenSession(job);
       process = new PiSessionProcess(job.usageId);
       activeProcesses.add(process);
       process.onSummaryRequested = () => {

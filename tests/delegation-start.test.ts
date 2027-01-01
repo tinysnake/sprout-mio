@@ -623,6 +623,40 @@ describe("persisted start failures and early settlement", () => {
       });
     },
   );
+  it("auto-settles a completed worker run without a delegation report and delivers it to the lead", async () => {
+    const sent = dispatch("silent completion auto");
+    const run = childRun(sent.childChatId);
+    markRunning(run);
+    completeRun(run);
+    let row:
+      | { status: string; terminal_reason: string | null; terminal_summary: string | null }
+      | undefined;
+    for (let attempt = 0; attempt < 100; attempt += 1) {
+      row = sqlite
+        .prepare(
+          "SELECT status, terminal_reason, terminal_summary FROM delegation WHERE id=?",
+        )
+        .get(sent.delegationId) as typeof row;
+      if (row?.status === "completed") break;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    expect(row).toMatchObject({
+      status: "completed",
+      terminal_reason: "completed_without_report",
+    });
+    expect(row?.terminal_summary).toContain("sprout_delegation_complete");
+    const parentChatId = (
+      sqlite
+        .prepare("SELECT parent_crew_chat_id AS id FROM delegation WHERE id=?")
+        .get(sent.delegationId) as { id: string }
+    ).id;
+    const prompt = sqlite
+      .prepare(
+        "SELECT body FROM message WHERE delegation_prompt_for_chat_id=? ORDER BY rowid DESC LIMIT 1",
+      )
+      .get(parentChatId) as { body: string } | undefined;
+    expect(prompt?.body).toContain("sprout_delegation_complete");
+  });
   it("retains launch evidence when a fast completion queues follow-up input during the wait", async () => {
     const sent = dispatch("fast completion with follow-up");
     const run = childRun(sent.childChatId);

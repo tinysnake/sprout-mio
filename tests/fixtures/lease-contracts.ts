@@ -365,7 +365,6 @@ try {
     instance_id: "instance-a",
     run_id: "run-a",
     issued_at: 10,
-    expires_at: 20,
     revoked_at: null,
   };
   insert("remote_tool_grant", grant);
@@ -516,7 +515,7 @@ try {
       ["authorization_generation", "created_at", "dispatch_deadline_at"],
     ],
     ["execution_result", result, ["recorded_at"]],
-    ["remote_tool_grant", grant, ["issued_at", "expires_at"]],
+    ["remote_tool_grant", grant, ["issued_at"]],
   ];
   for (const [table, row, columns] of checkRows)
     for (const column of columns)

@@ -80,7 +80,7 @@ function actor(projectId: string, chatId: string): AgentRemoteContext {
   const grantId = newId(ID_PREFIXES.remoteToolGrant);
   sqlite
     .prepare(
-      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,?,?,?,?,?,?)",
     )
     .run(
       grantId,
@@ -91,7 +91,6 @@ function actor(projectId: string, chatId: string): AgentRemoteContext {
       instanceId,
       runId,
       issuedAt,
-      issuedAt + 3_600_000,
     );
   return {
     userId: "owner",

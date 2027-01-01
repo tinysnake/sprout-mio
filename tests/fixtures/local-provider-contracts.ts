@@ -88,7 +88,7 @@ sqlite
 const grantId = newId(ID_PREFIXES.remoteToolGrant);
 sqlite
   .prepare(
-    "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+    "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,?,?,?,?,?,?)",
   )
   .run(
     grantId,
@@ -99,7 +99,6 @@ sqlite
     instanceId,
     runId,
     now.getTime(),
-    now.getTime() + 3_600_000,
   );
 
 const ctx: AgentRemoteContext = {

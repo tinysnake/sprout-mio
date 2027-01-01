@@ -27,7 +27,7 @@ Pi extension 注册 `sprout_approval_create`、`sprout_approval_await`、`sprout
 - 允许：DM、Crew、普通 thread 的工作 Agent。
 - 禁止：委派子对话（delegation worker 的工具暴露与 allowlist 均剔除审批工具；域层同样拒绝 delegation/已归档 chat）。
 - 写卡输入为一张卡多题：`questions[].{id,type,html,required,options}`，题型 `single_choice / multi_choice / short_text / long_text`，题目与选项 ID 稳定唯一。自定义 HTML 仅作题干/选项视觉，答案控件与整卡提交由 Sprout 持有；HTML 不拥有提交行为。UI 渲染需按现有 iframe 隔离基线处理（禁脚本/外部网络，不承接提交）。
-- `sprout_approval_create` 对 `blocking` 默认 `wait=true`（按 20s 分片调用 await 直到结果）。默认等待模式在创建事务内预留 tool result 的领取权，覆盖创建响应与首个 await 之间的快速提交竞态。成功创建并等待、后续有效的等待分片及首次 tool result 刷新活跃 run grant 的 15 分钟有效期；已过期或撤销的 grant 不能续期。`wait=false` 后可显式 `sprout_approval_await`。`answer_needed` / `report` 立即返回。
+- `sprout_approval_create` 对 `blocking` 默认 `wait=true`（按 20s 分片调用 await 直到结果）。默认等待模式在创建事务内预留 tool result 的领取权，覆盖创建响应与首个 await 之间的快速提交竞态。run grant 的生命周期绑定活跃 run 本身，不使用固定有效期或续期；run 结束或撤销后即失效。`wait=false` 后可显式 `sprout_approval_await`。`answer_needed` / `report` 立即返回。
 
 ## 4. 服务端方法与输入输出
 

@@ -36,7 +36,6 @@ async function withResponse(
         endpoint: `http://127.0.0.1:${port}/api/remote/agent`,
         secret: "a".repeat(43),
         projectId,
-        expiresAt: "2026-10-24T00:15:00.000Z",
       }),
     );
   } finally {

@@ -513,7 +513,6 @@ describe("P4b shared contracts", () => {
     const grant = {
       endpoint: "https://example.test/api/remote/agent",
       secret: "x".repeat(43),
-      expiresAt: at,
       projectId,
     };
     expect(remoteToolGrantSchema.safeParse(grant).success).toBe(true);

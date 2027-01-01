@@ -151,7 +151,6 @@ function sqliteProbe() {
         instance_id: `instance-${p}`,
         run_id: `run-${p}`,
         issued_at: 10,
-        expires_at: 1000,
       });
     }
     const environmentA = ensureTestEnvironment(sqlite, {

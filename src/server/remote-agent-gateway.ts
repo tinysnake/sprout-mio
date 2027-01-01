@@ -9,7 +9,7 @@ import { AGENT_SIDE, type AgentSide } from "../contracts/agent-execution";
 import { dispatchAssistantWork } from "../domain/assistant-dispatch";
 import { readRunActivity } from "./pi-host/run-activity";
 import { randomBytes } from "node:crypto";
-import { and, eq, isNull, lt } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
   assistantDispatchResponseSchema,
@@ -116,7 +116,6 @@ type BrowserPending = {
 // Process-scoped, server-only identity registry. SQL alone cannot revive a grant after restart.
 const scope = globalThis as typeof globalThis & { sproutRemoteGrants?: Map<string, LiveGrant> };
 const registry = (scope.sproutRemoteGrants ??= new Map());
-const GRANT_TTL_MS = 15 * 60 * 1000;
 function actor(runId: string) {
   const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
   const instance =
@@ -168,8 +167,7 @@ export function issueRemoteToolGrant(
         throw new RemoteError("remote_run_inactive");
       if (db.select().from(remoteToolGrant).where(eq(remoteToolGrant.runId, runId)).get())
         throw new RemoteError("remote_request_conflict");
-      const id = newId(ID_PREFIXES.remoteToolGrant),
-        expiresAt = new Date(ctx.now.getTime() + GRANT_TTL_MS);
+      const id = newId(ID_PREFIXES.remoteToolGrant);
       const capabilities: RemoteToolCapability[] =
         run.side === AGENT_SIDE.working && browserToolsEnabledForProject(run.projectId)
           ? ["browser"]
@@ -186,10 +184,9 @@ export function issueRemoteToolGrant(
           runId,
           capabilitiesJson: JSON.stringify(capabilities),
           issuedAt: ctx.now,
-          expiresAt,
         })
         .run();
-      return { id, projectId: run.projectId, expiresAt, capabilities };
+      return { id, projectId: run.projectId, capabilities };
     })
     .immediate();
   // The run adapter owns PiSessionProcess.onDispose and calls revoke synchronously
@@ -201,7 +198,6 @@ export function issueRemoteToolGrant(
   return {
     endpoint: new URL("/api/remote/agent", `http://127.0.0.1:${config.PORT}`).href,
     secret,
-    expiresAt: grant.expiresAt.toISOString(),
     projectId: grant.projectId,
     capabilities: grant.capabilities,
   };
@@ -227,21 +223,6 @@ function authenticateRequest(
   return { kind: "run", ...authenticate(request, ctx) };
 }
 
-function renewApprovalWaitGrant(grantId: string, now: Date): void {
-  if (!registry.has(grantId)) return;
-  const expiresAt = new Date(now.getTime() + GRANT_TTL_MS);
-  db.update(remoteToolGrant)
-    .set({ expiresAt })
-    .where(
-      and(
-        eq(remoteToolGrant.id, grantId),
-        isNull(remoteToolGrant.revokedAt),
-        lt(remoteToolGrant.expiresAt, expiresAt),
-      ),
-    )
-    .run();
-}
-
 function authenticate(
   request: Request,
   ctx: RuntimeContext,
@@ -254,7 +235,7 @@ function authenticate(
       .from(remoteToolGrant)
       .where(eq(remoteToolGrant.secretHash, hashCredential(bearer[1])))
       .get();
-  if (!grant || grant.revokedAt || grant.expiresAt <= ctx.now)
+  if (!grant || grant.revokedAt)
     throw new RemoteError("remote_grant_invalid");
   const live = registry.get(grant.id);
   if (!live || live.runId !== grant.runId || live.bootId !== ctx.bootId || !live.process.pid)
@@ -484,13 +465,6 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                       wait === true,
                     ),
                   );
-                  if (
-                    created.kind === "blocking" &&
-                    created.status === "waiting" &&
-                    wait === true
-                  ) {
-                    renewApprovalWaitGrant(actorContext.grantId, current.now);
-                  }
                   return created;
                 }
                 if (input.action === "get") {
@@ -768,15 +742,6 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
           : "hold" in data && data.hold
             ? await mcpSessionExchange(data.hold, data.context)
             : data;
-    if ("approvalAwait" in data && data.approvalAwait) {
-      const awaited = approvalAwaitResponseSchema.parse(payload);
-      if (
-        awaited.waiting ||
-        (awaited.outcome?.deliveredVia === "tool_result" && !awaited.outcome.deduplicated)
-      ) {
-        renewApprovalWaitGrant(data.approvalGrantId, new Date());
-      }
-    }
     const encoded = JSON.stringify({ ok: true, data: payload, requestId });
     const maximumBytes = "browserCall" in data && data.browserCall ? 16 * 1024 * 1024 : 512 * 1024;
     if (Buffer.byteLength(encoded) > maximumBytes) throw new RemoteError("too_many_requests");

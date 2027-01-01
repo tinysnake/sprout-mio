@@ -65,10 +65,7 @@ export type SessionSummarySchedulerOptions = {
   onError?: (error: unknown) => void;
 };
 
-export async function buildSummaryOpenSession(
-  job: SessionSummaryJob,
-  now: number,
-): Promise<OpenSession> {
+export async function buildSummaryOpenSession(job: SessionSummaryJob): Promise<OpenSession> {
   const run = db.select().from(agentRun).where(eq(agentRun.id, job.replyRunId)).get();
   if (!run) throw new Error("摘要对应的原 run 不存在");
   const snapshot = run.configSnapshot;
@@ -113,7 +110,6 @@ export async function buildSummaryOpenSession(
     remote: {
       endpoint: "http://127.0.0.1:1/api/remote/agent",
       secret: "A".repeat(43),
-      expiresAt: new Date(now + 3_600_000).toISOString(),
       projectId: job.projectId,
     },
   };
@@ -145,7 +141,7 @@ export function createSessionSummaryScheduler(options: SessionSummarySchedulerOp
     let timedOut = false;
     let timeoutHandle: ReturnType<typeof setTimeout> | undefined;
     try {
-      const openConfig = await buildSummaryOpenSession(job, time.now().getTime());
+      const openConfig = await buildSummaryOpenSession(job);
       process = new PiSessionProcess(job.usageId);
       activeProcesses.add(process);
       process.onSummaryRequested = () => {

@@ -167,7 +167,6 @@ async function openRunner(
           endpoint: "http://127.0.0.1:1/api/remote/agent",
           secret: randomBytes(32).toString("base64url"),
           projectId: project.id,
-          expiresAt: "2099-01-01T00:00:00.000Z",
         },
       }) + "\n",
     );

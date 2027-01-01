@@ -983,7 +983,8 @@ export function transitionAgentRun(
   // 由外层提交后的调用方清理；外层回滚时下一次收尾仍能取到历史。
   if (settledActivity && !sqlite.inTransaction) clearRunActivity(id);
   // Run 状态是页面最在意的那条变化：一次转移同时影响对话与 Project 的运行列表。
-  signalSchedulerChange();
+  // 终态还驱动委派收尾，立即唤醒 scheduler 而不是等心跳。
+  signalSchedulerChange(status !== "running");
   if (status === "failed" || status === "completed")
     handleRunOutcome(id, status, endedAt ?? new Date());
   publishProjectChange(run.projectId, run.chatId);

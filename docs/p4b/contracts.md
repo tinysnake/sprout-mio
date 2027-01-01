@@ -170,7 +170,7 @@ exchange 请求和 Success.data 的**编码后总大小**在 schema 中限1MiB�
 ## Agent HTTP 私有 wire 与错误
 
 ```text
-RemoteToolGrant = O({endpoint:HTTP(S) URL, secret:workerSecret, expiresAt:T, projectId:I(prj)})
+RemoteToolGrant = O({endpoint:HTTP(S) URL, secret:workerSecret, projectId:I(prj)})
 RemoteAgentRequest = O({version:1, call:type 判别联合：
   O({type:'lease_mutate',input:LeaseMutationInput 的 acquire/release/handoff}),
   O({type:'lease_get',input:LeaseReadInput}),
@@ -178,7 +178,7 @@ RemoteAgentRequest = O({version:1, call:type 判别联合：
   O({type:'execution_get',input:ExecutionReadInput})})
 ```
 
-endpoint 必须无 userinfo/query/hash、路径恰为 `/api/remote/agent`，主机是实例本机 `127.0.0.1:$PORT`：runner 是本进程拉起的子进程，经 APP_ORIGIN 回连要绕一趟公网边缘（TLS 终止代理），实测出现数秒抖动。secret 只通过私有 runner 配置交付，HTTP 放在 Authorization header，不放进业务 body。TTL 为15分钟、不续期、run唯一；本单元不签发、不存 secret、不创建 endpoint。Agent response 使用现有 AppResult 外壳，认证失败401，跨界/业务拒绝是200+AppResult；不能仅按HTTP200判成功。
+endpoint 必须无 userinfo/query/hash、路径恰为 `/api/remote/agent`，主机是实例本机 `127.0.0.1:$PORT`：runner 是本进程拉起的子进程，经 APP_ORIGIN 回连要绕一趟公网边缘（TLS 终止代理），实测出现数秒抖动。secret 只通过私有 runner 配置交付，HTTP 放在 Authorization header，不放进业务 body。grant 生命周期绑定 run：无墙钟 TTL，run 收尾和 runner 进程销毁时撤销，run 唯一；本单元不签发、不存 secret、不创建 endpoint。Agent response 使用现有 AppResult 外壳，认证失败401，跨界/业务拒绝是200+AppResult；不能仅按HTTP200判成功。
 
 鉴权只有 grant：每个 run 一份 43 字符 secret，绑定 run/instance/chat/user 与本进程存活的 runner。`request.url` 的 origin 不是边界，也不作为边界核对：实例在 TLS 终止代理之后运行（见部署文档的 Caddy / tailscale serve 拓扑），进程看到的是代理转发来的 http URL，与 configured APP_ORIGIN 永不相等，按 origin 判定会把每个请求都拒成 `forbidden`。
 
@@ -271,7 +271,7 @@ remoteReportSchema.parse({
 | worker_exchange_frame / workerExchangeFrame | PK(machine,connection_generation,seq)，FK connection；connection_generation/seq为N；hash为H，response_json必须是JSON object，created_at非负整数                                                                                                      |
 | remote_execution / remoteExecution          | id PK；holder+requestId唯一；复合唯一含Project/Machine/代次/holder；授权历史及run精确复合FK；delivery frame延迟FK；代次为N；directory_revision为N或NULL；operation_json必须object；投递列全空或完整；drained/terminal及failure_reason按状态组合CHECK |
 | execution_result / executionResult          | execution_id PK；精确execution/Project/Machine/代次/holder FK；封闭outcome；H hash、object JSON；recorded_at非负整数。结果不可覆盖由事务实现，DB不额外加UPDATE trigger                                                                               |
-| remote_tool_grant / remoteToolGrant         | id PK；secret_hash H且唯一、run唯一；Project owner/run身份复合FK；issued_at非负整数、expires_at>issued_at；revoked_at NULL或整数且≥issued_at                                                                                                         |
+| remote_tool_grant / remoteToolGrant         | id PK；secret_hash H且唯一、run唯一；Project owner/run身份复合FK；issued_at非负整数；revoked_at NULL或整数且≥issued_at                                                                                                         |
 
 完整 CHECK SQL 以新增迁移为准。所有新 FK 为 NO ACTION；不使用 CASCADE。时间在 Drizzle 为 `integer(...,{mode:'timestamp_ms'})`，读写使用 Date；其他数值为 number。JSON 列使用 json mode：`operationJson:RemoteOperation`、`payloadJson:RemoteResultPayload`、`responseJson:WorkerExchangeResponse` 成功 data 类型；底层 SQL 仍为 TEXT。状态列使用 enum 类型，并保留真实 CHECK。
 

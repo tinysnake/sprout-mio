@@ -25,6 +25,8 @@ const {
   sendDelegationInput,
 } = await import("../src/domain/delegation");
 const { agentRun, agentRunInput } = await import("../src/db/schema");
+const { completeAgentRun, markRunInputDelivered, transitionAgentRun } =
+  await import("../src/domain/agent-run");
 const { workerDelegationResultInput } = await import("../src/contracts/delegation");
 const { delegationDelivery } = await import("../src/db/schema");
 type ProjectContext = import("../src/domain/access").ProjectContext;
@@ -238,6 +240,68 @@ describe("Crew delegation", () => {
       )
       .get(crew.id) as { body: string } | undefined;
     expect(prompt?.body).toContain("process_lost");
+  });
+
+  it("settles a completed worker run that never reported a delegation result", () => {
+    const result = dispatch("client-silent-complete");
+    const run = db
+      .select()
+      .from(agentRun)
+      .where(eq(agentRun.chatId, result.childChatId))
+      .get()!;
+    const ctx = workerContext(result.delegationId);
+    transitionAgentRun(
+      run.id,
+      "running",
+      {
+        configSnapshot: {
+          purpose: "worker",
+          provider: "fixture",
+          model: "none",
+          thinking: "off",
+          tools: [],
+          extensions: [],
+          sessionId: run.sessionId,
+          sessionFile: `/tmp/${run.id}.jsonl`,
+          cwd: "/tmp",
+          sdkVersion: "fixture",
+          profile: {
+            purpose: "worker",
+            id: worker.id,
+            name: worker.name,
+            persona: worker.persona,
+            harness: "pi",
+            updatedAt: new Date().toISOString(),
+          },
+        },
+      },
+      ctx,
+    );
+    const input = db
+      .select()
+      .from(agentRunInput)
+      .where(eq(agentRunInput.runId, run.id))
+      .get()!;
+    markRunInputDelivered(run.id, input.messageId, ctx);
+    completeAgentRun(run.id, "做完了，但忘了调用 delegation complete", "stop", ctx);
+    expect(reconcileDelegations()).toBeGreaterThan(0);
+    const view = listCrewDelegations(crew.id, human);
+    const row = view.delegations.find((item) => item.id === result.delegationId);
+    expect(row?.status).toBe("completed");
+    expect(row?.terminalReason).toBe("completed_without_report");
+    expect(row?.terminalSummary).toContain("sprout_delegation_complete");
+    expect(
+      view.events.some(
+        (event) => event.delegationId === result.delegationId && event.kind === "completed",
+      ),
+    ).toBe(true);
+    const prompt = sqlite
+      .prepare(
+        "SELECT body FROM message WHERE delegation_prompt_for_chat_id = ? ORDER BY rowid DESC",
+      )
+      .get(crew.id) as { body: string } | undefined;
+    expect(prompt?.body).toContain("Worker run");
+    expect(prompt?.body).toContain("sprout_delegation_complete");
   });
 
   it("cancels a running delegation, aborts its worker run and delivers the canceled event", () => {

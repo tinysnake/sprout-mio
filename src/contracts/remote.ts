@@ -858,7 +858,6 @@ export const remoteToolGrantSchema = z.strictObject({
     );
   }, "grant endpoint 必须是 HTTP origin 下的 /api/remote/agent"),
   secret: workerSecretSchema,
-  expiresAt: timestampSchema,
   projectId: id(ID_PREFIXES.project),
   capabilities: z.array(remoteToolCapabilitySchema).default([]),
 });

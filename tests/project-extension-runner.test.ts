@@ -103,7 +103,6 @@ async function openSide(side: "chat" | "working", options: { projectMcpConfigPat
           endpoint: "http://127.0.0.1:1/api/remote/agent",
           secret: randomBytes(32).toString("base64url"),
           projectId: "prj_00000000",
-          expiresAt: "2099-01-01T00:00:00.000Z",
         },
       }) + "\n",
     );
