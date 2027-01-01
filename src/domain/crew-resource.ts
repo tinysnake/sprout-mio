@@ -1231,7 +1231,7 @@ export function deliverCrewResourceEvents(): number {
             historyRevision: currentHistoryRevision(r.chatId),
             delegationId: r.delegationId,
             delegationPromptForChatId: crew.id,
-            senderKind: "agent",
+            senderKind: "crew_resource_event",
             senderId: sender,
             body: JSON.stringify({
               resourceRequestId: r.id,
@@ -1256,7 +1256,7 @@ export function deliverCrewResourceEvents(): number {
             id: messageId,
             chatId,
             historyRevision: currentHistoryRevision(chatId),
-            senderKind: "agent",
+            senderKind: "crew_resource_event",
             senderId: sender,
             body: JSON.stringify({
               resourceRequestId: r.id,

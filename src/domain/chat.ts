@@ -2,7 +2,7 @@ import { freezeCrewResources, hasCrewResourceResponsibilities } from "./crew-res
 import { captureFeishuMessage } from "./feishu-delivery";
 import { automationSourceFor } from "./automation-source";
 import { assistantEventSummary } from "./assistant-display";
-import { and, asc, desc, eq, gt, inArray, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, lt, or, sql } from "drizzle-orm";
 import {
   CHAT_MESSAGE_PAGE_LIMIT_MAX,
   CHAT_MESSAGE_PAGE_SIZE,
@@ -53,6 +53,8 @@ import {
 import { appendHumanRunInput } from "./agent-run";
 import { cancelUnsentSessionSummaries } from "./session-continuity";
 import {
+  isHiddenMessageSenderKind,
+  publicMessageKindCondition,
   publicThreadAnchor,
   visibleMessageCondition,
   visibleTaskReferenceIds,
@@ -293,8 +295,8 @@ function toMessage(
       attachments: [],
       attachmentSpans: [],
     };
-  if (row.senderKind === "assistant_work_input") {
-    throw new Error("assistant_work_input_not_public");
+  if (isHiddenMessageSenderKind(row.senderKind)) {
+    throw new Error(`${row.senderKind}_not_public`);
   }
   if (row.senderKind === "automation") {
     if (!row.automationTriggerId) throw new Error("automation_message_corrupt");
@@ -892,7 +894,7 @@ export function readMessagesInChat(
         eq(message.chatId, chatId),
         eq(chat.projectId, current.projectId),
         eq(message.historyRevision, current.historyRevision ?? 0),
-        ne(message.senderKind, "assistant_work_input"),
+        publicMessageKindCondition(),
         visibleMessageCondition(chatId, current.projectId, ctx),
         ...(cursor === null
           ? []

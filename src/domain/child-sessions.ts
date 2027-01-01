@@ -1,4 +1,4 @@
-import { and, desc, eq, ne } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import type { ChildSessionTopicCard, ChildSessionsRail } from "../contracts/child-sessions";
 import { emptyDelegationRail } from "../contracts/child-sessions";
 import { db } from "../db";
@@ -6,7 +6,11 @@ import { chat, chatThread, message } from "../db/schema";
 import type { ProjectContext } from "./access";
 import { getChat } from "./chat";
 import { listCollabEntries } from "./collab";
-import { isPublicMessageSenderKind, visibleMessageCondition } from "./message-visibility";
+import {
+  isPublicMessageSenderKind,
+  publicMessageKindCondition,
+  visibleMessageCondition,
+} from "./message-visibility";
 import { listCrewDelegationRail } from "./crew-delegation-rail";
 import { DelegationError } from "./delegation";
 
@@ -37,7 +41,7 @@ export function listChildSessions(
             and(
               eq(message.id, chatThread.anchorMessageId),
               eq(message.chatId, chatThread.parentChatId),
-              ne(message.senderKind, "assistant_work_input"),
+              publicMessageKindCondition(),
               visibleMessageCondition(current.id, current.projectId, ctx),
             ),
           )

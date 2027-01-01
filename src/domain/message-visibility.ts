@@ -1,4 +1,4 @@
-import { and, eq, inArray, ne, or } from "drizzle-orm";
+import { and, eq, inArray, ne, notInArray, or } from "drizzle-orm";
 import { db } from "../db";
 import { chat, chatEffectiveMember, delegation, message } from "../db/schema";
 import { assertProjectAccess, readRunScope, type ProjectContext } from "./access";
@@ -7,7 +7,15 @@ import { currentHistoryRevision } from "./chat-history";
 type MessageSenderKind = (typeof message.$inferSelect)["senderKind"];
 
 /** 隐藏内部消息的发送者类型：只在受控宿主/调度器内部投递，不属于公开对话或可引用消息。 */
-const HIDDEN_MESSAGE_SENDER_KINDS = new Set<MessageSenderKind>(["assistant_work_input"]);
+const HIDDEN_MESSAGE_SENDER_KINDS = new Set<MessageSenderKind>([
+  "assistant_work_input",
+  "crew_resource_event",
+]);
+
+/** chat-read 的手写 SQL 复用同一份隐藏集合。 */
+export const HIDDEN_MESSAGE_SENDER_KINDS_SQL = [...HIDDEN_MESSAGE_SENDER_KINDS]
+  .map((kind) => `'${kind}'`)
+  .join(", ");
 
 export function isPublicMessageSenderKind(kind: MessageSenderKind): boolean {
   return !HIDDEN_MESSAGE_SENDER_KINDS.has(kind);
@@ -15,6 +23,11 @@ export function isPublicMessageSenderKind(kind: MessageSenderKind): boolean {
 
 export function isHiddenMessageSenderKind(kind: MessageSenderKind): boolean {
   return HIDDEN_MESSAGE_SENDER_KINDS.has(kind);
+}
+
+/** 公开读路径共享的 senderKind 条件：隐藏的内部消息不进入对话或可引用投影。 */
+export function publicMessageKindCondition() {
+  return notInArray(message.senderKind, [...HIDDEN_MESSAGE_SENDER_KINDS]);
 }
 
 /** Shared visibility test used for delegated message filtering across read paths. */
