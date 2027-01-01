@@ -42,8 +42,8 @@ Crew 是 Project 内的多人协作 Chat，取代旧的 Group 与 Public Channel
 - 改任 lead（`setCrewLead`）：
   - 只有 Project 创建者可以改任（治理能力 `lead_change`）；候选必须是这条 Crew 当前有效的 Agent 成员，否则返回 `not_found`。
   - 用 `governanceRevision` 做 CAS，并发修改返回 `conflict`，不写入。
-  - 前一位 lead 仍有责任时拒绝并零写入：Crew 资源责任（请求、grant 或排空）抛 `conflict`（「Crew 资源请求、grant 或排空责任尚未结束」），活动 run 与租约抛结构化 blocker `project_member_removal_blocked`（`active_runs`、`leases`）。未结委派的 worker 仍有活动 run，因此一并被挡；不提供边执行边热换。
-  - 成功后改写 `lead_profile_id`，同时 `crew_epoch + 1`、`governance_revision + 1`。
+  - 前一位 lead 仍有责任时拒绝并零写入：Crew 资源责任（请求、grant 或排空）抛 `conflict`（「Crew 资源请求、grant 或排空责任尚未结束」），该 Crew 名下的环境租约仍抛结构化 blocker `project_member_removal_blocked`（只剩 `leases` 一组）。活动 run 不再阻塞改任：换人后旧 run 继续执行，但已不是 lead，后续资源批准/撤销、委派与改任都会因 lead 或 epoch 不匹配被拒。未结委派本身也不阻塞改任。
+  - 成功后改写 `lead_profile_id`，同时 `crew_epoch + 1`、`governance_revision + 1`；并在同一事务里把这条根 Crew 尚未投递的委派结果（`delegation_delivery` 的 `pending`/`bound` 行，含沿 `parent_crew_chat_id` 归到同一根 Crew 的嵌套委派）改到新 lead 与新 `crew_epoch`，已 `attention`/`acknowledged` 的行不复活。
   - Project 移除某个 Agent 时，如果它是 Crew lead，系统在同一事务里选择另一位有效 Agent 成员接手；没有其他成员时 lead 置空，不重建 lead；两种情况都推进 `crew_epoch`。
 
 ## crew_epoch
@@ -91,7 +91,7 @@ Crew 是 Project 内的多人协作 Chat，取代旧的 Group 与 Public Channel
 - 所属会话右栏的「子会话」按存在性显示话题与委派，只列直接下级；委派按进行中优先展示，进行中显示最新 run 的 activity，非进行中只保留最近 24 小时并折叠超出首屏的条目。终态委派在直接父会话时间线写入一条 `delegation_event` 系统卡片，点击可回到子对话；卡片不进入 lead 输入，也不触发唤醒。
 - Human 的 Crew 消息仍然只进入 lead。worker 的进度只写子对话；`sprout_delegation_input` 可以由直接父会话的 lead/worker 或 Human 追加到运行中的 worker，不写 Crew 时间线。
 - worker 用 `sprout_delegation_complete` 提交摘要与可选 HTML artifact，或用 `sprout_delegation_block` 报告 `needs_input`、`resource_unavailable`、`out_of_scope`、`failed`。摘要上限 8 KiB；报告正文超过 200 字时应使用 artifact。
-- 每次结果写入 `delegation_event`（`delegation_id + revision + kind` 唯一），同一事务创建 pending delivery。delivery 快照直接父 lead 与根 Crew epoch，投递前重读直接父 lead、epoch 与停止状态；父委派已终态或不匹配时转 attention，不投给旧 lead。
+- 每次结果写入 `delegation_event`（`delegation_id + revision + kind` 唯一），同一事务创建 pending delivery。delivery 快照直接父 lead 与根 Crew epoch，投递前重读直接父 lead、epoch 与停止状态；父委派已终态或不匹配时转 attention，不投给旧 lead。改任 lead 时尚未投递的行先改投新 lead（lead 与 epoch 一起改写，`bound` 行退回 `pending`），所以改任后仍能投递。
 - 投递把结果 prompt 写进子对话，并用 `delegation_prompt_for_chat_id` 指向直接父会话（顶级委派为 Crew，嵌套委派为上级委派）；父会话的 run 通过该别名消费，所以主时间线没有 worker 原文或结果摘要消息。父会话空闲时创建下一轮，正在运行时附加到当前 run。
 - 同一 lead、同一 epoch 的多个 pending 结果合并为一条 prompt，批量上限 32 KiB，超出的留到下一批。ack 由宿主在 admit 后统一标记；未 ack 的 bound 记录保留诊断。
 - `sprout_delegation_cancel` 取消单个委派并中止 worker run；Crew 停止时取消所有未结委派。完成、失败、取消使用终态 CAS，迟到结果不能覆盖新 attempt；失败后重试会创建新的子对话与 attempt。
@@ -112,7 +112,7 @@ CR3 的 Crew 资源协调器把需求、批准、占槽、授权和排空分开�
 - 同一 Crew 的 client request id 幂等，异 payload 冲突。批准只进入 FIFO 队列，不代表获配；协调器在 immediate 事务中取得 Project × 工作空间唯一槽位与 Project 级容量（`maxLeases` 默认 4），经对应 provider 准备确 incarnation 后建立 Crew owner、实际执行 holder 的 authorization 与精确绑定原 run 的 grant，再放行 queued run 的 admission。dispatch 可在创建 worker run 的同一事务中登记并批准资源。请求持久化 `environmentId`、`incarnation` 与 generation；四类工作空间复用同一套 environment/lease/provider 实现，remote_machine 仍由 Machine 绑定槽位、当前连接与目录 observation 校验可访问性。
 - Crew owner 与执行 holder 分开：`environment_lease` 记录 Crew，`lease_authorization` 记录实际执行实例，grant 绑定原 run/attempt/delegation/epoch 与操作范围。每次写入与下发还要检查请求的 `environmentId`/incarnation、grant 的有效期及批准的操作范围；worktree/localmachine/container 的工作区路径限定在各自根目录内，remote_machine 额外校验当前可访问的目录 observation 与 root revision。路径校验只约束工具参数，不是文件系统沙箱。DM 保留 instance owner 语义。
 - 释放、撤销与接管都先冻结新写并进入排空，排空确认后才释放租约；释放遵循统一保留策略：worktree/localmachine 目录保留、源仓库分支不动，container 释放停止容器并保留卷；只有 Human 显式销毁才删除工作空间数据（worktree 保留源仓库分支，container 销毁时选择 keep/stop/remove）。工作空间释放后仍保留，可用 `sprout_resource_list` 发现并以原 `environmentId` 重新打开，不因反复申请耗尽 `maxLeases`。
-- stop、委派终态或成员参与权消失立即冻结新请求与写入并排空；父 lead run 结束不释放 worker 的资源。换 lead 与正常移除成员受未结束的资源责任阻塞。没有 pending mutation 的 held/孤立 Crew 租约先建立 recovery mutation，确认排空后才释放。外部已收回/替换的 lease（包括 Human force reclaim）在 reconcile 时结束 active 请求：确认排空后 released，有未确认排空则 attention，不能继续占槽。
+- stop、委派终态或成员参与权消失立即冻结新请求与写入并排空；父 lead run 结束不释放 worker 的资源。换 lead 只受未结束的资源责任（含 Crew 名下租约）阻塞，活动 run 不再阻塞；正常移除成员仍受完整的活动责任阻塞。没有 pending mutation 的 held/孤立 Crew 租约先建立 recovery mutation，确认排空后才释放。外部已收回/替换的 lease（包括 Human force reclaim）在 reconcile 时结束 active 请求：确认排空后 released，有未确认排空则 attention，不能继续占槽。
 - 排空通过现有工作空间 provider 与持久 fencing 协议推进；supervisor 目标由 provider 停止并确认进程排空，remote_machine 通过 Machine exchange 确认下发执行与 drain 收据；已有终态但没有 drain 收据的已下发执行仍占槽。Human force reclaim 独立保留“未确认排空”事实，请求进入 attention 并阻止自动分配给下一位 worker。事件 outbox 绑定原 run，交付确认独立于授权建立。
 
 `lease_grant` 仍是唯一的执行授权事实，由协调器写入，带 environment/incarnation/generation、epoch、subject、attempt、expiry 及固定 run：

@@ -712,6 +712,61 @@ function markAttention(deliveryId: string, reason: string): void {
     .run();
 }
 
+/**
+ * 改任 lead 后把这条根 Crew 尚未投递的委派结果改投新 lead：delivery 行的 lead 与 epoch 一起改写；
+ * 已经 bound 到旧 lead run 的行退回 pending（旧 lead 未 admit 的准入行一并撤销），attention 等终态
+ * 不复活。delegation 行的 epoch 同步对齐，否则投递前复核仍会判 epoch_changed。
+ * 嵌套委派的直接父 lead 是上级委派的 worker，所以只有顶级委派换成新 lead。
+ */
+export function redirectCrewDelegationDeliveries(
+  crewChatId: string,
+  leadProfileId: string,
+  crewEpoch: number,
+): number {
+  const crewChatIds = [crewChatId];
+  for (let index = 0; index < crewChatIds.length; index += 1) {
+    const children = db
+      .select({ id: chat.id })
+      .from(chat)
+      .where(and(eq(chat.kind, "delegation"), eq(chat.parentCrewChatId, crewChatIds[index]!)))
+      .all();
+    for (const child of children) {
+      if (!crewChatIds.includes(child.id)) crewChatIds.push(child.id);
+    }
+  }
+  const undelivered = db
+    .select()
+    .from(delegationDelivery)
+    .where(inArray(delegationDelivery.state, ["pending", "bound"]))
+    .all();
+  const now = new Date();
+  let redirected = 0;
+  for (const delivery of undelivered) {
+    const row = db.select().from(delegation).where(eq(delegation.id, delivery.delegationId)).get();
+    if (!row || !crewChatIds.includes(row.parentCrewChatId)) continue;
+    if (delivery.runId && delivery.messageId) dropRunInput(delivery.runId, delivery.messageId);
+    db.update(delegationDelivery)
+      .set({
+        state: "pending",
+        leadProfileId: row.parentCrewChatId === crewChatId ? leadProfileId : delivery.leadProfileId,
+        crewEpoch,
+        runId: null,
+        messageId: null,
+        boundAt: null,
+        updatedAt: now,
+      })
+      .where(eq(delegationDelivery.id, delivery.id))
+      .run();
+    if (row.crewEpoch !== crewEpoch)
+      db.update(delegation)
+        .set({ crewEpoch, updatedAt: now })
+        .where(eq(delegation.id, row.id))
+        .run();
+    redirected += 1;
+  }
+  return redirected;
+}
+
 export function deliverDelegation(deliveryId: string): boolean {
   return sqlite
     .transaction(() => {

@@ -44,6 +44,7 @@ import {
   user,
 } from "../db/schema";
 import { requeueCrewCollabDeliveries } from "./fault-store";
+import { redirectCrewDelegationDeliveries } from "./delegation";
 import { assertProjectAccess, ProjectAccessError, readRunScope } from "./access";
 import type { ProjectContext } from "./access";
 import {
@@ -1671,6 +1672,27 @@ function assertCrewAgentResponsibilitiesEnded(current: Chat, agentProfileId: str
     });
 }
 
+/**
+ * 改任 lead 的责任口径：资源责任与该 Crew 名下的租约仍然阻塞（授权还绑在旧 lead 的实例与旧 epoch 上），
+ * 活动 run 不阻塞——换人后旧 run 继续跑，但它已经不再是 lead，后续 lead 专属调用会被 lead/epoch
+ * 复核拒绝。移除成员仍走完整的 assertCrewAgentResponsibilitiesEnded，不受这里影响。
+ */
+function assertCrewLeadHandoverAllowed(current: Chat, agentProfileId: string): void {
+  if (hasCrewResourceResponsibilities(current.id, agentProfileId))
+    throw new ChatError("conflict", "Crew 资源请求、grant 或排空责任尚未结束");
+  const blockers = collectProjectMemberRemovalBlockers(
+    current.projectId,
+    agentProfileId,
+    current.id,
+  ).filter((blocker) => blocker.kind !== "active_runs");
+  if (blockers.length)
+    throw new ProjectMemberRemovalBlockedError({
+      projectId: current.projectId,
+      agentProfileId,
+      blockers,
+    });
+}
+
 /** Human owner 通过治理版本控制 Crew 的接入开关；已有 run 保留执行权。 */
 export function setCrewMode(
   chatId: string,
@@ -1721,7 +1743,8 @@ export function setCrewMode(
 
 /**
  * 改任 lead。所有者档动作 + CAS：候选必须是当前有效的 Agent 成员。
- * 每次改任都推进 `crew_epoch`：执行中的委派与资源授权按 epoch 失效，旧 epoch 的结果保留可审计。
+ * 每次改任都推进 `crew_epoch`：执行中的委派与资源授权按 epoch 失效，旧 epoch 的结果保留可审计；
+ * 尚未投递的委派结果在同一事务里改投新 lead，旧 run 不再拥有 lead 能力。
  */
 export function setCrewLead(
   chatId: string,
@@ -1760,8 +1783,7 @@ export function setCrewLead(
         },
         () => {
           if (current.leadProfileId === leadProfileId) return current;
-          if (current.leadProfileId)
-            assertCrewAgentResponsibilitiesEnded(current, current.leadProfileId);
+          if (current.leadProfileId) assertCrewLeadHandoverAllowed(current, current.leadProfileId);
           const updated = db
             .update(chat)
             .set({
@@ -1774,6 +1796,8 @@ export function setCrewLead(
             .returning()
             .get();
           if (!updated) throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
+          // 同一事务里把在途委派结果改投新 lead：epoch 递增后不跟着改就会被判 lead_changed。
+          redirectCrewDelegationDeliveries(chatId, leadProfileId, updated.crewEpoch);
           return toChat(updated);
         },
         hooks,
