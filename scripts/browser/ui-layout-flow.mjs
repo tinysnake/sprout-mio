@@ -627,14 +627,13 @@ try {
       const database = new DatabaseSync(process.env.DATABASE_URL);
       try {
         database.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
-        // Project 出生即带初始 Crew：删 Project 之前先删它的 Crew 行，
-        // 否则 chat.project_id 的外键会挡住 teardown。
+        // 新契约下 Project 出生不再自动建 Crew：新建 Project 的 Crew 数为 0。
         assert.deepEqual(
           database
             .prepare("SELECT kind FROM chat WHERE project_id = ?")
             .all(owned[0].id)
             .map((row) => row.kind),
-          ["crew"],
+          [],
         );
         database.prepare("DELETE FROM agent_instance WHERE project_id = ?").run(owned[0].id);
         for (const table of ["chat_member", "crew_control"])
@@ -677,7 +676,7 @@ try {
       const fresh = await call(zeroContext, "listProjectsFn");
       assert.equal(fresh.length, 1);
       assert.equal(fresh[0].name, "零 Project 入口恢复");
-      // 新 Project 自带 Crew，空列表状态靠删掉 Crew 行构造；本检查守的是空列表布局本身。
+      // 新 Project 不再自带 Crew；下面的清理保留为空操作兜底，本检查守的是空列表布局本身。
       const freshDatabase = new DatabaseSync(process.env.DATABASE_URL);
       try {
         freshDatabase.exec("PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");

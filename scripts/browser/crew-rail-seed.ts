@@ -16,8 +16,8 @@ const owner = sqlite
 };
 const ctx = { userId: owner.created_by, requestId: "req_crew_rail_gate" };
 const assistantId = owner.lead_profile_id;
-if (!assistantId) throw new Error("Crew rail Project 缺少固定小助理 lead");
-// 旧 worker「Lead」保留为普通成员，不再是负责人；真实负责人始终是项目固定小助理。
+if (!assistantId) throw new Error("Crew rail Project 缺少小助理 profile");
+// 旧 worker「Lead」只作为普通成员；本夹具显式指定小助理作为 Crew lead。
 const legacyWorker = createAgentProfile({ name: "Lead", persona: "统筹验证", harness: "pi" }, ctx);
 const worker = createAgentProfile({ name: "Researcher", persona: "检查接口", harness: "pi" }, ctx);
 for (const agent of [legacyWorker, worker]) addProjectMember(projectId, agent.id, ctx);
@@ -32,6 +32,7 @@ const crew = createCrewChat(
       { kind: "agent", id: legacyWorker.id },
       { kind: "agent", id: worker.id },
     ],
+    initialOwner: { kind: "agent", id: assistantId },
   },
   { kind: "human", userId: ctx.userId, ctx },
 );
@@ -59,7 +60,7 @@ const crewFacts = db
   .where(eq(chat.id, crew.id))
   .get()!;
 if (crew.leadProfileId !== assistantId || crewFacts.lead !== assistantId)
-  throw new Error("Crew lead 必须固定为项目小助理");
+  throw new Error("Crew lead 必须等于本夹具显式指定的 lead");
 const activeChildId = newId(ID_PREFIXES.chat);
 db.insert(chat)
   .values({

@@ -5,7 +5,7 @@ import { ID_PREFIXES, newId } from "../../../src/contracts/ids";
 import { sqlite } from "../../../src/db";
 import { migrateDatabase } from "../../../src/db/migrate";
 import { addProjectMember, createAgentProfile } from "../../../src/domain/agent";
-import { addCrewMember, listChats, sendMessage } from "../../../src/domain/chat";
+import { addCrewMember, createCrew, sendMessage } from "../../../src/domain/chat";
 import type { ChatActor } from "../../../src/domain/chat-actor";
 import { createProject } from "../../../src/domain/project";
 import { createTask } from "../../../src/domain/task";
@@ -28,11 +28,15 @@ const initialized = await initializeAdministrator(
 const userId = initialized.userId;
 const ctx = { userId, requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "快照项目" }, ctx);
+const assistantId = project.leadProfileId;
+if (!assistantId) throw new Error("seed expects the project assistant profile");
 const agent = createAgentProfile({ name: "快照 Agent", persona: "", harness: "pi" }, ctx);
 addProjectMember(project.id, agent.id, ctx);
 const human: ChatActor = { kind: "human", userId, ctx };
-const group = listChats(project.id, ctx).find((row) => row.kind === "crew");
-if (!group) throw new Error("seed expects the project Crew");
+const group = createCrew(
+  { projectId: project.id, title: "快照 Crew", leadProfileId: assistantId },
+  ctx,
+);
 addCrewMember(group.id, { kind: "agent", id: agent.id }, group.governanceRevision, human);
 sendMessage(
   group.id,

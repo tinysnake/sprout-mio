@@ -63,10 +63,12 @@ export async function p6bFixture(label: string) {
         { kind: "agent", id: a.id },
         { kind: "agent", id: b.id },
       ],
+      initialOwner: { kind: "agent", id: assistantId },
     },
     { kind: "human", userId: ctx.userId, ctx },
   );
-  if (chat.leadProfileId !== assistantId) throw new Error("P6b Group 的 lead 必须是项目固定小助理");
+  if (chat.leadProfileId !== assistantId)
+    throw new Error("P6b Group 的 lead 必须等于本夹具显式指定的 lead");
   const instanceA = chats.ensureInstance(chat.id, a.id, ctx);
   const instanceB = chats.ensureInstance(chat.id, b.id, ctx);
   const neighbor = chats.createDirectChat(p.id, a.id, ctx).chat;

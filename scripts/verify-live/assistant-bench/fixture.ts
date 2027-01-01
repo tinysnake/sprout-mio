@@ -10,7 +10,7 @@ import {
   createAgentProfile,
   updateAgentProfile,
 } from "../../../src/domain/agent";
-import { addCrewMember, createDirectChat, getChat, listChats } from "../../../src/domain/chat";
+import { addCrewMember, createCrew, createDirectChat, getChat } from "../../../src/domain/chat";
 import { createTask, mutateTask } from "../../../src/domain/task";
 
 export type Fixture = Awaited<ReturnType<typeof seedFixture>>;
@@ -108,8 +108,12 @@ export function seedFixture(input: { model: string; humanId: string; label: stri
   const { planner, builder, designer } = workers;
   for (const worker of [planner, builder, designer]) addProjectMember(project.id, worker.id, ctx);
 
-  const group = listChats(project.id, ctx).find((row) => row.kind === "crew");
-  if (!group) throw new Error("project Crew not created");
+  const assistantId = project.leadProfileId;
+  if (!assistantId) throw new Error("project assistant profile missing");
+  const group = createCrew(
+    { projectId: project.id, title: "Atlas 发布 Crew", leadProfileId: assistantId },
+    ctx,
+  );
   const reviewer: ChatActor = { kind: "human", userId: input.humanId, ctx };
   for (const worker of [planner, builder, designer]) {
     addCrewMember(

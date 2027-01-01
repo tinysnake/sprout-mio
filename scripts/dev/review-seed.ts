@@ -5,9 +5,9 @@ import { createProject } from "../../src/domain/project";
 import { createAgentProfile, addProjectMember } from "../../src/domain/agent";
 import {
   addCrewMember,
+  createCrew,
   createDirectChat,
   getChat,
-  listChats,
   sendMessage,
 } from "../../src/domain/chat";
 import { createMachine } from "../../src/domain/machine";
@@ -35,8 +35,12 @@ const builder = createAgentProfile(
 addProjectMember(project.id, planner.id, ctx);
 addProjectMember(project.id, builder.id, ctx);
 
-const group = listChats(project.id, ctx).find((row) => row.kind === "crew");
-if (!group) throw new Error("seed expects the project Crew");
+const assistantId = project.leadProfileId;
+if (!assistantId) throw new Error("seed expects the project assistant profile");
+const group = createCrew(
+  { projectId: project.id, title: project.name, leadProfileId: assistantId },
+  ctx,
+);
 const reviewer: ChatActor = { kind: "human", userId: human.id, ctx };
 addCrewMember(group.id, { kind: "agent", id: planner.id }, group.governanceRevision, reviewer);
 addCrewMember(

@@ -106,12 +106,13 @@ try {
   const output = readFileSync(join(directory, 'browser.log'), 'utf8')
   const checks = output.split('\n').filter((line) => /^(PASS|FAIL) [a-z0-9_]/.test(line))
   const required = [
-    'crew_present_in_list', 'chat_filters_dm_and_crew', 'crew_initial_lead',
-    'crew_explicit_members', 'crew_worker_added_explicitly', 'crew_lead_transferred',
+    'project_starts_without_crew', 'crew_present_in_list', 'chat_filters_dm_and_crew',
+    'crew_initial_lead', 'crew_explicit_members', 'crew_governance_entries_unique',
+    'crew_worker_added_explicitly', 'crew_lead_transferred',
     'crew_owner_unchanged_after_transfer', 'crew_human_message_only_wakes_lead',
     'crew_blank_title_restores_default', 'crew_title_edited_from_details_rail',
     'crew_details_drop_instance_row', 'member_row_selects_profile',
-    'new_chat_dialog_only_dm', 'dm_keeps_counterpart_and_activity_only',
+    'new_chat_dialog_supports_dm_and_crew', 'dm_keeps_counterpart_and_activity_only',
     'dm_has_no_crew_governance', 'mobile_390_no_horizontal_overflow',
     'mobile_details_screen_no_overflow', 'no_console_errors',
   ]
