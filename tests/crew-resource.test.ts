@@ -23,8 +23,18 @@ const {
   listCrewResources,
 } = await import("../src/domain/crew-resource");
 const { cancelExecution, getExecution, requestExecution } = await import("../src/server/remote");
-const { recoverAgentRuns, queuedRunWork, transitionAgentRun } =
-  await import("../src/domain/agent-run");
+const {
+  recoverAgentRuns,
+  queuedRunWork,
+  transitionAgentRun,
+  pendingRunInputs,
+  firstPendingRunInput,
+} = await import("../src/domain/agent-run");
+const chats = await import("../src/domain/chat");
+const listMessagesFor = (ctx: { userId: string; requestId: string }, chatId: string) =>
+  chats.listMessages(chatId, ctx);
+const { listChatUnread } = await import("../src/domain/chat-read");
+const { getChatInfo } = await import("../src/domain/info-hub");
 const { dispatchDelegation } = await import("../src/domain/delegation");
 const { authorityNow, acquireLease, assertExecutionWrite, forceReclaimLease } =
   await import("../src/server/lease");
@@ -684,18 +694,9 @@ test("DM lease retains instance ownership and Human write semantics", () => {
   const grantId = newId(ID_PREFIXES.remoteToolGrant);
   sqlite
     .prepare(
-      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,'owner',?,?,?,?,?,?)",
+      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,'owner',?,?,?,?,?)",
     )
-    .run(
-      grantId,
-      "a".repeat(64),
-      f.projectId,
-      dmId,
-      f.lead.instanceId,
-      f.lead.runId,
-      1,
-      Date.now() + 86400000,
-    );
+    .run(grantId, "a".repeat(64), f.projectId, dmId, f.lead.instanceId, f.lead.runId, 1);
   acquireLease(
     { ...f.key, action: "acquire", expectedGeneration: 0, requestId: newId(ID_PREFIXES.request) },
     {
@@ -1208,7 +1209,7 @@ test("worktree lead requests approves executes read/write and reopens retained w
   const grantId = newId(ID_PREFIXES.remoteToolGrant);
   sqlite
     .prepare(
-      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,'owner',?,?,?,?,?,?)",
+      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,'owner',?,?,?,?,?)",
     )
     .run(
       grantId,
@@ -1218,7 +1219,6 @@ test("worktree lead requests approves executes read/write and reopens retained w
       instanceId,
       runId,
       Date.now(),
-      Date.now() + 3_600_000,
     );
   const ctx = {
     userId: "owner",
@@ -1302,4 +1302,30 @@ test("worktree lead requests approves executes read/write and reopens retained w
   assert.equal(advanceCrewResources(), 1);
   assert.equal(row(reopened.id).state, "active");
   assert.equal(row(reopened.id).incarnation, active.incarnation);
+});
+
+test("crew resource events are hidden crew_resource_event messages but still reach the lead run", () => {
+  const f = fixture(),
+    w = f.worker();
+  requestCrewResource(f.input(w), w);
+  deliverCrewResourceEvents();
+  const ctx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  const events = sqlite
+    .prepare(
+      "SELECT chat_id AS chatId, sender_kind AS senderKind, delegation_prompt_for_chat_id AS promptFor FROM message WHERE sender_kind = 'crew_resource_event' ORDER BY rowid",
+    )
+    .all() as { chatId: string; senderKind: string; promptFor: string | null }[];
+  assert.ok(events.length > 0, "资源事件落成 crew_resource_event 消息");
+  assert.ok(
+    events.some((event) => event.promptFor === f.crewChatId),
+    "lead 的 requested 事件仍指向 crew chat",
+  );
+  assert.equal(getChatInfo(f.crewChatId, ctx).messages.count, 0);
+  assert.deepEqual(listChatUnread(f.projectId, ctx), []);
+  assert.deepEqual(listMessagesFor(ctx, w.chatId), [], "公开消息列表里没有资源事件");
+  const leadPending = pendingRunInputs(f.lead.runId, ctx).filter(
+    (input) => input.senderKind === "crew_resource_event",
+  );
+  assert.ok(leadPending.length > 0, "lead run 仍收到资源事件输入");
+  assert.equal(firstPendingRunInput(f.lead.runId, ctx)?.message.senderKind, "crew_resource_event");
 });

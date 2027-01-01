@@ -1,7 +1,11 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
-import { and, asc, desc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
-import { environmentTarget, environmentTargetForMachine } from "../server/environment-target";
+import {
+  environmentTarget,
+  environmentTargetForMachine,
+  retiredEnvironmentIds,
+} from "../server/environment-target";
 import {
   agentInstance,
   agentProfile,
@@ -62,7 +66,7 @@ import {
 } from "./access";
 import type { MachineContext } from "./machine";
 import { getChat, listChatMembers, listChats, readCrewLeadId } from "./chat";
-import { visibleMessageCondition } from "./message-visibility";
+import { publicMessageKindCondition, visibleMessageCondition } from "./message-visibility";
 
 export class InfoHubError extends Error {
   constructor(
@@ -555,12 +559,14 @@ function leaseViews(projectId: string): LeaseView[] {
     .all();
   const escrowByEnvironment = new Map<string, typeof leaseEscrow.$inferSelect>();
   for (const row of escrows) escrowByEnvironment.set(row.environmentId, row);
+  const retired = retiredEnvironmentIds(projectId);
   return db
     .select()
     .from(environmentLease)
     .where(eq(environmentLease.projectId, projectId))
     .orderBy(environmentLease.environmentId)
     .all()
+    .filter((row: typeof environmentLease.$inferSelect) => !retired.has(row.environmentId))
     .map((row: typeof environmentLease.$inferSelect) => {
       const machineId = environmentTarget(row.projectId, row.environmentId)?.machineId ?? null;
       // 只有当当前授权确实是这次挂靠（代次与存放者都对得上）时才投影，
@@ -729,7 +735,7 @@ export function getChatInfo(chatId: string, ctx: ProjectContext): ChatInfoView {
       and(
         eq(message.chatId, chatId),
         eq(message.historyRevision, chat.historyRevision ?? 0),
-        ne(message.senderKind, "assistant_work_input"),
+        publicMessageKindCondition(),
         visibleMessageCondition(chatId, chat.projectId, ctx),
       ),
     )

@@ -132,6 +132,9 @@ Machine 是远端 Worker，注册与连接是两件事：
 | `scripts/deploy/verify.sh <instance>` | 校验实例后置状态 |
 | `scripts/deploy/selftest.sh` | 在临时运行根目录里把上面整条链路跑一遍 |
 | `scripts/deploy/rehearse.sh` | 用本地裸远端演练首次部署、升级、回滚三条路径 |
+| `scripts/deploy/stage-update.sh <instance> <sha>` | 下载并构建远端提交到 `app.next`，不动在服务的 `app` |
+| `scripts/deploy/activate-update.sh <instance>` | 激活 `app.next`：备份、迁移、换目录、校验，失败回滚 |
+| `scripts/deploy/rehearse-update.sh` | 用本地裸远端演练下载、失败回滚与激活 |
 | `scripts/deploy/reset-password.sh <实例>` | 为管理员生成 15 分钟有效的一次性密码重置链接，不依赖发信服务 |
 | `scripts/deploy/launchd.sh install\|uninstall\|status [实例]` | 用 launchd 托管实例：开机自启、崩溃重起 |
 | `scripts/deploy/serve.sh <实例>` | 前台跑实例，供 launchd 调用 |
@@ -163,6 +166,22 @@ bash scripts/deploy/promote.sh deploy/2026-11-01-1200
 判据是表名单而不是表数量（删一张又加一张在数量上看不出来）。确实要删的表，在被部署的那份代码里写进 `scripts/deploy/declared-drops.txt`，一行一个表名，跟声明它的那次迁移一起被评审；没申报就消失的表会让部署停在演练这一步。清单里已经不存在的表只提示「可以清理」，不算失败。
 
 第 6 步也是单向的。`rekey-short-ids.ts` 幂等，完成标记写进库（`__id_rekey_done`），第二次运行零变更；它在单个事务里改写 id 列与外键列、摘除并重建身份不可变触发器、跑 `foreign_key_check`，失败整体回滚。文件系统阶段在数据库提交之后，中断时可单独重跑 `--fs` 续上（由库里的 `id_map` 驱动，不靠重算）。散文列 `message.body` 与 `turn_context.serialized_text` 里的旧 id 原样保留。
+
+## 自更新
+
+Management 页的更新栏目让已登录的 Human 在页面里检查、下载并激活远端主干的最新提交。它把 `promote.sh` 的步骤拆成两段，中间隔着一次人工确认，所以正在服务的进程不会在构建时被停掉。
+
+- 检查：应用内每小时一次，也响应页面上的「检查更新」。只读 `git ls-remote origin refs/heads/main`，与 `$SPROUT_RUNTIME_ROOT/<实例>/app` 的 `HEAD` 比较，结果写 `state/update/check.json`。缓存缺失或超过一小时时，下次访问或启动会自动补查。
+- 下载（`scripts/deploy/stage-update.sh <instance> <sha>`）：克隆到 `app.next`，装依赖、构建、在库副本上演练迁移。全程不碰正在服务的 `app` 与正式库，状态写 `state/update/stage.json`。
+- 立即更新（`scripts/deploy/activate-update.sh <instance>`）：页面确认后，先备份并停实例，用 `app.next` 迁移正式库并重写 id，再把 `app.next` 换成 `app`（旧目录留作 `app.prev`），启动并校验。任一步失败恢复备份、换回旧目录并重启旧版本，结果写 `state/update/last.json`。
+
+下载与立即更新由应用通过 `systemd-run --user` 派发到独立的临时 unit 执行。停实例会停掉应用的整个 cgroup，同 cgroup 的更新进程会被一起停掉；独立 unit 才能活到切换完成。没有 systemd 的平台退回独立会话的分离进程。
+
+重启时的行为：
+
+- 重启会中断正在运行的 Agent run，重启后这些 run 记为已中断（`host_interrupted`），不会自动续跑，需要重新发送。确认弹窗会先列出受影响的 run 标题。
+- `queued` 且带待发消息的 run 会在重启后继续调度。
+- 自更新只换 Web 实例的代码；Worker 仍按上面的 `scripts/worker/package.sh` 与 `worker.sh prepare <instance> <tag>` 手动跟版。
 
 ## 演练
 
@@ -283,4 +302,5 @@ bash scripts/verify/deploy-leaks.sh     # 隐私数据不进仓库
 bash scripts/verify/worker-artifact.sh  # 源码安装构建后运行期只要 node
 bash scripts/deploy/selftest.sh         # 脚本链路自检
 bash scripts/verify/deploy-selftest.sh  # 上面的门禁入口
+bash scripts/verify/deploy-update.sh    # 自更新下载、失败回滚与激活演练
 ```

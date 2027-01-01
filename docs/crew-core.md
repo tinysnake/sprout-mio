@@ -95,7 +95,7 @@ Crew 是 Project 内的多人协作 Chat，取代旧的 Group 与 Public Channel
 - 投递把结果 prompt 写进子对话，并用 `delegation_prompt_for_chat_id` 指向直接父会话（顶级委派为 Crew，嵌套委派为上级委派）；父会话的 run 通过该别名消费，所以主时间线没有 worker 原文或结果摘要消息。父会话空闲时创建下一轮，正在运行时附加到当前 run。
 - 同一 lead、同一 epoch 的多个 pending 结果合并为一条 prompt，批量上限 32 KiB，超出的留到下一批。ack 由宿主在 admit 后统一标记；未 ack 的 bound 记录保留诊断。
 - `sprout_delegation_cancel` 取消单个委派并中止 worker run；Crew 停止时取消所有未结委派。完成、失败、取消使用终态 CAS，迟到结果不能覆盖新 attempt；失败后重试会创建新的子对话与 attempt。
-- scheduler 每轮先 `reconcileDelegations`：worker run 已 failed/interrupted/aborted 但委派仍在 running 时，补发 interrupted 失败事件；随后 `deliverPendingDelegations` 投递。这个兜底不依赖 worker 主动报告。
+- scheduler 每轮先 `reconcileDelegations`：worker run 已 failed/interrupted/aborted 但委派仍在 running 时，补发 interrupted 失败事件；worker run 已 completed 但 worker 未调用 complete/block 时，补发 `completed_without_report` 完成事件并提示 lead 查看委派对话。run 终态会立即唤醒 scheduler 执行该收尾，心跳兜底；不依赖 worker 主动报告。随后 `deliverPendingDelegations` 投递。
 - 委派不自动承接或完成 Task；Task 责任仍按 Crew lead 与 DM Agent 的现有规则判断。
 
 

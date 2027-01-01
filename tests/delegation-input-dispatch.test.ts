@@ -47,7 +47,9 @@ it("dispatches a crew-resource lead input that has no delegation delivery row", 
     ctx,
   );
   sqlite
-    .prepare("UPDATE message SET sender_kind='agent', delegation_prompt_for_chat_id=? WHERE id=?")
+    .prepare(
+      "UPDATE message SET sender_kind='crew_resource_event', delegation_prompt_for_chat_id=? WHERE id=?",
+    )
     .run(leadChat.chat.id, message.id);
   const instance = chats.ensureInstance(leadChat.chat.id, lead.id, ctx);
   const runId = runs.attachDelegationInput(message.id, leadChat.chat.id, instance.id, project.id);
@@ -71,7 +73,11 @@ it("dispatches a crew-resource lead input that has no delegation delivery row", 
     .split("\n")
     .map((line) => JSON.parse(line) as PiHostCommand);
   expect(wire.find((command) => command.type === "prompt")?.messageId).toBe(message.id);
-  expect(
-    runs.listAgentRunInputs(runId, ctx).find((input) => input.messageId === message.id),
-  ).toMatchObject({ disposition: "delivered" });
+  const delivered = sqlite
+    .prepare("SELECT disposition FROM agent_run_input WHERE run_id=? AND message_id=?")
+    .get(runId, message.id) as { disposition: string } | undefined;
+  expect(delivered).toEqual({ disposition: "delivered" });
+  expect(runs.listAgentRunInputs(runId, ctx).some((input) => input.messageId === message.id)).toBe(
+    false,
+  );
 });

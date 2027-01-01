@@ -60,7 +60,7 @@ import { readChatEffectiveMembers } from "../domain/chat-members";
 import { leaseTimeoutFacts, projectLeaseTimeouts } from "../domain/lease-timeout";
 import type { MachineContext } from "../domain/machine";
 import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } from "./membership";
-import { environmentTarget } from "./environment-target";
+import { environmentTarget, retiredEnvironmentIds } from "./environment-target";
 import {
   createWorkspaceEnvironment,
   ensureLocalEnvironment,
@@ -1220,6 +1220,7 @@ export function releaseWorkspaceTarget(key: LeaseKey, now: Date): void {
 
 /** Workspace discovery facts; caller decides which actor may see them. */
 export function listWorkspaceFacts(projectId: string): LeaseListResult {
+  const retired = retiredEnvironmentIds(projectId);
   const bindings = db
     .select()
     .from(projectEnvironment)
@@ -1252,7 +1253,12 @@ export function listWorkspaceFacts(projectId: string): LeaseListResult {
       resourceState: resource?.state ?? null,
     };
   });
-  return { projectId, workspaces };
+  return {
+    projectId,
+    workspaces: workspaces.filter(
+      (workspace: LeaseListResult["workspaces"][number]) => !retired.has(workspace.environmentId),
+    ),
+  };
 }
 
 /** Counts held/fencing workspaces in the project; a new hold beyond the limit is rejected. */

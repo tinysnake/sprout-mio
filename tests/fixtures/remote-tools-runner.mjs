@@ -290,7 +290,6 @@ try {
         endpoint: `http://127.0.0.1:${port}/api/remote/agent`,
         secret,
         projectId,
-        expiresAt: "2099-01-01T00:00:00.000Z",
       },
     })}\n`,
   );

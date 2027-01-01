@@ -221,7 +221,7 @@ try {
   const machine = createMachine({ name: 'Task lease facts' }, machineCtx)
   saveProjectMachineBinding({ machineId: machine.detail.machine.id, projectId, description: '独立事实', expectedRevision: null }, machineCtx)
   const grantId = newId(ID_PREFIXES.remoteToolGrant)
-  sqlite.prepare('insert into remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) values (?,?,?,?,?,?,?,?,?)').run(grantId, hashCredential(randomBytes(32).toString('base64url')), ctx.userId, projectId, dm.chat.id, dm.instance.id, run.id, Date.now(), Date.now()+3600000)
+  sqlite.prepare('insert into remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) values (?,?,?,?,?,?,?,?)').run(grantId, hashCredential(randomBytes(32).toString('base64url')), ctx.userId, projectId, dm.chat.id, dm.instance.id, run.id, Date.now())
   acquireLease({ projectId, environmentId: remoteEnvironmentId(projectId, machine.detail.machine.id), action: 'acquire', requestId: ctx.requestId, expectedGeneration: 0 }, { ...ctx, projectId, chatId: dm.chat.id, instanceId: dm.instance.id, runId: run.id, grantId, bootId: boot.id, now: new Date() })
   await page.getByRole('button', { name: '完成 Task', exact: true }).click()
   await until(async () => row(taskId).status === 'finished', 'finished row')

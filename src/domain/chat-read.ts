@@ -6,6 +6,7 @@ import { agentProfile, chat, message, user } from "../db/schema";
 import type { ProjectContext } from "./access";
 import { assertProjectAccess } from "./access";
 import { ChatError, getChat, visibleDelegationIdsForChat } from "./chat";
+import { HIDDEN_MESSAGE_SENDER_KINDS_SQL } from "./message-visibility";
 
 type SenderKind = (typeof message.$inferSelect)["senderKind"];
 
@@ -54,7 +55,7 @@ function countUnread(
         WHERE m.chat_id = ?
           AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id)
           AND ${predicate.clause}
-          AND m.sender_kind <> 'assistant_work_input'
+          AND m.sender_kind NOT IN (${HIDDEN_MESSAGE_SENDER_KINDS_SQL})
           AND m.sender_id <> ?
           AND m.rowid > COALESCE((
                 SELECT cursor.rowid
@@ -82,7 +83,7 @@ function latestForeignMessage(
         WHERE m.chat_id = ?
           AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id)
           AND ${predicate.clause}
-          AND m.sender_kind <> 'assistant_work_input'
+          AND m.sender_kind NOT IN (${HIDDEN_MESSAGE_SENDER_KINDS_SQL})
           AND m.sender_id <> ?
         ORDER BY m.rowid DESC
         LIMIT 1`,
@@ -172,7 +173,7 @@ export function markChatRead(
   const predicate = visibleMessagePredicate(visibleDelegationIds);
   const target = sqlite
     .prepare(
-      `SELECT rowid AS cursor FROM message m WHERE m.id = ? AND m.chat_id = ? AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id) AND ${predicate.clause} AND m.sender_kind <> 'assistant_work_input'`,
+      `SELECT rowid AS cursor FROM message m WHERE m.id = ? AND m.chat_id = ? AND m.history_revision = (SELECT history_revision FROM chat WHERE id = m.chat_id) AND ${predicate.clause} AND m.sender_kind NOT IN (${HIDDEN_MESSAGE_SENDER_KINDS_SQL})`,
     )
     .get(messageId, chatId, ...predicate.params) as CursorRow | undefined;
   if (!target) throw new ChatError("not_found", "消息不存在");

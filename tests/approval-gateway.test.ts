@@ -131,20 +131,12 @@ describe("approval_mutate remote gateway with real grant identity", () => {
     expect(created.body.data.anchorMessageId).toMatch(/^msg_/);
     expect(created.body.data.status).toBe("waiting");
 
-    // An active approval wait can outlive the original grant's 15-minute lifetime.
-    const shortExpiry = Date.now() + 5_000;
+    // Grant lifetime follows the live run, not a fixed wall-clock window.
     sqlite
-      .prepare("UPDATE remote_tool_grant SET expires_at = ? WHERE run_id = ?")
-      .run(shortExpiry, run.id);
+      .prepare("UPDATE remote_tool_grant SET issued_at = ? WHERE run_id = ?")
+      .run(Date.now() - 60 * 60_000, run.id);
     const waiting = await invoke({ projectId: project.id, cardId, action: "await", waitMs: 0 });
     expect(waiting.body.data).toMatchObject({ waiting: true, outcome: null });
-    const expiresAt = () =>
-      (
-        sqlite.prepare("SELECT expires_at FROM remote_tool_grant WHERE run_id = ?").get(run.id) as {
-          expires_at: number;
-        }
-      ).expires_at;
-    expect(expiresAt()).toBeGreaterThan(shortExpiry + 60_000);
 
     // real post-transaction await while Human submits; healthy original run receives tool result
     const pendingAwait = invoke({
@@ -193,17 +185,14 @@ describe("approval_mutate remote gateway with real grant identity", () => {
     const invalid = await invoke({ projectId: project.id, cardId, action: "get" }, "A".repeat(43));
     expect(invalid.status).toBe(401);
     expect(invalid.body.error.code).toBe("remote_grant_invalid");
-    const expired = Date.now() - 1;
-    sqlite
-      .prepare("UPDATE remote_tool_grant SET issued_at = ?, expires_at = ? WHERE run_id = ?")
-      .run(expired - 60_000, expired, run.id);
-    const expiredAwait = await invoke({
+    revokeRemoteToolGrant(activeRun.id, runtime);
+    const revokedAwait = await invoke({
       projectId: project.id,
       cardId,
       action: "await",
       waitMs: 0,
     });
-    expect(expiredAwait.status).toBe(401);
-    expect(expiresAt()).toBe(expired);
+    expect(revokedAwait.status).toBe(401);
+    expect(revokedAwait.body.error.code).toBe("remote_grant_invalid");
   });
 });

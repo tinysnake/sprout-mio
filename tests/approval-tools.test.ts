@@ -290,7 +290,6 @@ describe("approval tools through a real HTTP remote client", () => {
         endpoint: `http://127.0.0.1:${port}/api/remote/agent`,
         secret: "a".repeat(43),
         projectId,
-        expiresAt: "2026-12-22T00:15:00.000Z",
       });
       const tools = collect(client);
       const created = await tools.get("sprout_approval_create")!.execute("c-real-1", {

@@ -23,6 +23,7 @@ import type { ProjectContext } from "./access";
 import { assertProjectAccess } from "./access";
 import { getApprovalDashboard, isApprovalCardCurrent } from "./approval-card";
 import { isVisibleChatRow, listMessageWindow } from "./chat";
+import { isHiddenMessageSenderKind } from "./message-visibility";
 import { getProjectTasks, getTaskDetail } from "./task";
 import { AssistantError } from "./assistant-errors";
 
@@ -558,7 +559,7 @@ function messageItems(
     limit: LIMITS.messageDefault,
   });
   const items = window.messages
-    .filter((m) => m.senderKind !== ("assistant_work_input" as never))
+    .filter((m) => !isHiddenMessageSenderKind(m.senderKind))
     .map((m) => {
       const body = truncate(m.body, LIMITS.messageChars);
       let senderName: string | null = null;
@@ -574,8 +575,7 @@ function messageItems(
           db.select({ name: user.name }).from(user).where(eq(user.id, m.senderId)).get()?.name ??
           null;
       }
-      const senderKind =
-        m.senderKind === ("assistant_work_input" as never) ? "system_event" : m.senderKind;
+      const senderKind = m.senderKind;
       return {
         messageId: m.id,
         senderKind: senderKind as

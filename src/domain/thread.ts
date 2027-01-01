@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lte, ne, sql } from "drizzle-orm";
+import { and, asc, eq, isNull, lte, sql } from "drizzle-orm";
 import {
   CHAT_MESSAGE_PAGE_SIZE,
   type ChatDetail,
@@ -34,6 +34,7 @@ import {
 import { writeIdentity, type IdentityWriteHooks } from "./identity-write";
 import {
   isPublicMessageSenderKind,
+  publicMessageKindCondition,
   publicThreadAnchor,
   visibleMessageCondition,
 } from "./message-visibility";
@@ -117,7 +118,7 @@ export function createThread(
             eq(message.id, input.anchorMessageId),
             eq(message.chatId, parent.id),
             eq(message.historyRevision, parent.historyRevision ?? 0),
-            ne(message.senderKind, "assistant_work_input"),
+            publicMessageKindCondition(),
             visibleMessageCondition(parent.id, parent.projectId, ctx),
           ),
         )
@@ -295,7 +296,7 @@ export function readChat(input: ReadChatInput, ctx: ProjectContext): MessageWind
           eq(message.id, input.anchorMessageId),
           eq(message.chatId, row.id),
           eq(message.historyRevision, row.historyRevision),
-          ne(message.senderKind, "assistant_work_input"),
+          publicMessageKindCondition(),
           visibleMessageCondition(row.id, row.projectId, ctx),
         ),
       )

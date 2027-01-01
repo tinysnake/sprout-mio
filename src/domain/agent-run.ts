@@ -5,7 +5,7 @@ import { cancelInvalidAssistantInputs } from "./assistant";
 import { isAssistantWorkingDm, relayAssistantWork } from "./assistant-dispatch";
 import { enrollChatWatches } from "./assistant-interest";
 import { automationSourceFor } from "./automation-source";
-import { and, asc, desc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 import type {
   AgentRun,
   AgentRunInput,
@@ -19,6 +19,7 @@ import { AGENT_SIDE, sideForChatRun } from "../contracts/agent-execution";
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
 import { currentHistoryRevision } from "./chat-history";
+import { publicMessageKindCondition } from "./message-visibility";
 import { publishProjectChange } from "./change-feed";
 import {
   agentInstance,
@@ -233,7 +234,7 @@ export function listAgentRunInputs(id: string, ctx: ProjectContext): AgentRunInp
     .select({ input: agentRunInput })
     .from(agentRunInput)
     .innerJoin(message, eq(message.id, agentRunInput.messageId))
-    .where(and(eq(agentRunInput.runId, id), ne(message.senderKind, "assistant_work_input")))
+    .where(and(eq(agentRunInput.runId, id), publicMessageKindCondition()))
     .orderBy(asc(message.createdAt), asc(sql`${message}.rowid`))
     .all()
     .map(({ input }: { input: typeof agentRunInput.$inferSelect }) => ({
@@ -982,7 +983,8 @@ export function transitionAgentRun(
   // 由外层提交后的调用方清理；外层回滚时下一次收尾仍能取到历史。
   if (settledActivity && !sqlite.inTransaction) clearRunActivity(id);
   // Run 状态是页面最在意的那条变化：一次转移同时影响对话与 Project 的运行列表。
-  signalSchedulerChange();
+  // 终态还驱动委派收尾，立即唤醒 scheduler 而不是等心跳。
+  signalSchedulerChange(status !== "running");
   if (status === "failed" || status === "completed")
     handleRunOutcome(id, status, endedAt ?? new Date());
   publishProjectChange(run.projectId, run.chatId);
