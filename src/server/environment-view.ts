@@ -21,6 +21,7 @@ import {
   drainContainerTarget,
   releaseContainerTarget,
 } from "./container-provider";
+import { retiredEnvironmentIds } from "./environment-target";
 import { destroyLocalTarget, drainLocalTarget, releaseLocalTarget } from "./local-runtime";
 
 type Binding = typeof projectEnvironment.$inferSelect;
@@ -128,7 +129,10 @@ export function listProjectEnvironments(
   ctx: ProjectContext,
 ): ProjectEnvironmentView[] {
   assertProjectAccess(ctx, projectId);
-  return listBindings(projectId).map(({ binding, env }) => toView(binding, env));
+  const retired = retiredEnvironmentIds(projectId);
+  return listBindings(projectId)
+    .filter(({ binding }) => !retired.has(binding.environmentId))
+    .map(({ binding, env }) => toView(binding, env));
 }
 
 export function getProjectEnvironment(

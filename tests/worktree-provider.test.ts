@@ -17,8 +17,10 @@ const { migrateDatabase } = await import("../src/db/migrate");
 const { hashCredential } = await import("../src/domain/machine");
 const { createWorkspaceEnvironment } = await import("../src/domain/environment");
 const { updateProjectProfile } = await import("../src/domain/project-config");
-const { acquireLease, getLease, releaseLease } = await import("../src/server/lease");
+const { acquireLease, getLease, listWorkspaceFacts, releaseLease } =
+  await import("../src/server/lease");
 const { environmentHealth, destroyLocalTarget } = await import("../src/server/local-runtime");
+const { listProjectEnvironments } = await import("../src/server/environment-view");
 const { getExecution, requestExecution } = await import("../src/server/remote");
 const { worktreeHealthState, releaseWorktree, worktreeProjectRoot, worktreeRootFor } =
   await import("../src/server/worktree-provider");
@@ -549,4 +551,36 @@ test("release keeps the worktree and explicit destroy removes it while preservin
     ) === "",
     "移除 worktree 后分支引用仍在",
   );
+});
+
+test("a destroyed workspace is hidden from lists and comes back on the next acquire", () => {
+  const seedValue = seed("worktree-retired");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const afterRelease = release(target, generation);
+  const listed = () =>
+    listWorkspaceFacts(target.projectId).workspaces.map((workspace) => workspace.environmentId);
+  assert.deepEqual(listed(), [target.environmentId], "retained 工作空间仍然列出");
+  assert.equal(
+    listProjectEnvironments(target.projectId, {
+      userId: "owner",
+      requestId: newId(ID_PREFIXES.request),
+    }).length,
+    1,
+  );
+
+  destroyLocalTarget(target, now);
+  assert.deepEqual(listed(), [], "已销毁的绑定不再出现在工作空间列表");
+  assert.deepEqual(
+    listProjectEnvironments(target.projectId, {
+      userId: "owner",
+      requestId: newId(ID_PREFIXES.request),
+    }),
+    [],
+    "设置页的列表同样隐藏已销毁的绑定",
+  );
+
+  const again = acquire(target, afterRelease);
+  assert.deepEqual(listed(), [target.environmentId], "同一 handle 重新 acquire 后回到列表");
+  release(target, again);
 });
