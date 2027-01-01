@@ -15,7 +15,7 @@ export const assert: typeof nodeAssert = new Proxy(nodeAssert, {
       : value;
   },
 });
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { ID_PREFIXES, newId } from "../../src/contracts/ids";
 import { remoteEnvironmentId } from "../../src/contracts/environment";
 import { db, sqlite } from "../../src/db";
@@ -23,13 +23,19 @@ import { migrateDatabase } from "../../src/db/migrate";
 import {
   agentRun,
   chat,
+  chatMember,
   leaseAuthorization,
   leaseMutation,
   environmentLease,
   task,
 } from "../../src/db/schema";
 import { addProjectMember, createAgentProfile, getAgentProfile } from "../../src/domain/agent";
-import { createDirectChat, ensureInstance } from "../../src/domain/chat";
+import {
+  createDirectChat,
+  ensureInstance,
+  ensureProjectCrew,
+  initializeCrewLead,
+} from "../../src/domain/chat";
 
 import { mutateTask } from "../../src/domain/task";
 import { createProject } from "../../src/domain/project";
@@ -48,6 +54,13 @@ export function setup() {
   const ctx = { userId, requestId: newId(ID_PREFIXES.request) };
   const project = createProject({ name: "P6c" }, ctx);
   const assistant = getAgentProfile(project.leadProfileId!, ctx);
+  // 新建 Crew 不再随 Project 出生：默认 Crew（channel）显式建一次，lead 仍是项目小助理。
+  const channelId = ensureProjectCrew(project.id);
+  db.insert(chatMember)
+    .values({ chatId: channelId, memberKind: "agent", memberId: assistant.id })
+    .onConflictDoNothing()
+    .run();
+  initializeCrewLead(channelId, assistant.id);
   const agent = createAgentProfile({ name: "Leaving", persona: "", harness: "pi" }, ctx);
   addProjectMember(project.id, agent.id, ctx);
   const dm = createDirectChat(project.id, agent.id, ctx);
@@ -66,11 +79,7 @@ export function setup() {
   );
   db.update(chat).set({ leadProfileId: assistant.id }).where(eq(chat.id, group.id)).run();
   const instance = ensureInstance(group.id, agent.id, ctx);
-  const channel = db
-    .select()
-    .from(chat)
-    .where(and(eq(chat.projectId, project.id), eq(chat.kind, "crew")))
-    .get()!;
+  const channel = db.select().from(chat).where(eq(chat.id, channelId)).get()!;
   sqlite
     .prepare(
       "INSERT OR IGNORE INTO chat_member(chat_id,member_kind,member_id,added_at) VALUES (?,'agent',?,?)",

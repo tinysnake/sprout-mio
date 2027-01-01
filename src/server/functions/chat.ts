@@ -3,8 +3,10 @@ import { getRequestHeaders } from "@tanstack/react-start/server";
 import { z } from "zod";
 import {
   addCrewMemberInput,
+  archiveCrewInput,
   chatIdInput,
   clearChatTitleInput,
+  createCrewInput,
   createThreadInput,
   readChatInput,
   createDirectChatInput,
@@ -511,4 +513,42 @@ export const setCrewLeadFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)
   .handler(async ({ data }) =>
     setCrewLeadBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
+
+/** 新建 Crew：创建者判定、lead 资格与建群写入都在领域层一次完成。 */
+export async function createCrewBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ChatResult<Chat>> {
+  return chatBoundary<Chat>(headers, requestId, (deps, context) => {
+    const parsed = createCrewInput.safeParse(raw);
+    if (!parsed.success) return invalidInput(parsed.error, requestId);
+    return ok(deps.createCrew(parsed.data, context), requestId);
+  });
+}
+
+/** 归档 Crew：阻塞（活动 run / 未结委派 / 资源责任）由领域层以结构化错误透出。 */
+export async function archiveCrewBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ChatResult<Chat>> {
+  return chatBoundary<Chat>(headers, requestId, (deps, context) => {
+    const parsed = archiveCrewInput.safeParse(raw);
+    if (!parsed.success) return invalidInput(parsed.error, requestId);
+    return ok(deps.archiveCrew(parsed.data.chatId, context), requestId);
+  });
+}
+
+export const createCrewFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    createCrewBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
+
+export const archiveCrewFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    archiveCrewBoundary(data, getRequestHeaders(), getRequestContext().requestId),
   );

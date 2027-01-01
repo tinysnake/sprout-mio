@@ -342,7 +342,14 @@ export function ChatListPanel({
               const approvalUnreadCount = approvalUnread.get(chat.id) ?? 0;
               // 最近活动取 Chat 更新与最新 run 时间的较晚者，不等于右栏的最后消息时间。
               const shownAt = latestActivityAt(chat.updatedAt, aggregate?.latestRunAt);
-              const kindLabel = chat.kind === "crew" ? "Crew" : chatSubtitleLabel(chat, agentName);
+              // 同一 Project 可以有多条 Crew：只写 "Crew" 分不出来，副行补上 lead 名。
+              const leadName = chat.leadProfileId ? names.get(chat.leadProfileId) : undefined;
+              const kindLabel =
+                chat.kind === "crew"
+                  ? leadName
+                    ? `Crew · lead ${leadName}`
+                    : "Crew"
+                  : chatSubtitleLabel(chat, agentName);
               const subtitle =
                 !selected && aggregate?.activeRunIds.length
                   ? `${kindLabel} · ${aggregate.activeRunIds.length} 个活动 run`

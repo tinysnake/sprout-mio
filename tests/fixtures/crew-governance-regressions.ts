@@ -29,9 +29,21 @@ for (const id of [ctx.userId, "crew-other"])
       "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES (?,?,?,0,1,1)",
     )
     .run(id, id, `${id}@test.example`);
+/** 新建 Crew 不再随 Project 出生：用例需要默认 Crew 时显式建一条，并把小助理写成 lead。 */
+function defaultCrew(projectId: string, leadProfileId: string): string {
+  const crewId = chats.ensureProjectCrew(projectId);
+  db.insert(s.chatMember)
+    .values({ chatId: crewId, memberKind: "agent", memberId: leadProfileId })
+    .onConflictDoNothing()
+    .run();
+  chats.initializeCrewLead(crewId, leadProfileId);
+  return crewId;
+}
+
 function fixture() {
   const project = createProject({ name: "Crew" }, ctx);
   const leadId = project.leadProfileId!;
+  defaultCrew(project.id, leadId);
   const worker = agents.createAgentProfile(
     { name: `Worker ${project.id}`, persona: "", harness: "pi" },
     ctx,
@@ -193,6 +205,7 @@ describe("CR1 Crew governance regressions", () => {
 
     const project = createProject({ name: "Assistant lead" }, ctx);
     const assistantId = project.leadProfileId!;
+    defaultCrew(project.id, assistantId);
     expect(
       db.select().from(s.agentProfile).where(eq(s.agentProfile.id, assistantId)).get(),
     ).toMatchObject({
@@ -225,6 +238,7 @@ describe("CR1 Crew governance regressions", () => {
   it("adds ordinary Project Agents to the Crew only through explicit Crew membership", () => {
     const project = createProject({ name: "Explicit Crew membership" }, ctx);
     const assistantId = project.leadProfileId!;
+    defaultCrew(project.id, assistantId);
     const worker = agents.createAgentProfile({ name: `Ordinary ${project.id}` }, ctx);
     agents.addProjectMember(project.id, worker.id, ctx);
     const row = db
@@ -505,6 +519,7 @@ describe("CR1 Crew governance regressions", () => {
     const ownerCtx = { userId: signed.userId, requestId: randomUUID() };
     const headers = signed.headers;
     const project = createProject({ name: "Boundary Crew" }, ownerCtx);
+    chats.ensureProjectCrew(project.id);
     const row = db.select().from(s.chat).where(eq(s.chat.projectId, project.id)).get()!;
     const input = { chatId: row.id, mode: "stopped", expectedRevision: row.governanceRevision };
     expect(await setCrewModeBoundary(input, new Headers(), ownerCtx.requestId)).toMatchObject({

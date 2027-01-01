@@ -158,6 +158,18 @@ export const setCrewModeInput = z.object({
 });
 export type SetCrewModeInput = z.infer<typeof setCrewModeInput>;
 
+/** 新建 Crew：只有 Project 创建者能建，lead 必须已是本 Project 的 Agent 成员（不限 purpose）。 */
+export const createCrewInput = z.object({
+  projectId,
+  title: chatTitle,
+  leadProfileId: agentProfileIdSchema,
+});
+export type CreateCrewInput = z.infer<typeof createCrewInput>;
+
+/** 归档 Crew：只带目标对话；创建者判定与阻塞检查都在领域层。 */
+export const archiveCrewInput = z.object({ chatId });
+export type ArchiveCrewInput = z.infer<typeof archiveCrewInput>;
+
 /**
  * 会话的展示标题：人工标题优先，缺省回落到参与分身名。
  * 纯规则只放一处，读模型与页面引用同一份回落链，不各写一套。

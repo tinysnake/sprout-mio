@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import type { FormEvent } from "react";
-import { Link } from "@tanstack/react-router";
+import { Link, useRouter } from "@tanstack/react-router";
 import { ArrowLeft, ChevronRight, PanelRightClose, ShieldCheck } from "lucide-react";
 import { agentDetailFromChat } from "../agent/agent-detail-search";
 import { chatTimeLabel } from "./format";
@@ -15,8 +15,10 @@ import { ID_PREFIXES, newId } from "../../contracts/ids";
 import { toAppError } from "../../contracts/result";
 import {
   addCrewMemberFn,
+  archiveCrewFn,
   clearChatTitleFn,
   removeCrewMemberFn,
+  setCrewLeadFn,
   updateChatTitleFn,
 } from "../../server/functions/chat";
 import { Button } from "../ui/button";
@@ -36,6 +38,7 @@ import { ChatActivityFacts } from "../info-hub/chat-activity";
 import { visibleLeases } from "../machine/lease-view";
 import { TaskAssociations } from "../tasks/task-associations";
 import { governanceNote } from "./chat-governance";
+import { MemberRemovalBlockers } from "../project/member-removal-blockers";
 import type { ChatMachineFacts } from "./chat-loader";
 import { LeaseOverview } from "../machine/lease-panel";
 
@@ -331,6 +334,42 @@ export function ChatDetails({
               )}
             </div>
           </details>
+        )}
+        {/* 多 Crew 并存后，改任 lead 与归档是 Crew 自己的治理动作，单独成段。 */}
+        {chat.kind === "crew" && (
+          <section
+            data-testid="chat-details-crew"
+            className="space-y-3 border-b border-border px-5 py-4"
+          >
+            <h3 className="text-xs font-medium">Crew 治理</h3>
+            {governance.canChangeLead ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <LeadChangeDialog
+                  chatId={chat.id}
+                  revision={chat.governanceRevision}
+                  currentLeadProfileId={chat.leadProfileId}
+                  agents={currentMembers
+                    .filter((member) => member.memberKind === "agent")
+                    .map((member) => ({
+                      id: member.memberId,
+                      name:
+                        names.get(memberKey(member)) ??
+                        profileNames.get(member.memberId) ??
+                        "Agent",
+                    }))}
+                  onChanged={onChanged}
+                />
+                <ArchiveCrewButton projectId={projectId} chatId={chat.id} onArchived={onChanged} />
+              </div>
+            ) : (
+              <p
+                data-testid="chat-crew-note"
+                className="text-[10px] leading-5 text-muted-foreground"
+              >
+                {governance.readOnlyReason ?? "只有 Crew 的 Human owner 可以改任 lead 与归档。"}
+              </p>
+            )}
+          </section>
         )}
         {/* DM 保持 P4b 形状：没有独立成员治理，因此不渲染治理段。 */}
         {chat.kind !== "dm" && (
@@ -717,6 +756,199 @@ function RemoveMemberButton({
             onClick={() => void remove()}
           >
             移除
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/**
+ * 改任 lead：候选取当前 Crew 的 Agent 成员。
+ * 失败不吞成一句通用错误：领域层抛出的成员移除 blocker（活动 run / 租约 / 负责人职责 /
+ * DM 已分配 Task）原样列出，资源责任那一档则保留领域层给出的具体文案。
+ */
+function LeadChangeDialog({
+  chatId,
+  revision,
+  currentLeadProfileId,
+  agents,
+  onChanged,
+}: {
+  chatId: string;
+  revision: number;
+  currentLeadProfileId?: string;
+  agents: { id: string; name: string }[];
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [selected, setSelected] = useState(currentLeadProfileId ?? agents[0]?.id ?? "");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!selected || pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await setCrewLeadFn({
+        data: { chatId, leadProfileId: selected, expectedRevision: revision },
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setOpen(false);
+      onChanged();
+    } catch (cause) {
+      setError(toAppError(cause, newId(ID_PREFIXES.request)));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (pending) return;
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
+      <DialogTrigger
+        data-testid="crew-lead-change"
+        data-governance-action="lead_change"
+        render={<Button type="button" variant="secondary" size="sm" />}
+      >
+        改任 lead
+      </DialogTrigger>
+      <DialogContent data-testid="crew-lead-dialog">
+        <DialogHeader>
+          <DialogTitle>改任 lead</DialogTitle>
+          <DialogDescription>
+            只能从当前 Crew 的 Agent 成员中选择。改任会推进 crew epoch，旧委派与资源授权随之失效。
+          </DialogDescription>
+        </DialogHeader>
+        <form onSubmit={submit} className="space-y-4">
+          {agents.length === 0 ? (
+            <p className="text-[11px] text-muted-foreground">这个 Crew 还没有 Agent 成员。</p>
+          ) : (
+            <select
+              data-testid="crew-lead-select"
+              value={selected}
+              onChange={(event) => setSelected(event.target.value)}
+              className="min-h-8.5 w-full rounded-control border border-input bg-background px-2.5 text-xs"
+            >
+              {agents.map((agent) => (
+                <option key={agent.id} value={agent.id}>
+                  {agent.name}
+                  {agent.id === currentLeadProfileId ? "（当前 lead）" : ""}
+                </option>
+              ))}
+            </select>
+          )}
+          {error &&
+            (error.code === "project_member_removal_blocked" ? (
+              <div className="space-y-2">
+                <p className="text-xs leading-6">换下当前 lead 前，先处理以下事项：</p>
+                <MemberRemovalBlockers details={error.details} />
+              </div>
+            ) : (
+              <ChatErrorNotice error={error} testId="crew-lead-error" />
+            ))}
+          <div className="flex justify-end">
+            <Button type="submit" data-testid="crew-lead-submit" loading={pending}>
+              改任
+            </Button>
+          </div>
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 归档 Crew：二次确认后调领域层；阻塞（活动 run / 未结委派 / 资源责任）按领域文案展示。 */
+function ArchiveCrewButton({
+  projectId,
+  chatId,
+  onArchived,
+}: {
+  projectId: string;
+  chatId: string;
+  onArchived: () => void;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+
+  async function archive() {
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await archiveCrewFn({ data: { chatId } });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setOpen(false);
+      onArchived();
+      await router.navigate({
+        to: "/projects/$projectId/chats",
+        params: { projectId },
+        search: (previous) => previous,
+      });
+    } catch (cause) {
+      setError(toAppError(cause, newId(ID_PREFIXES.request)));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (pending) return;
+        setOpen(next);
+        if (!next) setError(null);
+      }}
+    >
+      <DialogTrigger
+        data-testid="crew-archive"
+        data-governance-action="crew_archive"
+        render={<Button type="button" variant="ghost" size="sm" />}
+      >
+        归档 Crew
+      </DialogTrigger>
+      <DialogContent data-testid="crew-archive-dialog">
+        <DialogHeader>
+          <DialogTitle>归档 Crew</DialogTitle>
+          <DialogDescription>
+            归档后这条 Crew 不再出现在聊天列表，也不再接收新消息；历史消息保留。
+          </DialogDescription>
+        </DialogHeader>
+        {error && <ChatErrorNotice error={error} testId="crew-archive-error" />}
+        <div className="flex justify-end gap-2">
+          <Button
+            type="button"
+            variant="ghost"
+            data-testid="crew-archive-cancel"
+            disabled={pending}
+            onClick={() => setOpen(false)}
+          >
+            取消
+          </Button>
+          <Button
+            type="button"
+            data-testid="crew-archive-confirm"
+            loading={pending}
+            onClick={() => void archive()}
+          >
+            归档
           </Button>
         </div>
       </DialogContent>
