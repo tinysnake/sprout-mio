@@ -75,6 +75,7 @@ export const LOCAL_GATES = Object.freeze({
   "p8a-lease-integration": "真实 POSIX Worker、已安装 Pi SDK 与生产 HTTP 的挂靠/撤销链路",
   "z3-mcp-acceptance": "内嵌真实 Pi MCP 验收及历史证据校验（含 y2 真实 POSIX Worker）",
   "deploy-rehearse": "本机端口与 pnpm 构建：首次部署、升级、回滚演练",
+  "deploy-update": "本机端口与 pnpm 构建：下载、激活、失败回滚的自更新演练",
 });
 
 export function validateGateTargets(root) {

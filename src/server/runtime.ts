@@ -328,6 +328,8 @@ async function initializeRuntime() {
     const { createChatCommandScheduler } = await import("./chat-command-scheduler");
     state.chatCommand = createChatCommandScheduler();
     state.chatCommand.start();
+    const { startUpdateScheduler } = await import("./update");
+    startUpdateScheduler();
     const { startChannelRuntimes } = await import("./channel-runtime");
     await startChannelRuntimes();
     recordDiagnostic({
@@ -388,6 +390,8 @@ async function stopPiHostOnce(): Promise<void> {
   stopActiveProjectExtensionInstalls();
   state.sessionSummary?.stop();
   state.chatCommand?.stop();
+  const { stopUpdateScheduler } = await import("./update");
+  stopUpdateScheduler();
   state.cron?.stop();
   await state.assistant?.stop();
   state.scheduler?.stop();
