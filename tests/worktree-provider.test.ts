@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
@@ -25,6 +25,8 @@ const { getExecution, requestExecution } = await import("../src/server/remote");
 const { worktreeHealthState, releaseWorktree, worktreeProjectRoot, worktreeRootFor } =
   await import("../src/server/worktree-provider");
 const { gitBrokerLockPath } = await import("../src/server/git-broker");
+const { evaluateWorkspaceCleanliness, reconcileRetainedWorkspaces } =
+  await import("../src/server/workspace-retention");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
 
 migrateDatabase();
@@ -582,4 +584,113 @@ test("a destroyed workspace is hidden from lists and comes back on the next acqu
   const again = acquire(target, afterRelease);
   assert.deepEqual(listed(), [target.environmentId], "同一 handle 重新 acquire 后回到列表");
   release(target, again);
+});
+
+test("worktree cleanliness uses git reality: untracked, unique commits, detached, missing", () => {
+  const seedValue = seed("worktree-clean-check");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  const ref = () =>
+    JSON.parse(resource(target.environmentId).providerRef) as Record<string, unknown>;
+  assert.equal(evaluateWorkspaceCleanliness("worktree", ref()).state, "clean");
+
+  writeFileSync(join(root, "untracked.txt"), "x");
+  assert.deepEqual(evaluateWorkspaceCleanliness("worktree", ref()), {
+    state: "dirty",
+    reason: "working_tree_changes",
+  });
+  rmSync(join(root, "untracked.txt"));
+
+  const commonDir = execFileSync(
+    "git",
+    ["-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { encoding: "utf8" },
+  ).trim();
+  appendFileSync(join(commonDir, "info", "exclude"), "\nignored.txt\n");
+  writeFileSync(join(root, "ignored.txt"), "x");
+  assert.equal(
+    evaluateWorkspaceCleanliness("worktree", ref()).state,
+    "clean",
+    "ignored 不算 dirty",
+  );
+  rmSync(join(root, "ignored.txt"));
+
+  execFileSync(
+    "git",
+    [
+      "-C",
+      root,
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "user.name=T",
+      "commit",
+      "--allow-empty",
+      "-q",
+      "-m",
+      "unique",
+    ],
+    { encoding: "utf8" },
+  );
+  const unique = evaluateWorkspaceCleanliness("worktree", ref());
+  assert.equal(unique.state, "dirty");
+  assert.equal(unique.reason, "unique_commits");
+
+  execFileSync("git", ["-C", root, "reset", "--hard", "HEAD~1"], { stdio: "ignore" });
+  execFileSync("git", ["-C", root, "checkout", "-q", "--detach", "HEAD"], { stdio: "ignore" });
+  assert.equal(evaluateWorkspaceCleanliness("worktree", ref()).state, "unknown");
+  release(target, generation);
+
+  const missing = { ...ref(), realRoot: join(root, "missing-dir") };
+  assert.equal(evaluateWorkspaceCleanliness("worktree", missing).state, "unknown");
+});
+
+test("retained sweeper keeps one clean retained workspace per pool key and preserves dirty ones", () => {
+  const seedValue = seed("worktree-pool-sweep");
+  const a = seedValue.target;
+  const b = extraTarget(seedValue, "worktree-pool-b");
+  const c = extraTarget(seedValue, "worktree-pool-c");
+  const gA = acquire(a, 0);
+  const gB = acquire(b, 0);
+  const gC = acquire(c, 0);
+  writeFileSync(join(worktreeRootFor(c.projectId, c.environmentId), "dirty.txt"), "x");
+  release(a, gA);
+  release(b, gB);
+  release(c, gC);
+  const before = (id: string) => resource(id).state;
+  assert.equal(before(a.environmentId), "retained");
+  assert.equal(before(b.environmentId), "retained");
+  assert.equal(before(c.environmentId), "retained");
+
+  reconcileRetainedWorkspaces(now);
+  const states = [a, b].map((t) => before(t.environmentId)).sort();
+  assert.deepEqual(states, ["destroyed", "retained"], "两个 clean retained 只留一个");
+  assert.equal(before(c.environmentId), "retained", "dirty retained 不被销毁");
+  const events = sqlite
+    .prepare(
+      "SELECT count(*) AS n FROM diagnostic_event WHERE event='workspace.retained_pruned' AND project_id=?",
+    )
+    .get(seedValue.projectId) as { n: number };
+  assert.equal(events.n, 1);
+});
+
+test("acquire without an environmentId reuses a clean retained workspace", () => {
+  const seedValue = seed("worktree-pool-reuse");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const afterRelease = release(target, generation);
+  const next = acquireLease(
+    {
+      projectId: seedValue.projectId,
+      action: "acquire",
+      expectedGeneration: afterRelease,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    seedValue.ctx,
+  );
+  assert.equal(next.state, "completed");
+  assert.equal(next.environmentId, target.environmentId, "复用 clean retained handle");
+  assert.equal(resource(target.environmentId).state, "ready");
+  release(target, next.completedGeneration!);
 });

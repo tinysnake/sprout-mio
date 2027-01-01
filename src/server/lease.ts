@@ -61,6 +61,7 @@ import { leaseTimeoutFacts, projectLeaseTimeouts } from "../domain/lease-timeout
 import type { MachineContext } from "../domain/machine";
 import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } from "./membership";
 import { environmentTarget, retiredEnvironmentIds } from "./environment-target";
+import { findReusableRetainedWorkspace } from "./workspace-retention";
 import {
   createWorkspaceEnvironment,
   ensureLocalEnvironment,
@@ -1088,6 +1089,13 @@ function resolveAcquireWorkspace(
     } catch (error) {
       throw localLeaseError(error);
     }
+  }
+  if (
+    requested === undefined &&
+    (profile.environmentKind === "worktree" || profile.environmentKind === "container")
+  ) {
+    const reusable = findReusableRetainedWorkspace(input.projectId, profile.environmentKind);
+    if (reusable) return { projectId: input.projectId, environmentId: reusable };
   }
   try {
     const environmentId = createWorkspaceEnvironment({
