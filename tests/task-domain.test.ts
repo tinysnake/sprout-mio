@@ -554,7 +554,10 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
       "forbidden",
     );
     const unassigned = create();
-    const foreignLead = createAgentProfile({ name: "Foreign lead", persona: "", harness: "pi" }, ctx);
+    const foreignLead = createAgentProfile(
+      { name: "Foreign lead", persona: "", harness: "pi" },
+      ctx,
+    );
     addProjectMember(foreignProject.id, foreignLead.id, ctx);
     const foreignChat = createCrewChat(
       foreignProject.id,

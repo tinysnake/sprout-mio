@@ -184,12 +184,7 @@ describe("项目小助理负责人与协作", () => {
       crew.governanceRevision,
       humanActor,
     );
-    const reassigned = chats.setCrewLead(
-      crew.id,
-      lead,
-      withHelper.governanceRevision,
-      humanActor,
-    );
+    const reassigned = chats.setCrewLead(crew.id, lead, withHelper.governanceRevision, humanActor);
     expect(reassigned).toMatchObject({ leadProfileId: lead, crewEpoch: crew.crewEpoch + 1 });
     const removed = chats.removeCrewMember(
       crew.id,
