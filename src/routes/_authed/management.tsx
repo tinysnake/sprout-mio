@@ -32,7 +32,7 @@ type Summary = {
 };
 
 type UpdateBanner = {
-  state: "available" | "staged" | "staging" | "failed" | "check-failed";
+  state: "available" | "up-to-date" | "staged" | "staging" | "failed" | "check-failed";
   message: string;
 };
 
@@ -201,6 +201,8 @@ function Management() {
     };
   else if (update?.available && update.checkError)
     banner = { state: "check-failed", message: `检查更新失败：${update.checkError}` };
+  else if (update?.available)
+    banner = { state: "up-to-date", message: `已是最新版本 ${update.deployedSha ?? "未知"}` };
 
   const dotClass =
     banner?.state === "failed" || banner?.state === "check-failed"
@@ -246,7 +248,9 @@ function Management() {
             </span>
           </p>
           <div className="flex shrink-0 items-center gap-2">
-            {(banner.state === "available" || banner.state === "check-failed") && (
+            {(banner.state === "available" ||
+              banner.state === "up-to-date" ||
+              banner.state === "check-failed") && (
               <Button
                 variant="secondary"
                 loading={updateAction === "check"}
