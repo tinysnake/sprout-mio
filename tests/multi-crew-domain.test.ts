@@ -21,8 +21,12 @@ const { remoteEnvironmentId } = await import("../src/contracts/environment");
 const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
 const { requestCrewResource, approveCrewResource, releaseCrewResource } =
   await import("../src/domain/crew-resource");
-const { enqueueDelegationDelivery, deliverPendingDelegations } =
-  await import("../src/domain/delegation");
+const {
+  completeDelegation,
+  deliverPendingDelegations,
+  dispatchDelegation,
+  enqueueDelegationDelivery,
+} = await import("../src/domain/delegation");
 const { createProject } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember } = await import("../src/domain/agent");
 const { createCrewChat } = await import("./fixtures/crew-chat");
@@ -481,6 +485,93 @@ describe("同一 Project 的多条 Crew", () => {
       .filter((run: { instanceId: string }) => run.instanceId === oldInstance.id)
       .map((run: { id: string }) => run.id);
     expect(oldRunIds).toContain(oldRunId);
+    expect(
+      db.select().from(agentRunInput).where(inArray(agentRunInput.runId, oldRunIds)).all(),
+    ).toEqual([]);
+  });
+
+  it("l) 改任前派出、改任后结算的委派改投新 lead，旧 lead 不再收到", () => {
+    const leadL1 = newAgent("Lead L1");
+    const leadL2 = newAgent("Lead L2");
+    const workerL = newAgent("Worker L");
+    const target = crew("Crew L", [leadL1, leadL2, workerL]);
+    const { instance: oldInstance, runId: oldRunId } = runningLeadRun(
+      target.id,
+      leadL1,
+      "run_0e0e0e0e",
+    );
+
+    // 改任前用旧 lead 派出，委派停在 running：此刻还没有任何待投递行。
+    const dispatched = dispatchDelegation(
+      {
+        chatId: target.id,
+        workerProfileId: workerL.id,
+        request: "L 的委派",
+        clientRequestId: "l-delegation",
+      },
+      {
+        userId: uid,
+        requestId: "req_l_dispatch",
+        agent: { agentProfileId: leadL1.id, instanceId: oldInstance.id, runId: oldRunId },
+      },
+    );
+    expect(dispatched.status).toBe("running");
+    expect(
+      db
+        .select()
+        .from(delegationDelivery)
+        .where(eq(delegationDelivery.delegationId, dispatched.delegationId))
+        .all(),
+    ).toEqual([]);
+
+    const before = getChat(target.id, ctx);
+    const changed = setCrewLead(target.id, leadL2.id, before.governanceRevision, actor);
+    expect(changed.crewEpoch).toBe(before.crewEpoch + 1);
+
+    // 改任之后 worker 才结算：入队快照必须是新 lead + 新 epoch，否则会被判 lead_changed。
+    const workerInstance = instanceOf(dispatched.childChatId, workerL.id)!;
+    completeDelegation(
+      dispatched.delegationId,
+      { summary: "改任后才做完" },
+      {
+        userId: uid,
+        requestId: "req_l_complete",
+        agent: {
+          agentProfileId: workerL.id,
+          instanceId: workerInstance.id,
+          runId: "run_0f0f0f0f",
+        },
+      },
+    );
+
+    const delivered = db
+      .select()
+      .from(delegationDelivery)
+      .where(eq(delegationDelivery.delegationId, dispatched.delegationId))
+      .get()!;
+    expect(delivered.leadProfileId).toBe(leadL2.id);
+    expect(delivered.crewEpoch).toBe(changed.crewEpoch);
+    expect(delivered.state).toBe("bound");
+    expect(delivered.attentionReason).toBeNull();
+
+    const newLeadInstance = instanceOf(target.id, leadL2.id)!;
+    const newLeadRunIds = runsIn(target.id)
+      .filter((run: { instanceId: string }) => run.instanceId === newLeadInstance.id)
+      .map((run: { id: string }) => run.id);
+    expect(newLeadRunIds).toContain(delivered.runId);
+    expect(
+      db
+        .select()
+        .from(agentRunInput)
+        .where(inArray(agentRunInput.runId, newLeadRunIds))
+        .all()
+        .map((row: { messageId: string }) => row.messageId),
+    ).toEqual([delivered.messageId]);
+
+    const oldRunIds = runsIn(target.id)
+      .filter((run: { instanceId: string }) => run.instanceId === oldInstance.id)
+      .map((run: { id: string }) => run.id);
+    expect(oldRunIds).toEqual([oldRunId]);
     expect(
       db.select().from(agentRunInput).where(inArray(agentRunInput.runId, oldRunIds)).all(),
     ).toEqual([]);

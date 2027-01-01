@@ -392,18 +392,28 @@ export function dispatchDelegation(
 /**
  * Creates the lead-facing delivery for one terminal/blocked event. Delivery is separate from the
  * worker chat: the event snapshots the current lead and Crew epoch, and is revalidated before it
- * can create a lead run.
+ * can create a lead run. The snapshot comes from the current parent context, not from the dispatch
+ * snapshot on the delegation row, so a delegation dispatched before a lead handover still reaches
+ * the new lead when it settles afterwards. Top-level delegations take the root Crew's current
+ * `lead_profile_id`; a nested delegation keeps the dispatch lead (its direct parent is the upper
+ * delegation's worker) and only follows the root Crew's epoch. Missing parent context keeps the
+ * dispatch snapshot instead of failing the enqueue.
  */
 export function enqueueDelegationDelivery(delegationId: string, eventId: string): string {
   const row = readDelegationRow(delegationId);
+  const parent = resolveDelegationParentContext(row.parentCrewChatId);
+  const leadProfileId =
+    parent && parent.parentChat.kind === "crew"
+      ? parent.parentLeadProfileId
+      : row.dispatchLeadProfileId;
   const id = newId(ID_PREFIXES.delegationDelivery);
   db.insert(delegationDelivery)
     .values({
       id,
       delegationId,
       eventId,
-      leadProfileId: row.dispatchLeadProfileId,
-      crewEpoch: row.crewEpoch,
+      leadProfileId,
+      crewEpoch: parent ? parent.rootCrew.crewEpoch : row.crewEpoch,
       state: "pending",
     })
     .onConflictDoNothing()
@@ -715,7 +725,8 @@ function markAttention(deliveryId: string, reason: string): void {
 /**
  * 改任 lead 后把这条根 Crew 尚未投递的委派结果改投新 lead：delivery 行的 lead 与 epoch 一起改写；
  * 已经 bound 到旧 lead run 的行退回 pending（旧 lead 未 admit 的准入行一并撤销），attention 等终态
- * 不复活。delegation 行的 epoch 同步对齐，否则投递前复核仍会判 epoch_changed。
+ * 不复活。delegation 行的 epoch 一律与根 Crew 对齐（不依赖有没有待投递行），否则投递前复核
+ * 仍会判 epoch_changed：改任前派出、改任后结算的委派要到结算时才入队。
  * 嵌套委派的直接父 lead 是上级委派的 worker，所以只有顶级委派换成新 lead。
  */
 export function redirectCrewDelegationDeliveries(
@@ -757,12 +768,15 @@ export function redirectCrewDelegationDeliveries(
       })
       .where(eq(delegationDelivery.id, delivery.id))
       .run();
-    if (row.crewEpoch !== crewEpoch)
-      db.update(delegation)
-        .set({ crewEpoch, updatedAt: now })
-        .where(eq(delegation.id, row.id))
-        .run();
     redirected += 1;
+  }
+  for (const row of db
+    .select({ id: delegation.id, crewEpoch: delegation.crewEpoch })
+    .from(delegation)
+    .where(inArray(delegation.parentCrewChatId, crewChatIds))
+    .all()) {
+    if (row.crewEpoch === crewEpoch) continue;
+    db.update(delegation).set({ crewEpoch, updatedAt: now }).where(eq(delegation.id, row.id)).run();
   }
   return redirected;
 }

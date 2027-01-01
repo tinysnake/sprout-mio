@@ -43,7 +43,7 @@ Crew 是 Project 内的多人协作 Chat，取代旧的 Group 与 Public Channel
   - 只有 Project 创建者可以改任（治理能力 `lead_change`）；候选必须是这条 Crew 当前有效的 Agent 成员，否则返回 `not_found`。
   - 用 `governanceRevision` 做 CAS，并发修改返回 `conflict`，不写入。
   - 前一位 lead 仍有责任时拒绝并零写入：Crew 资源责任（请求、grant 或排空）抛 `conflict`（「Crew 资源请求、grant 或排空责任尚未结束」），该 Crew 名下的环境租约仍抛结构化 blocker `project_member_removal_blocked`（只剩 `leases` 一组）。活动 run 不再阻塞改任：换人后旧 run 继续执行，但已不是 lead，后续资源批准/撤销、委派与改任都会因 lead 或 epoch 不匹配被拒。未结委派本身也不阻塞改任。
-  - 成功后改写 `lead_profile_id`，同时 `crew_epoch + 1`、`governance_revision + 1`；并在同一事务里把这条根 Crew 尚未投递的委派结果（`delegation_delivery` 的 `pending`/`bound` 行，含沿 `parent_crew_chat_id` 归到同一根 Crew 的嵌套委派）改到新 lead 与新 `crew_epoch`，已 `attention`/`acknowledged` 的行不复活。
+  - 成功后改写 `lead_profile_id`，同时 `crew_epoch + 1`、`governance_revision + 1`；并在同一事务里把这条根 Crew 尚未投递的委派结果（`delegation_delivery` 的 `pending`/`bound` 行，含沿 `parent_crew_chat_id` 归到同一根 Crew 的嵌套委派）改到新 lead 与新 `crew_epoch`，已 `attention`/`acknowledged` 的行不复活；改任前派出、改任后结算的结果同样改投新 lead（入队时按当前父上下文取 lead 与根 Crew epoch）。
   - Project 移除某个 Agent 时，如果它是 Crew lead，系统在同一事务里选择另一位有效 Agent 成员接手；没有其他成员时 lead 置空，不重建 lead；两种情况都推进 `crew_epoch`。
 
 ## crew_epoch
@@ -91,7 +91,7 @@ Crew 是 Project 内的多人协作 Chat，取代旧的 Group 与 Public Channel
 - 所属会话右栏的「子会话」按存在性显示话题与委派，只列直接下级；委派按进行中优先展示，进行中显示最新 run 的 activity，非进行中只保留最近 24 小时并折叠超出首屏的条目。终态委派在直接父会话时间线写入一条 `delegation_event` 系统卡片，点击可回到子对话；卡片不进入 lead 输入，也不触发唤醒。
 - Human 的 Crew 消息仍然只进入 lead。worker 的进度只写子对话；`sprout_delegation_input` 可以由直接父会话的 lead/worker 或 Human 追加到运行中的 worker，不写 Crew 时间线。
 - worker 用 `sprout_delegation_complete` 提交摘要与可选 HTML artifact，或用 `sprout_delegation_block` 报告 `needs_input`、`resource_unavailable`、`out_of_scope`、`failed`。摘要上限 8 KiB；报告正文超过 200 字时应使用 artifact。
-- 每次结果写入 `delegation_event`（`delegation_id + revision + kind` 唯一），同一事务创建 pending delivery。delivery 快照直接父 lead 与根 Crew epoch，投递前重读直接父 lead、epoch 与停止状态；父委派已终态或不匹配时转 attention，不投给旧 lead。改任 lead 时尚未投递的行先改投新 lead（lead 与 epoch 一起改写，`bound` 行退回 `pending`），所以改任后仍能投递。
+- 每次结果写入 `delegation_event`（`delegation_id + revision + kind` 唯一），同一事务创建 pending delivery。delivery 快照直接父 lead 与根 Crew epoch，投递前重读直接父 lead、epoch 与停止状态；父委派已终态或不匹配时转 attention，不投给旧 lead。改任 lead 时尚未投递的行先改投新 lead（lead 与 epoch 一起改写，`bound` 行退回 `pending`），所以改任后仍能投递；改任前派出、改任后结算的结果同样改投新 lead。
 - 投递把结果 prompt 写进子对话，并用 `delegation_prompt_for_chat_id` 指向直接父会话（顶级委派为 Crew，嵌套委派为上级委派）；父会话的 run 通过该别名消费，所以主时间线没有 worker 原文或结果摘要消息。父会话空闲时创建下一轮，正在运行时附加到当前 run。
 - 同一 lead、同一 epoch 的多个 pending 结果合并为一条 prompt，批量上限 32 KiB，超出的留到下一批。ack 由宿主在 admit 后统一标记；未 ack 的 bound 记录保留诊断。
 - `sprout_delegation_cancel` 取消单个委派并中止 worker run；Crew 停止时取消所有未结委派。完成、失败、取消使用终态 CAS，迟到结果不能覆盖新 attempt；失败后重试会创建新的子对话与 attempt。
