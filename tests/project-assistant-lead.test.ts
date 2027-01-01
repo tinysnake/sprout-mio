@@ -101,7 +101,7 @@ describe("Project 小助理 Lead 领域约束", () => {
     expect(memberIds(second.id)).toEqual([second.leadProfileId]);
   });
 
-  it("账号 bootstrap 默认 Project 时默认 Agent 即固定小助理，并同时成为初始 Crew lead", async () => {
+  it("账号 bootstrap 默认 Project 时默认 Agent 即固定负责人，且不再自动建 Crew", async () => {
     const bootstrap = await import("../src/domain/bootstrap");
     sqlite
       .prepare(
@@ -120,10 +120,10 @@ describe("Project 小助理 Lead 领域约束", () => {
     });
     expect(profileRow(boot.agentProfileId)?.name).toBe(bootstrap.defaultProjectSeed.agentName);
     expect(memberIds(boot.projectId)).toEqual([boot.agentProfileId]);
-    const crew = sqlite
-      .prepare("select lead_profile_id from chat where project_id=? and kind='crew'")
-      .get(boot.projectId) as { lead_profile_id: string | null };
-    expect(crew.lead_profile_id).toBe(boot.agentProfileId);
+    // 新契约：bootstrap 只建 Project 与负责人，不再自动建 Crew；Crew lead 只在建群时显式指定。
+    expect(
+      count("select count(*) n from chat where project_id=? and kind='crew'", boot.projectId),
+    ).toBe(0);
   });
 
   it("创建中途失败时 Project、小助理 Profile 与成员关系一起回滚", () => {
@@ -197,11 +197,10 @@ describe("Project 小助理 Lead 领域约束", () => {
         project.id,
       ),
     ).toBe(0);
-    // 初始 Crew 由项目小助理负责。
-    const crew = sqlite
-      .prepare("select lead_profile_id from chat where project_id=? and kind='crew'")
-      .get(project.id) as { lead_profile_id: string | null };
-    expect(crew.lead_profile_id).toBe(lead);
+    // 新契约：createProject 不再自动建 Crew，Crew lead 与 Project 负责人无关。
+    expect(
+      count("select count(*) n from chat where project_id=? and kind='crew'", project.id),
+    ).toBe(0);
 
     // 普通移除旧 worker 不受 Lead 换任限制影响。
     removeProjectMember(project.id, secondWorker.id, owner);

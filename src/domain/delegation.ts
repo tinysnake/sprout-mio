@@ -185,8 +185,10 @@ export function dispatchDelegation(
         .from(agentProfile)
         .where(eq(agentProfile.id, input.workerProfileId))
         .get();
-      if (!worker || worker.purpose !== "worker" || worker.chatSideEnabled)
-        throw new DelegationError("invalid", "只能委派给普通 worker Agent");
+      // 小助理也可以是 Crew 成员，因此 assistant 与 worker 一样可接委派；聊天侧 Agent 仍不能接。
+      const delegable = worker && (worker.purpose === "worker" || worker.purpose === "assistant");
+      if (!worker || !delegable || (worker.purpose === "worker" && worker.chatSideEnabled))
+        throw new DelegationError("invalid", "只能委派给 worker 或 assistant Agent");
       if (input.workerProfileId === lead)
         throw new DelegationError("invalid", "lead 不能委派给自己");
       const workerMember = db
@@ -390,18 +392,28 @@ export function dispatchDelegation(
 /**
  * Creates the lead-facing delivery for one terminal/blocked event. Delivery is separate from the
  * worker chat: the event snapshots the current lead and Crew epoch, and is revalidated before it
- * can create a lead run.
+ * can create a lead run. The snapshot comes from the current parent context, not from the dispatch
+ * snapshot on the delegation row, so a delegation dispatched before a lead handover still reaches
+ * the new lead when it settles afterwards. Top-level delegations take the root Crew's current
+ * `lead_profile_id`; a nested delegation keeps the dispatch lead (its direct parent is the upper
+ * delegation's worker) and only follows the root Crew's epoch. Missing parent context keeps the
+ * dispatch snapshot instead of failing the enqueue.
  */
 export function enqueueDelegationDelivery(delegationId: string, eventId: string): string {
   const row = readDelegationRow(delegationId);
+  const parent = resolveDelegationParentContext(row.parentCrewChatId);
+  const leadProfileId =
+    parent && parent.parentChat.kind === "crew"
+      ? parent.parentLeadProfileId
+      : row.dispatchLeadProfileId;
   const id = newId(ID_PREFIXES.delegationDelivery);
   db.insert(delegationDelivery)
     .values({
       id,
       delegationId,
       eventId,
-      leadProfileId: row.dispatchLeadProfileId,
-      crewEpoch: row.crewEpoch,
+      leadProfileId,
+      crewEpoch: parent ? parent.rootCrew.crewEpoch : row.crewEpoch,
       state: "pending",
     })
     .onConflictDoNothing()
@@ -708,6 +720,65 @@ function markAttention(deliveryId: string, reason: string): void {
     })
     .where(eq(delegationDelivery.id, deliveryId))
     .run();
+}
+
+/**
+ * 改任 lead 后把这条根 Crew 尚未投递的委派结果改投新 lead：delivery 行的 lead 与 epoch 一起改写；
+ * 已经 bound 到旧 lead run 的行退回 pending（旧 lead 未 admit 的准入行一并撤销），attention 等终态
+ * 不复活。delegation 行的 epoch 一律与根 Crew 对齐（不依赖有没有待投递行），否则投递前复核
+ * 仍会判 epoch_changed：改任前派出、改任后结算的委派要到结算时才入队。
+ * 嵌套委派的直接父 lead 是上级委派的 worker，所以只有顶级委派换成新 lead。
+ */
+export function redirectCrewDelegationDeliveries(
+  crewChatId: string,
+  leadProfileId: string,
+  crewEpoch: number,
+): number {
+  const crewChatIds = [crewChatId];
+  for (let index = 0; index < crewChatIds.length; index += 1) {
+    const children = db
+      .select({ id: chat.id })
+      .from(chat)
+      .where(and(eq(chat.kind, "delegation"), eq(chat.parentCrewChatId, crewChatIds[index]!)))
+      .all();
+    for (const child of children) {
+      if (!crewChatIds.includes(child.id)) crewChatIds.push(child.id);
+    }
+  }
+  const undelivered = db
+    .select()
+    .from(delegationDelivery)
+    .where(inArray(delegationDelivery.state, ["pending", "bound"]))
+    .all();
+  const now = new Date();
+  let redirected = 0;
+  for (const delivery of undelivered) {
+    const row = db.select().from(delegation).where(eq(delegation.id, delivery.delegationId)).get();
+    if (!row || !crewChatIds.includes(row.parentCrewChatId)) continue;
+    if (delivery.runId && delivery.messageId) dropRunInput(delivery.runId, delivery.messageId);
+    db.update(delegationDelivery)
+      .set({
+        state: "pending",
+        leadProfileId: row.parentCrewChatId === crewChatId ? leadProfileId : delivery.leadProfileId,
+        crewEpoch,
+        runId: null,
+        messageId: null,
+        boundAt: null,
+        updatedAt: now,
+      })
+      .where(eq(delegationDelivery.id, delivery.id))
+      .run();
+    redirected += 1;
+  }
+  for (const row of db
+    .select({ id: delegation.id, crewEpoch: delegation.crewEpoch })
+    .from(delegation)
+    .where(inArray(delegation.parentCrewChatId, crewChatIds))
+    .all()) {
+    if (row.crewEpoch === crewEpoch) continue;
+    db.update(delegation).set({ crewEpoch, updatedAt: now }).where(eq(delegation.id, row.id)).run();
+  }
+  return redirected;
 }
 
 export function deliverDelegation(deliveryId: string): boolean {

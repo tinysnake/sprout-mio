@@ -23,6 +23,9 @@
 - `run-activity` 把一次 run 的工具调用归为一组；assistant 文本在运行中另行聚合成回复流，不占 `activity.entries`、也不再产生「中间说明」条目（历史上已落库的旧 assistant 条目原样保留）。运行中展开态第一块显示回复流（最多末 5 行，超出渐隐并带居中上箭头，点开弹窗看实时全文，默认跟随最新、上滚停跟随）；收起态按最近更新在回复流一行与最新工具活动摘要之间切换，回复流不计入「N 条」。run 结束弹窗不自动关闭并定格最终全文，状态或消息读取失败也不关闭弹窗；弹窗按 runId 定位最终消息，并发 run 中也不借用其他 run 的消息，拿到最终消息 ID 后按 ID 等待正文到达，查询失败或 run 尚未终态时保留重试资格，只有服务端确认终态且没有最终消息时才缓存空值；工具记录随 run 收尾写入 `agent_run.activity`，永久挂在它产出回复的消息底部，随时可回看；活动与状态分开，不改写 running/completed/failed 等状态。最终 Chat 消息正文以聚合回复流为唯一来源（runner 文本仅兜底），仍由 run 收尾单独发到 Chat；无工具活动且无历史旧条目的 run 不渲染活动组。
 - `agent-mention-text` Agent 消息里的 `@` 只作展示与记录，不启动其他 Agent，不产生级联唤醒；Crew 内 worker 由 lead 显式委派（CR2）。
 - `crew-run-status` Crew 里按 Agent 分行展示活动 run：每行是分身名、状态和独立停止按钮，活动记录挂在所属行内；DM 保持单行状态与输入区总停止。页头徽标跟随仍在运行的 run，不因后创建的 run 先结束而误报完成。
+- `crew-create` 只有 Project 创建者能新建 Crew：名称与 lead 必填，lead 候选只来自本 Project 的 Agent 成员（`crew-title-input`、`crew-lead-select`）；建好后成员只有创建者与 lead。
+- `crew-lead-change` 创建者在右栏改任 lead（`crew-lead-change`、`crew-lead-dialog`、`crew-lead-select`、`crew-lead-submit`）；资源责任或租约未清时拒绝并零写入；活动 run 与未结委派不再阻塞改任（旧 run 失去 lead 能力，在途委派结果改投新 lead）。
+- `crew-archive` 创建者归档 Crew（`crew-archive`、`crew-archive-dialog`、`crew-archive-confirm`）；归档后从项目对话列表消失且不再接收新消息，责任未清时被阻塞。
 - `repo-entry` 需要仓库的运行使用正确工作目录，失败时显示可追踪错误。
 - `chat-access` 深链、缺失资源和跨用户访问边界。
 

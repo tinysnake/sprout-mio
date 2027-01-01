@@ -2,7 +2,7 @@
 
 ## 实现范围
 
-Human 从 Project settings 的 Webhooks tab 进入规则列表，在独立页面新建、编辑和启停规则。DM 动作直接选择工作 Agent，真实触发时创建或复用规范 DM；Crew 动作的目标是 Project 唯一 Crew 的当前 lead，候选仍受有效成员约束。页面提供默认遮蔽且可再次查看的 secret、轮换、curl 示例、真实 Trial、最近 50 条触发记录及 Chat 跳转。Webhook 与 cron 复用编辑器、动作和历史组件。系统来源消息复用普通 Chat 历史与 Agent run 输入，不增加 Chat kind 或独立执行器。
+Human 从 Project settings 的 Webhooks tab 进入规则列表，在独立页面新建、编辑和启停规则。DM 动作直接选择工作 Agent，真实触发时创建或复用规范 DM；Crew 动作的目标是所选 Crew 的当前 lead（`chat.lead_profile_id`），候选仍受有效成员约束。页面提供默认遮蔽且可再次查看的 secret、轮换、curl 示例、真实 Trial、最近 50 条触发记录及 Chat 跳转。Webhook 与 cron 复用编辑器、动作和历史组件。系统来源消息复用普通 Chat 历史与 Agent run 输入，不增加 Chat kind 或独立执行器。
 
 外部入口为 `POST /api/webhooks/$ruleId`。认证使用 `Authorization: Bearer <secret>`，事件使用 `X-Sprout-Event-Id`，正文为 `application/json` 的 object。服务在读取正文前认证，限制实际流入的正文为 64 KiB，并在原子接纳时重新检查当前规则。响应不等待模型完成，不回显 secret 或框架错误。管理入口使用 Human session 和 Project 权限；外部 POST 使用 HTTP 状态表达错误，属于内部 `AppResult` 约定的外部协议例外。
 

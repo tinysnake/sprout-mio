@@ -1007,7 +1007,14 @@ describe("native assistant authority and durable work", () => {
     ).toEqual([]);
     const crew = createCrewChat(
       project.id,
-      { projectId: project.id, members: [{ kind: "human", id: ctx.userId }] },
+      {
+        projectId: project.id,
+        members: [
+          { kind: "human", id: ctx.userId },
+          { kind: "agent", id: helper.id },
+        ],
+        initialOwner: { kind: "agent", id: helper.id },
+      },
       { kind: "human", userId: ctx.userId, ctx },
     );
     expect(chats.readCrewLeadId(crew.id)).toBe(helper.id);

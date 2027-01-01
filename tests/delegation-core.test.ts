@@ -343,7 +343,9 @@ describe("Crew delegation", () => {
       .where(eq(delegationDelivery.delegationId, result.delegationId))
       .get();
     expect(delivery?.state).toBe("attention");
-    expect(delivery?.attentionReason).toBe("lead_changed");
+    // 入队快照按当前父上下文取 lead 与 epoch，脱轨数据改由委派行的旧 epoch 拦下；
+    // 走 setCrewLead 的正规改任会把委派行 epoch 一起对齐，结果直接改投新 lead。
+    expect(delivery?.attentionReason).toBe("epoch_changed");
     const crewMessages = listMessages(crew.id, human);
     expect(crewMessages).toHaveLength(crewBefore + 1);
     expect(crewMessages.at(-1)).toMatchObject({

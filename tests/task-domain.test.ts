@@ -22,7 +22,7 @@ const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
 const { createProject } = await import("../src/domain/project");
 const { createAgentProfile, addProjectMember, removeProjectMember } =
   await import("../src/domain/agent");
-const { createDirectChat, ensureInstance, ensureProjectCrew, sendMessage, getChat, addCrewMember } =
+const { createDirectChat, ensureInstance, sendMessage, getChat, addCrewMember } =
   await import("../src/domain/chat");
 const { completeAgentRun, transitionAgentRun } = await import("../src/domain/agent-run");
 
@@ -45,6 +45,7 @@ const ctx: ProjectContext = { userId: "usr_task_creator", requestId: newId(ID_PR
 const other: ProjectContext = { userId: "usr_task_other", requestId: newId(ID_PREFIXES.request) };
 const project = createProject({ name: "Task gate" }, ctx);
 const foreignProject = createProject({ name: "Other project" }, ctx);
+// Project 负责人仍是 project.leadProfileId；它不再是任何 Crew 的 lead，Crew 的 lead 只由 chat.lead_profile_id 决定。
 const projectAssistantId = project.leadProfileId!;
 const alpha = createAgentProfile({ name: "Alpha", persona: "", harness: "pi" }, ctx);
 const beta = createAgentProfile({ name: "Beta", persona: "", harness: "pi" }, ctx);
@@ -361,7 +362,7 @@ describe("Task lifecycle, result boundaries and atomic writes", () => {
 });
 
 describe("responsibility, Agent scopes and explicit start delivery", () => {
-  it("routes DM start to its sole Agent and Crew start only to the project assistant, independent of @ and wake policy", () => {
+  it("routes DM start to its sole Agent and Crew start to the Crew lead, independent of @ and wake policy", () => {
     const dm = createDirectChat(project.id, alpha.id, ctx).chat;
     expect(taskResponsibilityFacts(dm.id, ctx)).toMatchObject({
       kind: "agent",
@@ -374,15 +375,18 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     expect(taskCommandResultSchema.safeParse(result).success).toBe(true);
     expect(result.startDelivery).toMatchObject({ kind: "agent_input", recipientId: alpha.id });
     const target = group();
+    // Crew 建群时显式指定 lead（alpha）；Project 负责人不再自动成为 Crew 的 lead。
+    expect(target.leadProfileId).toBe(alpha.id);
+    expect(alpha.id).not.toBe(projectAssistantId);
     expect(taskResponsibilityFacts(target.id, ctx)).toMatchObject({
       kind: "agent",
-      agentProfileId: projectAssistantId,
+      agentProfileId: alpha.id,
     });
     let detail = assigned(target.id);
     const first = domain.startTask(input(detail), ctx);
     expect(first.startDelivery).toMatchObject({
       kind: "agent_input",
-      recipientId: projectAssistantId,
+      recipientId: alpha.id,
     });
     detail = first.detail;
     const second = domain.startTask(input(detail), ctx);
@@ -397,7 +401,7 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     expect(inputs).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          agent_profile_id: projectAssistantId,
+          agent_profile_id: alpha.id,
           admitted_at: null,
           disposition: "pending",
         }),
@@ -412,17 +416,18 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     expect([count("message"), count("agent_run_input"), count("task_event")]).toEqual(snapshot);
   });
 
-  it("Crew start routes to the project assistant and ignores @ names in the task body", () => {
-    const channel = ensureProjectCrew(project.id);
+  it("Crew start routes to the Crew lead and ignores @ names in the task body", () => {
+    // Crew 的责任人只来自 chat.lead_profile_id；用带显式 lead 的建群方式，不再依赖自动绑小助理。
+    const channel = group().id;
     addCrewMember(
       channel,
-      { kind: "agent", id: alpha.id },
+      { kind: "agent", id: beta.id },
       getChat(channel, ctx).governanceRevision,
       human,
     );
     expect(taskResponsibilityFacts(channel, ctx)).toMatchObject({
       kind: "agent",
-      agentProfileId: projectAssistantId,
+      agentProfileId: alpha.id,
     });
     const before = count("agent_run");
     const result = domain.assignTask(
@@ -431,22 +436,22 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     );
     expect(result.startDelivery).toMatchObject({
       kind: "agent_input",
-      recipientId: projectAssistantId,
+      recipientId: alpha.id,
     });
     expect(count("agent_run")).toBe(before + 1);
     sqlite
       .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
-      .run(channel, projectAssistantId);
+      .run(channel, alpha.id);
     expect(codeOf(() => taskResponsibilityFacts(channel, ctx))).toBe("task_assignment_invalid");
     sqlite
       .prepare("INSERT INTO chat_member(chat_id, member_kind, member_id) VALUES (?, 'agent', ?)")
-      .run(channel, projectAssistantId);
+      .run(channel, alpha.id);
   });
 
   it("restricts Agent actions by current responsibility/run and redacts old Chat record bodies", () => {
     const oldChat = group();
     const newChat = group();
-    const owner = agentContext(oldChat.id, projectAssistantId);
+    const owner = agentContext(oldChat.id, alpha.id);
     const member = agentContext(oldChat.id, beta.id);
     let detail = assigned(oldChat.id);
     expect(
@@ -472,7 +477,7 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     const oldMessage = detail.lastRecord!;
     detail = domain.reassignTask({ ...input(detail), targetChatId: newChat.id }, ctx).detail;
     expect(codeOf(() => domain.getTaskDetail(detail.task.id, owner))).toBe("not_found");
-    const nextOwner = agentContext(newChat.id, projectAssistantId);
+    const nextOwner = agentContext(newChat.id, alpha.id);
     const agentDetail = domain.getTaskDetail(detail.task.id, nextOwner);
     expect(agentDetail.records[0]).toEqual({
       taskId: detail.task.id,
@@ -496,7 +501,7 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     ).detail;
     expect(detail.completionRecord).toMatchObject({
       body: "新负责人完成",
-      senderId: projectAssistantId,
+      senderId: alpha.id,
     });
     expect(codeOf(() => domain.reopenTask(input(detail), nextOwner))).toBe("forbidden");
     expect(
@@ -549,7 +554,29 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
       "forbidden",
     );
     const unassigned = create();
-    const foreignChat = ensureProjectCrew(foreignProject.id);
+    const foreignLead = createAgentProfile(
+      { name: "Foreign lead", persona: "", harness: "pi" },
+      ctx,
+    );
+    addProjectMember(foreignProject.id, foreignLead.id, ctx);
+    const foreignChat = createCrewChat(
+      foreignProject.id,
+      {
+        projectId: foreignProject.id,
+        title: "Other project crew",
+        members: [
+          { kind: "human", id: ctx.userId },
+          { kind: "agent", id: foreignLead.id },
+        ],
+        initialOwner: { kind: "agent", id: foreignLead.id },
+      },
+      human,
+    ).id;
+    // 跨 Project 前提补完整：目标 Crew 有合法 lead，唯一拒绝理由仍是 Project 不同。
+    expect(taskResponsibilityFacts(foreignChat, ctx)).toMatchObject({
+      kind: "agent",
+      agentProfileId: foreignLead.id,
+    });
     expect(
       codeOf(() => domain.assignTask({ ...input(unassigned), targetChatId: foreignChat }, ctx)),
     ).toBe("task_assignment_invalid");
@@ -699,11 +726,11 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
       ctx,
     );
     const stale = next.startDelivery!;
-    expect(stale.recipientId).toBe(projectAssistantId);
+    expect(stale.recipientId).toBe(alpha.id);
     transitionAgentRun(stale.runId!, "aborted", { stopReason: "human_stop" }, ctx);
     sqlite
       .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
-      .run(target.id, projectAssistantId);
+      .run(target.id, alpha.id);
     expect(cancelInvalidTaskStartInputs(stale.runId!)).toBe(1);
     admitTaskStartInput(stale.runId!, stale.messageId, () => {
       sent++;
@@ -711,13 +738,13 @@ describe("responsibility, Agent scopes and explicit start delivery", () => {
     expect(sent).toBe(1);
     sqlite
       .prepare("INSERT INTO chat_member(chat_id, member_kind, member_id) VALUES (?, 'agent', ?)")
-      .run(target.id, projectAssistantId);
+      .run(target.id, alpha.id);
     next = domain.reassignTask(
       { ...input(next.detail), targetChatId: target.id, startNow: true },
       ctx,
     );
     const fresh = next.startDelivery!;
-    expect(fresh.recipientId).toBe(projectAssistantId);
+    expect(fresh.recipientId).toBe(alpha.id);
     expect(fresh.runId).not.toBe(stale.runId);
     domain.unassignTask(input(next.detail), ctx);
     expect(

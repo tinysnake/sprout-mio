@@ -8,11 +8,11 @@
 
 - Project 同时提供工作配置和在 Sprout 层硬隔离的协作空间。Sprout 只向 Agent 提供当前 Project 的对话、历史、Tasks、运行、租约及协调信息，不提供其他 Projects 的活动。
 - Agent status 只汇总当前 Project 内该 Agent 的 runs；同一 profile 在不同 Projects 的状态、上下文及分身工作相互独立。
-- 每个 Project 内的 DM 各自属于该 Project，另有 Project 唯一的 Crew；不同 Project 的对话和历史互不混用。
+- 每个 Project 内的 DM 各自属于该 Project，另有多条 Crew（由创建者手动新建）；不同 Project 的对话和历史互不混用。
 - 同一组参与者在不同 Project 中有独立的对话，不合并为全局对话。
 - 分身仍由 Agent profile × Chat 唯一确定，因此不同 Project 对话中的分身也是独立个体。
 - 账号有且仅有一名担任项目负责人的小助理，同一账号的所有 Project 共享同一 Profile 与成员身份；每个 Project 的 `leadProfileId` 指向它，系统在新建和迁移时补齐，禁止换任、移除和删除。普通 Agent 可以加入与退出。
-- Crew 创建时由项目小助理担任 lead。Human 可添加本项目的普通 Agent，委派执行者只能是普通 worker。
+- Crew 由创建者新建时显式指定 lead，候选是本 Project 的 Agent 成员（含小助理）。Human 可添加本项目的 Agent 成员，委派执行者只能是本 Crew 的 Agent 成员。
 - 第一版仍不设置项目级 Agent 权限等级；Crew 成员与 lead 的管理以及未来申请批准机制见 communication-decisions.md。profile 的职位只是展示标签，不构成权限。
 - 从 Project 移除 Agent 时，该 Agent 退出所在 Crew；人类与其既有 DM 归档，不能继续聊天。
 - 同一 Agent 重新加入 Project 时，既有 DM 重新激活、可继续聊天；不自动回到原 Crew，需另行显式加入。

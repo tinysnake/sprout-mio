@@ -523,8 +523,8 @@ async function before() {
         const listed = await test(page, "chat-item").evaluateAll((nodes) =>
           nodes.map((node) => node.dataset.chatId),
         );
-        // Project 出生即带唯一 Crew：列表恒为「最新更新的 DM + Crew」。
-        assert.equal(listed.length, 2);
+        // 新契约下 Project 出生不再自动建 Crew：列表只有该 Project 的这条 DM。
+        assert.equal(listed.length, 1);
         assert.equal(listed[0], observed.chatId);
       },
     },
@@ -754,7 +754,7 @@ async function after() {
     const list = await test(page, "chat-item").evaluateAll((nodes) =>
       nodes.map((node) => node.dataset.chatId),
     );
-    assert.equal(list.length, 2);
+    assert.equal(list.length, 1);
     assert.equal(list[0], before.chatId);
     return { before: [before.chatId], after: list };
   });

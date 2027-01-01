@@ -32,7 +32,7 @@ const ctx = { userId: creatorId, requestId: newId(ID_PREFIXES.request) };
 const human: ChatActor = { kind: "human", userId: creatorId, ctx };
 const project = createProject({ name: "会话读模型门禁" }, ctx);
 const assistantId = project.leadProfileId;
-assert.ok(assistantId, "新建 Project 自带固定小助理 lead");
+assert.ok(assistantId, "新建 Project 自带小助理 profile");
 const assistant = getAgentProfile(assistantId, ctx);
 assert.equal(assistant.purpose, "assistant");
 assert.equal(assistant.chatSideEnabled, true);
@@ -50,10 +50,11 @@ const crew = createCrewChat(
     members: [
       { kind: "human", id: creatorId },
       { kind: "agent", id: agentA.id },
+      { kind: "agent", id: assistantId },
       { kind: "agent", id: agentB.id },
       { kind: "agent", id: agentC.id },
     ],
-    initialOwner: { kind: "agent", id: agentA.id },
+    initialOwner: { kind: "agent", id: assistantId },
   },
   human,
 );
@@ -61,10 +62,10 @@ assert.equal(crew.kind, "crew");
 assert.equal(
   crew.leadProfileId,
   assistantId,
-  "Crew lead 固定为项目真实小助理，不由首个 Agent 成员决定",
+  "Crew lead 来自显式指定的 lead，不由首个 Agent 成员决定",
 );
 
-// 一条人类消息点名三名 Agent：只有固定小助理 lead 被唤醒，普通 worker 成员不级联。
+// 一条人类消息点名三名 Agent：只有显式指定的 lead 被唤醒，普通 worker 成员不级联。
 sendMessage(
   crew.id,
   { senderKind: "human", senderId: creatorId, body: "@Alpha @Beta @Gamma 各写一段" },
@@ -80,7 +81,7 @@ assert.equal(
     .prepare("SELECT agent_profile_id FROM agent_instance WHERE id=?")
     .get(crewRuns[0]!.instanceId)?.agent_profile_id,
   assistantId,
-  "被唤醒的必须是项目小助理 lead",
+  "被唤醒的必须是显式指定的 Crew lead",
 );
 
 const crewSession = getChatSession(crew.id, ctx);
@@ -100,10 +101,10 @@ pass("crew.session-lead-only", {
   lead: crewSession.chat.leadProfileId,
 });
 
-// 成员变更不改 lead；读模型里的成员来自 chat_member 的显式集合（含自动绑定的固定小助理）。
+// 成员变更不改 lead；读模型里的成员来自 chat_member 的显式集合。
 assert.equal(getChat(crew.id, ctx).leadProfileId, assistantId);
 const crewMembers = crewSession.members.map((member) => `${member.memberKind}:${member.memberId}`);
-assert.ok(crewMembers.includes(`agent:${assistantId}`), "Crew 成员里包含固定小助理 lead");
+assert.ok(crewMembers.includes(`agent:${assistantId}`), "Crew 成员里包含显式指定的 lead");
 for (const worker of [agentA, agentB, agentC])
   assert.ok(crewMembers.includes(`agent:${worker.id}`), "普通 worker 保留显式 Crew 成员身份");
 

@@ -315,10 +315,10 @@ try {
     assert.equal(db.prepare('SELECT count(*) AS count FROM project_member').get().count, 2);
     assert.equal(db.prepare('SELECT count(DISTINCT created_by) AS count FROM project').get().count, 2);
     assert.equal(db.prepare("SELECT count(*) AS count FROM chat WHERE kind = 'dm'").get().count, 0);
-    assert.equal(db.prepare("SELECT count(*) AS count FROM chat WHERE kind = 'crew'").get().count, 2);
-    console.log('users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=2'); db.close();
+    assert.equal(db.prepare("SELECT count(*) AS count FROM chat WHERE kind = 'crew'").get().count, 0);
+    console.log('users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=0'); db.close();
   `], 'default-project.log')
-  pass('seeded accounts bootstrap one default Project, Agent and crew per Human', 'users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=2')
+  pass('seeded accounts bootstrap one default Project and Agent with no automatic Crew', 'users=2 projects=2 agentProfiles=2 members=2 dmChats=0 crews=0')
   stop(server)
   await server.completion
   children.delete(server)

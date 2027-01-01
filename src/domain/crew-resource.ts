@@ -47,7 +47,6 @@ import {
 } from "../db/schema";
 import { attachDelegationInput } from "./agent-run";
 import { ensureInstance } from "./chat";
-import { resolveProjectAssistantLead } from "./lead-state";
 import { agentRunInput, message, project } from "../db/schema";
 
 type Request = typeof crewResourceRequest.$inferSelect;
@@ -73,7 +72,7 @@ function read(id: string): Request {
 }
 function lead(crewId: string, epoch: number, actor: CrewResourceActor) {
   const c = db.select().from(chat).where(eq(chat.id, crewId)).get();
-  const crewLead = c ? resolveProjectAssistantLead(c.projectId) : null;
+  const crewLead = c?.leadProfileId ?? null;
   const i = db.select().from(agentInstance).where(eq(agentInstance.id, actor.instanceId)).get();
   const r = db.select().from(agentRun).where(eq(agentRun.id, actor.runId)).get();
   if (
@@ -122,7 +121,7 @@ function eligibility(r: Request): string | null {
   )
     return "crew_epoch_changed";
   if (control?.mode === "stopped") return "crew_stopped";
-  const crewLead = resolveProjectAssistantLead(c.projectId);
+  const crewLead = c.leadProfileId;
   if (
     !crewLead ||
     !db
@@ -1213,7 +1212,7 @@ export function deliverCrewResourceEvents(): number {
       let runId = r.runId,
         chatId = r.chatId;
       const messageId = newId(ID_PREFIXES.message);
-      const crewLead = resolveProjectAssistantLead(crew.projectId);
+      const crewLead = crew.leadProfileId;
       const sender = r.approvedByProfileId ?? crewLead;
       if (!sender) continue;
       if (e.audience === "lead") {
@@ -1291,7 +1290,7 @@ export function hasCrewResourceResponsibilities(crewId: string, profileId: strin
     .all()
     .some(
       (r: Request) =>
-        (crew ? resolveProjectAssistantLead(crew.projectId) : null) === profileId ||
+        crew?.leadProfileId === profileId ||
         db
           .select()
           .from(agentInstance)

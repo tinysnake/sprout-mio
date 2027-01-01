@@ -322,7 +322,8 @@ export function ChatListPanel({
             data-testid="chats-empty"
             className="px-2 py-3 text-xs leading-6 text-muted-foreground"
           >
-            还没有对话。从下面的 Agent 成员里发起第一条。
+            这个 Project 还没有对话。新建 Project 不再自动建 Crew；可以从下面的 Agent 成员发起
+            DM，或点上方「新建对话」（＋）选择「新建 Crew」建一条 Crew。
           </p>
         ) : shown.length === 0 ? (
           <p
@@ -342,7 +343,14 @@ export function ChatListPanel({
               const approvalUnreadCount = approvalUnread.get(chat.id) ?? 0;
               // 最近活动取 Chat 更新与最新 run 时间的较晚者，不等于右栏的最后消息时间。
               const shownAt = latestActivityAt(chat.updatedAt, aggregate?.latestRunAt);
-              const kindLabel = chat.kind === "crew" ? "Crew" : chatSubtitleLabel(chat, agentName);
+              // 同一 Project 可以有多条 Crew：只写 "Crew" 分不出来，副行补上 lead 名。
+              const leadName = chat.leadProfileId ? names.get(chat.leadProfileId) : undefined;
+              const kindLabel =
+                chat.kind === "crew"
+                  ? leadName
+                    ? `Crew · lead ${leadName}`
+                    : "Crew"
+                  : chatSubtitleLabel(chat, agentName);
               const subtitle =
                 !selected && aggregate?.activeRunIds.length
                   ? `${kindLabel} · ${aggregate.activeRunIds.length} 个活动 run`

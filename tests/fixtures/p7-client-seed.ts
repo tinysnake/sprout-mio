@@ -28,10 +28,12 @@ const group = createCrewChat(
       { kind: "agent", id: assistantId },
       { kind: "agent", id: agent.id },
     ],
+    initialOwner: { kind: "agent", id: assistantId },
   },
   { kind: "human", userId: human.id, ctx },
 );
-if (group.leadProfileId !== assistantId) throw new Error("P7 Group 的 lead 必须是项目固定小助理");
+if (group.leadProfileId !== assistantId)
+  throw new Error("P7 Group 的 lead 必须等于本夹具显式指定的 lead");
 const machine = createMachine(
   { name: "P7 Machine" },
   { ...ctx, bootId: "p7-client", now: new Date() },

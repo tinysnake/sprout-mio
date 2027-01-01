@@ -27,16 +27,18 @@ import {
 import { listAgentRunInputs, listAgentRuns, queuedRunWork } from "../../src/domain/agent-run";
 import {
   addCrewMember,
+  createCrew,
   createDirectChat,
   ensureInstance,
   getChat,
   getInstance,
   isEffectiveMember,
+  listChats,
   listChatMembers,
   removeCrewMember,
   listMessages,
   sendMessage,
-  ensureProjectCrew,
+  setCrewLead,
 } from "../../src/domain/chat";
 
 import type { ChatActor } from "../../src/domain/chat-actor";
@@ -122,8 +124,21 @@ const assistant = getAgentProfile(assistantId, ctx);
 assert.equal(assistant.purpose, "assistant", "Project lead 必须是 purpose=assistant 的真实小助理");
 assert.equal(assistant.chatSideEnabled, true);
 assert.equal(assistant.chatSideAssistant, true);
-const channelId = ensureProjectCrew(project.id);
-assert.equal(getChat(channelId, ctx).leadProfileId, assistantId, "默认 Crew lead 固定为项目小助理");
+assert.equal(
+  listChats(project.id, ctx).filter((row) => row.kind === "crew").length,
+  0,
+  "新建 Project 不自动建 Crew",
+);
+const channel = createCrew(
+  { projectId: project.id, title: "频道", leadProfileId: assistantId },
+  ctx,
+);
+const channelId = channel.id;
+assert.equal(
+  getChat(channelId, ctx).leadProfileId,
+  assistantId,
+  "显式创建的 Crew lead 指向指定的项目小助理",
+);
 const agentOwner = createAgentProfile({ name: "Owner", persona: "", harness: "pi" }, ctx);
 const agentBusy = createAgentProfile({ name: "Busy", persona: "", harness: "pi" }, ctx);
 const agentLeaving = createAgentProfile({ name: "Leaving", persona: "", harness: "pi" }, ctx);
@@ -144,6 +159,7 @@ const ownedGroup = createCrewChat(
     title: "Owner 的群",
     members: [
       { kind: "human", id: creatorId },
+      { kind: "agent", id: assistantId },
       { kind: "agent", id: agentOwner.id },
       { kind: "agent", id: agentLeaving.id },
     ],
@@ -158,10 +174,11 @@ const sharedGroup = createCrewChat(
     title: "共享群",
     members: [
       { kind: "human", id: creatorId },
+      { kind: "agent", id: assistantId },
       { kind: "agent", id: agentBusy.id },
       { kind: "agent", id: agentLeaving.id },
     ],
-    initialOwner: { kind: "human", id: creatorId },
+    initialOwner: { kind: "agent", id: assistantId },
   }),
   human,
 );
@@ -175,6 +192,7 @@ const silentGroup = createCrewChat(
     title: "沉默成员的群",
     members: [
       { kind: "human", id: creatorId },
+      { kind: "agent", id: assistantId },
       { kind: "agent", id: agentSilent.id },
       { kind: "agent", id: agentOwner.id },
     ],
@@ -183,17 +201,23 @@ const silentGroup = createCrewChat(
   human,
 );
 
-// ---------------------------------------------------------------- 1. 固定 lead：小助理不可移除、不可改任；旧 worker 可移除，旧坏数据显式 SQLite 模拟
-function setRawCrewLead(chatId: string, profileId: string) {
-  sqlite.prepare("UPDATE chat SET lead_profile_id=? WHERE id=?").run(profileId, chatId);
-}
+// ---------------------------------------------------------------- 1. Project 小助理仍不可移除；Crew lead 由显式指定并可改任；移除现任 Crew lead 受 owner_duties 阻断
 assert.equal(project.leadProfileId, assistantId);
-for (const crew of [ownedGroup, sharedGroup, silentGroup])
-  assert.equal(
-    getChat(crew.id, ctx).leadProfileId,
-    assistantId,
-    "每个 Crew 的 lead 都解析为项目小助理",
-  );
+assert.equal(
+  getChat(ownedGroup.id, ctx).leadProfileId,
+  agentOwner.id,
+  "Crew lead 唯一事实来源是 chat.lead_profile_id（ownedGroup）",
+);
+assert.equal(
+  getChat(sharedGroup.id, ctx).leadProfileId,
+  assistantId,
+  "Crew lead 唯一事实来源是 chat.lead_profile_id（sharedGroup）",
+);
+assert.equal(
+  getChat(silentGroup.id, ctx).leadProfileId,
+  agentOwner.id,
+  "Crew lead 唯一事实来源是 chat.lead_profile_id（silentGroup）",
+);
 assert.throws(
   () =>
     sqlite
@@ -204,13 +228,9 @@ assert.throws(
 );
 const eventsBeforeAssistant = removalEvents(project.id);
 const assistantRejected = codeOf(() => removeProjectMember(project.id, assistantId, ctx));
-assert.equal(assistantRejected, "project_member_removal_blocked", "固定小助理不能走项目级移除");
+assert.equal(assistantRejected, "project_member_removal_blocked", "Project 小助理不能走项目级移除");
 assert.ok(projectMemberOf(project.id, assistantId), "被拒的移除不能删小助理 project_member 行");
-assert.equal(
-  getChat(ownedGroup.id, ctx).leadProfileId,
-  assistantId,
-  "被拒的移除不能改动 Crew lead",
-);
+assert.equal(getChat(channelId, ctx).leadProfileId, assistantId, "被拒的移除不能改动 Crew lead");
 assert.equal(
   removalEvents(project.id),
   eventsBeforeAssistant,
@@ -224,48 +244,53 @@ const assistantForceRejected = codeOf(() =>
     now: new Date(),
   }),
 );
-assert.equal(assistantForceRejected, "conflict", "小助理不能强制移除");
+assert.equal(assistantForceRejected, "conflict", "Project 小助理不能强制移除");
 const assistantCrewRemove = codeOf(() =>
   removeCrewMember(
-    ownedGroup.id,
+    channelId,
     { kind: "agent", id: assistantId },
-    getChat(ownedGroup.id, ctx).governanceRevision,
+    getChat(channelId, ctx).governanceRevision,
     human,
   ),
 );
-assert.equal(assistantCrewRemove, "conflict", "Crew 固定 lead 不能从成员里移出");
+assert.equal(assistantCrewRemove, "conflict", "Crew 现任 lead 不能从成员里直接移出");
 
-// 旧历史坏数据：raw chat.lead_profile_id 仍指向旧 worker 时，不能绕过 owner_duties 阻断。
-setRawCrewLead(ownedGroup.id, agentOwner.id);
-setRawCrewLead(silentGroup.id, agentOwner.id);
-assert.equal(
-  getChat(ownedGroup.id, ctx).leadProfileId,
-  assistantId,
-  "读路径仍只认项目小助理 lead，不把 raw 坏数据当成有效 lead",
-);
+// 现任 Crew lead 的普通移除受 owner_duties 阻断；改任后该 Agent 只是普通成员，可直接移除。
 const eventsBeforeLegacyOwner = removalEvents(project.id);
-const legacyOwnerRejected = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
+const leadOwnerRejected = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
 assert.equal(
-  legacyOwnerRejected,
+  leadOwnerRejected,
   "project_member_removal_blocked",
-  "旧坏数据里 raw Crew lead 指向旧 worker 时由 owner_duties 明确阻断",
+  "现任 Crew lead 走项目级移除时由 owner_duties 明确阻断",
 );
-assert.ok(projectMemberOf(project.id, agentOwner.id), "被拒的移除保留旧 worker 的 Project 成员行");
+assert.ok(
+  projectMemberOf(project.id, agentOwner.id),
+  "被拒的移除保留现任 Crew lead 的 Project 成员行",
+);
 assert.equal(
   groupMemberRows(agentOwner.id).length,
   2,
-  "被拒的移除保留旧 worker 在 ownedGroup / silentGroup 的普通成员行",
+  "被拒的移除保留旧 worker 在 ownedGroup / silentGroup 的成员行",
 );
 assert.equal(
   removalEvents(project.id),
   eventsBeforeLegacyOwner,
   "被拒的移除不写 project_member.removed 诊断事件",
 );
-// 修复旧坏数据：raw Crew lead 回到固定小助理后，旧 worker 只是普通成员，可直接移除。
-setRawCrewLead(ownedGroup.id, assistantId);
-setRawCrewLead(silentGroup.id, assistantId);
+setCrewLead(ownedGroup.id, assistantId, getChat(ownedGroup.id, ctx).governanceRevision, human);
+setCrewLead(silentGroup.id, assistantId, getChat(silentGroup.id, ctx).governanceRevision, human);
+assert.equal(
+  getChat(ownedGroup.id, ctx).leadProfileId,
+  assistantId,
+  "改任后 ownedGroup lead 指向小助理",
+);
+assert.equal(
+  getChat(silentGroup.id, ctx).leadProfileId,
+  assistantId,
+  "改任后 silentGroup lead 指向小助理",
+);
 const ownerRemoved = codeOf(() => removeProjectMember(project.id, agentOwner.id, ctx));
-assert.equal(ownerRemoved, "ok", "旧 worker 保留普通成员身份，无阻断时可正常移除");
+assert.equal(ownerRemoved, "ok", "改任后旧 worker 保留普通成员身份，无阻断时可正常移除");
 assert.equal(
   projectMemberOf(project.id, agentOwner.id),
   undefined,
@@ -277,17 +302,17 @@ assert.equal(
   eventsBeforeLegacyOwner + 1,
   "一次真正生效的移除写一条 project_member.removed 诊断事件",
 );
-pass("assistant-lead.fixed-old-worker-removable", {
+pass("assistant-lead.removable-after-handover", {
   assistant: assistantId,
   assistantRemoval: assistantRejected,
   assistantForce: assistantForceRejected,
   assistantCrewRemoval: assistantCrewRemove,
-  legacyOwner: legacyOwnerRejected,
+  crewLeadRemoval: leadOwnerRejected,
   oldWorker: ownerRemoved,
 });
 
 // ---------------------------------------------------------------- 2. 在途阻断：有活跃 run 时同样被拒，且不产生取消副作用
-// 人类消息在 Crew 只唤醒固定小助理；普通 worker 的待发输入由委派/测试夹具显式种入。
+// 人类消息在 Crew 只唤醒本 Crew 的 lead；普通 worker 的待发输入由委派/测试夹具显式种入。
 const busyMessage = sendMessage(
   sharedGroup.id,
   { senderKind: "human", senderId: creatorId, body: "开始干活" },
@@ -654,7 +679,7 @@ const expectedChannelMembers = [
 assert.deepEqual(
   [...channelMembersAfter].sort((left, right) => left.localeCompare(right)),
   expectedChannelMembers,
-  "频道（默认 Crew）只保留显式成员里的 Human、固定小助理 lead 与仍在项目的 worker",
+  "频道（显式 Crew）只保留显式成员里的 Human、显式小助理 lead 与仍在项目的 worker",
 );
 assert.equal(
   channelMembersAfter.includes(`agent:${agentLeaving.id}`),

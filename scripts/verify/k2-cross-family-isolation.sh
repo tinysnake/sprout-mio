@@ -453,9 +453,9 @@ try {
   })
   await check('A_chats_unchanged_after_attacks', async () => {
     assert.deepEqual(aAfter.chats.filter((entry) => entry.kind === 'dm').map((entry) => entry.id), [aDm.data.chat.id])
-    assert.equal(aAfter.chats.filter((entry) => entry.kind === 'crew').length, 1)
+    assert.equal(aAfter.chats.filter((entry) => entry.kind === 'crew').length, 0)
     assert.deepEqual(aAfter.chats.map((entry) => entry.id).sort(), aSnapshot.chats.map((entry) => entry.id).sort())
-    return { chats: aAfter.chats.length, dm: 1, crews: 1 }
+    return { chats: aAfter.chats.length, dm: 1, crews: 0 }
   })
 
   writeFileSync(join(directory, 'k2-state.json'), JSON.stringify({
@@ -485,7 +485,7 @@ try {
     assert.equal(count('SELECT count(*) AS count FROM project_member WHERE project_id = ? AND agent_profile_id IN (?, ?)', aProject.data.id, aAssistantId, aProfile.data.id), 2)
     assert.equal(count("SELECT count(*) AS count FROM agent_profile WHERE id = ? AND purpose = 'assistant'", aAssistantId), 1)
     assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'dm'", bProject.data.id), 1)
-    assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'crew'", bProject.data.id), 1)
+    assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'crew'", bProject.data.id), 0)
     assert.equal(count("SELECT count(*) AS count FROM chat WHERE project_id = ? AND kind = 'public_channel'", bProject.data.id), 0)
     assert.equal(count('SELECT count(*) AS count FROM message WHERE chat_id = ?', aDm.data.chat.id), aMessages.length)
     assert.equal(count("SELECT count(*) AS count FROM message WHERE body LIKE '%K2-forbidden%' AND chat_id = ?", aDm.data.chat.id), 0)

@@ -5,7 +5,6 @@ import { db, sqlite } from "../db";
 import { diagnosticEvent, project, projectMember } from "../db/schema";
 import { assertProjectAccess, ProjectAccessError, readRunScope } from "./access";
 import { publishProjectChange } from "./change-feed";
-import { ensureProjectCrew } from "./chat";
 import { ensureAccountAssistantProfile } from "./project-assistant";
 
 /**
@@ -59,7 +58,7 @@ function toProject(row: ProjectRow): Project {
   };
 }
 
-/** Project 行、它的 Crew 与 `project.created` 诊断在同一个事务里写入，任一步失败整体回滚。 */
+/** Project 行与 `project.created` 诊断在同一个事务里写入，任一步失败整体回滚。 */
 export function createProject(
   input: CreateProjectInput,
   ctx: ProjectContext,
@@ -103,9 +102,6 @@ export function createProject(
       .onConflictDoNothing()
       .run();
     hooks.afterProjectInsert?.(created);
-    // Crew 与 Project 一起出生（饥渴创建，不在读路径上补写）；同一事务保证不会出现
-    // 「有 Project 却没有 Crew」的中间态。还没有 Agent 时 Crew 暂时没有 lead。
-    ensureProjectCrew(created.id);
     db.insert(diagnosticEvent)
       .values({
         id: newId(ID_PREFIXES.diagnostic),

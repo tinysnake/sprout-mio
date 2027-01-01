@@ -1,7 +1,6 @@
 import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
-import { chatMember, diagnosticEvent, project, projectMember } from "../db/schema";
-import { ensureProjectCrew, initializeCrewLead } from "./chat";
+import { diagnosticEvent, project, projectMember } from "../db/schema";
 import {
   DEFAULT_ASSISTANT_NAME,
   DEFAULT_ASSISTANT_PERSONA,
@@ -21,7 +20,7 @@ export type BootstrapResult = {
 };
 
 /**
- * 注册成功后调用。Project、它的 Crew、默认 Agent profile 和成员关系在同一个事务里写入，
+ * 注册成功后调用。Project、默认 Agent profile 和成员关系在同一个事务里写入，
  * 任一步失败整体回滚，不留只有 Project 没有成员的半成品。
  *
  * 调用方是 better-auth 的 create.after 钩子，此时注册事务已经提交，这里另开事务不构成嵌套。
@@ -54,14 +53,6 @@ export function createDefaultProjectForHuman(
       .values({ projectId, agentProfileId, addedBy: userId, addedAt: at })
       .onConflictDoNothing()
       .run();
-
-    // 注册时的默认 Agent 是第一个 Project Agent，因此同时成为 Crew 的 lead。
-    const crewId = ensureProjectCrew(projectId);
-    db.insert(chatMember)
-      .values({ chatId: crewId, memberKind: "agent", memberId: agentProfileId })
-      .onConflictDoNothing()
-      .run();
-    initializeCrewLead(crewId, agentProfileId);
 
     db.insert(diagnosticEvent)
       .values({

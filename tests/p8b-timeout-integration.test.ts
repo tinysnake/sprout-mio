@@ -368,14 +368,19 @@ describe("I-P8b 集成线：阻塞式等待接到真实工具链", () => {
 });
 
 describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", () => {
-  it("固定项目小助理收到一次提醒并被唤醒；Human 在升级时限收到升级并暂停 owner 自动尝试", async () => {
-    const assistantOwnerInstance = ensureInstance(groupOwner.id, assistantLeadId, projectCtx);
-    const legacyOwnerInstance = ensureInstance(groupOwner.id, ownerAgent.id, projectCtx);
-    const assistantHumanInstance = ensureInstance(groupHuman.id, assistantLeadId, projectCtx);
-    const assistantQuietInstance = ensureInstance(groupQuiet.id, assistantLeadId, projectCtx);
+  it("Crew lead 收到一次提醒并被唤醒；Human 在升级时限收到升级并暂停 owner 自动尝试", async () => {
+    // 新契约：Crew 的超时提醒与唤醒交给该 Crew 的显式 lead，不再是 Project 负责人。
+    assert.notEqual(ownerAgent.id, assistantLeadId, "Crew lead 与 Project 负责人分离");
+    const ownerLeadInstance = ensureInstance(groupOwner.id, ownerAgent.id, projectCtx);
+    const memberOwnerInstance = ensureInstance(groupOwner.id, claimerAgent.id, projectCtx);
+    const humanLeadInstance = ensureInstance(groupHuman.id, humanLeadAgent.id, projectCtx);
+    const quietLeadInstance = ensureInstance(groupQuiet.id, ownerAgent.id, projectCtx);
     const ownerRunsBefore = runsInChat(groupOwner.id).length;
     const humanRunsBefore = runsInChat(groupHuman.id).length;
     const quietRunsBefore = runsInChat(groupQuiet.id).length;
+    const memberOwnerRunsBefore = runsInChat(groupOwner.id).filter(
+      (run) => run.instanceId === memberOwnerInstance.id,
+    ).length;
 
     let clockNow = NOW.getTime();
     const clockErrors: unknown[] = [];
@@ -394,19 +399,19 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       await scheduler.advance();
 
       const ownerReminder = reminders(groupOwner.id);
-      assert.equal(ownerReminder.length, 1, "固定项目小助理提醒一次");
+      assert.equal(ownerReminder.length, 1, "Crew lead 提醒一次");
       assert.ok(ownerReminder[0]!.body.includes("P8b Integration Machine 0"));
       assert.ok(ownerReminder[0]!.body.includes("Initiator"));
 
-      // 固定项目小助理：真的造出 queued run 并附 run_input，说明要处理什么。
+      // Crew lead：真的造出 queued run 并附 run_input，说明要处理什么。
       const ownerRuns = runsInChat(groupOwner.id);
-      assert.equal(ownerRuns.length, ownerRunsBefore + 1, "固定项目小助理被直接唤醒");
-      const woken = ownerRuns.find((run) => run.instanceId === assistantOwnerInstance.id)!;
+      assert.equal(ownerRuns.length, ownerRunsBefore + 1, "Crew lead 被直接唤醒");
+      const woken = ownerRuns.find((run) => run.instanceId === ownerLeadInstance.id)!;
       assert.equal(woken.status, "queued");
       assert.equal(
-        ownerRuns.some((run) => run.instanceId === legacyOwnerInstance.id),
-        false,
-        "旧 owner 不再被唤醒",
+        ownerRuns.filter((run) => run.instanceId === memberOwnerInstance.id).length,
+        memberOwnerRunsBefore,
+        "非 lead 成员不被唤醒",
       );
       const inputs = db
         .select()
@@ -416,13 +421,13 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       assert.equal(inputs.length, 1);
       assert.equal(inputs[0]!.runId, woken.id);
 
-      // Crew 的租约提醒交给固定项目小助理 lead，由 lead 决定归还还是继续占用。
+      // Crew 的租约提醒交给该 Crew 的 lead，由 lead 决定归还还是继续占用。
       const crewReminder = reminders(groupHuman.id);
-      assert.equal(crewReminder.length, 1, "Crew 固定小助理提醒一次");
+      assert.equal(crewReminder.length, 1, "Crew lead 提醒一次");
       assert.ok(crewReminder[0]!.body.includes("挂靠超时"));
       const crewRuns = runsInChat(groupHuman.id);
-      assert.equal(crewRuns.length, humanRunsBefore + 1, "Crew 固定小助理被唤醒");
-      const crewWoken = crewRuns.find((run) => run.instanceId === assistantHumanInstance.id)!;
+      assert.equal(crewRuns.length, humanRunsBefore + 1, "Crew lead 被唤醒");
+      const crewWoken = crewRuns.find((run) => run.instanceId === humanLeadInstance.id)!;
       assert.equal(crewWoken.status, "queued");
       const crewInputs = db
         .select()
@@ -437,9 +442,9 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       assert.equal(quietReminder.length, 1, "另一个 Crew 同样提醒一次");
       assert.ok(quietReminder[0]!.body.includes("P8b Integration Machine 3"));
       const quietRuns = runsInChat(groupQuiet.id);
-      assert.equal(quietRuns.length, quietRunsBefore + 1, "另一个 Crew 的固定小助理也被唤醒");
+      assert.equal(quietRuns.length, quietRunsBefore + 1, "另一个 Crew 的 Crew lead 也被唤醒");
       assert.equal(
-        quietRuns.find((run) => run.instanceId === assistantQuietInstance.id)?.status,
+        quietRuns.find((run) => run.instanceId === quietLeadInstance.id)?.status,
         "queued",
       );
 
@@ -447,7 +452,7 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       clockNow = NOW.getTime() + TIMEOUT_MS + 500;
       await scheduler.advance();
       assert.equal(reminders(groupOwner.id).length, 1, "不重复提醒");
-      assert.equal(reminders(groupHuman.id).length, 1, "固定小助理不重复提醒");
+      assert.equal(reminders(groupHuman.id).length, 1, "Crew lead 不重复提醒");
       assert.equal(reminders(groupQuiet.id).length, 1, "提醒不重复投递");
       assert.equal(runsInChat(groupOwner.id).length, ownerRunsBefore + 1);
 
@@ -456,7 +461,7 @@ describe("I-P8b 集成线：超时提醒与升级由生产 scheduler 驱动", ()
       await scheduler.advance();
 
       const escalated = reminders(groupOwner.id).filter((row) => row.body.includes("挂靠超时升级"));
-      assert.equal(escalated.length, 1, "固定小助理挂靠升级一次");
+      assert.equal(escalated.length, 1, "Crew lead 挂靠升级一次");
       assert.ok(escalated[0]!.body.includes(`收件人 ${projectOwner}`));
       assert.ok(escalated[0]!.body.includes("系统已暂停该 owner 在这个挂靠上的自动尝试"));
       assert.equal(runsInChat(groupOwner.id).length, ownerRunsBefore + 1, "升级不再新增 run");

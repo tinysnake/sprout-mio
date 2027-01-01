@@ -9,11 +9,11 @@
 ### Project 范围
 
 - Chat（对话）是 Project 内持久的沟通与协作单元。DM 和 Crew 可以作为父会话开启话题。话题和 Agent 跨 Chat 读取已实现；话题与委派都从所属会话的右栏「子会话」进入，不进入左侧聊天列表，委派可以嵌套委派。见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
-- 每个 Project 拥有各自独立的 DM，以及唯一的 Crew。
+- 每个 Project 拥有各自独立的 DM，以及由创建者手动新建的 Crew（可多条）。
 - 不同 Project 的对话、历史、Agent status、运行列表和资源协调信息在 Sprout 层硬隔离，Sprout 不向 Agent 提供其他 Projects 的活动；Machine 内部的文件、进程及共享资源由 Project organization 负责。
 - Project 维护自己的 Agent 成员集合，支持添加和移除 Agent；这修正了此前“不设项目级 Agent 成员名单”的决定。
-- Crew 由 Project 创建且唯一；成员显式加入，不随 Project 成员自动同步。Human 只能把本 Project 的 worker Agent 与 Project 创建者加入 Crew。
-- Crew 有且只有一位 lead，是 Crew 内的 Agent 成员。Human 消息、任务与自动化只交给 lead；worker 由 lead 显式委派，正文里的 @ 只是文本，不启动 worker。委派创建独立子对话，并可继续嵌套委派，见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
+- Crew 由 Project 创建者手动新建，可多条；成员显式加入，不随 Project 成员自动同步。Human 只能把本 Project 的 Agent 成员（不限 purpose，含小助理）与 Project 可访问的 Human 加入 Crew，owner 恒为创建者。
+- 每条 Crew 对外只有一位 lead，是 Crew 内的 Agent 成员，唯一事实来源是这条 Chat 的 `chat.lead_profile_id`（与 `project.lead_profile_id` 那个 Project 负责人不是同一个概念），可以改任。Human 消息、任务与自动化只交给该 Crew 的 lead；worker 由 lead 显式委派，正文里的 @ 只是文本，不启动 worker。委派创建独立子对话，并可继续嵌套委派，见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
 - DM 只有一位 Agent，可以承接 Task；由该 DM 的唯一 Agent 分身负责推进，选择“立即开始”时唤醒它。一期不提供挂靠；二期挂靠也不面向 DM，机器信息展示该分身实际持有的 Machines 和租约状态。
 - 分身由 Agent profile × Chat 唯一确定。
 - 同一 Project 内，各 Chat 的成员活动、Task 和租约等基本信息由 Info Hub 聚合，对 Human 和 Agents 全部可见；这一决定不自动开放其他对话的聊天正文。
@@ -32,8 +32,8 @@
 
 ### Crew 管理
 
-- 每个 Project 的 Crew 由项目小助理负责。小助理以工作侧出现在 Crew 成员中。每个 Project 的 Crew 唯一。
-- Human 可以调整 Crew 的普通成员。项目小助理作为固定负责人。
+- Crew 由 Project 创建者手动新建，可多条；每条 Crew 的 lead 在新建时显式指定，之后可以改任。
+- Human 可以调整 Crew 的成员，也可以改任 lead；小助理（`purpose: assistant`）与普通 worker 同档，可作成员、可当 lead，也可被委派。
 - Agent lead 可以组织工作、管理任务和协作说明，不能自行执行上述 Crew 管理变更。
 
 ### Crew 内的分工与回报
@@ -87,7 +87,7 @@ Run 从 `startedAt` 起默认 30 分钟写注意力事实：Crew 的 lead 不是
 
 ### Crew 与 DM 的路由
 
-- Crew 不按上下文判定或成员广播选择收件人；Human 消息、任务启动与自动化固定交给 lead。lead 的 run 已在运行时，输入送入当前 run，不另起重复 run。
+- Crew 不按上下文判定或成员广播选择收件人；Human 消息、任务启动与自动化固定交给这条 Crew 当前 lead（`chat.lead_profile_id`），与正文 `@` 无关。lead 的 run 已在运行时，输入送入当前 run，不另起重复 run。同一 Project 的多条 Crew 各走各的 lead，互不串台。
 - worker 的正文 mention 只用于显示与消息记录，不产生唤醒、不启动 worker。worker 的输入只来自上级的显式委派。
 - DM 只有一位 Agent，消息直接交给它的唯一分身；DM 不适用 Crew 的 lead 路由。
 - 不需要按 LLM/JEV 判定选择收件人，也不存在一次消息唤醒多名 Agents 的扇出。

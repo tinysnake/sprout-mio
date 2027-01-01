@@ -8,6 +8,7 @@ import { feishuNativeFixture } from "./fixtures/feishu-native";
 
 const fixture = await feishuNativeFixture();
 const { sqlite, chats, agents, projects } = fixture;
+const { createCrewChat } = await import("./fixtures/crew-chat");
 const feishu = await import("../src/domain/feishu");
 const at = new Date("2026-11-09T12:00:00Z");
 let sequence = 0;
@@ -41,6 +42,20 @@ function scenario(identity = verified(`app-${++sequence}`)) {
   const crewLead = agents.createAgentProfile({ name: `Crew lead ${sequence}` }, ctx);
   agents.addProjectMember(project.id, crewLead.id, ctx);
   const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
+  // Crew 不再随 Project 出生：显式建一个带 lead 的公共频道供路由断言使用。
+  const crew = createCrewChat(
+    project.id,
+    {
+      projectId: project.id,
+      title: "Feishu crew",
+      members: [
+        { kind: "human", id: userId },
+        { kind: "agent", id: crewLead.id },
+      ],
+      initialOwner: { kind: "agent", id: crewLead.id },
+    },
+    { kind: "human", userId, ctx },
+  );
   const target = { projectId: project.id, chatId: dm.id };
   const lifecycle = feishu.createFeishuConnectionLifecycle(identity.appId, ctx.requestId, at);
   const epoch = lifecycle.ready(at);
@@ -57,7 +72,7 @@ function scenario(identity = verified(`app-${++sequence}`)) {
     expect(scope).toBeDefined();
     return { binding, scope: scope! };
   }
-  return { identity, ctx, project, helper, dm, target, lifecycle, epoch, bind };
+  return { identity, ctx, project, helper, crew, dm, target, lifecycle, epoch, bind };
 }
 function counts() {
   return ["message", "agent_run_input", "agent_run", "feishu_inbound_receipt"].map(
@@ -423,9 +438,7 @@ it("switching takes a fresh challenge, freezes the previous route, and rejects c
   );
   expect(current.revision).toBe(binding.revision + 1);
   expect(current.route?.id).not.toBe(binding.route?.id);
-  const crewChat = sqlite
-    .prepare("SELECT id FROM chat WHERE project_id=? AND kind='crew'")
-    .get(s.project.id) as { id: string };
+  const crewChat = s.crew;
   expect(() =>
     sqlite.prepare("UPDATE feishu_route SET chat_id=? WHERE id=?").run(crewChat.id, scope.routeId),
   ).toThrow("feishu route is immutable");
