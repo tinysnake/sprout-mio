@@ -2,7 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 
 process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "crew-delegation-")), "crew.sqlite");
 const { createCrewChat, crewInput } = await import("./fixtures/crew-chat");
@@ -24,7 +24,7 @@ const {
   reconcileDelegations,
   sendDelegationInput,
 } = await import("../src/domain/delegation");
-const { agentRun } = await import("../src/db/schema");
+const { agentRun, agentRunInput } = await import("../src/db/schema");
 const { workerDelegationResultInput } = await import("../src/contracts/delegation");
 const { delegationDelivery } = await import("../src/db/schema");
 type ProjectContext = import("../src/domain/access").ProjectContext;
@@ -452,6 +452,18 @@ describe("Crew delegation", () => {
       .get()!;
     expect(after.state).toBe("attention");
     expect(after.attentionReason).toBe("crew_stopped");
+    expect(
+      db
+        .select()
+        .from(agentRunInput)
+        .where(
+          and(
+            eq(agentRunInput.runId, delivery.runId!),
+            eq(agentRunInput.messageId, delivery.messageId!),
+          ),
+        )
+        .get(),
+    ).toBeUndefined();
     sqlite.prepare("UPDATE crew_control SET mode='active' WHERE chat_id=?").run(crew.id);
   });
 
