@@ -8,6 +8,8 @@ INSTANCES=(prod drill dev)
 say() { printf '%s\n' "$*"; }
 fail() { printf 'FAIL %s\n' "$*" >&2; exit 1; }
 require_cmd() { command -v "$1" >/dev/null 2>&1 || fail "缺少命令 $1"; }
+# 写进 JSON 字符串字段前转义，换行压成空格。
+json_escape() { printf '%s' "$1" | tr '\n' ' ' | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'; }
 
 # 运行根目录与仓库无关：显式变量优先，其次是本机指针文件，最后才是默认位置。
 runtime_root() {

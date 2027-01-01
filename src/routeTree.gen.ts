@@ -22,6 +22,7 @@ import { Route as ApiAttachmentsRouteImport } from './routes/api/attachments'
 import { Route as ApiDiagnosticsRouteImport } from './routes/api/diagnostics'
 import { Route as ApiEventsRouteImport } from './routes/api/events'
 import { Route as ApiHealthRouteImport } from './routes/api/health'
+import { Route as ApiUpdateRouteImport } from './routes/api/update'
 import { Route as AuthedAgentsIndexRouteImport } from './routes/_authed/agents.index'
 import { Route as AuthedAgentsAgentProfileIdRouteImport } from './routes/_authed/agents.$agentProfileId'
 import { Route as AuthedMachinesIndexRouteImport } from './routes/_authed/machines.index'
@@ -130,6 +131,11 @@ const ApiEventsRoute = ApiEventsRouteImport.update({
 const ApiHealthRoute = ApiHealthRouteImport.update({
   id: '/api/health',
   path: '/api/health',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ApiUpdateRoute = ApiUpdateRouteImport.update({
+  id: '/api/update',
+  path: '/api/update',
   getParentRoute: () => rootRouteImport,
 } as any)
 const AuthedAgentsIndexRoute = AuthedAgentsIndexRouteImport.update({
@@ -395,6 +401,7 @@ export interface FileRoutesByFullPath {
   '/api/diagnostics': typeof ApiDiagnosticsRoute
   '/api/events': typeof ApiEventsRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/update': typeof ApiUpdateRoute
   '/agents/$agentProfileId': typeof AuthedAgentsAgentProfileIdRoute
   '/machines/$machineId': typeof AuthedMachinesMachineIdRouteWithChildren
   '/projects/$projectId': typeof AuthedProjectsProjectIdRouteWithChildren
@@ -452,6 +459,7 @@ export interface FileRoutesByTo {
   '/api/diagnostics': typeof ApiDiagnosticsRoute
   '/api/events': typeof ApiEventsRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/update': typeof ApiUpdateRoute
   '/agents/$agentProfileId': typeof AuthedAgentsAgentProfileIdRoute
   '/api/attachments/$attachmentId': typeof ApiAttachmentsAttachmentIdRoute
   '/api/auth/$': typeof ApiAuthSplatRoute
@@ -507,6 +515,7 @@ export interface FileRoutesById {
   '/api/diagnostics': typeof ApiDiagnosticsRoute
   '/api/events': typeof ApiEventsRoute
   '/api/health': typeof ApiHealthRoute
+  '/api/update': typeof ApiUpdateRoute
   '/_authed/agents/$agentProfileId': typeof AuthedAgentsAgentProfileIdRoute
   '/_authed/machines/$machineId': typeof AuthedMachinesMachineIdRouteWithChildren
   '/_authed/projects/$projectId': typeof AuthedProjectsProjectIdRouteWithChildren
@@ -568,6 +577,7 @@ export interface FileRouteTypes {
     | '/api/diagnostics'
     | '/api/events'
     | '/api/health'
+    | '/api/update'
     | '/agents/$agentProfileId'
     | '/machines/$machineId'
     | '/projects/$projectId'
@@ -625,6 +635,7 @@ export interface FileRouteTypes {
     | '/api/diagnostics'
     | '/api/events'
     | '/api/health'
+    | '/api/update'
     | '/agents/$agentProfileId'
     | '/api/attachments/$attachmentId'
     | '/api/auth/$'
@@ -679,6 +690,7 @@ export interface FileRouteTypes {
     | '/api/diagnostics'
     | '/api/events'
     | '/api/health'
+    | '/api/update'
     | '/_authed/agents/$agentProfileId'
     | '/_authed/machines/$machineId'
     | '/_authed/projects/$projectId'
@@ -737,6 +749,7 @@ export interface RootRouteChildren {
   ApiDiagnosticsRoute: typeof ApiDiagnosticsRoute
   ApiEventsRoute: typeof ApiEventsRoute
   ApiHealthRoute: typeof ApiHealthRoute
+  ApiUpdateRoute: typeof ApiUpdateRoute
   ApiAuthSplatRoute: typeof ApiAuthSplatRoute
   ApiBrowserHostHostRoute: typeof ApiBrowserHostHostRoute
   ApiBrowserHostManifestRoute: typeof ApiBrowserHostManifestRoute
@@ -846,6 +859,13 @@ declare module '@tanstack/react-router' {
       path: '/api/health'
       fullPath: '/api/health'
       preLoaderRoute: typeof ApiHealthRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/api/update': {
+      id: '/api/update'
+      path: '/api/update'
+      fullPath: '/api/update'
+      preLoaderRoute: typeof ApiUpdateRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/_authed/agents/': {
@@ -1381,6 +1401,7 @@ const rootRouteChildren: RootRouteChildren = {
   ApiDiagnosticsRoute: ApiDiagnosticsRoute,
   ApiEventsRoute: ApiEventsRoute,
   ApiHealthRoute: ApiHealthRoute,
+  ApiUpdateRoute: ApiUpdateRoute,
   ApiAuthSplatRoute: ApiAuthSplatRoute,
   ApiBrowserHostHostRoute: ApiBrowserHostHostRoute,
   ApiBrowserHostManifestRoute: ApiBrowserHostManifestRoute,
@@ -1401,3 +1422,13 @@ const rootRouteChildren: RootRouteChildren = {
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()
+
+import type { getRouter } from './router.tsx'
+import type { startInstance } from './start.tsx'
+declare module '@tanstack/react-start' {
+  interface Register {
+    ssr: true
+    router: Awaited<ReturnType<typeof getRouter>>
+    config: Awaited<ReturnType<typeof startInstance.getOptions>>
+  }
+}
