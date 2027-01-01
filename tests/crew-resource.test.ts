@@ -694,18 +694,9 @@ test("DM lease retains instance ownership and Human write semantics", () => {
   const grantId = newId(ID_PREFIXES.remoteToolGrant);
   sqlite
     .prepare(
-      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,'owner',?,?,?,?,?,?)",
+      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,'owner',?,?,?,?,?)",
     )
-    .run(
-      grantId,
-      "a".repeat(64),
-      f.projectId,
-      dmId,
-      f.lead.instanceId,
-      f.lead.runId,
-      1,
-      Date.now() + 86400000,
-    );
+    .run(grantId, "a".repeat(64), f.projectId, dmId, f.lead.instanceId, f.lead.runId, 1);
   acquireLease(
     { ...f.key, action: "acquire", expectedGeneration: 0, requestId: newId(ID_PREFIXES.request) },
     {
@@ -1218,7 +1209,7 @@ test("worktree lead requests approves executes read/write and reopens retained w
   const grantId = newId(ID_PREFIXES.remoteToolGrant);
   sqlite
     .prepare(
-      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,'owner',?,?,?,?,?,?)",
+      "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,'owner',?,?,?,?,?)",
     )
     .run(
       grantId,
@@ -1228,7 +1219,6 @@ test("worktree lead requests approves executes read/write and reopens retained w
       instanceId,
       runId,
       Date.now(),
-      Date.now() + 3_600_000,
     );
   const ctx = {
     userId: "owner",

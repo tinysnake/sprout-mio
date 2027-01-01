@@ -811,7 +811,7 @@ function projectContextFor(projectId: string): ProjectContext {
 
 /**
  * 结算 worker run 已经终止、但委派行还停在 running 的窗口。进程崩溃或恢复扫描会把 run 标成
- * failed/canceled，却没有 worker 来调 complete/block；没有这条兜底，lead 永远收不到终态。
+ * failed/canceled，正常结束也可能没调用 complete/block；没有这条兜底，lead 永远收不到终态。
  */
 export function reconcileDelegations(): number {
   const rows = db
@@ -837,6 +837,7 @@ export function reconcileDelegations(): number {
       .get();
     if (!latest) continue;
     if (
+      latest.status !== "completed" &&
       latest.status !== "failed" &&
       latest.status !== "interrupted" &&
       latest.status !== "aborted"
@@ -851,6 +852,13 @@ export function reconcileDelegations(): number {
           (latest.status === "aborted" && latest.stopReason === "human_stop")
         ) {
           settle(current.id, "canceled", "canceled", current.terminalSummary ?? "已取消");
+        } else if (latest.status === "completed") {
+          settle(
+            current.id,
+            "completed",
+            "completed_without_report",
+            `Worker run ${latest.id} 已完成，但未调用 sprout_delegation_complete 提交结果。请查看委派对话确认实际产出。`,
+          );
         } else {
           settle(
             current.id,
@@ -914,7 +922,8 @@ function settle(
     | "canceled"
     | "interrupted"
     | "crew_stopped"
-    | "resource_unavailable",
+    | "resource_unavailable"
+    | "completed_without_report",
   summary: string,
   artifact?: WorkerDelegationResultInput["artifact"],
 ): void {

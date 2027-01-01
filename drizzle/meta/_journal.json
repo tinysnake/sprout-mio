@@ -680,6 +680,13 @@
       "when": 1798796280616,
       "tag": "0096_crew_resource_event_sender",
       "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "6",
+      "when": 1798801051035,
+      "tag": "0097_old_goblin_queen",
+      "breakpoints": true
     }
   ]
 }

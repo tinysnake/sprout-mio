@@ -40,7 +40,6 @@ const directory = process.env.X2_DIR ?? "/tmp/x2-mcp-extension";
 const gateRawPath = process.env.X2_GATE_RAW;
 mkdirSync(directory, { recursive: true });
 const pass = (name: string) => console.log(`PASS ${name}`);
-const HOUR = 3_600_000;
 
 await startRuntime();
 const runtime = await machineRuntimeContext();
@@ -340,7 +339,6 @@ const remote = createRemoteClient({
   endpoint: `${origin.origin}/api/remote/agent`,
   secret,
   projectId,
-  expiresAt: new Date(Date.now() + HOUR).toISOString(),
 });
 
 // ---------------------------------------------------------------- catalog 走真实 HTTP

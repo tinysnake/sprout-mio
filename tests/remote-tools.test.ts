@@ -876,7 +876,7 @@ async function service(handler: RequestListener) {
   };
 }
 function grant(endpoint: string): RemoteToolGrant {
-  return { endpoint, secret: "a".repeat(43), projectId, expiresAt: "2026-10-24T00:15:00.000Z" };
+  return { endpoint, secret: "a".repeat(43), projectId };
 }
 const read: RemoteAgentRequest = {
   version: 2,

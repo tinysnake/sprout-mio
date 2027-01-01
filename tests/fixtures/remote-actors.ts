@@ -52,7 +52,7 @@ export function seedRemoteActor(
   if (persistGrant)
     sqlite
       .prepare(
-        "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at,expires_at) VALUES (?,?,?,?,?,?,?,?,?)",
+        "INSERT INTO remote_tool_grant(id,secret_hash,user_id,project_id,chat_id,instance_id,run_id,issued_at) VALUES (?,?,?,?,?,?,?,?)",
       )
       .run(
         grantId,
@@ -63,7 +63,6 @@ export function seedRemoteActor(
         instanceId,
         runId,
         Date.now(),
-        Date.now() + 3600000,
       );
   return {
     userId,

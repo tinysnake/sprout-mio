@@ -940,6 +940,7 @@ export const delegation = sqliteTable(
         "interrupted",
         "crew_stopped",
         "resource_unavailable",
+        "completed_without_report",
       ],
     }),
     createdAt: integer("created_at", { mode: "timestamp" })
@@ -3557,7 +3558,6 @@ export const remoteToolGrant = sqliteTable(
     runId: text("run_id").notNull(),
     capabilitiesJson: text("capabilities_json").notNull().default("[]"),
     issuedAt: integer("issued_at", { mode: "timestamp_ms" }).notNull(),
-    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
     revokedAt: integer("revoked_at", { mode: "timestamp_ms" }),
   },
   (t) => [
@@ -3580,7 +3580,6 @@ export const remoteToolGrant = sqliteTable(
     ),
     uniqueIndex("remote_tool_grant_run_id_unique").on(t.runId),
     check("remote_tool_grant_check_4", sql`typeof(issued_at)='integer' AND issued_at>=0`),
-    check("remote_tool_grant_check_5", sql`typeof(expires_at)='integer' AND expires_at>issued_at`),
     check(
       "remote_tool_grant_check_6",
       sql`revoked_at IS NULL OR (typeof(revoked_at)='integer' AND revoked_at>=issued_at)`,

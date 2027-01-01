@@ -96,7 +96,10 @@ export function createScheduler(
     start() {
       if (started) return;
       started = true;
-      unsubscribe = onSchedulerChange(rearm);
+      unsubscribe = onSchedulerChange((immediate) => {
+        rearm();
+        if (immediate && !busy) void advance().catch(report);
+      });
       // 兜底：即使某个 signal 丢失，也要定期检查到期的系统提醒。
       heartbeat = time.setInterval?.(() => {
         void advance().catch(report);
