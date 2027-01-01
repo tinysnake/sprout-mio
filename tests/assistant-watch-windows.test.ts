@@ -40,6 +40,20 @@ function fixture() {
   addProjectMember(project.id, worker.id, ctx);
   const dm = chats.createDirectChat(project.id, helper.id, ctx).chat;
   const target = chats.createDirectChat(project.id, worker.id, ctx).chat;
+  // 公共频道（Crew）不再随 Project 出生：建群时显式指定 lead。
+  const crew = createCrewChat(
+    project.id,
+    {
+      projectId: project.id,
+      title: "Window project",
+      members: [
+        { kind: "human", id: ctx.userId },
+        { kind: "agent", id: helper.id },
+      ],
+      initialOwner: { kind: "agent", id: helper.id },
+    },
+    { kind: "human", userId: ctx.userId, ctx },
+  );
   chats.sendMessage(dm.id, { senderKind: "human", senderId: ctx.userId, body: "Watch" }, ctx);
   const run = runs.listAgentRuns(dm.id, ctx)[0];
   sqlite
@@ -90,7 +104,7 @@ function fixture() {
       );
     return { msg, run };
   };
-  return { project, dm, target, worker, run, call, events, say };
+  return { project, crew, dm, target, worker, run, call, events, say };
 }
 afterEach(() => {
   sqlite
@@ -187,7 +201,7 @@ describe("Chat watch digest windows", () => {
   });
   it("finds new activity beyond a page of unchanged active runs", () => {
     const f = fixture();
-    const target = chats.listChats(f.project.id, ctx).find((chat) => chat.kind === "crew")!;
+    const target = f.crew;
     const watch = observer.setAssistantWatch(
       f.dm.id,
       f.project.id,
@@ -632,9 +646,7 @@ describe("Chat watch digest windows", () => {
   });
   it("labels public channel watch confirmations and active watches without falling back to an Agent name", () => {
     const f = fixture();
-    const channel = sqlite
-      .prepare("SELECT id FROM chat WHERE project_id=? AND kind='crew' ORDER BY rowid LIMIT 1")
-      .get(f.project.id) as { id: string };
+    const channel = f.crew;
     assistant.captureAssistantFact(
       f.dm.id,
       "public-watch",
@@ -1016,9 +1028,7 @@ describe("Chat watch digest windows", () => {
       );
       observer.setAssistantWatch(f.dm.id, f.project.id, group.id, true, ctx, instant, 60);
     }
-    const publicChannel = sqlite
-      .prepare("SELECT id FROM chat WHERE project_id=? AND kind='crew' ORDER BY rowid LIMIT 1")
-      .get(f.project.id) as { id: string };
+    const publicChannel = f.crew;
     observer.setAssistantWatch(f.dm.id, f.project.id, publicChannel.id, true, ctx, instant, 60);
     const active = assistant.assistantPanel(f.dm.id, ctx).watches;
     expect(active).toHaveLength(53);

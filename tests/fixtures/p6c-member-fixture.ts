@@ -77,6 +77,11 @@ export function setup() {
     }),
     { kind: "human", userId, ctx },
   );
+  // group 的 lead 直接落库为小助理；lead 必须是本 Crew 的 Agent 成员，先补成员行。
+  db.insert(chatMember)
+    .values({ chatId: group.id, memberKind: "agent", memberId: assistant.id })
+    .onConflictDoNothing()
+    .run();
   db.update(chat).set({ leadProfileId: assistant.id }).where(eq(chat.id, group.id)).run();
   const instance = ensureInstance(group.id, agent.id, ctx);
   const channel = db.select().from(chat).where(eq(chat.id, channelId)).get()!;

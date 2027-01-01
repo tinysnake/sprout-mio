@@ -151,7 +151,7 @@ describe("Project webhook admission and single Chat input path", () => {
     });
     deliver(configured, "lazy-second");
     expect(count()).toBe(before + 1);
-    const channel = chats.listChats(project.id, ctx).find((c) => c.kind === "crew")!;
+    const channel = group();
     chats.addCrewMember(
       channel.id,
       { kind: "agent", id: fresh.id },
@@ -387,7 +387,7 @@ describe("Project webhook admission and single Chat input path", () => {
         .from(schema.agentInstance)
         .where(eq(schema.agentInstance.id, admitted.run.instanceId))
         .get()!;
-      expect(instance.agentProfileId).toBe(kind === "dm_agent" ? beta.id : project.leadProfileId);
+      expect(instance.agentProfileId).toBe(kind === "dm_agent" ? beta.id : current.leadProfileId);
       expect(admitted.saved.senderKind).toBe("automation");
       const visible = chats.listMessages(current.id, ctx).find((m) => m.id === admitted.saved.id)!;
       expect(visible.automationSource).toEqual({
@@ -408,17 +408,16 @@ describe("Project webhook admission and single Chat input path", () => {
     },
   );
 
-  it("routes Crew actions to the fixed assistant after worker removal", () => {
+  it("routes Crew actions to the current Crew lead after a lead change and worker removal", () => {
     const current = group();
     const configured = rule({ kind: "crew", chatId: current.id });
-    expect(() =>
-      chats.setCrewLead(current.id, alpha.id, current.governanceRevision, human),
-    ).toThrow();
-    const restored = chats.getChat(current.id, ctx);
+    // 新契约：Crew lead 可显式改任，路由始终跟随 chat.lead_profile_id。
+    const switched = chats.setCrewLead(current.id, beta.id, current.governanceRevision, human);
+    expect(switched.leadProfileId).toBe(beta.id);
     chats.removeCrewMember(
       current.id,
-      { kind: "agent", id: beta.id },
-      restored.governanceRevision,
+      { kind: "agent", id: alpha.id },
+      switched.governanceRevision,
       human,
     );
     const admitted = deliver(configured, "worker-left");
@@ -428,7 +427,7 @@ describe("Project webhook admission and single Chat input path", () => {
         .from(schema.agentInstance)
         .where(eq(schema.agentInstance.id, admitted.run.instanceId))
         .get()?.agentProfileId,
-    ).toBe(project.leadProfileId);
+    ).toBe(beta.id);
   });
 
   it("rolls back the receipt and source on failed ordinary run admission", () => {
@@ -457,11 +456,11 @@ describe("Project webhook admission and single Chat input path", () => {
     expect(() =>
       chats.removeCrewMember(
         current.id,
-        { kind: "agent", id: project.leadProfileId! },
+        { kind: "agent", id: current.leadProfileId! },
         current.governanceRevision,
         human,
       ),
-    ).toThrow(/不能被移出/);
+    ).toThrow(/不能被直接移出/);
     sqlite.prepare("UPDATE crew_control SET mode='stopped' WHERE chat_id=?").run(current.id);
     let sent = 0;
     admitAutomationInput(admitted.run.id, admitted.saved.id, () => ++sent);
@@ -576,7 +575,7 @@ it("uses actual Pi prompt and active steer with provenance, no paid model, and l
           expect(JSON.parse(command.text)).toMatchObject({
             origin: "project_webhook",
             ruleId: configured.rule.id,
-            recipientAgentProfileId: project.leadProfileId,
+            recipientAgentProfileId: current.leadProfileId,
             ruleRevision: 0,
           });
           expect(command.text).toContain("/skill:danger");

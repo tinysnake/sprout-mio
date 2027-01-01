@@ -255,7 +255,7 @@ describe("Project cron shared admission and durable cursor", () => {
     const input = inputFor(result.messageId);
     sqlite
       .prepare("DELETE FROM chat_member WHERE chat_id=? AND member_kind='agent' AND member_id=?")
-      .run(current.action.chatId, project.leadProfileId);
+      .run(current.action.chatId, chats.readCrewLeadId(current.action.chatId!) ?? project.leadProfileId);
     let sent = 0;
     admitAutomationInput(input.run_id, result.messageId, () => ++sent);
     expect(sent).toBe(0);

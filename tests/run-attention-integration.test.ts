@@ -84,7 +84,7 @@ function seed(tag: string, owner: "human" | "self" | "agent" = "agent") {
           }),
           { kind: "human", userId: human, ctx },
         );
-  const instance = chats.ensureInstance(group.id, owner === "self" ? leadProfileId : agent.id, ctx);
+  const instance = chats.ensureInstance(group.id, agent.id, ctx);
   const run = { id: newId(prefixes.run) };
   // A running row from before migration is lazily snapshotted by the real scheduler.
   sqlite
@@ -100,7 +100,18 @@ function seed(tag: string, owner: "human" | "self" | "agent" = "agent") {
       startedAt.getTime() / 1000,
       randomBytes(16).toString("hex"),
     );
-  return { human, project, ctx, agent, manager, leadProfileId, group, instance, run };
+  const crewLeadId = group.kind === "crew" ? chats.readCrewLeadId(group.id) : undefined;
+  return {
+    human,
+    project,
+    ctx,
+    agent,
+    manager,
+    leadProfileId: crewLeadId ?? leadProfileId,
+    group,
+    instance,
+    run,
+  };
 }
 function row(id: string) {
   return sqlite.prepare("SELECT * FROM agent_run WHERE id=?").get(id) as Record<string, unknown>;
@@ -132,7 +143,7 @@ function finish(id: string) {
 }
 
 describe("run attention through the runtime scheduler", () => {
-  it("leaves a slow run alive after the old 600000ms deadline, wakes the fixed project assistant once at 30m and escalates human once at 60m", async () => {
+  it("leaves a slow run alive after the old 600000ms deadline, wakes the Crew lead once at 30m and escalates human once at 60m", async () => {
     const f = seed("other-owner");
     await advance(600_001);
     expect(row(f.run.id).status).toBe("running");
@@ -149,8 +160,8 @@ describe("run attention through the runtime scheduler", () => {
         "SELECT r.id,r.status,i.agent_profile_id FROM agent_run_input input JOIN agent_run r ON r.id=input.run_id JOIN agent_instance i ON i.id=r.instance_id WHERE input.message_id=?",
       )
       .get(ownerMessage.id) as { id: string; status: string; agent_profile_id: string };
-    expect(f.leadProfileId).toBe(f.project.leadProfileId);
-    expect(f.leadProfileId).not.toBe(f.manager.id);
+    // Crew 的提醒交给该 Crew 显式指定的 lead，Project 负责人不再是 Crew lead。
+    expect(f.leadProfileId).toBe(f.manager.id);
     expect(attached.agent_profile_id).toBe(f.leadProfileId);
     expect(attached.status).toBe("queued");
     await advance(1_800_000);
