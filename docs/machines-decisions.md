@@ -88,7 +88,7 @@
 
 本节为二期承诺，一期不实现挂靠状态或领取流程。
 
-- 持有者可以将租约挂靠到当前 Project 的一个 Crew，或 Crew + 指定 Agent。每个 Project 唯一的 Crew 都支持挂靠；不能跨 Project 挂靠或领取。
+- 持有者可以将租约挂靠到当前 Project 的一个 Crew，或 Crew + 指定 Agent。Project 内每条 Crew 都支持挂靠；不能跨 Project 挂靠或领取。
 - 二期不支持将租约挂靠到 DM。DM 展示其唯一 Agent 分身持有的 Machines 和租约状态；同一分身跨 run 续做无需为此挂靠和重新领取。
 - Crew + Agent 指向该 Crew 中对应 profile 的唯一分身。
 - 挂靠期间 Machine 保持占用，原持有者交出操作权。

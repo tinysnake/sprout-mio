@@ -10,7 +10,7 @@
 
 ## How to get to it (user POV)
 
-登录后选择 Project，打开 Project settings 的 Webhooks 或定时任务 tab。列表显示状态与目标，新建/编辑进入独立 URL。DM 直接选择工作 Agent，无需预建 Chat；Crew 动作的目标是该 Project 唯一 Crew 的 lead。Webhook secret 默认遮蔽，授权 Human 可再次查看或轮换；旧的仅哈希值须轮换后使用。编辑页提供 curl、Trial 和触发历史。
+登录后选择 Project，打开 Project settings 的 Webhooks 或定时任务 tab。列表显示状态与目标，新建/编辑进入独立 URL。DM 直接选择工作 Agent，无需预建 Chat；Crew 动作的目标是所选 Crew 的当前 lead（`chat.lead_profile_id`）。Webhook secret 默认遮蔽，授权 Human 可再次查看或轮换；旧的仅哈希值须轮换后使用。编辑页提供 curl、Trial 和触发历史。
 
 外部系统向显示的 endpoint 发送 JSON object，同时携带 bearer secret 与稳定的 `X-Sprout-Event-Id`。页面的 Trial 会真实向所选 Chat 提交。最近触发记录可以跳到接收消息的 Chat；编辑规则后旧记录仍指向原来的 Chat。
 

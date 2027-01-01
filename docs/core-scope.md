@@ -45,7 +45,7 @@ Info Hub 的多视角聚合、快照与变更提示，以及宿主侧仓库入�
 Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 的界面呈现。
 
 - **DM**：只有一位 Agent 的直接对话，可以承接 Task；由唯一 Agent 分身负责推进，选择“立即开始”时唤醒它。机器信息展示该分身持有的 Machines 和租约状态。
-- **Crew**：每个 Project 内唯一的协作对话，可以承接 Task；由一位 lead 代表 Human 协调。成员显式加入，不随 Project 成员自动同步；Human 消息、任务与自动化只路由给 lead，不触发其他 Agent 的级联唤醒。lead 可以通过委派把工作交给成员，委派创建独立子对话并可继续嵌套委派。一期通过指定分身直接交接租约，二期支持租约挂靠与领取。详细契约见 [Crew](crew-core.md)。
+- **Crew**：Project 内由创建者手动新建的协作对话，可多条，可以承接 Task；每条由自己的 lead 代表 Human 协调，lead 记录在 `chat.lead_profile_id`。成员显式加入，不随 Project 成员自动同步；Human 消息、任务与自动化只路由给 lead，不触发其他 Agent 的级联唤醒。lead 可以通过委派把工作交给成员，委派创建独立子对话并可继续嵌套委派。一期通过指定分身直接交接租约，二期支持租约挂靠与领取。详细契约见 [Crew](crew-core.md)。
 - **话题（Thread）**：从 DM 或 Crew 开启的子会话，有独立的 Agent 分身和 session；话题和委派从所属会话的右栏进入。见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
 - **协作（Collab）**：Agent 与 Agent、Agent 与 Crew 可建立共享 Chat，双方各自拥有独立运行上下文；系统事件按 Project 保留一条固定协作。协作从原 Chat 右栏进入，左侧聊天列表只显示 DM 和 Crew。见 [Project Lead 与协作](plans/project-lead-collab.md)。
 - **Agent 分身**：由 Agent profile × Chat 唯一确定，是持续的工作个体。Info Hub 分别展示 Agent status 和按 Chat 关联的活动 agent-runs；没有活动 run 的对话不显示运行条目。
@@ -54,7 +54,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 ## Project 隔离、成员与 Machine 归属
 
 - Project 是 Sprout 管理的 Agent 信息、上下文与操作授权的硬边界。Sprout 只向 Agent 提供当前 Project 的对话、Tasks、运行、租约及协调信息。Agent status 只汇总当前 Project 内的 runs。
-- 每个账号固定一名小助理（豆芽 / Lulu），同一账号的 Project 共享同一 Profile 与成员身份；每个项目的 `leadProfileId` 指向它，缺少时自动补齐，禁止删除、移除或换任。小助理负责项目协调、模型判断与故障处置。见[小助理担任项目负责人](plans/assistant-project-lead.md)。
+- 每个账号固定一名小助理（豆芽 / Lulu），同一账号的 Project 共享同一 Profile 与成员身份；每个项目的 `leadProfileId` 指向它，缺少时自动补齐，禁止删除、移除或换任。注意 `project.lead_profile_id` 是 Project 负责人，与 Crew 的 `chat.lead_profile_id` 是两个字段、两个职责，不互相代入。小助理负责项目协调、模型判断与故障处置。见[小助理担任项目负责人](plans/assistant-project-lead.md)。
 - Machine 加入 Project 后才供其分身查看和申请；同一物理 Machine 可以加入多个 Projects。
 - 租约互斥单位为 Project × Machine。一期同一 Project 内一台 Machine 只能由一个分身持有；二期挂靠期间也保持占用。不同 Projects 可以同时在同一物理 Machine 上持有独立租约。
 - 申请、直接交接、释放和收回均限于当前 Project；二期挂靠、领取和遇阻等待也遵守此边界。其他 Project 的租约不影响本项目申请或占用显示，也不暴露其工作信息。
@@ -71,7 +71,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 | Machines | Worker 稳定连接；macOS 与 Linux 平台验收；shell、文件、进程操作；长命令持续执行、日志与结果查询、重连接续及请求去重；宿主 MCP 入口与 stdio/streamableHttp MCP server 的工具调用；Project × Machine 内分身独占、跨 run 持有、直接原子交接；人类强制收回 | 挂靠与领取、系统自动资源协调、Windows Worker（二期）；Machine 上安装 harness、自动能力匹配、租约动作自动清理进程、图形桌面工具 |
 | Project profiles | Agent 信息与上下文隔离；Agent 与 Machine 成员名单；受前置清理约束的 Agent 移除；一个主工作目录、最多一个仓库；宿主侧仓库访问；每台 Machine 的目录绑定；Git 配置与约定 | Agent 强制移除与自动善后（二期）；项目级 Agent 权限等级、多仓库配置体系、集中 Git 凭据、专门 Git 操作界面 |
 | Agent profiles | 人设与默认执行配置；profile × Chat 的持续分身；配置下一轮更新；Pi 配置与模型认证继承；简单的运行、待机与出错状态 | 多 harness 同时接入、原有工具自动转向远端、跨分身共享租约、成本统计 |
-| 沟通渠道 | Project 内 DM 与唯一 Crew；话题与委派子会话从所属会话右栏进入；Human 消息、任务和自动化只到 lead；Crew 内成员显式加入；运行中接收消息 | 系统自动租约协调（二期）；固定轮数限制、项目外共享对话、Agent 自行变更 Crew 成员或 lead、Agent 级联唤醒；Group/公共频道与对话接续（已移除） |
+| 沟通渠道 | Project 内 DM 与创建者手动新建的 Crew（可多条）；话题与委派子会话从所属会话右栏进入；Human 消息、任务和自动化只到 lead；Crew 内成员显式加入；运行中接收消息 | 系统自动租约协调（二期）；固定轮数限制、项目外共享对话、Agent 自行变更 Crew 成员或 lead、Agent 级联唤醒；Group/公共频道与对话接续（已移除） |
 | Tasks | Project 所有、Chat 承接；Crew lead 或 DM 唯一分身推进；四态；可选立即开始；checklist、施工记录及末条记录中的完成结果；人类纠正与重开 | 移除成员时自动转移责任或退回任务（二期）；固定 workflow、完整执行状态机、强制 completion claim 和验收阶段 |
 | Info Hub | 统一信息聚合与访问模块，供各界面及 Agents 按需获取 Project 内基本信息及关联；Project、Chat、Agent、Machine 多视角；Human 自动刷新；Agent 轮初快照、运行中简短变更提示与主动查询 | 挂靠、自动资源协调及强制移除善后信息（二期）；自动工作摘要、独立发布公告或笔记 |
 
@@ -99,7 +99,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 ## 一期开发闭环
 
 1. 人类准备 profiles、Git 与工作约定，连接 macOS 或 Linux Machine，并加入 Project。
-2. 添加 Agents；Project 已创建唯一的 Crew，首位加入 Project 的 Agent 成为 lead，后续成员显式加入 Crew。
+2. 添加 Agents；Project 创建者按需新建 Crew（可多条）并指定本 Project 的 Agent 成员作 lead，其余成员显式加入 Crew。
 3. 分配 Task，可选“立即开始”；消息只交给 lead，lead 通过 Crew 对话、checklist 和委派子对话分工，成员通过委派子对话回报。委派可以继续嵌套委派。
 4. 分身自行选择机器并申请租约，根据配置复用目录或 clone；使用 Machine 本地 Git 认证。机器忙时返回占用，由 lead、持有者或 Human 通过对话协调，不启动专门的系统自动资源协调流程。
 5. 通过远端工具执行；长命令可持续并恢复查询，新消息进入当前轮，同一分身串行。
@@ -113,7 +113,7 @@ Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 
 - **租约挂靠与领取**：支持 Crew 或 Crew + 指定 Agent；只对 Crew 挂靠，不支持 DM。期间保持占用，原持有者交出操作权，由符合条件的分身领取。
 - **申请遇阻等待与自决**：申请遇阻时不做自动协调、不向持有者发任何请求，只做一次阻塞式等待——等多久由申请方 Agent 自己指定（建议 5 分钟，上限 1 小时），期间不抢占也不释放；到点仍拿不到就以“失败 + 原因”直接返回，由它自己决定下一步。不提供按 Project 配置的等待参数。
 - **挂靠超时处理**：提醒 Human；通知或唤醒 lead 协调，无法处理时升级给 Human。超时不自动释放。
-- **Agent 强制移除及自动善后**：中止本项目 runs、撤权，Crew 继续由项目小助理负责，Tasks 留在原对话，DM 未完成 Tasks 退回 proposed；确认旧操作权撤销后释放租约，无法确认时保留待处理占用。历史、施工记录、文件和进程不随之删除，其他 Projects 不受影响。
+- **Agent 强制移除及自动善后**：中止本项目 runs、撤权，Crew 的 lead 交给另一名有效 Agent 成员接任（没有接任者时置空，由 Human 重新指定），Tasks 留在原对话，DM 未完成 Tasks 退回 proposed；确认旧操作权撤销后释放租约，无法确认时保留待处理占用。历史、施工记录、文件和进程不随之删除，其他 Projects 不受影响。
 - **Windows Worker**：一期支持 macOS 与 Linux，二期补齐 Windows，并验证 Windows 路径、shell、进程和长命令能力。
 
 ## 未来方向：保留想法，时间未定

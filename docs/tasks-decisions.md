@@ -9,7 +9,7 @@
 ### 任务归属与推进责任
 
 - Task 属于 Project，分配给一个 Chat；DM 与 Project 的 Crew 都可以承接 Task。
-- Chat 只有 DM 与 Crew 两种对话，见 core-scope.md；每个 Project 唯一的 Crew 由 lead 对 Human 负责。
+- Chat 只有 DM 与 Crew 两种对话，见 core-scope.md；Project 内的 Crew（可多条）各自由自己的 lead 对 Human 负责。
 - Crew 的 Task 责任人是 lead，由 lead 组织 Crew 内成员推进；DM 只有一位 Agent，由该 DM 的唯一 Agent 分身负责推进其承接的 Task。
 - Crew 成员显式加入，不随 Project 成员自动同步；lead 必须是 Crew 的 Agent 成员。Crew 成员与 lead 的调整仅由 Human 执行，未来 Agent 申请与聊天窗口批准路径记录在 communication-decisions.md。
 - Task 分配给 Chat，不直接分配给某次 run 或任意分身；DM 的唯一 Agent 分身或 Crew 的 lead 承担推进责任，不改变 Task 的 Chat 归属。

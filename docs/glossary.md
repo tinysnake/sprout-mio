@@ -16,12 +16,15 @@
 
 ## 项目负责人和协作
 
-- 项目负责人：账号唯一的小助理，记录在 `project.lead_profile_id`。系统自动补齐缺少的小助理，禁止删除、移除或换任。
+- 项目负责人（project lead）：账号唯一的小助理，记录在 `project.lead_profile_id`。系统自动补齐缺少的小助理，禁止删除、移除或换任。它不是 Crew lead：两者是不同字段、不同职责，不互相代入。
+- Crew：`chat.kind = 'crew'` 的多人协作对话，Project 内可有多条，由 Project 创建者手动新建；取代旧的 Group 与公共频道。详见 [Crew](crew-core.md)。
+- Crew lead：某一条 Crew 的负责人，唯一事实来源是这条 Chat 的 `chat.lead_profile_id`；必须是该 Crew 的 Agent 成员，可以改任。
+- crew_epoch：Crew 的 lead 任期版本，单调递增；新建 Crew 为 1，改任或移除 lead 换人、置空时 +1，委派与资源授权按它判定是否仍有效。
 - 协作（collab）：`chat.kind = 'collab'` 的共享对话，普通协作由参与双方从各自 Chat 进入同一 Chat ID，系统事件协作按 Project 唯一。详见 [项目协作](plans/project-lead-collab.md)。
 
 ## 已移除的旧概念
 
-Group、公共频道、唤醒判定（wake evaluation）与对话接续（chat continuation）已随 Crew 的落地整体移除：Crew 是 Project 内唯一的多人对话，消息、任务与自动化只到 lead。历史文档与迁移里出现的 `group_agent`、`group_owner`、`wake_policy`、`chat_schedule`、`wake_evaluation`、`continuation_delivery` 等名称只用于描述过去，不再是可用的产品或代码概念。
+Group、公共频道、唤醒判定（wake evaluation）与对话接续（chat continuation）已随 Crew 的落地整体移除：Crew 是 Project 内的多人对话（可多条），消息、任务与自动化只到各条 Crew 自己的 lead。历史文档与迁移里出现的 `group_agent`、`group_owner`、`wake_policy`、`chat_schedule`、`wake_evaluation`、`continuation_delivery` 等名称只用于描述过去，不再是可用的产品或代码概念。
 
 ## 租约与机器
 
