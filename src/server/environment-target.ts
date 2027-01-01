@@ -1,6 +1,12 @@
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
-import { environment, environmentHost, projectEnvironment } from "../db/schema";
+import {
+  environment,
+  environmentHost,
+  environmentLease,
+  environmentResource,
+  projectEnvironment,
+} from "../db/schema";
 
 /** A project-owned environment and the host that backs it. */
 export type EnvironmentTarget = {
@@ -113,4 +119,43 @@ export function environmentTargetForMachine(
       ),
     )
     .get();
+}
+
+/**
+ * 已退役的工作空间：最新 resource 已 destroyed 且租约 free。数据和持有者都不在了，读投影
+ * 不再列出这一行；行本身保留，之后用同一 handle acquire 会建出新 resource 并回到列表。
+ */
+export function retiredEnvironmentIds(projectId: string): Set<string> {
+  const latest = new Map<string, { incarnation: number; state: string }>();
+  for (const row of db
+    .select({
+      environmentId: environmentResource.environmentId,
+      incarnation: environmentResource.incarnation,
+      state: environmentResource.state,
+    })
+    .from(environmentResource)
+    .where(eq(environmentResource.projectId, projectId))
+    .all()) {
+    const current = latest.get(row.environmentId);
+    if (!current || row.incarnation > current.incarnation) {
+      latest.set(row.environmentId, { incarnation: row.incarnation, state: row.state });
+    }
+  }
+  const leases = new Map(
+    db
+      .select({ environmentId: environmentLease.environmentId, state: environmentLease.state })
+      .from(environmentLease)
+      .where(eq(environmentLease.projectId, projectId))
+      .all()
+      .map(
+        (row: { environmentId: string; state: string }) => [row.environmentId, row.state] as const,
+      ),
+  );
+  const retired = new Set<string>();
+  for (const [environmentId, resource] of latest) {
+    if (resource.state !== "destroyed") continue;
+    const leaseState = leases.get(environmentId);
+    if (leaseState === undefined || leaseState === "free") retired.add(environmentId);
+  }
+  return retired;
 }
