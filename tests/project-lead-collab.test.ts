@@ -49,7 +49,12 @@ function ensureAssistantLead(
     lead_profile_id: string | null;
   };
   if (!row.lead_profile_id) throw new Error("project assistant missing");
-  chats.ensureProjectCrew(projectId);
+  // Crew 不再自动绑定 lead：显式把小助理写成成员并初始化为 lead。
+  const crewId = chats.ensureProjectCrew(projectId);
+  sqlite
+    .prepare("insert or ignore into chat_member(chat_id,member_kind,member_id) values(?,?,?)")
+    .run(crewId, "agent", row.lead_profile_id);
+  chats.initializeCrewLead(crewId, row.lead_profile_id);
   return row.lead_profile_id;
 }
 
@@ -127,8 +132,13 @@ function simulateLegacyLead(projectId: string, profileId: string) {
   })();
 }
 
+/** Crew 的 lead 事实来源是 chat.lead_profile_id；置空模拟「负责人缺失」。 */
+function clearCrewLead(chatId: string) {
+  sqlite.prepare("update chat set lead_profile_id=null where id=?").run(chatId);
+}
+
 describe("项目小助理负责人与协作", () => {
-  it("项目固定小助理负责人；Crew 创建即由小助理任 lead，不能改任或移出", () => {
+  it("Crew lead 写入 chat.lead_profile_id；可改任但不能直接移出当前负责人", () => {
     expect(
       sqlite.prepare("select lead_profile_id from project where id=?").get(project.id)!
         .lead_profile_id,
@@ -151,30 +161,40 @@ describe("项目小助理负责人与协作", () => {
       },
       humanActor,
     );
-    expect(crew.leadProfileId).toBe(lead);
-    expect(chats.readCrewLeadId(crew.id)).toBe(lead);
+    expect(crew.leadProfileId).toBe(workerB.id);
+    expect(chats.readCrewLeadId(crew.id)).toBe(workerB.id);
     expect(
       count(
         "select count(*) n from chat_member where chat_id=? and member_kind='agent' and member_id=?",
         crew.id,
-        lead,
+        workerB.id,
       ),
     ).toBe(1);
     expect(() =>
-      chats.setCrewLead(crew.id, workerB.id, crew.governanceRevision, humanActor),
-    ).toThrow(/固定/);
-    expect(() =>
       chats.removeCrewMember(
         crew.id,
-        { kind: "agent", id: lead },
+        { kind: "agent", id: workerB.id },
         crew.governanceRevision,
         humanActor,
       ),
-    ).toThrow(/小助理/);
+    ).toThrow(/负责人/);
+    const withHelper = chats.addCrewMember(
+      crew.id,
+      { kind: "agent", id: lead },
+      crew.governanceRevision,
+      humanActor,
+    );
+    const reassigned = chats.setCrewLead(
+      crew.id,
+      lead,
+      withHelper.governanceRevision,
+      humanActor,
+    );
+    expect(reassigned).toMatchObject({ leadProfileId: lead, crewEpoch: crew.crewEpoch + 1 });
     const removed = chats.removeCrewMember(
       crew.id,
       { kind: "agent", id: workerB.id },
-      crew.governanceRevision,
+      reassigned.governanceRevision,
       humanActor,
     );
     expect(removed.leadProfileId).toBe(lead);
@@ -223,7 +243,7 @@ describe("项目小助理负责人与协作", () => {
     ).toThrow(/自己/);
   });
 
-  it("普通 worker 加入与协作保持固定负责人；委派执行者只能是普通 worker", () => {
+  it("普通 worker 加入与协作；未加入 Crew 的小助理不能被委派", () => {
     const flow = createProject({ name: "Worker flow" }, ctx);
     const flowLead = ensureAssistantLead(flow.id);
     const one = createAgentProfile({ name: "Flow One" }, ctx);
@@ -253,7 +273,7 @@ describe("项目小助理负责人与协作", () => {
         { chatId: crew.id, workerProfileId: flowLead, request: "小助理不能作为执行者" },
         ctx,
       ),
-    ).toThrow(/普通 worker/);
+    ).toThrow(/不是 Crew 成员/);
     const dispatched = delegation.dispatchDelegation(
       { chatId: crew.id, workerProfileId: two.id, request: "普通 worker 执行" },
       ctx,
@@ -410,8 +430,9 @@ describe("项目小助理负责人与协作", () => {
     ).toThrow();
   });
 
-  it("Crew 入口固定交给项目小助理；负责人缺失时等待，恢复后接手", () => {
+  it("Crew 入口交给当前 lead；负责人缺失时等待，恢复后接手", () => {
     const crewId = chats.ensureProjectCrew(project.id);
+    expect(chats.readCrewLeadId(crewId)).toBe(lead);
     const delivered = collab.createCollab(
       {
         projectId: project.id,
@@ -429,7 +450,7 @@ describe("项目小助理负责人与协作", () => {
     expect(crewRun).toBeTruthy();
     expect(crewRun.side).toBe("working");
 
-    simulateLegacyLead(project.id, workerB.id);
+    clearCrewLead(crewId);
     try {
       const waiting = collab.createCollab(
         {
@@ -449,7 +470,7 @@ describe("项目小助理负责人与协作", () => {
           .deliveries.find((d) => d.messageId === waiting.messageId)?.status,
       ).toBe("waiting_lead");
     } finally {
-      simulateLegacyLead(project.id, lead);
+      chats.initializeCrewLead(crewId, lead);
     }
     collab.deliverPendingCollab(project.id, later(10 * 60_000));
     expect(
@@ -809,7 +830,7 @@ describe("项目小助理负责人与协作", () => {
     expect(failedRunIds.every((id) => !!id)).toBe(true);
   });
 
-  it("账号 bootstrap 直接插入默认小助理成员并设为固定 Project Lead", async () => {
+  it("账号 bootstrap 直接插入默认小助理成员并设为固定 Project Lead，不预建 Crew", async () => {
     const { createDefaultProjectForHuman } = await import("../src/domain/bootstrap");
     sqlite
       .prepare(
@@ -825,7 +846,8 @@ describe("项目小助理负责人与协作", () => {
       .prepare("SELECT purpose FROM agent_profile WHERE id=?")
       .get(boot.agentProfileId) as { purpose: string };
     expect(profile.purpose).toBe("assistant");
-    expect(chats.readCrewLeadId(chats.ensureProjectCrew(boot.projectId))).toBe(boot.agentProfileId);
+    // bootstrap 不再预建 Crew 或自动绑定 lead。
+    expect(chats.readCrewLeadId(chats.ensureProjectCrew(boot.projectId))).toBeUndefined();
   });
 
   it("小助理向固定负责人提案，确认后进入工作侧；目标不是有效负责人时拒绝", () => {
@@ -975,6 +997,7 @@ describe("项目小助理负责人与协作", () => {
       { wake: false },
     );
     expect(saved.body).toBe("Crew 里 Human 可发言");
-    expect(chats.readCrewLeadId(crew.id)).toBe(lead);
+    // 建群时首个 Agent 成员即初始 lead，不再回落到 Project 小助理。
+    expect(chats.readCrewLeadId(crew.id)).toBe(workerB.id);
   });
 });
