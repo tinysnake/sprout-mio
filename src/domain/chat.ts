@@ -70,7 +70,6 @@ import type { ChatGovernanceScope } from "./chat-capabilities";
 import type { ChatActor } from "./chat-actor";
 import { writeIdentity } from "./identity-write";
 import type { IdentityWriteHooks } from "./identity-write";
-import { resolveProjectAssistantLead } from "./lead-state";
 import {
   mentionCandidatesFor,
   readMentionsFor,
@@ -102,10 +101,7 @@ export class ChatError extends Error {
 }
 
 export function toChat(row: typeof chat.$inferSelect, ctx?: ProjectContext): Chat {
-  const crewLeadProfileId =
-    row.kind === "crew"
-      ? (resolveProjectAssistantLead(row.projectId) ?? undefined)
-      : (row.leadProfileId ?? undefined);
+  const crewLeadProfileId = row.leadProfileId ?? undefined;
   const control =
     row.kind === "crew"
       ? db
@@ -466,9 +462,8 @@ function applyGovernance(
 }
 
 function requireProjectAgent(projectId: string, agentProfileId: string, ctx: ProjectContext): void {
-  const profile = getAgentProfile(agentProfileId, ctx);
-  if (profile.chatSideEnabled && profile.id !== resolveProjectAssistantLead(projectId))
-    throw new ChatError("forbidden", "Assistant 只能加入 Human DM 或作为项目负责人加入 Crew");
+  // 小助理也能作为普通 Crew 成员：这里只收口「它是本 Project 的 Agent」。
+  getAgentProfile(agentProfileId, ctx);
   const member = db
     .select({ agentProfileId: projectMember.agentProfileId })
     .from(projectMember)
@@ -1176,7 +1171,6 @@ export function ensureInstance(
   const current = getChat(chatId, ctx);
   // Agent 只能给自己建 instance；替别的分身在同一个对话里准备运行不属于这次执行的范围。
   if (ctx.agent && ctx.agent.agentProfileId !== agentProfileId) throw new ProjectAccessError();
-  if (current.kind === "crew") bindCrewAssistantLead(chatId);
   const member = db
     .select({ memberId: chatEffectiveMember.memberId })
     .from(chatEffectiveMember)
@@ -1216,9 +1210,9 @@ export function ensureInstance(
 }
 
 /**
- * Project 的 Crew：一个 Project 恰好一条，由 Project 创建时饥饿创建，title 取 Project 名，
+ * Project 默认 Crew 的幂等入口：由 Project 创建时饥饿创建，title 取 Project 名，
  * 所有者是 Project 的人类创建者，成员集独立于 Project（创建者显式入列）。
- * 幂等：唯一索引兜住并发，已存在就返回那一条。
+ * Crew 不再每 Project 唯一；这里只处理「还没有任何 Crew」时的建群，不碰 lead。
  */
 export function ensureProjectCrew(projectId: string): string {
   const existing = db
@@ -1226,10 +1220,7 @@ export function ensureProjectCrew(projectId: string): string {
     .from(chat)
     .where(and(eq(chat.projectId, projectId), eq(chat.kind, "crew")))
     .get();
-  if (existing) {
-    bindCrewAssistantLead(existing.id);
-    return existing.id;
-  }
+  if (existing) return existing.id;
   const parent = db.select().from(project).where(eq(project.id, projectId)).get();
   if (!parent) throw new ChatError("not_found", "Project 不存在");
   const chatId = newId(ID_PREFIXES.chat);
@@ -1262,55 +1253,53 @@ export function ensureProjectCrew(projectId: string): string {
       .onConflictDoNothing()
       .run();
   }
-  bindCrewAssistantLead(created.id, now);
   return created.id;
 }
 
+/** Crew 的唯一 lead 事实来源是 `chat.lead_profile_id`；空表示尚未指定。 */
+export function readCrewLeadId(chatId: string): string | undefined {
+  const row = db
+    .select({ leadProfileId: chat.leadProfileId })
+    .from(chat)
+    .where(and(eq(chat.id, chatId), eq(chat.kind, "crew")))
+    .get();
+  return row?.leadProfileId ?? undefined;
+}
+
 /**
- * 把 Crew 的成员与 lead 同步到本项目固定小助理；小助理尚未就位时保持空 lead。
- * lead 实际变化时推进 epoch 与 governance revision，让旧 epoch 的委派与资源授权失效。
+ * 首次指定 lead：候选必须是本 Crew 当前的 Agent 成员。
+ * 空 lead 提升为第一个 lead 时推进 `crew_epoch` 0→1，让此前空 epoch 的委派与资源授权失效。
  */
-function bindCrewAssistantLead(chatId: string, now: Date = new Date()): string | undefined {
+export function initializeCrewLead(chatId: string, agentProfileId: string): void {
+  if (!agentProfileId) return;
   const row = db
     .select()
     .from(chat)
     .where(and(eq(chat.id, chatId), eq(chat.kind, "crew")))
     .get();
-  if (!row) return undefined;
-  const leadId = resolveProjectAssistantLead(row.projectId);
-  if (!leadId) return undefined;
-  const insertedMember = db
-    .insert(chatMember)
-    .values({ chatId, memberKind: "agent", memberId: leadId })
-    .onConflictDoNothing()
-    .returning()
+  if (!row) throw new ChatError("not_found", "Crew 不存在");
+  const member = db
+    .select({ memberId: chatMember.memberId })
+    .from(chatMember)
+    .where(
+      and(
+        eq(chatMember.chatId, chatId),
+        eq(chatMember.memberKind, "agent"),
+        eq(chatMember.memberId, agentProfileId),
+      ),
+    )
     .get();
-  const leadChanged = row.leadProfileId !== leadId;
-  if (leadChanged || insertedMember)
-    db.update(chat)
-      .set({
-        ...(leadChanged ? { leadProfileId: leadId, crewEpoch: sql`${chat.crewEpoch} + 1` } : {}),
-        governanceRevision: sql`${chat.governanceRevision} + 1`,
-        updatedAt: now,
-      })
-      .where(and(eq(chat.id, chatId), eq(chat.kind, "crew")))
-      .run();
-  return leadId;
-}
-
-/** 当前 lead 固定解析为 Project 小助理；缺失或不合格时返回 undefined。 */
-export function readCrewLeadId(chatId: string): string | undefined {
-  const row = db
-    .select({ projectId: chat.projectId })
-    .from(chat)
-    .where(and(eq(chat.id, chatId), eq(chat.kind, "crew")))
-    .get();
-  return row ? (resolveProjectAssistantLead(row.projectId) ?? undefined) : undefined;
-}
-
-/** Crew 创建时同步固定负责人；保留参数供现有调用方过渡。 */
-export function initializeCrewLead(chatId: string, _agentProfileId: string): void {
-  bindCrewAssistantLead(chatId);
+  if (!member) throw new ChatError("not_found", "该 Agent 不是本 Crew 的成员");
+  if (row.leadProfileId === agentProfileId) return;
+  db.update(chat)
+    .set({
+      leadProfileId: agentProfileId,
+      crewEpoch: sql`${chat.crewEpoch} + 1`,
+      governanceRevision: sql`${chat.governanceRevision} + 1`,
+      updatedAt: new Date(),
+    })
+    .where(eq(chat.id, chatId))
+    .run();
 }
 
 /**
@@ -1353,15 +1342,6 @@ export function addCrewMember(
             .onConflictDoNothing()
             .returning()
             .get();
-          const beforeRevision = current.governanceRevision;
-          bindCrewAssistantLead(chatId);
-          const after = db
-            .select({ governanceRevision: chat.governanceRevision })
-            .from(chat)
-            .where(eq(chat.id, chatId))
-            .get();
-          if (after && after.governanceRevision !== beforeRevision)
-            return getChat(chatId, actor.ctx);
           return inserted ? applyGovernance(current, expectedRevision) : current;
         },
         hooks,
@@ -1405,7 +1385,7 @@ export function removeCrewMember(
       if (current.owner.kind === member.kind && current.owner.id === member.id)
         throw new ChatError("conflict", "Project 创建者不能被移出 Crew");
       if (member.kind === "agent" && current.leadProfileId === member.id)
-        throw new ChatError("conflict", "项目小助理是 Crew 负责人，不能被移出");
+        throw new ChatError("conflict", "Crew 负责人不能被直接移出，请先改任");
       if (member.kind === "agent") assertCrewAgentResponsibilitiesEnded(current, member.id);
       const instanceIds = member.kind === "agent" ? instanceIdsOf(chatId, member.id) : [];
       return writeIdentity(
@@ -1471,7 +1451,7 @@ export function revokeProjectAgentEnrollmentUnchecked(
     .from(chat)
     .where(and(eq(chat.projectId, projectId), eq(chat.kind, "crew")))
     .all()) {
-    if (resolveProjectAssistantLead(crew.projectId) === agentProfileId)
+    if (crew.leadProfileId === agentProfileId)
       freezeCrewResources({ crewChatId: crew.id }, "lead_removed");
   }
   for (const run of db
@@ -1589,26 +1569,46 @@ export function setCrewLead(
       const current = getChat(chatId, actor.ctx);
       if (current.kind !== "crew") throw new ChatError("forbidden", "只有 Crew 有 lead");
       assertChatCapability("lead_change", actor, chatGovernanceScope(current));
-      const qualifiedLead = resolveProjectAssistantLead(current.projectId);
-      if (!qualifiedLead) throw new ChatError("conflict", "项目小助理尚未就位，Crew 暂无负责人");
-      if (leadProfileId !== qualifiedLead)
-        throw new ChatError("conflict", "Crew 负责人固定为项目小助理，不能改任");
       if (current.governanceRevision !== expectedRevision)
         throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
+      const candidate = db
+        .select({ memberId: chatEffectiveMember.memberId })
+        .from(chatEffectiveMember)
+        .where(
+          and(
+            eq(chatEffectiveMember.chatId, chatId),
+            eq(chatEffectiveMember.projectId, current.projectId),
+            eq(chatEffectiveMember.memberKind, "agent"),
+            eq(chatEffectiveMember.memberId, leadProfileId),
+          ),
+        )
+        .get();
+      if (!candidate) throw new ChatError("not_found", "候选不是本 Crew 的 Agent 成员");
       return writeIdentity(
         actor.ctx,
         {
           event: "chat.crew_lead_changed",
-          message: "Crew lead 已同步为项目小助理",
+          message: "Crew lead 已改任",
           projectId: current.projectId,
           chatId,
         },
         () => {
-          const raw = db.select().from(chat).where(eq(chat.id, chatId)).get();
-          if (raw?.leadProfileId && raw.leadProfileId !== qualifiedLead)
-            assertCrewAgentResponsibilitiesEnded(current, raw.leadProfileId);
-          bindCrewAssistantLead(chatId);
-          return getChat(chatId, actor.ctx);
+          if (current.leadProfileId === leadProfileId) return current;
+          if (current.leadProfileId)
+            assertCrewAgentResponsibilitiesEnded(current, current.leadProfileId);
+          const updated = db
+            .update(chat)
+            .set({
+              leadProfileId,
+              crewEpoch: sql`${chat.crewEpoch} + 1`,
+              governanceRevision: current.governanceRevision + 1,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(chat.id, chatId), eq(chat.governanceRevision, expectedRevision)))
+            .returning()
+            .get();
+          if (!updated) throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
+          return toChat(updated);
         },
         hooks,
       );

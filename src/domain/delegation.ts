@@ -185,8 +185,10 @@ export function dispatchDelegation(
         .from(agentProfile)
         .where(eq(agentProfile.id, input.workerProfileId))
         .get();
-      if (!worker || worker.purpose !== "worker" || worker.chatSideEnabled)
-        throw new DelegationError("invalid", "只能委派给普通 worker Agent");
+      // 小助理也可以是 Crew 成员，因此 assistant 与 worker 一样可接委派；聊天侧 Agent 仍不能接。
+      const delegable = worker && (worker.purpose === "worker" || worker.purpose === "assistant");
+      if (!worker || !delegable || (worker.purpose === "worker" && worker.chatSideEnabled))
+        throw new DelegationError("invalid", "只能委派给 worker 或 assistant Agent");
       if (input.workerProfileId === lead)
         throw new DelegationError("invalid", "lead 不能委派给自己");
       const workerMember = db
