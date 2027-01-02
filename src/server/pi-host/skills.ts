@@ -26,8 +26,10 @@ const definitionSchema = z.object({
   source: z.enum(["project", "workspace", "global"]),
   overridesGlobal: z.boolean(),
   option: skillOptionSchema,
+  disableModelInvocation: z.boolean(),
   filePath: z.string(),
   contentHash: z.string(),
+  body: z.string(),
   block: z.string(),
 });
 const catalogSchema = z.object({

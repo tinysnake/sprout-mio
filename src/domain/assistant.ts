@@ -1,4 +1,3 @@
-import { AGENT_SIDE } from "../contracts/agent-execution";
 import { captureFeishuMessage } from "./feishu-delivery";
 import { assistantTextPreview } from "../lib/assistant-display";
 import { createHash } from "node:crypto";
@@ -6,7 +5,6 @@ import { and, asc, desc, eq, isNull, sql } from "drizzle-orm";
 import { db, sqlite } from "../db";
 import { currentHistoryRevision } from "./chat-history";
 import {
-  agentInstance,
   agentProfile,
   agentRun,
   agentRunInput,
@@ -35,6 +33,8 @@ import { observeProject } from "./assistant-observe";
 import { applyAssistantWatch } from "./assistant-watch-control";
 import { createAssistantOperationCollab, deliverCollabMessage } from "./collab";
 import { enrollAssistantInterest } from "./assistant-interest";
+import { chatSidePrincipal } from "./assistant-principal";
+export { chatSidePrincipal };
 
 const id = () => newId(ID_PREFIXES.message);
 export function assistantSource(chatId: string, ctx: ProjectContext) {
@@ -70,67 +70,6 @@ export function assistantSource(chatId: string, ctx: ProjectContext) {
     .get()?.profile;
   if (!profile) throw new AssistantError("not_found");
   return { current, profile };
-}
-export function chatSidePrincipal(
-  runId: string,
-  userId: string,
-  requestId: string,
-  options: { watch?: boolean } = {},
-) {
-  const run = db.select().from(agentRun).where(eq(agentRun.id, runId)).get();
-  const instance =
-    run && db.select().from(agentInstance).where(eq(agentInstance.id, run.instanceId)).get();
-  if (
-    !run ||
-    !instance ||
-    run.side !== AGENT_SIDE.chat ||
-    run.status !== "running" ||
-    instance.chatId !== run.chatId ||
-    instance.projectId !== run.projectId
-  )
-    throw new AssistantError("not_found");
-  const ctx: ProjectContext = { userId, requestId };
-  let current: ReturnType<typeof getChat>;
-  try {
-    current = getChat(run.chatId, ctx);
-  } catch {
-    throw new AssistantError("not_found");
-  }
-  if (current.projectId !== run.projectId || current.archivedAt)
-    throw new AssistantError("not_found");
-  const profile = db
-    .select({ profile: agentProfile })
-    .from(chatEffectiveMember)
-    .innerJoin(agentProfile, eq(agentProfile.id, chatEffectiveMember.memberId))
-    .innerJoin(
-      projectMember,
-      and(
-        eq(projectMember.projectId, run.projectId),
-        eq(projectMember.agentProfileId, agentProfile.id),
-      ),
-    )
-    .where(
-      and(
-        eq(chatEffectiveMember.chatId, run.chatId),
-        eq(chatEffectiveMember.memberKind, "agent"),
-        eq(chatEffectiveMember.memberId, instance.agentProfileId),
-        eq(agentProfile.chatSideEnabled, true),
-        eq(agentProfile.createdBy, userId),
-      ),
-    )
-    .get()?.profile;
-  if (!profile || profile.id !== instance.agentProfileId) throw new AssistantError("not_found");
-  if (current.kind !== "dm" && current.kind !== "crew") throw new AssistantError("not_found");
-  if (options.watch) {
-    if (
-      !profile.chatSideAssistant ||
-      current.kind !== "dm" ||
-      current.owner.kind !== "human" ||
-      current.owner.id !== userId
-    )
-      throw new AssistantError("not_found");
-  }
-  return { current, profile, run, ctx };
 }
 export function assistantPrincipal(runId: string, userId: string, requestId: string) {
   return chatSidePrincipal(runId, userId, requestId);
@@ -657,6 +596,7 @@ export function dispatchAssistantCall(
   liveActivity: (runId: string) => unknown,
   now: Date = new Date(),
 ) {
+  if (call.type === "load_skill") throw new AssistantError("not_found");
   if (call.type === "watch") {
     const source = chatSidePrincipal(runId, userId, requestId, { watch: true });
     return applyAssistantWatch(

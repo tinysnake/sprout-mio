@@ -22,7 +22,8 @@ export function registerAssistantTools(
     if (options.exclude?.has(name)) continue;
     if (options.include && !options.include.has(name)) continue;
     const rawSchema = spec.input as z.ZodTypeAny;
-    const isAssistantSurface = name === "sprout_observe" || name === "sprout_watch";
+    const isAssistantSurface =
+      name === "sprout_observe" || name === "sprout_watch" || name === "sprout_load_skill";
     // 绑定到当前 Project 的工具不把 projectId 暴露给模型，但校验完整输入时必须补回。
     const bindsProject = !isAssistantSurface;
     const shape = bindsProject ? (rawSchema as z.ZodObject<z.ZodRawShape>).shape : undefined;

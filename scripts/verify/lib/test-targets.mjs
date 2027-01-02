@@ -147,6 +147,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/session-handoff-host.test.ts",
     "tests/session-handoff-runner.test.ts",
     "tests/chat-side-stage2-runner.test.ts",
+    "tests/assistant-skill-routing.test.ts",
     "tests/chat-skills-foundation.test.ts",
     "tests/chat-skills-delivery.test.ts",
     "tests/chat-skills-spans.test.ts",

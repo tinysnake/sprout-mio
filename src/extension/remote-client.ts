@@ -27,10 +27,12 @@ import {
 } from "../contracts/approval-card";
 import { appErrorSchema } from "../contracts/result";
 import {
+  loadSkillResponseSchema,
   observeResponseSchema,
   watchResponseSchema,
   type ObserveResponse,
   type WatchResponse,
+  type LoadSkillResponse,
 } from "../contracts/assistant-response";
 import type { AppError, AppResult } from "../contracts/result";
 import {
@@ -78,6 +80,7 @@ const leaseReadSchema = z.strictObject({
 type RemoteData =
   | ObserveResponse
   | WatchResponse
+  | LoadSkillResponse
   | z.infer<typeof assistantDispatchResponseSchema>
   | z.infer<typeof infoHubViewSchema>
   | RetrospectResponse
@@ -243,6 +246,15 @@ function readResponse(
   if (call.type === "dispatch") {
     const parsed = assistantDispatchResponseSchema.safeParse(envelope.data.data);
     return parsed.success
+      ? {
+          outcome: "response",
+          result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },
+        }
+      : { outcome: "unknown", reason: "invalid_response" };
+  }
+  if (call.type === "load_skill") {
+    const parsed = loadSkillResponseSchema.safeParse(envelope.data.data);
+    return parsed.success && parsed.data.name === call.input.name
       ? {
           outcome: "response",
           result: { ok: true, data: parsed.data, requestId: envelope.data.requestId },

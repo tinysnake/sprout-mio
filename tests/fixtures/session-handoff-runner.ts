@@ -449,7 +449,14 @@ async function main() {
   assert.ok(chatReady.snapshot.sessionFile);
   assert.deepEqual(
     [...chatReady.snapshot.tools].sort((a, b) => a.localeCompare(b)),
-    ["sprout_dispatch", "sprout_observe", "sprout_retrospect", "sprout_status", "sprout_watch"],
+    [
+      "sprout_dispatch",
+      "sprout_load_skill",
+      "sprout_observe",
+      "sprout_retrospect",
+      "sprout_status",
+      "sprout_watch",
+    ],
   );
   {
     const before = fixture.receivedRequests().length;
@@ -468,7 +475,14 @@ async function main() {
       request.tools
         .map((tool: any) => String(tool.function.name))
         .sort((a, b) => a.localeCompare(b)),
-      ["sprout_dispatch", "sprout_observe", "sprout_retrospect", "sprout_status", "sprout_watch"],
+      [
+        "sprout_dispatch",
+        "sprout_load_skill",
+        "sprout_observe",
+        "sprout_retrospect",
+        "sprout_status",
+        "sprout_watch",
+      ],
     );
     const system = request.messages.find((message: any) => message.role === "system")!
       .content as string;

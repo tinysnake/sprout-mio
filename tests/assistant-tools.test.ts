@@ -26,6 +26,7 @@ describe("assistant tool binding", () => {
     );
     expect([...tools.keys()].sort()).toEqual([
       "sprout_dispatch",
+      "sprout_load_skill",
       "sprout_observe",
       "sprout_retrospect",
       "sprout_watch",
@@ -47,6 +48,18 @@ describe("assistant tool binding", () => {
         },
       },
     ]);
+
+    const loadSkill = tools.get("sprout_load_skill");
+    expect(loadSkill).toBeDefined();
+    const loadProperties = (loadSkill!.parameters as { properties?: Record<string, unknown> })
+      .properties;
+    expect(Object.keys(loadProperties ?? {})).toEqual(["name"]);
+    const loadResult = await loadSkill!.execute("call-2", { name: "ship" });
+    expect(loadResult.isError).toBe(false);
+    expect(requests[1]).toEqual({
+      version: 2,
+      call: { type: "load_skill", input: { name: "ship" } },
+    });
   });
 
   it("rejects empty dispatch bodies before sending a request", async () => {
