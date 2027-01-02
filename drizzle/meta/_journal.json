@@ -687,6 +687,13 @@
       "when": 1798801051035,
       "tag": "0097_old_goblin_queen",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "6",
+      "when": 1798861297157,
+      "tag": "0098_wonderful_madelyne_pryor",
+      "breakpoints": true
     }
   ]
 }

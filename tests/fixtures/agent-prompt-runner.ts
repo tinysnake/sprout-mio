@@ -11,6 +11,7 @@ import type { Situation } from "../../src/contracts/prompt";
 const root = resolve(import.meta.dirname, "../..");
 const directory = mkdtempSync(join(tmpdir(), "agent-prompt-runner-"));
 const persona = "Fixture persona: report concrete evidence.";
+const CREW_RULE_SENTINEL = "CREW_RULE_SENTINEL: 先读 AGENTS.md，再给结论。";
 const runnerPath = join(root, "scripts/pi-host-runner.mjs");
 const crewTools = ["start", "input", "cancel", "list"].map((name) => `sprout_delegation_${name}`);
 const reportTools = ["complete", "block"].map((name) => `sprout_delegation_${name}`);
@@ -274,7 +275,6 @@ async function request(
       assert(system.includes("补充要求优先于本节"));
       assert(system.indexOf("## 工作描述") < system.indexOf("## 项目背景"));
       assert(system.indexOf("## 项目背景") < system.indexOf("## 说话风格"));
-      assert(system.length <= 4000);
     }
     if (situation.kind === "delegation_worker") {
       const block = input.tools.find((tool) => tool.function.name === "sprout_delegation_block");
@@ -282,6 +282,10 @@ async function request(
     }
     if (situation.kind === "crew_lead") {
       assert(system.includes(situation.crewName!), `${label}: crew name reaches provider`);
+      if (situation.crewRules) {
+        assert(system.includes("## Crew 规则"), `${label}: crew rules section reaches provider`);
+        assert(system.includes(situation.crewRules), `${label}: crew rules text reaches provider`);
+      }
       for (const name of crewTools) assert(system.includes(name), `${label}: prompt names ${name}`);
       assert(system.includes("结束这一轮就是等待"), `${label}: waiting rule reaches provider`);
       assert(system.includes("循环调用 sprout_delegation_list 都是错的"));
@@ -289,6 +293,7 @@ async function request(
         assert(!system.includes(name), `${label}: no worker role instructions`);
     } else if (situation.kind === "delegation_worker") {
       assert(system.includes(situation.delegationId!), `${label}: delegationId reaches provider`);
+      assert(!system.includes(CREW_RULE_SENTINEL), `${label}: crew rules stay with the lead`);
       for (const name of reportTools)
         assert(system.includes(name), `${label}: prompt names ${name}`);
       assert(system.includes("Human 或 Crew lead"), `${label}: needs_input decision authority`);
@@ -324,7 +329,10 @@ async function request(
 }
 
 try {
-  await request({ kind: "crew_lead", crewName: "阿尔法小队" }, "crew");
+  await request(
+    { kind: "crew_lead", crewName: "阿尔法小队", crewRules: CREW_RULE_SENTINEL },
+    "crew",
+  );
   await request(
     { kind: "delegation_worker", delegationId: "dlg_0123456789", leadName: "Fixture lead" },
     "delegation",

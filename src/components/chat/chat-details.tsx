@@ -6,8 +6,9 @@ import { agentDetailFromChat } from "../agent/agent-detail-search";
 import { chatTimeLabel } from "./format";
 import { ChatCommandMenu } from "./chat-command-menu";
 import type { AgentProfile, AgentResult, ProjectMember } from "../../contracts/agent";
-import type { ChatMember, ChatSession } from "../../contracts/chat";
+import type { Chat, ChatMember, ChatSession } from "../../contracts/chat";
 import { chatDisplayTitle } from "../../contracts/chat";
+import { CREW_RULES_MAX_LENGTH } from "../../contracts/prompt";
 import type { ChatInfoView, ChatRunAggregate, InfoHubResult } from "../../contracts/info-hub";
 import type { TurnContextReadResult } from "../../contracts/turn-context";
 import type { AppError } from "../../contracts/result";
@@ -19,6 +20,7 @@ import {
   clearChatTitleFn,
   removeCrewMemberFn,
   setCrewLeadFn,
+  setCrewRulesFn,
   updateChatTitleFn,
 } from "../../server/functions/chat";
 import { Button } from "../ui/button";
@@ -32,6 +34,8 @@ import {
   DialogTrigger,
 } from "../ui/dialog";
 import { ChatErrorNotice } from "./chat-error-notice";
+import { Field } from "../ui/field";
+import { Textarea } from "../ui/textarea";
 import { ChatAvatar } from "./chat-avatar";
 import { ChatTitleEditor } from "./chat-title-editor";
 import { ChatActivityFacts } from "../info-hub/chat-activity";
@@ -335,40 +339,22 @@ export function ChatDetails({
             </div>
           </details>
         )}
-        {/* 多 Crew 并存后，改任 lead 与归档是 Crew 自己的治理动作，单独成段。 */}
+        {/* 多 Crew 并存后，改任 lead 与归档是 Crew 自己的治理动作，收进一个入口。 */}
         {chat.kind === "crew" && (
-          <section
-            data-testid="chat-details-crew"
-            className="space-y-3 border-b border-border px-5 py-4"
-          >
-            <h3 className="text-xs font-medium">Crew 治理</h3>
-            {governance.canChangeLead ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <LeadChangeDialog
-                  chatId={chat.id}
-                  revision={chat.governanceRevision}
-                  currentLeadProfileId={chat.leadProfileId}
-                  agents={currentMembers
-                    .filter((member) => member.memberKind === "agent")
-                    .map((member) => ({
-                      id: member.memberId,
-                      name:
-                        names.get(memberKey(member)) ??
-                        profileNames.get(member.memberId) ??
-                        "Agent",
-                    }))}
-                  onChanged={onChanged}
-                />
-                <ArchiveCrewButton projectId={projectId} chatId={chat.id} onArchived={onChanged} />
-              </div>
-            ) : (
-              <p
-                data-testid="chat-crew-note"
-                className="text-[10px] leading-5 text-muted-foreground"
-              >
-                {governance.readOnlyReason ?? "只有 Crew 的 Human owner 可以改任 lead 与归档。"}
-              </p>
-            )}
+          <section data-testid="chat-details-crew" className="border-b border-border px-5 py-4">
+            <CrewGovernanceDialog
+              projectId={projectId}
+              chat={chat}
+              governance={governance}
+              agents={currentMembers
+                .filter((member) => member.memberKind === "agent")
+                .map((member) => ({
+                  id: member.memberId,
+                  name:
+                    names.get(memberKey(member)) ?? profileNames.get(member.memberId) ?? "Agent",
+                }))}
+              onChanged={onChanged}
+            />
           </section>
         )}
         {/* DM 保持 P4b 形状：没有独立成员治理，因此不渲染治理段。 */}
@@ -770,25 +756,106 @@ type LeadChangeNotice = {
   governanceRevision: number;
 };
 
+/** Crew 治理入口：右栏只留一个按钮，规则、改任 lead 与归档都在弹窗里完成。 */
+function CrewGovernanceDialog({
+  projectId,
+  chat,
+  governance,
+  agents,
+  onChanged,
+}: {
+  projectId: string;
+  chat: Chat;
+  governance: ChatSession["governance"];
+  agents: { id: string; name: string }[];
+  onChanged: () => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [revision, setRevision] = useState(chat.governanceRevision);
+
+  useEffect(() => {
+    setRevision(chat.governanceRevision);
+  }, [chat.governanceRevision]);
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogTrigger
+        data-testid="crew-governance-open"
+        render={
+          <Button type="button" variant="secondary" size="sm" className="w-full justify-between" />
+        }
+      >
+        <span className="flex items-center gap-2">
+          <Icon as={ShieldCheck} size={14} />
+          Crew 治理
+        </span>
+        <Icon as={ChevronRight} size={12} className="text-muted-foreground" />
+      </DialogTrigger>
+      <DialogContent
+        data-testid="crew-governance-dialog"
+        className="flex max-h-[90dvh] w-[640px] max-w-[calc(100%-2.5rem)] flex-col gap-5 overflow-hidden p-6 max-desktop:p-5"
+      >
+        <DialogHeader className="shrink-0">
+          <DialogTitle>Crew 治理</DialogTitle>
+          <DialogDescription>
+            规则只注入当前 Crew lead 的 system prompt；改任 lead 会推进 crew
+            epoch；归档保留历史消息。
+          </DialogDescription>
+        </DialogHeader>
+        <div className="min-h-0 space-y-5 overflow-y-auto pr-1">
+          <CrewRulesSection
+            chat={chat}
+            revision={revision}
+            canEdit={governance.canChangeCrewRules}
+            onRevisionChange={setRevision}
+            onChanged={onChanged}
+          />
+          {governance.canChangeLead ? (
+            <>
+              <CrewLeadSection
+                chatId={chat.id}
+                revision={revision}
+                currentLeadProfileId={chat.leadProfileId}
+                agents={agents}
+                onRevisionChange={setRevision}
+                onChanged={onChanged}
+              />
+              <CrewArchiveSection projectId={projectId} chatId={chat.id} onArchived={onChanged} />
+            </>
+          ) : (
+            <p
+              data-testid="chat-crew-note"
+              className="border-t border-border pt-4 text-[11px] leading-6 text-muted-foreground"
+            >
+              {governance.readOnlyReason ?? "只有 Crew 的 Human owner 可以改任 lead 与归档。"}
+            </p>
+          )}
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 /**
  * 改任 lead：候选取当前 Crew 的 Agent 成员。
  * 失败不吞成一句通用错误：领域层抛出的成员移除 blocker（活动 run / 租约 / 负责人职责 /
  * DM 已分配 Task）原样列出，资源责任那一档则保留领域层给出的具体文案。
  */
-function LeadChangeDialog({
+function CrewLeadSection({
   chatId,
   revision,
   currentLeadProfileId,
   agents,
+  onRevisionChange,
   onChanged,
 }: {
   chatId: string;
   revision: number;
   currentLeadProfileId?: string;
   agents: { id: string; name: string }[];
+  onRevisionChange: (revision: number) => void;
   onChanged: () => void;
 }) {
-  const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(currentLeadProfileId ?? agents[0]?.id ?? "");
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
@@ -800,6 +867,11 @@ function LeadChangeDialog({
     setChanged(null);
     setError(null);
   }, [chatId]);
+
+  const fallbackLeadId = agents[0]?.id ?? "";
+  useEffect(() => {
+    setSelected(currentLeadProfileId ?? fallbackLeadId);
+  }, [currentLeadProfileId, fallbackLeadId]);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -815,13 +887,13 @@ function LeadChangeDialog({
         setError(result.error);
         return;
       }
+      onRevisionChange(result.data.governanceRevision);
       setChanged({
         fromName: agentName(currentLeadProfileId),
         toName: agentName(result.data.leadProfileId),
         crewEpoch: result.data.crewEpoch,
         governanceRevision: result.data.governanceRevision,
       });
-      setOpen(false);
       onChanged();
     } catch (cause) {
       setError(toAppError(cause, newId(ID_PREFIXES.request)));
@@ -831,92 +903,182 @@ function LeadChangeDialog({
   }
 
   return (
-    <>
-      <Dialog
-        open={open}
-        onOpenChange={(next) => {
-          if (pending) return;
-          setOpen(next);
-          if (next) setChanged(null);
-          if (!next) setError(null);
-        }}
-      >
-        <DialogTrigger
-          data-testid="crew-lead-change"
-          data-governance-action="lead_change"
-          render={<Button type="button" variant="secondary" size="sm" />}
-        >
-          改任 lead
-        </DialogTrigger>
-        <DialogContent data-testid="crew-lead-dialog">
-          <DialogHeader>
-            <DialogTitle>改任 lead</DialogTitle>
-            <DialogDescription>
-              只能从当前 Crew 的 Agent 成员中选择。改任会推进 crew epoch，旧委派与资源授权随之失效。
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={submit} className="space-y-4">
-            {agents.length === 0 ? (
-              <p className="text-[11px] text-muted-foreground">这个 Crew 还没有 Agent 成员。</p>
+    <section className="space-y-3 border-t border-border pt-4">
+      <div>
+        <h3 className="text-xs font-medium">改任 lead</h3>
+        <p className="mt-1 text-[11px] leading-6 text-muted-foreground">
+          只能从当前 Crew 的 Agent 成员中选择。改任会推进 crew epoch，旧委派与资源授权随之失效。
+        </p>
+      </div>
+      <form onSubmit={submit} className="space-y-3">
+        {agents.length === 0 ? (
+          <p className="text-[11px] text-muted-foreground">这个 Crew 还没有 Agent 成员。</p>
+        ) : (
+          <select
+            data-testid="crew-lead-select"
+            value={selected}
+            onChange={(event) => setSelected(event.target.value)}
+            className="min-h-8.5 w-full rounded-control border border-input bg-background px-2.5 text-xs"
+          >
+            {agents.map((agent) => (
+              <option key={agent.id} value={agent.id}>
+                {agent.name}
+                {agent.id === currentLeadProfileId ? "（当前 lead）" : ""}
+              </option>
+            ))}
+          </select>
+        )}
+        {error && (
+          <div className="space-y-2">
+            {error.code === "project_member_removal_blocked" ? (
+              <>
+                <p className="text-xs leading-6">换下当前 lead 前，先处理以下事项：</p>
+                <MemberRemovalBlockers details={error.details} />
+              </>
             ) : (
-              <select
-                data-testid="crew-lead-select"
-                value={selected}
-                onChange={(event) => setSelected(event.target.value)}
-                className="min-h-8.5 w-full rounded-control border border-input bg-background px-2.5 text-xs"
-              >
-                {agents.map((agent) => (
-                  <option key={agent.id} value={agent.id}>
-                    {agent.name}
-                    {agent.id === currentLeadProfileId ? "（当前 lead）" : ""}
-                  </option>
-                ))}
-              </select>
+              <ChatErrorNotice error={error} testId="crew-lead-error" />
             )}
-            {error && (
-              <div className="space-y-2">
-                {error.code === "project_member_removal_blocked" ? (
-                  <>
-                    <p className="text-xs leading-6">换下当前 lead 前，先处理以下事项：</p>
-                    <MemberRemovalBlockers details={error.details} />
-                  </>
-                ) : (
-                  <ChatErrorNotice error={error} testId="crew-lead-error" />
-                )}
-                <p
-                  data-testid="crew-lead-no-write"
-                  className="text-xs leading-6 text-muted-foreground"
-                >
-                  本次没有写入任何数据：lead、crew_epoch 与治理版本都未变。
-                </p>
-              </div>
-            )}
-            <div className="flex justify-end">
-              <Button type="submit" data-testid="crew-lead-submit" loading={pending}>
-                改任
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
+            <p data-testid="crew-lead-no-write" className="text-xs leading-6 text-muted-foreground">
+              本次没有写入任何数据：lead、crew_epoch 与治理版本都未变。
+            </p>
+          </div>
+        )}
+        <div className="flex justify-end">
+          <Button type="submit" data-testid="crew-lead-submit" loading={pending}>
+            改任
+          </Button>
+        </div>
+      </form>
       {changed && (
         <p
           role="status"
           data-testid="crew-lead-changed"
           data-crew-epoch={changed.crewEpoch}
           data-governance-revision={changed.governanceRevision}
-          className="w-full text-[11px] leading-5 text-muted-foreground"
+          className="text-[11px] leading-5 text-muted-foreground"
         >
           已改任 {changed.fromName} → {changed.toName}；crew_epoch {changed.crewEpoch}，治理版本{" "}
           {changed.governanceRevision}。
         </p>
       )}
-    </>
+    </section>
   );
 }
 
-/** 归档 Crew：二次确认后调领域层；阻塞（活动 run / 未结委派 / 资源责任）按领域文案展示。 */
-function ArchiveCrewButton({
+/** Crew 规则：弹窗里直接编辑，提交失败保留草稿，保存后由父级刷新会话。 */
+function CrewRulesSection({
+  chat,
+  revision,
+  canEdit,
+  onRevisionChange,
+  onChanged,
+}: {
+  chat: Chat;
+  revision: number;
+  canEdit: boolean;
+  onRevisionChange: (revision: number) => void;
+  onChanged: () => void;
+}) {
+  const current = chat.crewRules ?? "";
+  const [draft, setDraft] = useState(current);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<AppError | null>(null);
+  const dirty = draft.trim() !== current;
+
+  useEffect(() => {
+    setDraft(chat.crewRules ?? "");
+    setError(null);
+  }, [chat.id, chat.crewRules]);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !dirty) return;
+    setPending(true);
+    setError(null);
+    try {
+      const result = await setCrewRulesFn({
+        data: { chatId: chat.id, rules: draft, expectedRevision: revision },
+      });
+      if (!result.ok) {
+        setError(result.error);
+        return;
+      }
+      setDraft(result.data.crewRules ?? "");
+      onRevisionChange(result.data.governanceRevision);
+      onChanged();
+    } catch (cause) {
+      setError(toAppError(cause, newId(ID_PREFIXES.request)));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <section data-testid="crew-rules" className="space-y-3">
+      <div className="flex items-center justify-between gap-2">
+        <h3 className="text-xs font-medium">Crew 规则</h3>
+        <span data-testid="crew-rules-status" className="text-[10px] text-muted-foreground">
+          {current ? "已设置" : "未设置"}
+        </span>
+      </div>
+      {canEdit ? (
+        <form
+          onSubmit={submit}
+          aria-busy={pending}
+          data-testid="crew-rules-form"
+          className="space-y-3"
+        >
+          <Field
+            label="规则"
+            htmlFor={`crew-rules-input-${chat.id}`}
+            hint={`只注入当前 Crew lead 的 system prompt；委派出去的 worker 不会带上。下一轮运行生效。${draft.length} / ${CREW_RULES_MAX_LENGTH}`}
+          >
+            <Textarea
+              id={`crew-rules-input-${chat.id}`}
+              data-testid="crew-rules-input"
+              value={draft}
+              rows={8}
+              maxLength={CREW_RULES_MAX_LENGTH}
+              disabled={pending}
+              placeholder="写清固定约束、做事顺序与交付标准，例如必须先读哪些文档、哪些操作需要先确认。"
+              onChange={(event) => {
+                setDraft(event.target.value.slice(0, CREW_RULES_MAX_LENGTH));
+                setError(null);
+              }}
+            />
+          </Field>
+          {error && <ChatErrorNotice error={error} testId="crew-rules-error" />}
+          <div className="flex justify-end">
+            <Button
+              type="submit"
+              data-testid="crew-rules-save"
+              data-governance-action="crew_rules_change"
+              loading={pending}
+              disabled={pending || !dirty}
+            >
+              保存
+            </Button>
+          </div>
+        </form>
+      ) : (
+        <div className="space-y-2">
+          <p
+            data-testid="crew-rules-readonly"
+            className="whitespace-pre-wrap break-words rounded-control border border-border bg-secondary/30 p-3 text-xs leading-6 text-foreground"
+          >
+            {current || "未设置规则。"}
+          </p>
+          <p className="text-[10px] leading-5 text-muted-foreground">
+            只有 Crew 的 Human owner 可以编辑规则。
+          </p>
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 归档 Crew：弹窗内二次确认后调领域层；阻塞（活动 run / 未结委派 / 资源责任）按领域文案展示。 */
+function CrewArchiveSection({
   projectId,
   chatId,
   onArchived,
@@ -926,7 +1088,7 @@ function ArchiveCrewButton({
   onArchived: () => void;
 }) {
   const router = useRouter();
-  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<AppError | null>(null);
 
@@ -940,7 +1102,7 @@ function ArchiveCrewButton({
         setError(result.error);
         return;
       }
-      setOpen(false);
+      setConfirming(false);
       onArchived();
       await router.navigate({
         to: "/projects/$projectId/chats",
@@ -955,50 +1117,64 @@ function ArchiveCrewButton({
   }
 
   return (
-    <Dialog
-      open={open}
-      onOpenChange={(next) => {
-        if (pending) return;
-        setOpen(next);
-        if (!next) setError(null);
-      }}
-    >
-      <DialogTrigger
-        data-testid="crew-archive"
-        data-governance-action="crew_archive"
-        render={<Button type="button" variant="ghost" size="sm" />}
-      >
-        归档 Crew
-      </DialogTrigger>
-      <DialogContent data-testid="crew-archive-dialog">
-        <DialogHeader>
-          <DialogTitle>归档 Crew</DialogTitle>
-          <DialogDescription>
+    <section className="space-y-3 border-t border-border pt-4">
+      <h3 className="text-xs font-medium">归档 Crew</h3>
+      {!confirming ? (
+        <div className="flex items-center justify-between gap-3">
+          <p className="text-[11px] leading-6 text-muted-foreground">
             归档后这条 Crew 不再出现在聊天列表，也不再接收新消息；历史消息保留。
-          </DialogDescription>
-        </DialogHeader>
-        {error && <ChatErrorNotice error={error} testId="crew-archive-error" />}
-        <div className="flex justify-end gap-2">
+          </p>
           <Button
             type="button"
             variant="ghost"
-            data-testid="crew-archive-cancel"
-            disabled={pending}
-            onClick={() => setOpen(false)}
+            size="sm"
+            data-testid="crew-archive"
+            data-governance-action="crew_archive"
+            className="shrink-0"
+            onClick={() => {
+              setError(null);
+              setConfirming(true);
+            }}
           >
-            取消
-          </Button>
-          <Button
-            type="button"
-            data-testid="crew-archive-confirm"
-            loading={pending}
-            onClick={() => void archive()}
-          >
-            归档
+            归档 Crew
           </Button>
         </div>
-      </DialogContent>
-    </Dialog>
+      ) : (
+        <div
+          data-testid="crew-archive-confirm-panel"
+          className="space-y-3 rounded-control border border-border bg-secondary/30 p-3"
+        >
+          <p className="text-[11px] leading-6 text-muted-foreground">
+            确认归档这个 Crew？归档后不再出现在聊天列表，也不再接收新消息；历史消息保留。
+          </p>
+          {error && <ChatErrorNotice error={error} testId="crew-archive-error" />}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              data-testid="crew-archive-cancel"
+              disabled={pending}
+              onClick={() => {
+                setConfirming(false);
+                setError(null);
+              }}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              data-testid="crew-archive-confirm"
+              loading={pending}
+              onClick={() => void archive()}
+            >
+              归档
+            </Button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

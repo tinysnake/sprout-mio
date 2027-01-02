@@ -147,6 +147,7 @@ export function toChat(row: typeof chat.$inferSelect, ctx?: ProjectContext): Cha
     ...(row.collabKind === null ? {} : { collabKind: row.collabKind }),
     ...(row.title === null ? {} : { title: row.title }),
     ...(crewLeadProfileId === undefined ? {} : { leadProfileId: crewLeadProfileId }),
+    ...(row.kind === "crew" && row.crewRules !== null ? { crewRules: row.crewRules } : {}),
     ...(row.parentCrewChatId === null ? {} : { parentCrewChatId: row.parentCrewChatId }),
     ...(parentChatKind === undefined ? {} : { parentChatKind }),
     crewEpoch: row.crewEpoch,
@@ -382,7 +383,7 @@ export function chatGovernanceScope(row: Chat): ChatGovernanceScope {
  * 成员与 lead 治理只对 Crew 生效。DM 的成员由创建时固定，没有可调整的成员集。
  */
 function assertGovernableCrew(row: Chat): void {
-  if (row.kind !== "crew") throw new ChatError("forbidden", "只有 Crew 可以调整成员与 lead");
+  if (row.kind !== "crew") throw new ChatError("forbidden", "只有 Crew 可以执行该治理操作");
 }
 
 /**
@@ -1736,6 +1737,55 @@ export function setCrewMode(
             .run();
           if (mode === "stopped") freezeCrewResources({ crewChatId: chatId }, "crew_stopped");
           return { ...updated, control: mode };
+        },
+        hooks,
+      );
+    })
+    .immediate();
+}
+
+/**
+ * Human owner 写入 Crew 规则：所有者档动作 + CAS。trim 后为空即清除（落 null），
+ * 只推进治理版本，不改 crew_epoch，也不打断正在跑的 run；下一轮 lead run 读取新值。
+ */
+export function setCrewRules(
+  chatId: string,
+  rules: string,
+  expectedRevision: number,
+  actor: ChatActor,
+  hooks: IdentityWriteHooks = {},
+): Chat {
+  const normalized = rules.trim();
+  const stored = normalized.length === 0 ? null : normalized;
+  return sqlite
+    .transaction(() => {
+      const current = getChat(chatId, actor.ctx);
+      assertGovernableCrew(current);
+      assertChatCapability("crew_rules_change", actor, chatGovernanceScope(current));
+      if (current.governanceRevision !== expectedRevision)
+        throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
+      return writeIdentity(
+        actor.ctx,
+        {
+          event: "chat.crew_rules_changed",
+          message: "Crew 规则已更新",
+          projectId: current.projectId,
+          chatId,
+        },
+        () => {
+          if ((current.crewRules ?? null) === stored) return current;
+          const updated = db
+            .update(chat)
+            .set({
+              crewRules: stored,
+              governanceRevision: current.governanceRevision + 1,
+              updatedAt: new Date(),
+            })
+            .where(and(eq(chat.id, chatId), eq(chat.governanceRevision, expectedRevision)))
+            .returning()
+            .get();
+          if (!updated) throw new ChatError("conflict", "Crew 已被并发修改，请刷新后重试");
+          return toChat(updated);
         },
         hooks,
       );

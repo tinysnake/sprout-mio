@@ -109,7 +109,11 @@ export function resolveRunSituation(
   if (chat.kind === "crew") {
     if (chat.leadProfileId !== profile.id)
       throw new Error("Crew 对话的运行身份与当前 lead 不一致，拒绝打开");
-    return { kind: "crew_lead", crewName: crewDisplayName(chat) };
+    return {
+      kind: "crew_lead",
+      crewName: crewDisplayName(chat),
+      ...(chat.crewRules ? { crewRules: chat.crewRules } : {}),
+    };
   }
   if (chat.kind === "delegation") {
     const row = db.select().from(delegation).where(eq(delegation.childChatId, chat.id)).get();

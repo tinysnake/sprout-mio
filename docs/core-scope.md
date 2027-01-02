@@ -45,7 +45,7 @@ Info Hub 的多视角聚合、快照与变更提示，以及宿主侧仓库入�
 Chat 是 Project 内持久的沟通与协作单元。“聊天窗口”是 Chat 的界面呈现。
 
 - **DM**：只有一位 Agent 的直接对话，可以承接 Task；由唯一 Agent 分身负责推进，选择“立即开始”时唤醒它。机器信息展示该分身持有的 Machines 和租约状态。
-- **Crew**：Project 内由创建者手动新建的协作对话，可多条，可以承接 Task；每条由自己的 lead 代表 Human 协调，lead 记录在 `chat.lead_profile_id`。成员显式加入，不随 Project 成员自动同步；Human 消息、任务与自动化只路由给 lead，不触发其他 Agent 的级联唤醒。lead 可以通过委派把工作交给成员，委派创建独立子对话并可继续嵌套委派。一期通过指定分身直接交接租约，二期支持租约挂靠与领取。详细契约见 [Crew](crew-core.md)。
+- **Crew**：Project 内由创建者手动新建的协作对话，可多条，可以承接 Task；每条由自己的 lead 代表 Human 协调，lead 记录在 `chat.lead_profile_id`。Human owner 可以给 lead 写持久的 Crew 规则，规则只注入 lead 的 system prompt。成员显式加入，不随 Project 成员自动同步；Human 消息、任务与自动化只路由给 lead，不触发其他 Agent 的级联唤醒。lead 可以通过委派把工作交给成员，委派创建独立子对话并可继续嵌套委派。一期通过指定分身直接交接租约，二期支持租约挂靠与领取。详细契约见 [Crew](crew-core.md)。
 - **话题（Thread）**：从 DM 或 Crew 开启的子会话，有独立的 Agent 分身和 session；话题和委派从所属会话的右栏进入。见[话题 Thread 与跨 Chat 读取](thread-decisions.md)。
 - **协作（Collab）**：Agent 与 Agent、Agent 与 Crew 可建立共享 Chat，双方各自拥有独立运行上下文；系统事件按 Project 保留一条固定协作。协作从原 Chat 右栏进入，左侧聊天列表只显示 DM 和 Crew。见 [Project Lead 与协作](plans/project-lead-collab.md)。
 - **Agent 分身**：由 Agent profile × Chat 唯一确定，是持续的工作个体。Info Hub 分别展示 Agent status 和按 Chat 关联的活动 agent-runs；没有活动 run 的对话不显示运行条目。

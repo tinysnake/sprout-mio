@@ -113,6 +113,11 @@ describe("resolveRunSituation", () => {
       }),
       { kind: "human", userId, ctx: human },
     );
+    chats.setCrewRules(crew.id, "先读 AGENTS.md。", crew.governanceRevision, {
+      kind: "human",
+      userId,
+      ctx: human,
+    });
     chats.sendMessage(crew.id, { senderKind: "human", senderId: userId, body: "目标" }, human);
     const run = queuedRun(crew.id);
     expect(
@@ -120,7 +125,11 @@ describe("resolveRunSituation", () => {
         id: assistant.id,
         name: assistant.name,
       }),
-    ).toEqual({ kind: "crew_lead", crewName: "阿尔法小队" });
+    ).toEqual({
+      kind: "crew_lead",
+      crewName: "阿尔法小队",
+      crewRules: "先读 AGENTS.md。",
+    });
   });
 
   it("crew 里对不上当前 lead 的运行拒绝打开，不降级成 dm_worker", () => {
@@ -169,6 +178,11 @@ describe("resolveRunSituation", () => {
       }),
       { kind: "human", userId, ctx: human },
     );
+    chats.setCrewRules(crew.id, "不要泄露给 worker。", crew.governanceRevision, {
+      kind: "human",
+      userId,
+      ctx: human,
+    });
     const dispatched = dispatchDelegation(
       {
         chatId: crew.id,

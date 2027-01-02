@@ -108,13 +108,15 @@ try {
   const required = [
     'project_starts_without_crew', 'crew_present_in_list', 'chat_filters_dm_and_crew',
     'crew_initial_lead', 'crew_explicit_members', 'crew_governance_entries_unique',
+    'crew_governance_modal_contains_all_sections', 'crew_rules_saved_from_governance_dialog',
     'crew_worker_added_explicitly', 'crew_lead_transferred',
     'crew_owner_unchanged_after_transfer', 'crew_human_message_only_wakes_lead',
     'crew_blank_title_restores_default', 'crew_title_edited_from_details_rail',
     'crew_details_drop_instance_row', 'member_row_selects_profile',
     'new_chat_dialog_supports_dm_and_crew', 'dm_keeps_counterpart_and_activity_only',
     'dm_has_no_crew_governance', 'mobile_390_no_horizontal_overflow',
-    'mobile_details_screen_no_overflow', 'no_console_errors',
+    'mobile_details_screen_no_overflow', 'mobile_governance_dialog_no_overflow',
+    'no_console_errors',
   ]
   const ids = new Set(checks.map((line) => line.split(' ')[1]))
   for (const id of required) assert(ids.has(id), `browser assertion ${id} 缺失`)

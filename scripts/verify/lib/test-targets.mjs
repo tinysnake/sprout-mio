@@ -68,6 +68,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/delegation-start.test.ts",
     "tests/delegation-surface.test.ts",
     "tests/crew-resource.test.ts",
+    "tests/crew-rules.test.ts",
     "tests/crew-rail-domain.test.ts",
     "tests/crew-rail-state.test.ts",
     "tests/error-mapping.test.ts",

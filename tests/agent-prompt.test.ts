@@ -52,12 +52,11 @@ describe("crew lead 的 system prompt", () => {
     expect(crewLeadPrompt).not.toContain("sprout_delegation_block");
   });
 
-  it("遵守段落预算", () => {
+  it("默认段落保持紧凑", () => {
     const parts = crewLeadPrompt.split("\n\n");
     expect(parts[0]!.length).toBeLessThanOrEqual(350);
     const roleTotal = parts.slice(1, 6).reduce((total, part) => total + part.length, 0);
     expect(roleTotal).toBeLessThanOrEqual(1000);
-    expect(crewLeadPrompt.length).toBeLessThanOrEqual(4000);
   });
 
   it("Crew 名缺省时归一到占位名", () => {
@@ -91,12 +90,73 @@ describe("delegation worker 的 system prompt", () => {
     expect(delegationWorkerPrompt).not.toContain("sprout_delegation_cancel");
   });
 
-  it("遵守段落预算", () => {
+  it("默认段落保持紧凑", () => {
     const parts = delegationWorkerPrompt.split("\n\n");
     expect(parts[0]!.length).toBeLessThanOrEqual(350);
     const roleTotal = parts.slice(1, 6).reduce((total, part) => total + part.length, 0);
     expect(roleTotal).toBeLessThanOrEqual(1000);
-    expect(delegationWorkerPrompt.length).toBeLessThanOrEqual(4000);
+  });
+});
+
+describe("Crew 规则", () => {
+  const rules = "先读 AGENTS.md。\n涉及删除前先向 Human 确认。";
+
+  it("只注入 Crew lead，放在默认职责之后并声明冲突优先级", () => {
+    const prompt = composeSystemPrompt({
+      situation: situationSchema.parse({
+        kind: "crew_lead",
+        crewName: "阿尔法小队",
+        crewRules: rules,
+      }),
+      persona,
+      htmlGuide,
+    });
+    expect(prompt).toContain(
+      `## Crew 规则\n以下由 Human 设置，与其他默认职责冲突时以本节为准。\n${rules}`,
+    );
+    expect(prompt.indexOf("## 职责")).toBeLessThan(prompt.indexOf("## Crew 规则"));
+    expect(prompt.indexOf("## Crew 规则")).toBeLessThan(prompt.indexOf("更多工具用tool_search找"));
+  });
+
+  it("空白规则不渲染规则段", () => {
+    for (const crewRules of [undefined, "   \n  "]) {
+      const prompt = composeSystemPrompt({
+        situation: {
+          kind: "crew_lead",
+          crewName: "阿尔法小队",
+          ...(crewRules ? { crewRules } : {}),
+        },
+        persona: "",
+        htmlGuide: "",
+      });
+      expect(prompt).not.toContain("## Crew 规则");
+    }
+  });
+
+  it("delegation worker 即使带着同名字段也不读取规则", () => {
+    const prompt = composeSystemPrompt({
+      situation: situationSchema.parse({
+        kind: "delegation_worker",
+        delegationId: "dlg_0123456789",
+        leadName: "Lead",
+        crewRules: rules,
+      }),
+      persona,
+      htmlGuide,
+    });
+    expect(prompt).not.toContain("## Crew 规则");
+    expect(prompt).not.toContain(rules);
+  });
+
+  it("situationSchema 保留 lead 规则并拒绝超过 8000 字", () => {
+    const max = "规".repeat(8000);
+    expect(
+      situationSchema.parse({ kind: "crew_lead", crewName: "小队", crewRules: max }).crewRules,
+    ).toBe(max);
+    expect(
+      situationSchema.safeParse({ kind: "crew_lead", crewName: "小队", crewRules: `${max}多` })
+        .success,
+    ).toBe(false);
   });
 });
 
@@ -147,11 +207,34 @@ describe("项目与工作描述", () => {
       "工作项目。明确目标、依据与交付标准，整理信息并推进执行；结论注明证据、责任人与未决事项。",
     );
   });
-  it.each(["crew_lead", "delegation_worker"] as const)("%s 满字段仍满足分段和总预算", (kind) => {
-    const prompt = composeSystemPrompt({
+  it("满字段按各自上限保留，不再受总预算约束", () => {
+    const rules = "章".repeat(8000);
+    const leadPrompt = composeSystemPrompt({
       situation: {
-        kind,
+        kind: "crew_lead",
         crewName: "队".repeat(80),
+        crewRules: rules,
+      },
+      profile: { description: "职".repeat(500) },
+      projectContext: { kind: "coding" },
+      persona: "人".repeat(2000),
+      htmlGuide: "页".repeat(600),
+    });
+    const leadParts = leadPrompt.split("\n\n");
+    expect(leadParts[0]!.length).toBeLessThanOrEqual(350);
+    expect(leadParts.slice(1, 5).join("").length).toBeLessThanOrEqual(1000);
+    expect(leadParts.find((p) => p.startsWith("## 工作描述"))!.length).toBeLessThanOrEqual(600);
+    expect(leadParts.find((p) => p.startsWith("## 项目背景"))!.length).toBeLessThanOrEqual(600);
+    expect(leadParts.find((p) => p.startsWith("## HTML"))!.length).toBeLessThanOrEqual(600);
+    expect(leadParts.find((p) => p.startsWith("## 说话风格"))!.length).toBeLessThanOrEqual(2010);
+    const rulePart = leadParts.find((p) => p.startsWith("## Crew 规则"))!;
+    expect(rulePart.match(/章/g)?.length).toBe(8000);
+    expect(leadPrompt.length).toBeGreaterThan(4000);
+    expect(leadPrompt).toContain("## 说话风格\n" + "人".repeat(2000));
+
+    const workerPrompt = composeSystemPrompt({
+      situation: {
+        kind: "delegation_worker",
         leadName: "名".repeat(80),
         delegationId: "dlg_12345678",
       },
@@ -160,13 +243,11 @@ describe("项目与工作描述", () => {
       persona: "人".repeat(2000),
       htmlGuide: "页".repeat(600),
     });
-    const parts = prompt.split("\n\n");
-    expect(parts[0]!.length).toBeLessThanOrEqual(350);
-    expect(parts.slice(1, 6).join("").length).toBeLessThanOrEqual(1000);
-    expect(parts.find((p) => p.startsWith("## 工作描述"))!.length).toBeLessThanOrEqual(600);
-    expect(parts.find((p) => p.startsWith("## 项目背景"))!.length).toBeLessThanOrEqual(600);
-    expect(parts.find((p) => p.startsWith("## HTML"))!.length).toBeLessThanOrEqual(600);
-    expect(prompt.length).toBeLessThanOrEqual(4000);
+    const workerParts = workerPrompt.split("\n\n");
+    expect(workerParts[0]!.length).toBeLessThanOrEqual(350);
+    expect(workerParts.slice(1, 6).join("").length).toBeLessThanOrEqual(1000);
+    expect(workerPrompt).toContain("## 说话风格\n" + "人".repeat(2000));
+    expect(workerPrompt).not.toContain("## Crew 规则");
   });
 });
 

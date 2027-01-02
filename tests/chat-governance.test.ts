@@ -33,6 +33,7 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     const facts = factsFor(crew, human("usr_owner"));
     expect(facts.canChangeMembers).toBe(true);
     expect(facts.canChangeLead).toBe(true);
+    expect(facts.canChangeCrewRules).toBe(true);
     expect(facts.canRenameTitle).toBe(true);
     expect(facts.readOnlyReason).toBeUndefined();
     expect(facts.actorKind).toBe("human");
@@ -43,6 +44,7 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     const facts = factsFor(crew, human("usr_other"));
     expect(facts.canChangeMembers).toBe(true);
     expect(facts.canChangeLead).toBe(false);
+    expect(facts.canChangeCrewRules).toBe(false);
     expect(facts.canRenameTitle).toBe(true);
   });
 
@@ -55,6 +57,7 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     };
     const creator = factsFor(agentOwner, human("usr_owner"));
     expect(creator.canChangeLead).toBe(true);
+    expect(creator.canChangeCrewRules).toBe(true);
     expect(creator.canChangeMembers).toBe(true);
     expect(creator.projectCreatedBy).toBe("usr_owner");
 
@@ -67,6 +70,7 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     const facts = factsFor(crew, agent("agp_1"));
     expect(facts.canChangeMembers).toBe(false);
     expect(facts.canChangeLead).toBe(false);
+    expect(facts.canChangeCrewRules).toBe(false);
     expect(facts.canRenameTitle).toBe(false);
     expect(facts.readOnlyReason).toContain("Agent");
   });
@@ -75,12 +79,15 @@ describe("chat 治理事实（领域算、页面只读）", () => {
     const dm = factsFor({ ...crew, kind: "dm" }, human("usr_member"));
     expect(dm.canChangeMembers).toBe(false);
     expect(dm.canChangeLead).toBe(false);
+    expect(dm.canChangeCrewRules).toBe(false);
     expect(dm.canRenameTitle).toBe(true);
   });
 
   it("判定值与能力表的档位同源：member 档对 Human 开，owner 档看归属", () => {
     expect(CHAT_CAPABILITIES.member_add.human).toBe("member");
     expect(CHAT_CAPABILITIES.lead_change.human).toBe("owner");
+    expect(CHAT_CAPABILITIES.crew_rules_change.human).toBe("owner");
+    expect(CHAT_CAPABILITIES.crew_rules_change.agent).toBe("never");
     expect(CHAT_CAPABILITIES.title_change.human).toBe("member");
     expect(CHAT_CAPABILITIES.member_add.agent).toBe("never");
   });

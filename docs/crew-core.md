@@ -46,6 +46,14 @@ Crew 是 Project 内的多人协作 Chat，取代旧的 Group 与 Public Channel
   - 成功后改写 `lead_profile_id`，同时 `crew_epoch + 1`、`governance_revision + 1`；并在同一事务里把这条根 Crew 尚未投递的委派结果（`delegation_delivery` 的 `pending`/`bound` 行，含沿 `parent_crew_chat_id` 归到同一根 Crew 的嵌套委派）改到新 lead 与新 `crew_epoch`，已 `attention`/`acknowledged` 的行不复活；改任前派出、改任后结算的结果同样改投新 lead（入队时按当前父上下文取 lead 与根 Crew epoch）。
   - Project 移除某个 Agent 时，如果它是 Crew lead，系统在同一事务里选择另一位有效 Agent 成员接手；没有其他成员时 lead 置空，不重建 lead；两种情况都推进 `crew_epoch`。
 
+## Crew 规则
+
+- `chat.crew_rules` 是这条 Crew 的唯一规则事实来源，空表示未设置；上限 8000 字（`CREW_RULES_MAX_LENGTH`），数据库约束 `chat_crew_rules_check` 只允许 Crew 且非空内容不超过 8000 字。
+- 只有 Human owner 可以编辑，治理能力为 `crew_rules_change`（Agent 一律 `never`），经 `setCrewRules` / `setCrewRulesInput` 写入。trim 后为空即清除并落 `null`。写入用 `governanceRevision` 做 CAS，成功后只推进 `governanceRevision`，不改 `crew_epoch`、不打断正在运行的 run，规则在下一轮 lead run 生效。
+- 注入只在服务端 open 边界发生：`resolveRunSituation` 只对 `crew_lead` 读取 `chat.crew_rules` 写入 `Situation.crewRules`；`composeSystemPrompt` 只在 crew lead 的 system prompt 渲染 `## Crew 规则` 段，并声明与默认职责冲突时以规则段为准。委派出去的 `delegation_worker` 与 DM 不带规则。
+- 规则是提示词层面的软约束，不是权限或沙箱边界；工具与资源的拒绝仍由既有权限层判定。
+- 右栏只保留一个「Crew 治理」按钮，点击后在弹窗内设置规则、改任 lead 与归档；规则编辑保留草稿，保存失败不丢内容，提交前页面只读 `governance.canChangeCrewRules`。
+
 ## crew_epoch
 
 - `crew_epoch` 是 Crew 的 lead 任期版本，单调递增。新建 Crew 直接为 1（`createCrew` 建群时就写定 lead）；历史默认 Crew 从 0 起，首次指定 lead 时 0→1。
