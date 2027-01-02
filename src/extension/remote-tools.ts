@@ -55,7 +55,9 @@ const descriptions: Record<ToolName, string> = {
   sprout_lease_acquire:
     "申请当前 Project 内工作空间的租约。worktree / container 省略 environmentId 或给未知句柄会新建一个工作空间，沿用已有工作空间的 environmentId 会重新打开它；localmachine 每个 Project 只有一个由 Project id 决定的固定句柄，省略或给出它的句柄都申请同一个本机工作空间，给其他未知句柄会冲突；已知工作空间句柄仍按其创建时的类型打开。expectedGeneration 省略时按当前代次。空闲分身也可持有。",
   sprout_lease_list:
-    "列出当前 Project 内全部工作空间：environmentId 句柄、kind、租约状态与持有者、资源状态。用来找到之前 Agent 留下的工作空间并用同一 environmentId 再次 acquire。不申请租约、不创建资源。",
+    "列出当前 Project 内全部工作空间：environmentId 句柄、kind、租约状态与持有者、资源状态、changedAt，以及 retained 的 worktree/container 的 cleanliness（clean/dirty/unknown 与 reason）。用来找到之前 Agent 留下的工作空间并用同一 environmentId 再次 acquire。不申请租约、不创建资源。",
+  sprout_lease_destroy:
+    "销毁一个空闲且已保留（retained）的 worktree/container 工作空间，必须在 Human 通过审批卡片明确确认后调用。必给 environmentId、requestId 与 confirm=true；lease 非 free、资源非 retained 或类型不支持会被拒绝。worktree 只删检出并保留分支；container 删除容器与卷。不可撤销。",
   sprout_lease_release:
     "释放显式指定的远端 Machine 租约。必给 environmentId 与当前 expectedGeneration；pending=旧操作仍在排空。不终止进程/不删文件。",
   sprout_lease_handoff:

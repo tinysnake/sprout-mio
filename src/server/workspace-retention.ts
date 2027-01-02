@@ -77,6 +77,29 @@ export function evaluateWorkspaceCleanliness(
   return { state: "unknown", reason: "not_pooled_kind" };
 }
 
+export type WorkspaceCleanlinessFact = {
+  state: WorkspaceCleanliness["state"];
+  reason: string | null;
+};
+
+/**
+ * 读模型用的判定投影：仅对已保留（retained）的 worktree/container 计算；
+ * 其他资源状态或 kind 返回 null（不参与池化清理）。
+ */
+export function workspaceCleanlinessFact(
+  kind: string,
+  resourceState: string | null | undefined,
+  providerRef: Record<string, unknown> | null,
+): WorkspaceCleanlinessFact | null {
+  if (resourceState !== "retained") return null;
+  if (kind !== "worktree" && kind !== "container") return null;
+  const result = evaluateWorkspaceCleanliness(kind, providerRef);
+  return {
+    state: result.state,
+    reason: "reason" in result ? result.reason : null,
+  };
+}
+
 function poolKey(projectId: string, kind: string, providerRef: Record<string, unknown> | null) {
   const common =
     kind === "worktree" && typeof providerRef?.sourceCommonDir === "string"

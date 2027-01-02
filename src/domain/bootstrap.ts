@@ -6,6 +6,7 @@ import {
   DEFAULT_ASSISTANT_PERSONA,
   ensureAccountAssistantProfile,
 } from "./project-assistant";
+import { insertDefaultWorkspaceRetentionRule } from "./workspace-retention-rule";
 
 /**
  * 默认 Agent 的固定内容。model 与 effort 留空，运行时沿用宿主 Pi 的默认值，
@@ -53,6 +54,13 @@ export function createDefaultProjectForHuman(
       .values({ projectId, agentProfileId, addedBy: userId, addedAt: at })
       .onConflictDoNothing()
       .run();
+
+    insertDefaultWorkspaceRetentionRule({
+      projectId,
+      createdBy: userId,
+      assistantProfileId: agentProfileId,
+      now: at,
+    });
 
     db.insert(diagnosticEvent)
       .values({

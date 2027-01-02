@@ -9,6 +9,7 @@ import { request as httpsRequest } from "node:https";
 import { z } from "zod";
 import {
   leaseEscrowResultSchema,
+  leaseDestroyResultSchema,
   leaseListResultSchema,
   leaseMutationViewSchema,
   leaseViewSchema,
@@ -97,6 +98,7 @@ type RemoteData =
   | z.infer<typeof executionCancellationViewSchema>
   | z.infer<typeof executionLogReadViewSchema>
   | z.infer<typeof leaseMutationViewSchema>
+  | z.infer<typeof leaseDestroyResultSchema>
   | z.infer<typeof leaseEscrowResultSchema>
   | z.infer<typeof leaseReadSchema>
   | z.infer<typeof leaseListResultSchema>
@@ -350,6 +352,11 @@ function readResponse(
     return ok(parsed.data);
   }
   if (call.type === "lease_mutate") {
+    if (call.input.action === "destroy") {
+      const parsed = leaseDestroyResultSchema.safeParse(raw);
+      if (!parsed.success || !sameBinding(parsed.data)) return bad;
+      return ok(parsed.data);
+    }
     // 挂靠 / 领取 / 撤销挂靠回的是「动作之后的新事实」，不是 mutation 收据。
     if (["escrow", "claim", "escrow_cancel"].includes(call.input.action)) {
       const parsed = leaseEscrowResultSchema.safeParse(raw);

@@ -49,6 +49,7 @@ import {
 import { runIdSchema } from "./agent-run";
 import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import {
+  leaseDestroyInputSchema,
   leaseEscrowCommandInputSchema,
   leaseKeySchema,
   leaseMutationInputSchema,
@@ -571,6 +572,7 @@ const agentMutationInputSchema = z.discriminatedUnion("action", [
   leaseMutationInputSchema.options[2],
   leaseMutationInputSchema.options[4],
   leaseMutationInputSchema.options[5],
+  leaseDestroyInputSchema,
   ...leaseEscrowCommandInputSchema.options,
 ]);
 /** 游标绑定执行：用执行 A 的游标读执行 B 必须被拒，不静默跳过 B 的前缀。 */
@@ -895,6 +897,10 @@ export const remoteToolInputSchemas = {
     expectedGeneration: nonnegativeSafeIntegerSchema.optional(),
   }),
   sprout_lease_list: z.strictObject({}),
+  sprout_lease_destroy: z.strictObject({
+    ...toolMutationBase,
+    confirm: z.literal(true),
+  }),
   sprout_lease_release: z.strictObject({
     ...toolMutationBase,
     expectedGeneration: positiveSafeIntegerSchema,

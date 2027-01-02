@@ -26,6 +26,7 @@ const leaseTools = [
   "release",
   "get",
   "list",
+  "destroy",
 ].map((name) => `sprout_lease_${name}`);
 const taskTools = [
   "list",

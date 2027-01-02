@@ -41,6 +41,33 @@ export const RESOURCE_STATE_LABELS = {
   destroyed: "已销毁",
 } as const;
 
+/** retained 工作空间的可判定性标签：unknown 必须显眼展示，不能隐藏或读成 clean。 */
+export const WORKSPACE_CLEANLINESS_LABELS = {
+  clean: "干净",
+  dirty: "有改动",
+  unknown: "无法判定",
+} as const;
+
+export const WORKSPACE_CLEANLINESS_REASON_LABELS: Record<string, string> = {
+  working_tree_changes: "工作区有未提交改动",
+  unique_commits: "包含未合入远端的分支提交",
+  snapshot_dirty: "释放时容器工作区不干净",
+  no_retention_snapshot: "旧容器没有保留快照",
+  invalid_retention_snapshot: "保留快照损坏",
+  missing_root: "缺少工作目录记录",
+  root_missing: "工作目录不存在",
+  branch_mismatch: "当前分支与记录不一致",
+  git_status_failed: "Git 状态检查失败",
+  git_head_failed: "Git HEAD 读取失败",
+  git_contains_failed: "Git 远端包含检查失败",
+  not_pooled_kind: "此类型不参与池化",
+};
+
+export function workspaceCleanlinessReasonLabel(reason: string | null): string | null {
+  if (!reason) return null;
+  return WORKSPACE_CLEANLINESS_REASON_LABELS[reason] ?? reason;
+}
+
 export function releasePolicyOptions(kind: EnvironmentKind): { value: string; label: string }[] {
   switch (kind) {
     case "container":

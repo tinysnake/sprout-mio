@@ -23,6 +23,7 @@ import {
 } from "./container-provider";
 import { retiredEnvironmentIds } from "./environment-target";
 import { destroyLocalTarget, drainLocalTarget, releaseLocalTarget } from "./local-runtime";
+import { workspaceCleanlinessFact } from "./workspace-retention";
 
 type Binding = typeof projectEnvironment.$inferSelect;
 type EnvironmentRow = typeof environment.$inferSelect;
@@ -103,6 +104,9 @@ function toView(binding: Binding, env: EnvironmentRow): ProjectEnvironmentView {
           providerRef: providerRef(resource.providerRef),
           changedAt: resource.changedAt.toISOString(),
         }
+      : null,
+    cleanliness: resource
+      ? workspaceCleanlinessFact(binding.kind, resource.state, resource.providerRef ?? null)
       : null,
   };
 }
