@@ -103,6 +103,7 @@ await test("every gate and unit file has an explicit target; only split A/B over
     "tests/session-handoff-host.test.ts",
     "tests/session-handoff-runner.test.ts",
     "tests/chat-side-stage2-runner.test.ts",
+    "tests/assistant-skill-routing.test.ts",
     "tests/chat-skills-foundation.test.ts",
     "tests/chat-skills-delivery.test.ts",
     "tests/chat-skills-spans.test.ts",
