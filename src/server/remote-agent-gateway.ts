@@ -79,6 +79,7 @@ import {
   cancelLeaseEscrow,
   createLeaseCleanupPlan,
   claimLease,
+  destroyRetainedWorkspace,
   escrowLease,
   getLease,
   listWorkspaceLeases,
@@ -715,6 +716,8 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
                 return claimLease(input, actorContext);
               case "escrow_cancel":
                 return cancelLeaseEscrow(input, actorContext);
+              case "destroy":
+                return destroyRetainedWorkspace(input, actorContext);
             }
           }
         }

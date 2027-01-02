@@ -145,6 +145,7 @@ describe("Crew resource path model-visible errors", () => {
         ownerKind: "crew",
         changedAt: "2026-10-24T00:00:00.000Z",
         resourceState: "ready",
+        cleanliness: null,
       },
     ],
   };

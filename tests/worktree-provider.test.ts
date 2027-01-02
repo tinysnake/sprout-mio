@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "vite-plus/test";
@@ -25,6 +25,13 @@ const { getExecution, requestExecution } = await import("../src/server/remote");
 const { worktreeHealthState, releaseWorktree, worktreeProjectRoot, worktreeRootFor } =
   await import("../src/server/worktree-provider");
 const { gitBrokerLockPath } = await import("../src/server/git-broker");
+const { evaluateWorkspaceCleanliness, reconcileRetainedWorkspaces } =
+  await import("../src/server/workspace-retention");
+const { destroyRetainedWorkspace } = await import("../src/server/lease");
+const { createProject } = await import("../src/domain/project");
+const { listCronRules, tickCronRules } = await import("../src/domain/automation");
+const { ensureDefaultWorkspaceRetentionRules, WORKSPACE_RETENTION_RULE_NAME } =
+  await import("../src/domain/workspace-retention-rule");
 type AgentRemoteContext = import("../src/server/lease").AgentRemoteContext;
 
 migrateDatabase();
@@ -582,4 +589,312 @@ test("a destroyed workspace is hidden from lists and comes back on the next acqu
   const again = acquire(target, afterRelease);
   assert.deepEqual(listed(), [target.environmentId], "同一 handle 重新 acquire 后回到列表");
   release(target, again);
+});
+
+test("worktree cleanliness uses git reality: untracked, unique commits, detached, missing", () => {
+  const seedValue = seed("worktree-clean-check");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  const ref = () =>
+    JSON.parse(resource(target.environmentId).providerRef) as Record<string, unknown>;
+  assert.equal(evaluateWorkspaceCleanliness("worktree", ref()).state, "clean");
+
+  writeFileSync(join(root, "untracked.txt"), "x");
+  assert.deepEqual(evaluateWorkspaceCleanliness("worktree", ref()), {
+    state: "dirty",
+    reason: "working_tree_changes",
+  });
+  rmSync(join(root, "untracked.txt"));
+
+  const commonDir = execFileSync(
+    "git",
+    ["-C", root, "rev-parse", "--path-format=absolute", "--git-common-dir"],
+    { encoding: "utf8" },
+  ).trim();
+  appendFileSync(join(commonDir, "info", "exclude"), "\nignored.txt\n");
+  writeFileSync(join(root, "ignored.txt"), "x");
+  assert.equal(
+    evaluateWorkspaceCleanliness("worktree", ref()).state,
+    "clean",
+    "ignored 不算 dirty",
+  );
+  rmSync(join(root, "ignored.txt"));
+
+  execFileSync(
+    "git",
+    [
+      "-C",
+      root,
+      "-c",
+      "user.email=t@t",
+      "-c",
+      "user.name=T",
+      "commit",
+      "--allow-empty",
+      "-q",
+      "-m",
+      "unique",
+    ],
+    { encoding: "utf8" },
+  );
+  const unique = evaluateWorkspaceCleanliness("worktree", ref());
+  assert.equal(unique.state, "dirty");
+  assert.equal(unique.reason, "unique_commits");
+
+  execFileSync("git", ["-C", root, "reset", "--hard", "HEAD~1"], { stdio: "ignore" });
+  execFileSync("git", ["-C", root, "checkout", "-q", "--detach", "HEAD"], { stdio: "ignore" });
+  assert.equal(evaluateWorkspaceCleanliness("worktree", ref()).state, "unknown");
+  release(target, generation);
+
+  const missing = { ...ref(), realRoot: join(root, "missing-dir") };
+  assert.equal(evaluateWorkspaceCleanliness("worktree", missing).state, "unknown");
+});
+
+test("retained sweeper keeps one clean retained workspace per pool key and preserves dirty ones", () => {
+  const seedValue = seed("worktree-pool-sweep");
+  const a = seedValue.target;
+  const b = extraTarget(seedValue, "worktree-pool-b");
+  const c = extraTarget(seedValue, "worktree-pool-c");
+  const gA = acquire(a, 0);
+  const gB = acquire(b, 0);
+  const gC = acquire(c, 0);
+  writeFileSync(join(worktreeRootFor(c.projectId, c.environmentId), "dirty.txt"), "x");
+  release(a, gA);
+  release(b, gB);
+  release(c, gC);
+  const before = (id: string) => resource(id).state;
+  assert.equal(before(a.environmentId), "retained");
+  assert.equal(before(b.environmentId), "retained");
+  assert.equal(before(c.environmentId), "retained");
+
+  reconcileRetainedWorkspaces(now);
+  const states = [a, b].map((t) => before(t.environmentId)).sort();
+  assert.deepEqual(states, ["destroyed", "retained"], "两个 clean retained 只留一个");
+  assert.equal(before(c.environmentId), "retained", "dirty retained 不被销毁");
+  const events = sqlite
+    .prepare(
+      "SELECT count(*) AS n FROM diagnostic_event WHERE event='workspace.retained_pruned' AND project_id=?",
+    )
+    .get(seedValue.projectId) as { n: number };
+  assert.equal(events.n, 1);
+});
+
+test("acquire without an environmentId reuses a clean retained workspace", () => {
+  const seedValue = seed("worktree-pool-reuse");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  const afterRelease = release(target, generation);
+  const next = acquireLease(
+    {
+      projectId: seedValue.projectId,
+      action: "acquire",
+      expectedGeneration: afterRelease,
+      requestId: newId(ID_PREFIXES.request),
+    },
+    seedValue.ctx,
+  );
+  assert.equal(next.state, "completed");
+  assert.equal(next.environmentId, target.environmentId, "复用 clean retained handle");
+  assert.equal(resource(target.environmentId).state, "ready");
+  release(target, next.completedGeneration!);
+});
+
+test("workspace facts expose cleanliness and lost/unknown stay visible for investigation", () => {
+  const seedValue = seed("worktree-cleanliness-view");
+  const target = seedValue.target;
+  const ownerCtx = { userId: "owner", requestId: newId(ID_PREFIXES.request) };
+  const generation = acquire(target, 0);
+  release(target, generation);
+
+  const cleanFact = listWorkspaceFacts(target.projectId).workspaces.find(
+    (workspace) => workspace.environmentId === target.environmentId,
+  );
+  assert.deepEqual(cleanFact?.cleanliness, { state: "clean", reason: null });
+  const cleanView = listProjectEnvironments(target.projectId, ownerCtx).find(
+    (environment) => environment.environmentId === target.environmentId,
+  );
+  assert.deepEqual(cleanView?.cleanliness, { state: "clean", reason: null });
+
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  writeFileSync(join(root, "dirty.txt"), "x");
+  const dirtyFact = listWorkspaceFacts(target.projectId).workspaces.find(
+    (workspace) => workspace.environmentId === target.environmentId,
+  );
+  assert.equal(dirtyFact?.cleanliness?.state, "dirty");
+  assert.equal(dirtyFact?.cleanliness?.reason, "working_tree_changes");
+  rmSync(join(root, "dirty.txt"));
+
+  const unknownTarget = extraTarget(seedValue, "worktree-unknown");
+  const unknownGeneration = acquire(unknownTarget, 0);
+  release(unknownTarget, unknownGeneration);
+  const unknownRef = JSON.parse(resource(unknownTarget.environmentId).providerRef) as Record<
+    string,
+    unknown
+  >;
+  sqlite
+    .prepare(
+      "UPDATE environment_resource SET provider_ref=? WHERE project_id=? AND environment_id=?",
+    )
+    .run(
+      JSON.stringify({ ...unknownRef, realRoot: join(root, "missing-dir") }),
+      target.projectId,
+      unknownTarget.environmentId,
+    );
+  const unknownFact = listWorkspaceFacts(target.projectId).workspaces.find(
+    (workspace) => workspace.environmentId === unknownTarget.environmentId,
+  );
+  assert.deepEqual(unknownFact?.cleanliness, { state: "unknown", reason: "root_missing" });
+  assert.ok(
+    listProjectEnvironments(target.projectId, ownerCtx).some(
+      (environment) => environment.environmentId === unknownTarget.environmentId,
+    ),
+    "unknown retained 工作空间仍然出现在列表",
+  );
+
+  sqlite
+    .prepare("UPDATE environment_resource SET state='lost' WHERE project_id=? AND environment_id=?")
+    .run(target.projectId, target.environmentId);
+  const lostFact = listWorkspaceFacts(target.projectId).workspaces.find(
+    (workspace) => workspace.environmentId === target.environmentId,
+  );
+  assert.equal(lostFact?.resourceState, "lost");
+  assert.equal(lostFact?.cleanliness, null);
+  const lostView = listProjectEnvironments(target.projectId, ownerCtx).find(
+    (environment) => environment.environmentId === target.environmentId,
+  );
+  assert.equal(lostView?.resource?.state, "lost");
+
+  reconcileRetainedWorkspaces(now);
+  assert.equal(resource(target.environmentId).state, "lost", "sweeper 不销毁 lost");
+  assert.equal(resource(unknownTarget.environmentId).state, "retained", "sweeper 不销毁 unknown");
+});
+
+test("destroyRetainedWorkspace destroys a free retained worktree only with confirm and records an audit event", () => {
+  const seedValue = seed("worktree-agent-destroy");
+  const target = seedValue.target;
+  const generation = acquire(target, 0);
+  assert.throws(
+    () =>
+      destroyRetainedWorkspace(
+        {
+          projectId: target.projectId,
+          environmentId: target.environmentId,
+          action: "destroy",
+          requestId: newId(ID_PREFIXES.request),
+          confirm: true,
+        },
+        target.ctx,
+      ),
+    (error: unknown) => (error as { code?: string }).code === "conflict",
+    "持有中的租约不能销毁",
+  );
+  release(target, generation);
+  const root = worktreeRootFor(target.projectId, target.environmentId);
+  const result = destroyRetainedWorkspace(
+    {
+      projectId: target.projectId,
+      environmentId: target.environmentId,
+      action: "destroy",
+      requestId: newId(ID_PREFIXES.request),
+      confirm: true,
+    },
+    target.ctx,
+  );
+  assert.equal(result.destroyed, true);
+  assert.equal(resource(target.environmentId).state, "destroyed");
+  assert.equal(existsSync(root), false, "销毁删除 worktree 检出");
+  assert.equal(
+    execFileSync(
+      "git",
+      [
+        "-C",
+        seedValue.sourcePath,
+        "show-ref",
+        "--verify",
+        "--quiet",
+        `refs/heads/sprout/${target.projectId}/${target.environmentId}`,
+      ],
+      { encoding: "utf8" },
+    ),
+    "",
+    "销毁保留分支",
+  );
+  const events = sqlite
+    .prepare(
+      "SELECT count(*) AS n FROM diagnostic_event WHERE event='workspace.retained_destroyed' AND project_id=?",
+    )
+    .get(target.projectId) as { n: number };
+  assert.equal(events.n, 1);
+  assert.equal(
+    listWorkspaceFacts(target.projectId).workspaces.some(
+      (workspace) => workspace.environmentId === target.environmentId,
+    ),
+    false,
+  );
+  assert.throws(
+    () =>
+      destroyRetainedWorkspace(
+        {
+          projectId: target.projectId,
+          environmentId: target.environmentId,
+          action: "destroy",
+          requestId: newId(ID_PREFIXES.request),
+          confirm: true,
+        },
+        target.ctx,
+      ),
+    (error: unknown) => (error as { code?: string }).code === "conflict",
+    "已销毁的工作空间不可重复销毁",
+  );
+});
+
+test("projects get a default five-day retention cron rule targeting the assistant, backfilled idempotently", () => {
+  sqlite
+    .prepare(
+      "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES ('step5-owner','step5-owner','step5@example.test',0,1,1)",
+    )
+    .run();
+  const ownerCtx = { userId: "step5-owner", requestId: newId(ID_PREFIXES.request) };
+  const project = createProject({ name: "step5 default rule" }, ownerCtx);
+  const rule = listCronRules(project.id, ownerCtx).find(
+    (item) => item.name === WORKSPACE_RETENTION_RULE_NAME,
+  );
+  assert.ok(rule, "新项目自动获得默认巡检规则");
+  assert.equal(rule.enabled, true);
+  assert.equal(rule.expression, "0 9 */5 * *");
+  assert.equal(rule.timezone, "UTC");
+  assert.ok(rule.nextAt);
+  assert.deepEqual(rule.action, { kind: "dm_agent", agentProfileId: project.leadProfileId });
+  assert.match(rule.instruction, /sprout_lease_list/);
+  assert.match(rule.instruction, /sprout_approval_create/);
+  assert.match(rule.instruction, /sprout_lease_destroy/);
+  assert.match(rule.instruction, /需进一步排查/);
+
+  const fired = tickCronRules(new Date(rule.nextAt!));
+  const receipt = fired.find((trigger) => trigger.ruleId === rule.id);
+  assert.ok(receipt, "默认规则到点触发");
+  assert.equal(receipt.decision, "accepted");
+  if (receipt.decision === "accepted") {
+    const message = sqlite
+      .prepare("SELECT chat_id, body FROM message WHERE id=?")
+      .get(receipt.messageId) as { chat_id: string; body: string };
+    const chat = sqlite.prepare("SELECT kind FROM chat WHERE id=?").get(message.chat_id) as {
+      kind: string;
+    };
+    assert.equal(chat.kind, "dm", "默认规则投递给小助理 DM");
+    assert.match(message.body, /sprout_lease_list/);
+  }
+
+  sqlite
+    .prepare("UPDATE webhook_rule SET name='已归档巡检' WHERE project_id=? AND source='cron'")
+    .run(project.id);
+  assert.equal(ensureDefaultWorkspaceRetentionRules(now), 1, "已有项目启动时回填缺失的默认规则");
+  assert.equal(ensureDefaultWorkspaceRetentionRules(now), 0, "回填幂等");
+  assert.equal(
+    listCronRules(project.id, ownerCtx).filter(
+      (item) => item.name === WORKSPACE_RETENTION_RULE_NAME,
+    ).length,
+    1,
+  );
 });

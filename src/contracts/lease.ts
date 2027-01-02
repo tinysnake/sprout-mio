@@ -5,6 +5,7 @@ import {
   environmentIdSchema,
   environmentKindSchema,
   environmentResourceStateSchema,
+  workspaceCleanlinessViewSchema,
 } from "./environment";
 import { positiveSafeIntegerSchema } from "./machine";
 import { leaseEscrowTimeoutSchema } from "./lease-timeout";
@@ -153,6 +154,23 @@ export const leaseMutationInputSchema = z.discriminatedUnion("action", [
     expectedGeneration: positiveSafeIntegerSchema,
   }),
 ]);
+/**
+ * Agent 在 Human 通过审批卡片明确确认后销毁空闲且已保留（retained）的 worktree/container
+ * 工作空间。只删除工作空间资源：worktree 保留分支，container 删除容器与卷。
+ */
+export const leaseDestroyInputSchema = z.strictObject({
+  ...mutationBase,
+  action: z.literal("destroy"),
+  confirm: z.literal(true),
+});
+export const leaseDestroyResultSchema = z.strictObject({
+  projectId: projectIdSchema,
+  environmentId: environmentIdSchema,
+  destroyed: z.literal(true),
+  destroyedAt: timestampSchema,
+});
+export type LeaseDestroyInput = z.infer<typeof leaseDestroyInputSchema>;
+export type LeaseDestroyResult = z.infer<typeof leaseDestroyResultSchema>;
 // Force is a separate Human command; it is deliberately absent from Agent mutation inputs.
 export const forceReclaimLeaseInputSchema = leaseKeySchema.extend({
   action: z.literal("force_reclaim"),
@@ -263,6 +281,8 @@ export const workspaceLeaseViewSchema = z.strictObject({
   ownerKind: z.enum(["instance", "crew"]).nullable(),
   changedAt: timestampSchema,
   resourceState: environmentResourceStateSchema.nullable(),
+  /** 仅对 retained 的 worktree/container 计算；其他情况为 null。 */
+  cleanliness: workspaceCleanlinessViewSchema.nullable(),
 });
 export type WorkspaceLeaseView = z.infer<typeof workspaceLeaseViewSchema>;
 export const leaseListInputSchema = z.strictObject({ projectId: projectIdSchema });

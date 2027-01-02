@@ -4,6 +4,7 @@ import {
   reconcileCrewResources,
 } from "../domain/crew-resource";
 import { deliverPendingDelegations, reconcileDelegations } from "../domain/delegation";
+import { reconcileRetainedWorkspaces } from "./workspace-retention";
 import { nextApprovalSweepDueAt, sweepApprovalCards } from "../domain/approval-card";
 import { nextLeaseTimeoutDueAt, sweepLeaseEscrowTimeouts } from "../domain/lease-timeout";
 import { nextRunAttentionDueAt, sweepRunAttention } from "../domain/run-attention";
@@ -80,6 +81,7 @@ export function createScheduler(
       sweepRunAttention(now);
       reconcileDelegations();
       reconcileCrewResources(new Date(now));
+      reconcileRetainedWorkspaces(new Date(now));
       advanceCrewResources();
       deliverCrewResourceEvents();
       deliverPendingDelegations();

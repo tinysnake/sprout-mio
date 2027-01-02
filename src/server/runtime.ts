@@ -312,6 +312,9 @@ async function initializeRuntime() {
     state.bootId = bootId;
     sqlite.prepare("UPDATE runtime_boot SET phase = 'ready' WHERE id = ?").run(bootId);
     transition("ready");
+    const { ensureDefaultWorkspaceRetentionRules } =
+      await import("../domain/workspace-retention-rule");
+    ensureDefaultWorkspaceRetentionRules(new Date());
     if (config.SPROUT_PI_ENABLED) await state.managed.runPromise(startPiHost);
     const { createScheduler } = await import("./scheduler");
     state.scheduler = createScheduler();

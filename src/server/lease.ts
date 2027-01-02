@@ -7,6 +7,7 @@ import { ID_PREFIXES, newId } from "../contracts/ids";
 import {
   forceReclaimLeaseInputSchema,
   leaseClaimInputSchema,
+  leaseDestroyInputSchema,
   leaseEscrowCancelInputSchema,
   leaseEscrowInputSchema,
   leaseMutationInputSchema,
@@ -16,6 +17,8 @@ import {
 import type {
   ForceReclaimLeaseInput,
   LeaseClaimInput,
+  LeaseDestroyInput,
+  LeaseDestroyResult,
   LeaseEscrowCancelInput,
   LeaseEscrowInput,
   LeaseEscrowResult,
@@ -61,6 +64,7 @@ import { leaseTimeoutFacts, projectLeaseTimeouts } from "../domain/lease-timeout
 import type { MachineContext } from "../domain/machine";
 import { assertMembershipOperable, latestMembership, onLeaseMutationCompleted } from "./membership";
 import { environmentTarget, retiredEnvironmentIds } from "./environment-target";
+import { findReusableRetainedWorkspace, workspaceCleanlinessFact } from "./workspace-retention";
 import {
   createWorkspaceEnvironment,
   ensureLocalEnvironment,
@@ -68,6 +72,7 @@ import {
   localBinding,
 } from "../domain/environment";
 import {
+  destroyLocalTarget,
   discardProvisionedWorktree,
   drainLocalTarget,
   provisionLocalTarget,
@@ -75,6 +80,7 @@ import {
 } from "./local-runtime";
 import {
   ContainerProviderError,
+  destroyContainerTarget,
   discardProvisionedContainerArtifacts,
   drainContainerTarget,
   provisionContainerTarget,
@@ -1089,6 +1095,13 @@ function resolveAcquireWorkspace(
       throw localLeaseError(error);
     }
   }
+  if (
+    requested === undefined &&
+    (profile.environmentKind === "worktree" || profile.environmentKind === "container")
+  ) {
+    const reusable = findReusableRetainedWorkspace(input.projectId, profile.environmentKind);
+    if (reusable) return { projectId: input.projectId, environmentId: reusable };
+  }
   try {
     const environmentId = createWorkspaceEnvironment({
       projectId: input.projectId,
@@ -1251,6 +1264,11 @@ export function listWorkspaceFacts(projectId: string): LeaseListResult {
       ownerKind: lease?.ownerKind ?? null,
       changedAt: (lease?.changedAt ?? binding.attachedAt).toISOString(),
       resourceState: resource?.state ?? null,
+      cleanliness: workspaceCleanlinessFact(
+        binding.kind,
+        resource?.state ?? null,
+        resource?.providerRef ?? null,
+      ),
     };
   });
   return {
@@ -1911,6 +1929,82 @@ export function listWorkspaceLeases(raw: LeaseListInput, ctx: AgentRemoteContext
         );
       }
       return listWorkspaceFacts(input.projectId);
+    })
+    .immediate();
+}
+
+/**
+ * Agent 在 Human 通过审批卡片明确确认后销毁空闲且已保留（retained）的 worktree/container
+ * 工作空间。worktree 保留分支、只删检出；container 删除容器与卷。不改变租约代次。
+ */
+export function destroyRetainedWorkspace(
+  raw: LeaseDestroyInput,
+  ctx: AgentRemoteContext,
+): LeaseDestroyResult {
+  const input = leaseDestroyInputSchema.parse(raw);
+  const key = { projectId: input.projectId, environmentId: input.environmentId };
+  return sqlite
+    .transaction(() => {
+      assertAgentContext(key, ctx);
+      const binding = db
+        .select()
+        .from(projectEnvironment)
+        .where(
+          and(
+            eq(projectEnvironment.projectId, input.projectId),
+            eq(projectEnvironment.environmentId, input.environmentId),
+          ),
+        )
+        .get();
+      if (!binding) throw new LeaseError("not_found");
+      if (binding.kind !== "worktree" && binding.kind !== "container")
+        throw new LeaseError("validation_failed", "只有 worktree 或 container 工作空间可以销毁");
+      const lease = db.select().from(environmentLease).where(leaseWhere(key)).get();
+      if (lease && lease.state !== "free")
+        throw new LeaseError("conflict", "租约不是空闲状态，不能销毁工作空间");
+      const resource = db
+        .select()
+        .from(environmentResource)
+        .where(
+          and(
+            eq(environmentResource.projectId, input.projectId),
+            eq(environmentResource.environmentId, input.environmentId),
+          ),
+        )
+        .orderBy(desc(environmentResource.incarnation))
+        .get();
+      if (!resource || resource.state !== "retained")
+        throw new LeaseError("conflict", "只有资源状态为已保留的工作空间可以销毁");
+      if (binding.kind === "container") {
+        drainContainerTarget(key, ctx.now);
+        destroyContainerTarget(key, ctx.now);
+      } else {
+        drainLocalTarget(key, ctx.now);
+        destroyLocalTarget(key, ctx.now);
+      }
+      db.insert(diagnosticEvent)
+        .values({
+          id: newId(ID_PREFIXES.diagnostic),
+          at: ctx.now,
+          level: "info",
+          event: "workspace.retained_destroyed",
+          requestId: input.requestId,
+          projectId: input.projectId,
+          message: `销毁已保留工作空间 ${input.environmentId}`,
+          data: JSON.stringify({
+            environmentId: input.environmentId,
+            kind: binding.kind,
+            actorInstanceId: ctx.instanceId,
+            chatId: ctx.chatId,
+          }),
+        })
+        .run();
+      return {
+        projectId: input.projectId,
+        environmentId: input.environmentId,
+        destroyed: true as const,
+        destroyedAt: ctx.now.toISOString(),
+      };
     })
     .immediate();
 }

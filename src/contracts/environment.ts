@@ -112,6 +112,16 @@ export const ENVIRONMENT_RESOURCE_STATES = [
 export const environmentResourceStateSchema = z.enum(ENVIRONMENT_RESOURCE_STATES);
 export type EnvironmentResourceState = z.infer<typeof environmentResourceStateSchema>;
 
+/**
+ * 保留工作空间的可判定性：clean 可安全复用/清理，dirty 保留，unknown 表示无法判定
+ * （fail-closed：既不自动销毁也不复用）。reason 是机器可读的判定原因，展示层负责翻译。
+ */
+export const workspaceCleanlinessViewSchema = z.strictObject({
+  state: z.enum(["clean", "dirty", "unknown"]),
+  reason: z.string().nullable(),
+});
+export type WorkspaceCleanlinessView = z.infer<typeof workspaceCleanlinessViewSchema>;
+
 export const environmentResourceSchema = z.strictObject({
   projectId: z.string().regex(appIdPattern(ID_PREFIXES.project)),
   environmentId: environmentIdSchema,
@@ -174,6 +184,8 @@ export const projectEnvironmentViewSchema = z.strictObject({
   hostScope: environmentHostScopeSchema,
   lease: environmentLeaseSummarySchema.nullable(),
   resource: environmentResourceSummarySchema.nullable(),
+  /** 仅对 retained 的 worktree/container 计算；其他情况为 null。 */
+  cleanliness: workspaceCleanlinessViewSchema.nullable(),
 });
 export type ProjectEnvironmentView = z.infer<typeof projectEnvironmentViewSchema>;
 

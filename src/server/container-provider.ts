@@ -1476,9 +1476,48 @@ export function releaseContainerTarget(key: TargetKey, now: Date): void {
     return;
   }
   assertRefIdentity(inspection, ref);
+  const retention = snapshotContainerRetention(ref, now);
   stopContainerBrowserHostSync(key.environmentId, ref.containerId);
   stopContainer(ref.containerId);
-  markResourceState(resource, "retained", now);
+  const providerRef = retention ? { ...resource.providerRef, retention } : resource.providerRef;
+  db.update(environmentResource)
+    .set({ state: "retained", providerRef, changedAt: now })
+    .where(
+      and(
+        eq(environmentResource.projectId, resource.projectId),
+        eq(environmentResource.environmentId, resource.environmentId),
+        eq(environmentResource.incarnation, resource.incarnation),
+      ),
+    )
+    .run();
+}
+
+function snapshotContainerRetention(
+  ref: ContainerProviderRef,
+  now: Date,
+): { clean: boolean; head: string | null; checkedAt: string } | null {
+  const options = { workdir: workdirFor(ref.workDirectory) };
+  try {
+    const status = execContainer(
+      ref.containerId,
+      ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+      options,
+    );
+    if (status.status !== 0) return null;
+    const dirty = status.stdout.trim().length > 0;
+    const head = execContainer(ref.containerId, ["git", "rev-parse", "HEAD"], options);
+    const headSha = head.status === 0 ? head.stdout.trim() : "";
+    if (!headSha) return { clean: false, head: null, checkedAt: now.toISOString() };
+    const contains = execContainer(
+      ref.containerId,
+      ["git", "branch", "-r", "--contains", headSha],
+      options,
+    );
+    const merged = contains.status === 0 && contains.stdout.trim().length > 0;
+    return { clean: !dirty && merged, head: headSha, checkedAt: now.toISOString() };
+  } catch {
+    return null;
+  }
 }
 
 /** 显式销毁：停止并删除容器与其独占 volume，下一次 acquire 从新 volume 开始。 */

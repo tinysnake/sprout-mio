@@ -6,6 +6,7 @@ import { diagnosticEvent, project, projectMember } from "../db/schema";
 import { assertProjectAccess, ProjectAccessError, readRunScope } from "./access";
 import { publishProjectChange } from "./change-feed";
 import { ensureAccountAssistantProfile } from "./project-assistant";
+import { insertDefaultWorkspaceRetentionRule } from "./workspace-retention-rule";
 
 /**
  * 一次 Agent run 的执行身份。它是从 run 行与它引用的 instance 读出的，不由调用方传入：
@@ -102,6 +103,12 @@ export function createProject(
       .onConflictDoNothing()
       .run();
     hooks.afterProjectInsert?.(created);
+    insertDefaultWorkspaceRetentionRule({
+      projectId,
+      createdBy: ctx.userId,
+      assistantProfileId,
+      now: at,
+    });
     db.insert(diagnosticEvent)
       .values({
         id: newId(ID_PREFIXES.diagnostic),

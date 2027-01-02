@@ -644,6 +644,9 @@ try {
             .run(owned[0].id);
         database.prepare("DELETE FROM chat WHERE project_id = ?").run(owned[0].id);
         database.prepare("DELETE FROM project_profile WHERE project_id = ?").run(owned[0].id);
+        database
+          .prepare("DELETE FROM webhook_rule WHERE project_id = ? AND source = 'cron'")
+          .run(owned[0].id);
         database.prepare("DELETE FROM diagnostic_event WHERE project_id = ?").run(owned[0].id);
         // 项目小助理成员行受不可移除触发器保护：先删 project 再删成员行，
         // project_member 对 project 的外键在事务提交前延后校验。
