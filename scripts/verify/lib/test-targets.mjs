@@ -17,6 +17,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/worker-browser-bundle.test.ts",
     "tests/attachment.test.ts",
     "tests/assistant-core.test.ts",
+    "tests/assistant-skill-routing.test.ts",
     "tests/assistant-brain-migration.test.ts",
     "tests/assistant-watch-windows.test.ts",
     "tests/chat-side-stage-2-migration.test.ts",
