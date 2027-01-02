@@ -1366,6 +1366,60 @@ export function planRunWakeSession(input: {
   };
 }
 
+/** 上下文已超出模型上限时直接开启新 session；旧文件保留，无法再生成有效摘要。 */
+export function resetSessionAfterContextOverflow(input: {
+  instanceId: string;
+  side: AgentSide;
+  chatId: string;
+  projectId: string;
+  sessionId: string;
+  now: number;
+}): string | null {
+  const reset = sqlite.transaction(() => {
+    const pointer = ensureSessionPointer({
+      instanceId: input.instanceId,
+      side: input.side,
+      chatId: input.chatId,
+      projectId: input.projectId,
+      sessionId: input.sessionId,
+      now: input.now,
+    });
+    if (pointer.sessionId !== input.sessionId) return null;
+    const newSessionId = `ses_${randomUUID()}`;
+    moveSessionPointer({
+      instanceId: input.instanceId,
+      side: input.side,
+      chatId: input.chatId,
+      projectId: input.projectId,
+      previousSessionId: null,
+      sessionId: newSessionId,
+      pendingHandoff: null,
+      pendingHandoffSummaryId: null,
+      expectedSessionId: input.sessionId,
+      now: input.now,
+    });
+    registerNewSessionGeneration({
+      instanceId: input.instanceId,
+      side: input.side,
+      chatId: input.chatId,
+      projectId: input.projectId,
+      sessionId: newSessionId,
+      sessionFile: null,
+      previousSessionId: null,
+      startedAt: input.now,
+      now: input.now,
+    });
+    cancelUnsentSessionSummaries(
+      { instanceId: input.instanceId, side: input.side },
+      "context_overflow",
+      input.now,
+    );
+    return newSessionId;
+  })();
+  if (reset) signalSchedulerChange();
+  return reset;
+}
+
 /** runner 成功打开新 session 后，把切换结果与代际关系原子落库；旧 session 文件不动。 */
 export function applySessionSwitch(input: {
   runId: string;

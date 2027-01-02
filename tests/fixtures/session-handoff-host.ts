@@ -342,6 +342,99 @@ try {
       2,
       "follow-up run stays in the same new generation",
     );
+    // Context overflow: failed run rotates the pointer to a fresh session; the next run uses it.
+    const overflowMessage = chats.sendMessage(
+      direct.chat.id,
+      { senderKind: "human", senderId: ctx.userId, body: "CONTEXT_OVERFLOW_TRIGGER" },
+      ctx,
+    );
+    const overflowWork = runs
+      .queuedRunWork()
+      .find((work) => work.run.chatId === direct.chat.id && work.run.side === "working");
+    assert.ok(overflowWork);
+    assert.equal(overflowWork.run.sessionId, firstOpen.sessionId);
+    await Effect.runPromise(
+      executeRun(overflowWork, new PiSessionProcess(overflowWork.run.id, fakeRunner), {
+        isStopping: () => false,
+      }),
+    );
+    const overflowRun = runs.getAgentRun(overflowWork.run.id, ctx);
+    assert.equal(overflowRun.status, "failed");
+    assert.equal(overflowRun.errorCode, "context_overflow");
+    const overflowPointer = sqlite
+      .prepare(
+        "SELECT session_id, previous_session_id FROM agent_session_pointer WHERE instance_id=? AND side='working'",
+      )
+      .get(instance.id) as { session_id: string; previous_session_id: string | null };
+    assert.notEqual(overflowPointer.session_id, firstOpen.sessionId);
+    assert.equal(overflowPointer.previous_session_id, null);
+    const overflowGeneration = sqlite
+      .prepare(
+        "SELECT session_id, previous_session_id, session_file FROM agent_session_generation WHERE instance_id=? AND side='working' ORDER BY generation DESC LIMIT 1",
+      )
+      .get(instance.id) as {
+      session_id: string;
+      previous_session_id: string | null;
+      session_file: string | null;
+    };
+    assert.equal(overflowGeneration.session_id, overflowPointer.session_id);
+    assert.equal(overflowGeneration.previous_session_id, null);
+    assert.equal(overflowGeneration.session_file, null);
+    const overflowInput = runs
+      .listAgentRunInputs(overflowWork.run.id, ctx)
+      .find((input) => input.messageId === overflowMessage.id)!;
+    assert.equal(overflowInput.disposition, "delivered");
+
+    const afterOverflowMessage = chats.sendMessage(
+      direct.chat.id,
+      { senderKind: "human", senderId: ctx.userId, body: "AFTER_OVERFLOW_MESSAGE" },
+      ctx,
+    );
+    const afterOverflowWork = runs
+      .queuedRunWork()
+      .find((work) => work.run.chatId === direct.chat.id && work.run.side === "working");
+    assert.ok(afterOverflowWork);
+    assert.equal(afterOverflowWork.run.sessionId, overflowPointer.session_id);
+    const wireBeforeAfterOverflow = wire().length;
+    await Effect.runPromise(
+      executeRun(afterOverflowWork, new PiSessionProcess(afterOverflowWork.run.id, fakeRunner), {
+        isStopping: () => false,
+      }),
+    );
+    const afterOverflowOpen = wire()
+      .slice(wireBeforeAfterOverflow)
+      .find((entry) => entry.kind === "command" && entry.command.type === "open")!.command;
+    assert.equal(afterOverflowOpen.sessionId, overflowPointer.session_id);
+    assert.equal(afterOverflowOpen.sessionFile, undefined);
+    const afterOverflowRun = runs.getAgentRun(afterOverflowWork.run.id, ctx);
+    assert.equal(afterOverflowRun.status, "completed");
+    assert.equal(afterOverflowRun.sessionId, overflowPointer.session_id);
+    assert.ok(
+      afterOverflowRun.configSnapshot?.sessionFile,
+      "new session persists its own file after the first successful turn",
+    );
+    assert.equal(
+      runs
+        .listAgentRunInputs(afterOverflowWork.run.id, ctx)
+        .find((input) => input.messageId === afterOverflowMessage.id)?.disposition,
+      "delivered",
+    );
+    const afterOverflowGeneration = sqlite
+      .prepare(
+        "SELECT session_id, previous_session_id, session_file FROM agent_session_generation WHERE instance_id=? AND side='working' ORDER BY generation DESC LIMIT 1",
+      )
+      .get(instance.id) as {
+      session_id: string;
+      previous_session_id: string | null;
+      session_file: string | null;
+    };
+    assert.equal(afterOverflowGeneration.session_id, overflowPointer.session_id);
+    assert.equal(afterOverflowGeneration.previous_session_id, null);
+    assert.equal(
+      afterOverflowGeneration.session_file,
+      afterOverflowRun.configSnapshot?.sessionFile,
+    );
+
     console.log(
       "PASS session handoff host: switch snapshot, lineage, delivery, usage link, follow-up reuse",
     );

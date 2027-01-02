@@ -71,6 +71,16 @@ for await (const line of createInterface({ input: process.stdin })) {
     });
   } else if (command.type === "prompt") {
     emit({ type: "input_delivered", id: command.id, messageId: command.messageId });
+    if (command.text.includes("CONTEXT_OVERFLOW_TRIGGER")) {
+      emit({
+        type: "failure",
+        id: command.id,
+        code: "context_overflow",
+        message: "模型上下文超过上限",
+        stopReason: "error",
+      });
+      continue;
+    }
     emit({ type: "request_usage", id: command.id, reports: [report(command)] });
     emit({
       type: "settled",

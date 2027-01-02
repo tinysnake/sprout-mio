@@ -6,6 +6,7 @@ import { jsonFile } from "./pi-host-skills.mjs";
 import { createRequire } from "node:module";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { isContextOverflowMessage } from "./pi-host-errors.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const input = createInterface({ input: process.stdin });
@@ -116,6 +117,12 @@ function captureAssistantUsage(message) {
   if (!turn || !buildPiRequestUsageReport) return;
   if (turn.seen.has(message)) return;
   turn.seen.add(message);
+  if (message.stopReason === "error" || message.stopReason === "aborted") {
+    turn.assistantFailure = {
+      stopReason: message.stopReason,
+      errorMessage: typeof message.errorMessage === "string" ? message.errorMessage : undefined,
+    };
+  }
   const record = {
     turnIndex: turn.turnIndex,
     requestIndex: turn.nextRequestIndex++,
@@ -934,6 +941,7 @@ async function prompt(command) {
     nextRequestIndex: 1,
     records: [],
     seen: new WeakSet(),
+    assistantFailure: null,
   };
   activeTurnUsage = turn;
   const start = session.messages.length;
@@ -963,12 +971,25 @@ async function prompt(command) {
     const failed = assistants.find(
       (entry) => entry.stopReason === "error" || entry.stopReason === "aborted",
     );
-    if (failed) {
+    const assistantFailure = failed
+      ? {
+          stopReason: failed.stopReason,
+          errorMessage: typeof failed.errorMessage === "string" ? failed.errorMessage : undefined,
+        }
+      : turn.assistantFailure;
+    if (assistantFailure) {
+      const contextOverflow =
+        assistantFailure.stopReason === "error" &&
+        isContextOverflowMessage(assistantFailure.errorMessage);
       failure(
         command.id,
-        failed.stopReason === "error" ? "model_error" : "model_aborted",
-        "Pi 模型未正常完成本轮",
-        failed.stopReason,
+        contextOverflow
+          ? "context_overflow"
+          : assistantFailure.stopReason === "error"
+            ? "model_error"
+            : "model_aborted",
+        contextOverflow ? "模型上下文超过上限" : "Pi 模型未正常完成本轮",
+        assistantFailure.stopReason,
         text,
         usageReportsOf(turn),
       );
@@ -1004,12 +1025,16 @@ async function prompt(command) {
       stopReason: last.stopReason,
       usage: usageReportsOf(turn),
     });
-  } catch {
+  } catch (error) {
+    const thrownMessage = error instanceof Error ? error.message : String(error);
+    const contextOverflow =
+      isContextOverflowMessage(thrownMessage) ||
+      isContextOverflowMessage(turn.assistantFailure?.errorMessage);
     failure(
       command.id,
-      "prompt_failed",
-      "Pi prompt 调用失败",
-      undefined,
+      contextOverflow ? "context_overflow" : "prompt_failed",
+      contextOverflow ? "模型上下文超过上限" : "Pi prompt 调用失败",
+      turn.assistantFailure?.stopReason,
       replyText(),
       usageReportsOf(turn),
     );

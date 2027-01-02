@@ -13,7 +13,7 @@ export const SESSION_SUMMARY_DETAILED_MAX_TOKENS = 3_000;
 export const SESSION_SUMMARY_BRIEF_MAX_TOKENS = 1_000;
 /** 预计可复用但实际仍重算的输入达到该值，标记复用异常。 */
 export const SESSION_SUMMARY_REUSE_ANOMALY_TOKENS = 10_000;
-export const SESSION_SUMMARY_MAX_OUTPUT_TOKENS = 5_000;
+export const SESSION_SUMMARY_MAX_OUTPUT_TOKENS = 12_000;
 /** 本地确认未发出后的重试退避上限；只在 28 分钟窗口内生效。 */
 export const SESSION_SUMMARY_UNSENT_RETRY_MAX_MS = 60_000;
 
