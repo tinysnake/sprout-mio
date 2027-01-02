@@ -11,7 +11,8 @@ import { pathToFileURL } from "node:url";
 import { resolve } from "node:path";
 
 const sdkRoot = resolve(
-  "node_modules/.pnpm/@modelcontextprotocol+sdk@1.32.1_zod@4.6.7/node_modules/@modelcontextprotocol/sdk/dist/esm",
+  import.meta.dirname,
+  "../../node_modules/.pnpm/@modelcontextprotocol+sdk@1.32.1_zod@4.6.7/node_modules/@modelcontextprotocol/sdk/dist/esm",
 );
 const { Server } = await import(pathToFileURL(`${sdkRoot}/server/index.js`).href);
 const { StdioServerTransport } = await import(pathToFileURL(`${sdkRoot}/server/stdio.js`).href);

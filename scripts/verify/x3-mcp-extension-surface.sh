@@ -87,13 +87,13 @@ console.log(
   `PASS Pi ${evidence.sdkVersion} 运行期 registerTool 会进 registry；是否声明给模型取决于 tools allowlist：${evidence.surface.map((e) => `${e.scenario}→${e.lateToolDeclared ? "进入" : "未进入"}`).join("；")}`,
 );
 
-// ---- 生产 runner 的 allowlist 带上修复
+// ---- 生产 runner 的工作侧不再被静态 allowlist 拦截 MCP 工具
 assert.equal(
-  evidence.runnerAllowlistHasMcpStar,
+  evidence.runnerWorkingSideAllowsDynamicMcp,
   true,
-  "scripts/pi-host-runner.mjs 的 tools allowlist 含 mcp__*（B2 根因的修复点）",
+  "scripts/pi-host-runner.mjs 工作侧不传静态 tools，policy 仅对工作侧启用 mcp__（B2 修复点）",
 );
-console.log("PASS 生产 runner 的 tools allowlist 含 mcp__*，与上面测到的激活规则一致");
+console.log("PASS 生产 runner 工作侧无静态 tools allowlist，policy 仅对工作侧启用 mcp__");
 
 // ---- list_changed 真的到达模型工具面（B2 的正面结论）
 assert.equal(
