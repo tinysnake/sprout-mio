@@ -319,6 +319,16 @@ try {
   );
   await shot(page, "01-approvals-empty-then-seeded");
 
+  // 首页恢复最近项目，且 Inbox 有未读时落到 Inbox。
+  await waitUntil(
+    () => page.evaluate((id) => localStorage.getItem("sprout:last-project") === id, projectId),
+    "last project persisted",
+  );
+  await nav.navigate(page, "/");
+  await page.waitForURL((u) => u.pathname === `/projects/${projectId}/inbox`, { timeout: 20000 });
+  await page.locator('[data-testid="approval-list-item"]').first().waitFor();
+  record("home_restores_project_and_opens_inbox_for_unread", true, page.url());
+
   // Chat 黄点与数字未读并排。
   await page.locator('[data-testid="tab-chats"]').first().click();
   await page.waitForURL((u) => u.pathname.endsWith("/chats"));

@@ -23,6 +23,7 @@ import { Button } from "../ui/button";
 import { Icon } from "../ui/icon";
 import { ThemeMenuToggle } from "./theme-toggle";
 import { useApprovalLive } from "../approvals/approval-live";
+import { readLastProjectId, rememberLastProject } from "../../lib/last-project";
 
 const ShellContext = createContext<{ sidebarWidth: number; openProjectCreation: () => void }>({
   sidebarWidth: 200,
@@ -202,9 +203,12 @@ function ProjectSelector({
             {projects.map((item) => (
               <Link
                 key={item.id}
-                to="/projects/$projectId/chats"
+                to="/projects/$projectId"
                 params={{ projectId: item.id }}
-                onClick={() => setOpen(false)}
+                onClick={() => {
+                  rememberLastProject(item.id);
+                  setOpen(false);
+                }}
                 data-testid="project-option"
                 data-project-id={item.id}
                 aria-current={item.id === project?.id ? "true" : undefined}
@@ -327,7 +331,7 @@ export function AppShell({
   );
   const [expanded, setExpanded] = useState(true);
   const [mobileProjectsOpen, setMobileProjectsOpen] = useState(false);
-  const [preferredProject, setPreferredProject] = useState(() => preference("sprout:last-project"));
+  const [preferredProject, setPreferredProject] = useState(() => readLastProjectId());
   const compact = collapsed || (width < 1200 && inspectorOpen);
   const sidebarWidth = mobile ? 0 : compact ? 64 : 200;
   const location = useLocation();
@@ -348,11 +352,7 @@ export function AppShell({
   useEffect(() => {
     if (!contextualProjectId || project?.id !== contextualProjectId) return;
     setPreferredProject(contextualProjectId);
-    try {
-      localStorage.setItem("sprout:last-project", contextualProjectId);
-    } catch {
-      /* Storage is optional. */
-    }
+    rememberLastProject(contextualProjectId);
   }, [contextualProjectId, project?.id]);
   useEffect(() => {
     try {

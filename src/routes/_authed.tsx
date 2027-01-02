@@ -13,6 +13,7 @@ import { createProjectFn, listProjectsFn } from "../server/functions/project";
 import { getInstanceEntryGateFn } from "../server/functions/instance-setup";
 import { clearOfflineReads } from "../lib/pwa";
 import { pauseChangeStream } from "../lib/change-stream";
+import { rememberLastProject } from "../lib/last-project";
 
 export const Route = createFileRoute("/_authed")({
   beforeLoad: async ({ location }) => {
@@ -102,9 +103,10 @@ function AuthedLayout() {
             finalFocus={() => projectCreationFocusTarget(creationOpener.current)}
             submit={(values) => createProjectFn({ data: values })}
             onCreated={async (project) => {
+              rememberLastProject(project.id);
               await router.invalidate({ sync: true });
               await router.navigate({
-                to: "/projects/$projectId/chats",
+                to: "/projects/$projectId",
                 params: { projectId: project.id },
               });
             }}

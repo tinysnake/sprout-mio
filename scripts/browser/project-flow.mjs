@@ -97,7 +97,7 @@ async function login() {
 
 await check("admin_session_ready", async () => {
   await ensureAdminSession(page, { ...auth, base: BASE });
-  // fixture 播种「我的项目」，所以 `/` → `/projects` → 该 Project 的 Chats 三级分发后必然直达对话列表。
+  // fixture 播种「我的项目」，所以 `/` → `/projects` → 项目入口 → Chats 分发后必然直达对话列表。
   const seeded = await waitForChats(page);
   record(
     "admin_session_ready",
@@ -135,6 +135,17 @@ await check("create_project_switches_to_new_chats", async () => {
     "create_project_switches_to_new_chats",
     detailPath() === `${project.path}/chats` && selected === projectName,
     `创建后落到 ${detailPath()}，选择器切到 ${JSON.stringify(selected)}`,
+  );
+});
+
+await check("home_restores_last_project_without_unread_to_chats", async () => {
+  const saved = await page.evaluate(() => localStorage.getItem("sprout:last-project"));
+  await navigate(page, "/");
+  const landed = await waitForChats(page);
+  record(
+    "home_restores_last_project_without_unread_to_chats",
+    saved === project.id && landed.id === project.id && detailPath() === `${project.path}/chats`,
+    `首页恢复最近项目 ${saved}，无未读落到 ${detailPath()}`,
   );
 });
 

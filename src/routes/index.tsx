@@ -1,6 +1,8 @@
 import { createFileRoute, redirect } from "@tanstack/react-router";
 import { getInstanceEntryGateFn } from "../server/functions/instance-setup";
 import { getProtectedSession } from "../server/session";
+import { listProjectsFn } from "../server/functions/project";
+import { readLastProjectId, resolveLastProjectId } from "../lib/last-project";
 
 export const Route = createFileRoute("/")({
   beforeLoad: async () => {
@@ -12,6 +14,9 @@ export const Route = createFileRoute("/")({
       if (result.error.code === "unauthorized") throw redirect({ to: "/login" });
       throw new Error(result.error.message);
     }
+    const projects = await listProjectsFn();
+    const projectId = resolveLastProjectId(projects.ok ? projects.data : [], readLastProjectId());
+    if (projectId) throw redirect({ to: "/projects/$projectId", params: { projectId } });
     throw redirect({ to: "/projects" });
   },
 });

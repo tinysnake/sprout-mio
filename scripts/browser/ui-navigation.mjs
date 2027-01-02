@@ -26,7 +26,7 @@ export async function readDraft(page, testId = "message-input") {
 }
 
 export async function waitForChats(page) {
-  // 单 Project 会在 /projects 直接分发到 Chats；多 Project 时停在列表，需要显式打开一个。
+  // 单 Project 会在 /projects 直接分发到项目入口（经 Inbox 未读判定后落到 Inbox 或 Chats）；多 Project 时停在列表。
   await page.waitForFunction(
     () =>
       /^\/projects\/prj_[0-9a-f]{8,16}\/chats$/.test(location.pathname) ||
