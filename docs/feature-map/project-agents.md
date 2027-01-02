@@ -6,6 +6,7 @@
 
 - `identity-session` 注册、登录与会话隔离。
 - `project-create` 创建后进入项目，并能从项目选择器再次打开。
+- `home-entry` 打开首页 `/` 时恢复浏览器本地记录的最近 Project（`sprout:last-project`），进入项目时检查 Inbox 未读：有未读落到 Inbox，否则落到 Chats；记录的 Project 已不可见时回到 `/projects`。
 - `project-config` 保存 Git remote、默认分支、工作目录、环境类型和容器镜像；刷新后保持。使用 worktree 前必须配置 Git remote 或工作目录。
 - `agent-profile` 新建与编辑人设，保持同一 Profile 标识；详情页可从 Pi 模型目录选择或输入完整 `provider/id`、清空/恢复模型，按模型支持项选择思考强度，并可测试模型可用性。普通 Agent 只配置工作侧模型与思考强度；小助理按工作侧在前、对话侧在后的顺序分别配置，对话侧模型留空时沿用工作侧配置（placeholder 为「与工作模型相同」）。
 - `project-members` 共享账号唯一小助理，成员页显示“小助理 · 项目负责人”，没有移除入口。普通 Agent 可添加和移除，刷新后关系保持一致。
@@ -15,7 +16,7 @@
 
 ## How to get to it (user POV)
 
-- 从 `/login` 注册或登录，经 `/projects` 分发到当前项目 Chats；打开项目选择器，使用创建项目入口。
+- 从 `/login` 注册或登录，打开 `/` 时恢复最近选择的 Project 并按 Inbox 未读进入 Inbox 或 Chats；没有可恢复记录时经 `/projects` 分发。打开项目选择器，使用创建项目入口。
 - 从项目进入设置 `/projects/$projectId/settings` 或成员页 `/projects/$projectId/members`。
 - 从全局 Agents 导航进入 `/agents`，新建 Profile 后打开 `/agents/$agentProfileId`；同一页面下方的「模型供应商」区块管理当前账号 Provider。
 - 从项目成员页选择已有 Profile，添加后可继续[发起 DM](chat-runs.md)。

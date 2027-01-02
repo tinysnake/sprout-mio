@@ -7,6 +7,7 @@ import { ResultError } from "../../components/project/result-error";
 import { Icon } from "../../components/ui/icon";
 import { listProjectsFn } from "../../server/functions/project";
 import { headTitle } from "../../lib/page-title";
+import { rememberLastProject } from "../../lib/last-project";
 
 export const Route = createFileRoute("/_authed/projects/")({
   head: () => headTitle("Projects"),
@@ -14,7 +15,7 @@ export const Route = createFileRoute("/_authed/projects/")({
     const result = await listProjectsFn();
     if (result.ok && result.data.length === 1)
       throw redirect({
-        to: "/projects/$projectId/chats",
+        to: "/projects/$projectId",
         params: { projectId: result.data[0].id },
       });
     return result;
@@ -50,8 +51,9 @@ function ProjectsIndexPage() {
           {projects.map((project) => (
             <li key={project.id} data-testid="project-item" data-project-id={project.id}>
               <Link
-                to="/projects/$projectId/chats"
+                to="/projects/$projectId"
                 params={{ projectId: project.id }}
+                onClick={() => rememberLastProject(project.id)}
                 className="flex items-center gap-4 rounded-control px-3 py-5 hover:bg-hover"
               >
                 <Icon as={FolderKanban} size={20} />
@@ -63,7 +65,7 @@ function ProjectsIndexPage() {
                     {project.name}
                   </span>
                   <span className="mt-1 block text-xs text-muted-foreground">
-                    {project.description ?? "打开 Project 的 Chats"}
+                    {project.description ?? "打开 Project"}
                   </span>
                 </span>
                 <span className="text-xs text-muted-foreground">
