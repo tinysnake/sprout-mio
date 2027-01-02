@@ -130,6 +130,113 @@ function captureAssistantUsage(message) {
   });
 }
 
+const PI_BUILTIN_TOOL_NAMES = new Set([
+  "read",
+  "bash",
+  "powershell",
+  "edit",
+  "write",
+  "grep",
+  "find",
+  "ls",
+]);
+
+/**
+ * One session-scoped policy for every extension tool source. Project extension entries may add
+ * non-reserved names (first owner wins, same owner updates); trusted host/MCP entries may only add
+ * the host surface for this session. The policy is rebuilt from the current ResourceLoader result
+ * on every reload, so old ownership never outlives its load result.
+ */
+function createSessionToolPolicy({
+  projectExtensionRoots,
+  allowedTrustedToolNames,
+  allowMcpTools,
+  reservedToolNames,
+  isCrewDeferred,
+}) {
+  const projectRoots = new Set([...projectExtensionRoots].map((value) => resolve(value)));
+  const isProjectPath = (value) => {
+    if (typeof value !== "string") return false;
+    return projectRoots.has(value) || projectRoots.has(resolve(value));
+  };
+  const isProjectExtension = (extension) => {
+    const candidates = [extension.path, extension.resolvedPath].filter(
+      (value) => typeof value === "string",
+    );
+    return candidates.some((value) => isProjectPath(value));
+  };
+  let projectToolOwners = new Map();
+  let projectToolMaps = new Map();
+  let trustedToolNames = new Set();
+
+  const isReservedProjectTool = (name) =>
+    PI_BUILTIN_TOOL_NAMES.has(name) ||
+    name.startsWith("sprout_") ||
+    name.startsWith("mcp__") ||
+    reservedToolNames.has(name) ||
+    trustedToolNames.has(name);
+
+  class PolicyToolMap extends Map {
+    constructor(owner, isProject) {
+      super();
+      this.owner = owner;
+      this.isProject = isProject;
+    }
+
+    set(name, registered) {
+      if (this.isProject) {
+        if (isReservedProjectTool(name)) return this;
+        const existingOwner = projectToolOwners.get(name);
+        if (existingOwner !== undefined && existingOwner !== this.owner) return this;
+        projectToolOwners.set(name, this.owner);
+        return super.set(name, registered);
+      }
+      // Any name a trusted host/MCP source registers is host-owned, even if this role cannot
+      // declare it, so a Project extension can never claim it later.
+      trustedToolNames.add(name);
+      if (!allowedTrustedToolNames.has(name) && !(allowMcpTools && name.startsWith("mcp__")))
+        return this;
+      const accepted = isCrewDeferred(name)
+        ? { ...registered, definition: { ...registered.definition, exposure: "deferred" } }
+        : registered;
+      const previousProjectOwner = projectToolOwners.get(name);
+      if (previousProjectOwner !== undefined) {
+        projectToolMaps.get(previousProjectOwner)?.delete(name);
+        projectToolOwners.delete(name);
+      }
+      return super.set(name, accepted);
+    }
+  }
+
+  return {
+    install(extensionsResult) {
+      projectToolOwners = new Map();
+      projectToolMaps = new Map();
+      trustedToolNames = new Set();
+      const extensions = extensionsResult.extensions;
+      for (const extension of extensions) {
+        if (isProjectExtension(extension)) continue;
+        for (const name of extension.tools.keys()) trustedToolNames.add(name);
+      }
+      for (const extension of extensions) {
+        const isProject = isProjectExtension(extension);
+        const previous = extension.tools;
+        const guarded = new PolicyToolMap(extension.path, isProject);
+        for (const [name, registered] of previous.entries()) guarded.set(name, registered);
+        extension.tools = guarded;
+        if (isProject) projectToolMaps.set(extension.path, guarded);
+      }
+      extensionsResult.errors = extensionsResult.errors.filter((error) => {
+        const message = typeof error?.error === "string" ? error.error : String(error?.error ?? "");
+        const match = /^Tool "([^"]+)" conflicts with (.+)$/.exec(message);
+        if (!match) return true;
+        return !isProjectPath(error?.path) && !isProjectPath(match[2]);
+      });
+      return extensionsResult;
+    },
+  };
+}
+
 async function open(config) {
   // 契约是 src/server/pi-host/protocol.ts 的 OpenSession。缺字段时在这里说清楚缺了什么，
   // 否则第一次读到它只是个 TypeError，还会被下面 safe 列表外的通用文案折叠掉。
@@ -254,11 +361,12 @@ async function open(config) {
     instanceId: config.instanceId,
     runId: config.id,
   });
+  const allBrowserToolNames = Object.keys(browserToolInputSchemas);
   const browserToolNames =
     !isChatSide &&
     Array.isArray(config.remote.capabilities) &&
     config.remote.capabilities.includes("browser")
-      ? Object.keys(browserToolInputSchemas)
+      ? allBrowserToolNames
       : [];
   const { registerAssistantTools } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/assistant-tools.ts"),
@@ -318,6 +426,58 @@ async function open(config) {
     ? { skills: config.resources.skillPaths, prompts: config.resources.promptPaths }
     : { skills: [], prompts: [] };
   const workingSessionProjectExtensions = !isChatSide ? (config.projectExtensions ?? []) : [];
+  const workingHostToolNames = new Set(
+    isChatSide
+      ? chatSideToolNames
+      : [
+          "sprout_status",
+          ...HOST_CORE_TOOLS,
+          ...Object.keys(remoteToolInputSchemas).filter(
+            (name) =>
+              !(
+                (situation?.kind === "crew_lead" || situation?.kind === "delegation_worker") &&
+                name.startsWith("sprout_lease_")
+              ) &&
+              !(
+                situation?.kind === "delegation_worker" &&
+                [
+                  "sprout_resource_takeover",
+                  "sprout_resource_approve",
+                  "sprout_resource_revoke",
+                ].includes(name)
+              ),
+          ),
+          // sprout_chat_send 暂不暴露：宿主会把 run 的最终回答自动发到 Chat，
+          // 再暴露发送工具会让同一轮出现「工具消息 + 最终消息」两条。
+          ...Object.keys(taskToolInputSchemas).filter(
+            (name) =>
+              name !== "sprout_chat_send" &&
+              !(situation?.kind === "delegation_worker" && name.startsWith("sprout_task_")),
+          ),
+          ...Object.keys(infoHubToolInputSchemas),
+          ...Object.keys(approvalToolInputSchemas).filter(
+            (name) =>
+              !(situation?.kind === "delegation_worker" && name.startsWith("sprout_approval_")),
+          ),
+          ...delegationToolNames(situation),
+          ...browserToolNames,
+        ],
+  );
+  const reservedHostToolNames = new Set([
+    ...HOST_CORE_TOOLS,
+    ...Object.keys(remoteToolInputSchemas),
+    ...Object.keys(taskToolInputSchemas),
+    ...Object.keys(infoHubToolInputSchemas),
+    ...Object.keys(approvalToolInputSchemas),
+    ...allBrowserToolNames,
+  ]);
+  const sessionToolPolicy = createSessionToolPolicy({
+    projectExtensionRoots: new Set(workingSessionProjectExtensions.map((entry) => resolve(entry))),
+    allowedTrustedToolNames: workingHostToolNames,
+    allowMcpTools: !isChatSide,
+    reservedToolNames: reservedHostToolNames,
+    isCrewDeferred: (name) => !isChatSide && isCrewDeferredTool(situation, name),
+  });
   let mcpExtensionFactory;
   if (!isChatSide && config.projectMcpConfigPath) {
     const { loadMcpConfig } = await import(
@@ -349,18 +509,7 @@ async function open(config) {
     };
   }
   const workingFactories = [
-    {
-      name: "codemode",
-      factory: async (pi) =>
-        sdk.createCodemodeExtension()({
-          ...pi,
-          registerTool(tool) {
-            pi.registerTool(
-              isCrewDeferredTool(situation, tool.name) ? { ...tool, exposure: "deferred" } : tool,
-            );
-          },
-        }),
-    },
+    { name: "codemode", factory: sdk.createCodemodeExtension() },
     { name: "tool-search", factory: sdk.createToolSearchExtension() },
     ...(mcpExtensionFactory ? [mcpExtensionFactory] : []),
   ];
@@ -422,6 +571,7 @@ async function open(config) {
     noThemes: true,
     noContextFiles: true,
     additionalExtensionPaths: workingSessionProjectExtensions,
+    extensionsOverride: (loaded) => sessionToolPolicy.install(loaded),
     // 只搬有效 skills 与 profile prompt templates。extensions / themes / context files 仍然关闭：
     // 它们才是 P3 记录的失败与超时来源（context7、UnityMCP），也是跨 Project 内容泄漏的入口。
     additionalSkillPaths: inheritedPaths.skills,
@@ -502,37 +652,13 @@ async function open(config) {
                 environmentId: () => target?.environmentId ?? null,
                 authorizationGeneration: () => target?.generation ?? null,
               });
-              const rolePi = {
-                ...pi,
-                registerTool(tool) {
-                  const isCrew =
-                    situation?.kind === "crew_lead" || situation?.kind === "delegation_worker";
-                  if (isCrew && tool.name.startsWith("sprout_lease_")) return;
-                  if (
-                    situation?.kind === "delegation_worker" &&
-                    (tool.name.startsWith("sprout_task_") ||
-                      tool.name.startsWith("sprout_approval_") ||
-                      [
-                        "sprout_resource_takeover",
-                        "sprout_resource_approve",
-                        "sprout_resource_revoke",
-                      ].includes(tool.name))
-                  )
-                    return;
-                  pi.registerTool(
-                    isCrewDeferredTool(situation, tool.name)
-                      ? { ...tool, exposure: "deferred" }
-                      : tool,
-                  );
-                },
-              };
-              registerRemoteTools(rolePi, remote);
-              registerTaskTools(rolePi, remote);
-              if (browserToolNames.length > 0) registerBrowserTools(rolePi, remote);
+              registerRemoteTools(pi, remote);
+              registerTaskTools(pi, remote);
+              if (browserToolNames.length > 0) registerBrowserTools(pi, remote);
               registerDelegationTools(pi, remote);
               registerCrewDelegationTools(pi, remote);
               registerInfoHubTools(pi, remote);
-              registerApprovalTools(rolePi, remote);
+              registerApprovalTools(pi, remote);
               registerCurrentTimeTool(pi);
               registerSleepTool(pi);
               registerGitReadTool(pi);
@@ -546,19 +672,6 @@ async function open(config) {
   await resourceLoader.reload();
   const extensions = resourceLoader.getExtensions();
   if (extensions.errors.length) throw new Error("Sprout extension 加载失败");
-  const projectExtensionRoots = new Set(
-    workingSessionProjectExtensions.map((entry) => resolve(entry)),
-  );
-  const projectExtensionToolNames = extensions.extensions
-    .filter((extension) => {
-      const candidates = [extension.path, extension.resolvedPath].filter(
-        (value) => typeof value === "string",
-      );
-      return candidates.some(
-        (value) => projectExtensionRoots.has(resolve(value)) || projectExtensionRoots.has(value),
-      );
-    })
-    .flatMap((extension) => [...extension.tools.keys()]);
   const existing = sdk.SessionManager.findById(
     config.cwd,
     config.sessionId,
@@ -599,48 +712,13 @@ async function open(config) {
       modelRuntime: runtime,
       model,
       thinkingLevel: thinking,
-      // MCP 工具必须以 `mcp__*` 出现在这一条 allowlist 里，否则 Pi 只把它们留在 registry、
-      // 不声明给模型（`_isActivatable` 对 `direct` exposure 恒为 false，`setActiveTools` 也救不回来）。
-      // 这是 `list_changed` 后新工具到不了模型工具面的根因，详见
-      // `orchestrate/sprout-mio-r1/reports/remediation-extension.md`。
-      tools: isChatSide
-        ? chatSideToolNames
-        : [
-            "sprout_status",
-            ...projectExtensionToolNames,
-            ...HOST_CORE_TOOLS,
-            "mcp__*",
-            ...Object.keys(remoteToolInputSchemas).filter(
-              (name) =>
-                !(
-                  (situation?.kind === "crew_lead" || situation?.kind === "delegation_worker") &&
-                  name.startsWith("sprout_lease_")
-                ) &&
-                !(
-                  situation?.kind === "delegation_worker" &&
-                  [
-                    "sprout_resource_takeover",
-                    "sprout_resource_approve",
-                    "sprout_resource_revoke",
-                  ].includes(name)
-                ),
-            ),
-            // sprout_chat_send 暂不声明给模型：宿主会把 run 的最终回答自动发到 Chat，
-            // 再暴露发送工具会让同一轮出现「工具消息 + 最终消息」两条。registry 仍保留，
-            // 后续跨 Chat 或 Agent 间通信再启用。
-            ...Object.keys(taskToolInputSchemas).filter(
-              (name) =>
-                name !== "sprout_chat_send" &&
-                !(situation?.kind === "delegation_worker" && name.startsWith("sprout_task_")),
-            ),
-            ...Object.keys(infoHubToolInputSchemas),
-            ...Object.keys(approvalToolInputSchemas).filter(
-              (name) =>
-                !(situation?.kind === "delegation_worker" && name.startsWith("sprout_approval_")),
-            ),
-            ...delegationToolNames(situation),
-            ...browserToolNames,
-          ],
+      // 对话侧继续用精确 allowlist。工作侧不传静态 tools（1.12.0 的 createAgentSession
+      // 不转发 baseToolsOverride，动态 Project 工具只能靠无 allowlist + 受控 extension tools
+      // map 进入工具面）；noTools=builtin + excludeTools 守住只读内建，不能出现 `*` 或
+      // write/bash/edit/powershell。注册与声明集合由 session 级 policy 和下方 active 集合决定。
+      tools: isChatSide ? chatSideToolNames : undefined,
+      noTools: isChatSide ? undefined : "builtin",
+      excludeTools: isChatSide ? undefined : ["bash", "powershell", "edit", "write"],
       resourceLoader,
       settingsManager,
       sessionManager: manager,
@@ -708,11 +786,19 @@ async function open(config) {
         )
         .join("; ")}`,
     );
-  // The allowlist grants registration and also activates names; keep deferred tools searchable.
-  if (situation?.kind === "crew_lead" || situation?.kind === "delegation_worker")
-    session.setActiveToolsByName(
-      session.getActiveToolNames().filter((name) => !isCrewDeferredTool(situation, name)),
-    );
+  if (!isChatSide) {
+    // Allowlist-less working sessions still declare every direct/model-only registry tool
+    // (including host discovery tools with defaultActive=false) and keep deferred names out.
+    const active = session
+      .getAllTools()
+      .filter(
+        (tool) =>
+          (tool.exposure === "direct" || tool.exposure === "model-only") &&
+          !isCrewDeferredTool(situation, tool.name),
+      )
+      .map((tool) => tool.name);
+    session.setActiveToolsByName(active);
+  }
   if (session.model?.provider !== model.provider || session.model?.id !== model.id)
     throw new Error("Pi 实际模型与显式配置不匹配");
   const pkg = jsonFile(join(root, "package.json"), {});
@@ -770,8 +856,7 @@ async function open(config) {
       thinking: session.thinkingLevel,
       tools: session.getActiveToolNames().sort(),
       // registry 里注册的全部工具：与 tools（声明给模型的那一份）分开记录，
-      // 因为「注册成功但不在 allowlist」是 Pi 的一个真实状态（`mcp__*` 之外的宿主工具
-      // 一旦漏进 allowlist 就这样丢），两张表分开才能看出差别。
+      // 因为「已注册但未被 session policy 接纳/未激活」是真实状态，两张表分开才能看出差别。
       registeredTools: session
         .getAllTools()
         .map((tool) => tool.name)

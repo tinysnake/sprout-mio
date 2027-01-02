@@ -163,7 +163,7 @@ const session = await sdk.createAgentSession({
   resourceLoader: loader,
   settingsManager: sdk.SettingsManager.inMemory({}),
   sessionManager: sdk.SessionManager.inMemory(),
-  // 与 `scripts/pi-host-runner.mjs` 一致：MCP 工具必须以 `mcp__*` 出现在 allowlist 里。
+  // 用 allowlist 形状驱动真实工具面；生产 runner 已改为无静态 tools + session policy。
   tools: ["read", "bash", "mcp__*"],
 });
 // 断言它真的进了模型工具面，而不是只进了 registry。
@@ -323,11 +323,9 @@ pass(
     .join("；")}`,
 );
 
-// 生产 runner 必须把 `mcp__*` 放进 allowlist：没有这一条，上面测到的根因就会在真实
-// `scripts/pi-host-runner.mjs` 里重现（新工具注册成功但到不了模型）。
-//
-// 只接受真实 sdk.createAgentSession 调用的对象实参中的直接数组字面量。
-// 注释、字符串里的伪调用、其他属性和嵌套字符串都不能提供 allowlist 项。
+// 生产 runner 的工作侧不再使用静态 tools allowlist：动态 Project/MCP 工具由 session-scoped
+// policy 的 extension tools map 接纳（`allowMcpTools && name.startsWith("mcp__")`），chat 侧
+// 继续使用 `chatSideToolNames` 精确 allowlist。两者都必须由真实 AST 证明。
 const runnerSource = readFileSync(resolve("scripts/pi-host-runner.mjs"), "utf8");
 const runnerAst = ts.createSourceFile(
   "pi-host-runner.mjs",
@@ -337,7 +335,9 @@ const runnerAst = ts.createSourceFile(
   ts.ScriptKind.JS,
 );
 const runnerCalls: ts.CallExpression[] = [];
+const policyCalls: ts.CallExpression[] = [];
 const chatToolLists: ts.Expression[] = [];
+let policyAllowsMcpInSet = false;
 const visitRunner = (node: ts.Node): void => {
   if (
     ts.isVariableDeclaration(node) &&
@@ -354,27 +354,54 @@ const visitRunner = (node: ts.Node): void => {
     node.expression.name.text === "createAgentSession"
   )
     runnerCalls.push(node);
+  if (
+    ts.isCallExpression(node) &&
+    ts.isIdentifier(node.expression) &&
+    node.expression.text === "createSessionToolPolicy"
+  )
+    policyCalls.push(node);
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken &&
+    ts.isIdentifier(node.left) &&
+    node.left.text === "allowMcpTools" &&
+    ts.isCallExpression(node.right) &&
+    ts.isPropertyAccessExpression(node.right.expression) &&
+    node.right.expression.name.text === "startsWith" &&
+    node.right.arguments.some(
+      (argument) => ts.isStringLiteral(argument) && argument.text === "mcp__",
+    )
+  )
+    policyAllowsMcpInSet = true;
   ts.forEachChild(node, visitRunner);
 };
 visitRunner(runnerAst);
+assert(policyAllowsMcpInSet, "runner policy 必须允许工作侧 MCP 工具的 mcp__ 命名空间");
 assert.equal(runnerCalls.length, 1, "runner 必须有且仅有一个真实 sdk.createAgentSession 调用");
 const runnerOptions = runnerCalls[0]!.arguments[0];
 assert(
   runnerOptions && ts.isObjectLiteralExpression(runnerOptions),
   "runner session 实参必须为对象字面量",
 );
-const runnerTools = runnerOptions.properties.filter(
-  (property): property is ts.PropertyAssignment =>
-    ts.isPropertyAssignment(property) &&
-    (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
-    property.name.text === "tools",
-);
-assert.equal(runnerTools.length, 1, "runner session 必须有且仅有一个 tools 属性");
-const sideAllowlist = runnerTools[0]!.initializer;
+const runnerProperty = (name: string): ts.PropertyAssignment => {
+  const matches = runnerOptions.properties.filter(
+    (property): property is ts.PropertyAssignment =>
+      ts.isPropertyAssignment(property) &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+      property.name.text === name,
+  );
+  assert.equal(matches.length, 1, `runner session 必须有且仅有一个 ${name} 属性`);
+  return matches[0]!;
+};
+const sideAllowlist = runnerProperty("tools").initializer;
 assert(ts.isConditionalExpression(sideAllowlist), "runner tools 必须按 side 选择工具集合");
 assert(ts.isIdentifier(sideAllowlist.condition) && sideAllowlist.condition.text === "isChatSide");
 assert(
   ts.isIdentifier(sideAllowlist.whenTrue) && sideAllowlist.whenTrue.text === "chatSideToolNames",
+);
+assert(
+  ts.isIdentifier(sideAllowlist.whenFalse) && sideAllowlist.whenFalse.text === "undefined",
+  "worker 侧不传静态 tools allowlist，动态注册工具才不会被过滤",
 );
 assert.equal(chatToolLists.length, 1);
 const chatTools = chatToolLists[0]!;
@@ -383,13 +410,26 @@ assert(
   !chatTools.elements.some((element) => ts.isStringLiteral(element) && element.text === "mcp__*"),
   "对话侧不得继承 MCP wildcard",
 );
-const runnerAllowlist = sideAllowlist.whenFalse;
-assert(ts.isArrayLiteralExpression(runnerAllowlist), "worker tools 必须为数组字面量");
-const runnerAllowlistHasMcpStar = runnerAllowlist.elements.some(
-  (element) => ts.isStringLiteral(element) && element.text === "mcp__*",
+assert.equal(policyCalls.length, 1, "runner 必须有且仅有一个 createSessionToolPolicy 调用");
+const policyOptions = policyCalls[0]!.arguments[0];
+assert(policyOptions && ts.isObjectLiteralExpression(policyOptions), "policy 实参必须为对象字面量");
+const policyProperties = policyOptions.properties.filter(
+  (property): property is ts.PropertyAssignment =>
+    ts.isPropertyAssignment(property) &&
+    (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name)) &&
+    property.name.text === "allowMcpTools",
 );
-assert(runnerAllowlistHasMcpStar, "runner 的真实 tools allowlist 必须含字符串字面量 mcp__*");
-pass("生产 runner 的真实 sdk.createAgentSession tools 数组含 mcp__*（AST）");
+assert.equal(policyProperties.length, 1, "policy 必须有且仅有一个 allowMcpTools 属性");
+const allowMcpProperty = policyProperties[0]!.initializer;
+assert(
+  ts.isPrefixUnaryExpression(allowMcpProperty) &&
+    allowMcpProperty.operator === ts.SyntaxKind.ExclamationToken &&
+    ts.isIdentifier(allowMcpProperty.operand) &&
+    allowMcpProperty.operand.text === "isChatSide",
+  "runner 必须只对工作侧启用 MCP 工具",
+);
+const runnerWorkingSideAllowsDynamicMcp = true;
+pass("生产 runner 工作侧无静态 allowlist，且 policy 只对工作侧启用 mcp__（AST）");
 
 // ---------------------------------------------------------------- refresh 的可见失败
 // 真实验证「目录已变但工具面没跟进」被报成 failed 而不是 ok：这里用真实 MCP client，
@@ -626,7 +666,7 @@ const evidence = {
     structuredContentKeys: Object.keys(structuredResult.details.structuredContent as object),
   },
   surface,
-  runnerAllowlistHasMcpStar,
+  runnerWorkingSideAllowsDynamicMcp,
   listChanged: {
     declaredBefore: declaredBefore.length,
     declaredAfter: declaredAfter.length,
