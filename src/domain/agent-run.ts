@@ -1237,8 +1237,12 @@ export function settleAgentRun(
       return settled;
     })
     .immediate();
-  if (outcome.status === "failed" && outcome.errorCode === "context_overflow") {
-    const at = settled.settledAt ? new Date(settled.settledAt).getTime() : Date.now();
+  if (
+    outcome.status === "failed" &&
+    outcome.errorCode === "context_overflow" &&
+    settled.settledAt
+  ) {
+    const at = Date.parse(settled.settledAt);
     const resetSessionId = resetSessionAfterContextOverflow({
       instanceId: settled.instanceId,
       side: settled.side,
