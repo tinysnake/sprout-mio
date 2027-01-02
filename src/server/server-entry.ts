@@ -2,6 +2,7 @@ import { definePlugin } from "nitro";
 import { isMainThread } from "node:worker_threads";
 import { HttpDrain } from "./http-drain";
 import { initializeRequestContext, getRequestContext, REQUEST_ID_HEADER } from "./request-context";
+import { compressResponse } from "./response-compression";
 import {
   loadServerFnNames,
   logRequest,
@@ -180,7 +181,7 @@ export default definePlugin((app) => {
     const handled = drain.begin(request);
     try {
       const response = await setupNotFoundResponse(request, await fetch(request));
-      return observeRequest(request, requestId, startedAt, response);
+      return observeRequest(request, requestId, startedAt, compressResponse(request, response));
     } finally {
       handled();
     }
