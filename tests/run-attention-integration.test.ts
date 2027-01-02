@@ -236,15 +236,37 @@ describe("run attention through the runtime scheduler", () => {
     expect(notices(done.group.id)).toHaveLength(0);
   });
 
-  it("rolls back message and facts together and retries the same message after a post-commit failure", async () => {
-    const f = seed("rollback");
+  it("reports a failed attention sweep and still archives an idle thread", async () => {
+    const f = seed("scheduler-failure", "human");
+    const { createThread } = await import("../src/domain/thread");
+    const thread = createThread({ parentChatId: f.group.id }, f.ctx).chat;
+    sqlite.prepare("UPDATE chat_thread SET last_activity_at=1 WHERE chat_id=?").run(thread.id);
+    const errors: unknown[] = [];
+    now = new Date(startedAt.getTime() + 1_800_000);
+    const scheduler = createScheduler({
+      clock: { now: () => now, setTimeout: () => 0, clearTimeout() {} },
+      onError: (error) => errors.push(error),
+    });
     sqlite.exec(
       "CREATE TRIGGER reject_attention BEFORE UPDATE OF attention_at ON agent_run WHEN NEW.attention_at IS NOT NULL BEGIN SELECT RAISE(ABORT,'injected attention failure'); END",
     );
-    await expect(advance(1_800_000)).rejects.toThrow("injected attention failure");
-    expect(notices(f.group.id)).toHaveLength(0);
-    expect(row(f.run.id).attention_at).toBeNull();
-    sqlite.exec("DROP TRIGGER reject_attention");
+    try {
+      scheduler.start();
+      expect(errors).toEqual([expect.objectContaining({ message: "injected attention failure" })]);
+      expect(notices(f.group.id)).toHaveLength(0);
+      expect(row(f.run.id).attention_at).toBeNull();
+      expect(sqlite.prepare("SELECT archived_at FROM chat WHERE id=?").get(thread.id)).toEqual({
+        archived_at: now.getTime() / 1000,
+      });
+    } finally {
+      scheduler.stop();
+      sqlite.exec("DROP TRIGGER reject_attention");
+      finish(f.run.id);
+    }
+  });
+
+  it("retries the same message after a post-commit failure", async () => {
+    const f = seed("rollback");
     sqlite.exec(
       "CREATE TRIGGER reject_owner_input BEFORE INSERT ON agent_run_input BEGIN SELECT RAISE(ABORT,'injected input failure'); END",
     );

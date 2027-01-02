@@ -78,16 +78,24 @@ export function createScheduler(
     busy = true;
     try {
       const now = time.now();
-      sweepRunAttention(now);
-      reconcileDelegations();
-      reconcileCrewResources(new Date(now));
-      reconcileRetainedWorkspaces(new Date(now));
-      advanceCrewResources();
-      deliverCrewResourceEvents();
-      deliverPendingDelegations();
-      sweepLeaseEscrowTimeouts(now);
-      sweepThreads(now);
-      sweepApprovalCards(now);
+      for (const step of [
+        () => sweepRunAttention(now),
+        reconcileDelegations,
+        () => reconcileCrewResources(new Date(now)),
+        () => reconcileRetainedWorkspaces(new Date(now)),
+        advanceCrewResources,
+        deliverCrewResourceEvents,
+        deliverPendingDelegations,
+        () => sweepLeaseEscrowTimeouts(now),
+        () => sweepThreads(now),
+        () => sweepApprovalCards(now),
+      ]) {
+        try {
+          step();
+        } catch (error) {
+          report(error);
+        }
+      }
     } finally {
       busy = false;
       rearm();

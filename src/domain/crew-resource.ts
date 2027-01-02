@@ -657,21 +657,21 @@ export function advanceCrewResources(): number {
       )
       .orderBy(asc(crewResourceRequest.createdAt), sql`${crewResourceRequest}.rowid`)
       .all();
-    for (const r of queue) {
+    const advanceRequest = sqlite.transaction((r: Request): boolean => {
       const reason = eligibility(r);
       if (reason) {
         freeze(r, reason);
-        continue;
+        return false;
       }
       const now = new Date();
       const key = { projectId: r.projectId, environmentId: r.environmentId };
       if (!environmentTarget(r.projectId, r.environmentId)) {
         freeze(r, "environment_missing");
-        continue;
+        return false;
       }
       const lease = ensureLease(key, now);
-      if (lease.state !== "free") continue;
-      if (!hasLeaseCapacity(r.projectId)) continue;
+      if (lease.state !== "free") return false;
+      if (!hasLeaseCapacity(r.projectId)) return false;
       const occupied = db
         .select()
         .from(crewResourceRequest)
@@ -690,8 +690,8 @@ export function advanceCrewResources(): number {
           ),
         )
         .get();
-      if (occupied) continue;
-      if (lease.generation >= Number.MAX_SAFE_INTEGER) continue;
+      if (occupied) return false;
+      if (lease.generation >= Number.MAX_SAFE_INTEGER) return false;
       const incarnation = provisionWorkspaceTarget(key, now, plan);
       if (r.state !== "allocated") update(r, { state: "allocated", incarnation }, "allocated");
       else if (r.incarnation !== incarnation) update(r, { incarnation }, "allocated");
@@ -781,7 +781,37 @@ export function advanceCrewResources(): number {
         { state: "active", grantId, generation, mutationId, incarnation },
         "active",
       );
-      count++;
+      return true;
+    });
+    for (const r of queue) {
+      const cleanupStart = plan.pending.length;
+      try {
+        if (advanceRequest(r)) count++;
+      } catch (error) {
+        if (!sqlite.inTransaction) throw error;
+        runLeaseCleanup({ pending: plan.pending.splice(cleanupStart) });
+        if (!(error instanceof LeaseError) || error.code !== "conflict") {
+          console.error("[crew-resource] workspace allocation failed", r.id, error);
+          continue;
+        }
+        try {
+          sqlite.transaction(() =>
+            update(
+              r,
+              {
+                approval: "revoked",
+                state: "released",
+                releasedAt: new Date(),
+                reason: "provision_conflict",
+              },
+              "released",
+            ),
+          )();
+        } catch (error) {
+          if (!sqlite.inTransaction) throw error;
+          console.error("[crew-resource] workspace conflict release failed", r.id, error);
+        }
+      }
     }
     return count;
   };
