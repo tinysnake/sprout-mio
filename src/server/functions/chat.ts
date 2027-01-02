@@ -15,6 +15,7 @@ import {
   sendMessageInput,
   setCrewLeadInput,
   setCrewModeInput,
+  setCrewRulesInput,
   updateChatTitleInput,
 } from "../../contracts/chat";
 import type {
@@ -507,6 +508,33 @@ export const setCrewModeFn = createServerFn({ method: "POST" })
   .validator((input: unknown) => input)
   .handler(async ({ data }) =>
     setCrewModeBoundary(data, getRequestHeaders(), getRequestContext().requestId),
+  );
+
+/** 写 Crew 规则：只有 Human owner 可调用，CAS 过期版本返回 conflict。 */
+export async function setCrewRulesBoundary(
+  raw: unknown,
+  headers: Headers,
+  requestId: string,
+): Promise<ChatResult<Chat>> {
+  return chatBoundary<Chat>(headers, requestId, (deps, context) => {
+    const parsed = setCrewRulesInput.safeParse(raw);
+    if (!parsed.success) return invalidInput(parsed.error, requestId);
+    return ok(
+      deps.setCrewRules(
+        parsed.data.chatId,
+        parsed.data.rules,
+        parsed.data.expectedRevision,
+        humanActor(context),
+      ),
+      requestId,
+    );
+  });
+}
+
+export const setCrewRulesFn = createServerFn({ method: "POST" })
+  .validator((input: unknown) => input)
+  .handler(async ({ data }) =>
+    setCrewRulesBoundary(data, getRequestHeaders(), getRequestContext().requestId),
   );
 
 export const setCrewLeadFn = createServerFn({ method: "POST" })

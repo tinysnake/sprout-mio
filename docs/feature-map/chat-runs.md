@@ -24,8 +24,7 @@
 - `agent-mention-text` Agent 消息里的 `@` 只作展示与记录，不启动其他 Agent，不产生级联唤醒；Crew 内 worker 由 lead 显式委派（CR2）。
 - `crew-run-status` Crew 里按 Agent 分行展示活动 run：每行是分身名、状态和独立停止按钮，活动记录挂在所属行内；DM 保持单行状态与输入区总停止。页头徽标跟随仍在运行的 run，不因后创建的 run 先结束而误报完成。
 - `crew-create` 只有 Project 创建者能新建 Crew：名称与 lead 必填，lead 候选只来自本 Project 的 Agent 成员（`crew-title-input`、`crew-lead-select`）；建好后成员只有创建者与 lead。
-- `crew-lead-change` 创建者在右栏改任 lead（`crew-lead-change`、`crew-lead-dialog`、`crew-lead-select`、`crew-lead-submit`）；资源责任或租约未清时拒绝并零写入；活动 run 与未结委派不再阻塞改任（旧 run 失去 lead 能力，在途委派结果改投新 lead）。
-- `crew-archive` 创建者归档 Crew（`crew-archive`、`crew-archive-dialog`、`crew-archive-confirm`）；归档后从项目对话列表消失且不再接收新消息，责任未清时被阻塞。
+- `crew-governance` 创建者从右栏的单一入口打开治理弹窗（`crew-governance-open`、`crew-governance-dialog`），在其中改任 lead（`crew-lead-select`、`crew-lead-submit`）、编辑规则（`crew-rules-input`、`crew-rules-save`）或归档（`crew-archive`、`crew-archive-confirm`）。改任时资源责任或租约未清会被拒绝并零写入；活动 run 与未结委派不再阻塞改任（旧 run 失去 lead 能力，在途委派结果改投新 lead）。归档后从项目对话列表消失且不再接收新消息，责任未清时被阻塞。
 - `repo-entry` 需要仓库的运行使用正确工作目录，失败时显示可追踪错误。
 - `chat-access` 深链、缺失资源和跨用户访问边界。
 

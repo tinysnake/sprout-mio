@@ -19,6 +19,7 @@
 - 项目负责人（project lead）：账号唯一的小助理，记录在 `project.lead_profile_id`。系统自动补齐缺少的小助理，禁止删除、移除或换任。它不是 Crew lead：两者是不同字段、不同职责，不互相代入。
 - Crew：`chat.kind = 'crew'` 的多人协作对话，Project 内可有多条，由 Project 创建者手动新建；取代旧的 Group 与公共频道。详见 [Crew](crew-core.md)。
 - Crew lead：某一条 Crew 的负责人，唯一事实来源是这条 Chat 的 `chat.lead_profile_id`；必须是该 Crew 的 Agent 成员，可以改任。
+- Crew 规则（crew rules）：Human owner 写给当前 Crew lead 的持久约束，存放于 `chat.crew_rules`，上限 8000 字；只注入 crew lead 的 system prompt，委派 worker 不带。规则是提示词软约束，不改变工具权限或沙箱边界。
 - crew_epoch：Crew 的 lead 任期版本，单调递增；新建 Crew 为 1，改任或移除 lead 换人、置空时 +1，委派与资源授权按它判定是否仍有效。
 - 协作（collab）：`chat.kind = 'collab'` 的共享对话，普通协作由参与双方从各自 Chat 进入同一 Chat ID，系统事件协作按 Project 唯一。详见 [项目协作](plans/project-lead-collab.md)。
 

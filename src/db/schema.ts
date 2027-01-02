@@ -422,6 +422,8 @@ export const chat = sqliteTable(
     parentCrewChatId: text("parent_crew_chat_id"),
     // Crew 的 lead 是 Crew 自己的角色，不是 agent_profile.purpose；空表示尚未指定。
     leadProfileId: text("lead_profile_id").references(() => agentProfile.id),
+    // Human 写给当前 Crew lead 的持久规则；只进入 crew lead 的 system prompt，空表示未设置。
+    crewRules: text("crew_rules"),
     // 只在 lead 改任、移除 lead 和显式停止 Crew 时递增；普通 run 不改变它。
     crewEpoch: integer("crew_epoch").notNull().default(0),
     archivedAt: integer("archived_at", { mode: "timestamp" }),
@@ -478,6 +480,10 @@ export const chat = sqliteTable(
     check(
       "chat_crew_lead_check",
       sql`${table.kind} <> 'crew' or ${table.leadProfileId} is null or length(trim(${table.leadProfileId})) > 0`,
+    ),
+    check(
+      "chat_crew_rules_check",
+      sql`${table.crewRules} is null or (${table.kind} = 'crew' and length(trim(${table.crewRules})) between 1 and 8000)`,
     ),
     check(
       "chat_delegation_parent_check",

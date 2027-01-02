@@ -1,12 +1,12 @@
-import type { ProjectContext, Situation } from "../contracts/prompt";
+import { CREW_RULES_MAX_LENGTH, type ProjectContext, type Situation } from "../contracts/prompt";
 import { RETROSPECT_PROMPT_GUIDE } from "../contracts/retrospect";
 
 /**
  * 角色感知的 system prompt composer。处境由 `resolveRunSituation` 在 open 边界认定，
  * persona 与 HTML 说明由 runner 传入。
  *
- * 预算按 JS `string.length`：工作描述 ≤500，persona ≤2000，HTML 段 ≤600，
- * 总量 ≤4000。情境名称无长度上限，仍需按剩余预算裁剪 persona。
+ * 每个字段只受自己的上限约束（JS `string.length`）：工作描述 ≤500，persona ≤2000，
+ * HTML 段 ≤600，Crew 规则 ≤8000；不再为总量互相挤占预算。
  */
 type PromptFacts = {
   situation: Situation;
@@ -59,6 +59,13 @@ export function composeSystemPrompt(facts: PromptFacts): string {
 「${crewName}」Crew lead：接 Human 目标并汇总交付。`,
       ...crewLeadSections(),
     ];
+    const rules = situation.crewRules?.trim();
+    if (rules)
+      sections.push(
+        `## Crew 规则
+以下由 Human 设置，与其他默认职责冲突时以本节为准。
+${rules.slice(0, CREW_RULES_MAX_LENGTH)}`,
+      );
   } else if (situation.kind === "delegation_worker") {
     const leadName = situation.leadName?.trim() || "Crew lead";
     sections = [
@@ -84,12 +91,7 @@ worker ${situation.delegationId ?? "（未命名）"}；lead「${leadName}」。
     sections.push(`## 项目背景\n${preset}\n补充要求优先于本节`);
   }
   const html = htmlGuide.trim() ? `## HTML 交付\n${htmlGuide.trim()}`.slice(0, 600) : "";
-  const remaining =
-    4000 - sections.join("\n\n").length - (html ? html.length + 2 : 0) - "\n\n## 说话风格\n".length;
-  if (persona.trim())
-    sections.push(
-      `## 说话风格\n${persona.trim().slice(0, Math.max(0, Math.min(2000, remaining)))}`,
-    );
+  if (persona.trim()) sections.push(`## 说话风格\n${persona.trim().slice(0, 2000)}`);
   if (html) sections.push(html);
   return sections.join("\n\n");
 }

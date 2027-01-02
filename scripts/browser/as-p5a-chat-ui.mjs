@@ -141,10 +141,11 @@ try {
   );
   record(
     "crew_governance_entries_unique",
-    (await page.getByTestId("crew-lead-change").count()) === 1 &&
-      (await page.getByTestId("crew-archive").count()) === 1 &&
+    (await page.getByTestId("crew-governance-open").count()) === 1 &&
+      (await page.getByTestId("crew-lead-select").count()) === 0 &&
+      (await page.getByTestId("crew-archive").count()) === 0 &&
       (await page.getByTestId("chat-member-add").count()) === 1,
-    "Crew 提供改任 lead 与归档入口",
+    "Crew 治理收成一个入口，右栏不直接展开治理表单",
   );
   await page.getByTestId("chat-member-add").click();
   await page.getByTestId("chat-member-add-select").selectOption({ label: names[1] });
@@ -163,17 +164,41 @@ try {
   record(
     "crew_governance_entries_visible",
     (await page.getByTestId("chat-details-crew").textContent()).includes("Crew 治理") &&
-      (await page.getByTestId("crew-lead-change").textContent()).includes("改任 lead") &&
-      (await page.getByTestId("crew-archive").count()) === 1,
+      (await page.getByTestId("crew-governance-open").count()) === 1,
   );
+  await page.getByTestId("crew-governance-open").click();
+  await page.getByTestId("crew-governance-dialog").waitFor();
+  record(
+    "crew_governance_modal_contains_all_sections",
+    (await page.getByTestId("crew-rules-input").count()) === 1 &&
+      (await page.getByTestId("crew-lead-select").count()) === 1 &&
+      (await page.getByTestId("crew-archive").count()) === 1,
+    "规则、改任 lead 与归档都在治理弹窗内",
+  );
+  const ruleText = `先读 docs/project-conventions.md（${stamp}）`;
+  await page.getByTestId("crew-rules-input").fill(ruleText);
+  await page.getByTestId("crew-rules-save").click();
+  await page.waitForFunction(
+    (expected) =>
+      document
+        .querySelector('[data-testid="crew-rules-status"]')
+        ?.textContent?.includes("已设置") === true &&
+      document.querySelector('[data-testid="crew-rules-input"]')?.value === expected,
+    ruleText,
+    { timeout: 10000 },
+  );
+  record(
+    "crew_rules_saved_from_governance_dialog",
+    database.prepare("SELECT crew_rules AS rules FROM chat WHERE id = ?").get(crewId).rules ===
+      ruleText,
+  );
+  await page.screenshot({ path: `${EVIDENCE}/crew-governance-dialog.png` });
   // 新契约：创建者可从当前 Crew Agent 成员中改任 lead；lead_profile_id、crew_epoch 与治理版本一起推进。
   const beforeHandover = database
     .prepare(
       "SELECT lead_profile_id AS lead, crew_epoch AS epoch, governance_revision AS rev FROM chat WHERE id = ?",
     )
     .get(crewId);
-  await page.getByTestId("crew-lead-change").click();
-  await page.getByTestId("crew-lead-dialog").waitFor();
   await page.getByTestId("crew-lead-select").selectOption(profileIds[names[1]]);
   await page.getByTestId("crew-lead-submit").click();
   await page.waitForFunction(
@@ -211,6 +236,8 @@ try {
       .getByTestId("chat-member-remove")
       .count()) === 0,
   );
+  await page.keyboard.press("Escape");
+  await page.getByTestId("crew-governance-dialog").waitFor({ state: "hidden" });
   await page.getByTestId("chat-title-edit").click();
   await page.getByTestId("chat-title-input").fill("   ");
   await page.getByTestId("chat-title-save").click();
@@ -301,7 +328,8 @@ try {
   record(
     "dm_has_no_crew_governance",
     (await page.getByTestId("chat-details-crew").count()) === 0 &&
-      (await page.getByTestId("crew-lead-change").count()) === 0 &&
+      (await page.getByTestId("crew-governance-open").count()) === 0 &&
+      (await page.getByTestId("crew-lead-select").count()) === 0 &&
       (await page.getByTestId("crew-archive").count()) === 0 &&
       (await page.getByTestId("chat-member-add").count()) === 0,
   );
@@ -319,6 +347,14 @@ try {
     "mobile_details_screen_no_overflow",
     await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
   );
+  await page.getByTestId("crew-governance-open").click();
+  await page.getByTestId("crew-governance-dialog").waitFor();
+  record(
+    "mobile_governance_dialog_no_overflow",
+    await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1),
+  );
+  await page.keyboard.press("Escape");
+  await page.getByTestId("crew-governance-dialog").waitFor({ state: "hidden" });
   await shot("crew-mobile");
   record("no_console_errors", errors.length === 0, errors.join(" | "));
 } catch (error) {

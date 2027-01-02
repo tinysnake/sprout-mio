@@ -69,6 +69,7 @@ export function chatGovernanceFacts(scope: ChatGovernanceScope, actor: ChatActor
   const can = (action: ChatAction) => crew && decide(action, scope, actor.kind, actorId);
   const canChangeMembers = can("member_add") && can("member_remove");
   const canChangeLead = can("lead_change");
+  const canChangeCrewRules = can("crew_rules_change");
   // 标题是会话自身的名字，DM 也该能改名。
   const canRenameTitle = decide("title_change", scope, actor.kind, actorId);
   const reason = crew && !canChangeMembers ? denialReason(scope, actor.kind) : undefined;
@@ -80,6 +81,7 @@ export function chatGovernanceFacts(scope: ChatGovernanceScope, actor: ChatActor
     ...(scope.projectCreatedBy === undefined ? {} : { projectCreatedBy: scope.projectCreatedBy }),
     canChangeMembers,
     canChangeLead,
+    canChangeCrewRules,
     canRenameTitle,
     ...(reason === undefined ? {} : { readOnlyReason: reason }),
   };
@@ -96,6 +98,8 @@ function factsAllow(action: ChatAction, facts: ChatOwnerFacts): boolean {
       return facts.canChangeMembers;
     case "lead_change":
       return facts.canChangeLead;
+    case "crew_rules_change":
+      return facts.canChangeCrewRules;
     case "title_change":
       return facts.canRenameTitle;
     case "message_send":

@@ -7,6 +7,7 @@ import { appIdPattern, appIdRefPattern, ID_PREFIXES } from "./ids";
 import type { FieldErrors } from "./project";
 import type { AppResult } from "./result";
 import { messageSkillSpanSchema } from "./skill";
+import { CREW_RULES_MAX_LENGTH } from "./prompt";
 
 const chatId = z.string().regex(appIdRefPattern(ID_PREFIXES.chat, ID_PREFIXES.collab));
 const projectId = z.string().regex(appIdPattern(ID_PREFIXES.project));
@@ -42,6 +43,7 @@ export const chatOwnerFactsSchema = z.object({
   projectCreatedBy: z.string().min(1).optional(),
   canChangeMembers: z.boolean(),
   canChangeLead: z.boolean(),
+  canChangeCrewRules: z.boolean(),
   /** 右栏的重命名入口：只有 Crew 有；DM 的入口在消息头部。 */
   canRenameTitle: z.boolean(),
   readOnlyReason: z.string().optional(),
@@ -158,6 +160,14 @@ export const setCrewModeInput = z.object({
 });
 export type SetCrewModeInput = z.infer<typeof setCrewModeInput>;
 
+/** Crew 规则：Human owner 可写；trim 后为空表示清除。上限与 prompt 契约共用。 */
+export const setCrewRulesInput = z.object({
+  chatId,
+  rules: z.string().trim().max(CREW_RULES_MAX_LENGTH, `Crew 规则最多 ${CREW_RULES_MAX_LENGTH} 字`),
+  expectedRevision: z.number().int().nonnegative(),
+});
+export type SetCrewRulesInput = z.infer<typeof setCrewRulesInput>;
+
 /** 新建 Crew：只有 Project 创建者能建，lead 必须已是本 Project 的 Agent 成员（不限 purpose）。 */
 export const createCrewInput = z.object({
   projectId,
@@ -197,6 +207,8 @@ export const chatSchema = z.object({
   collabKind: z.enum(["agent", "system"]).optional(),
   title: z.string().optional(),
   leadProfileId: agentProfileIdSchema.optional(),
+  /** Crew lead 的持久规则；空表示未设置。 */
+  crewRules: z.string().max(CREW_RULES_MAX_LENGTH).optional(),
   parentCrewChatId: chatId.optional(),
   /** 委派子会话的直接父会话种类；用于返回链接文案，其他 kind 缺省。 */
   parentChatKind: chatKindSchema.optional(),
