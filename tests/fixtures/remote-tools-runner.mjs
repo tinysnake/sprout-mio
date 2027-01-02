@@ -18,6 +18,7 @@ const projectId = "prj_00000000";
 const machineId = "mch_00000000";
 const environmentId = remoteEnvironmentId(projectId, machineId);
 const requestId = "req_00000000";
+const serverRequestId = "req_00000000";
 const executionId = "exe_00000000";
 const secret = randomBytes(32).toString("base64url");
 let validCalls = 0;
@@ -44,7 +45,7 @@ const server = createServer((req, res) => {
     res.end(
       JSON.stringify({
         ok: true,
-        requestId,
+        requestId: serverRequestId,
         data: {
           lease: {
             projectId,
@@ -166,7 +167,7 @@ export default function probe(pi) {
     assert.equal(slept.details.outcome, 'slept');
     assert.equal(slept.details.sleptMs, 1);
     // 旧的 waitMs 是 worker 快照窗口，已移出工具面；创建工具现在只接受 blockMs。
-    const legacyWait = await registered.get('sprout_remote_shell').execute('legacy', {environmentId:${JSON.stringify(environmentId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,command:'true',waitMs:1000});
+    const legacyWait = await registered.get('sprout_remote_shell').execute('legacy', {environmentId:${JSON.stringify(environmentId)},authorizationGeneration:1,command:'true',waitMs:1000});
     assert.equal(legacyWait.isError, true);
     assert.equal(legacyWait.details.error.code, 'validation_failed');
     assert.ok(legacyWait.details.error.message.includes('blockMs'), 'waitMs rejection must point at blockMs');
@@ -179,7 +180,10 @@ export default function probe(pi) {
     assert.equal(cancelledWait.isError, false);
     assert.equal(cancelledWait.details.outcome, 'cancelled');
     const shell = registered.get('sprout_remote_shell');
-    const missing = await shell.execute('missing', {requestId:${JSON.stringify(requestId)},authorizationGeneration:1,command:'true'});
+    const missing = await shell.execute('missing', {authorizationGeneration:1,command:'true'});
+    const forgedRequestId = await shell.execute('forged-request-id', {environmentId:${JSON.stringify(environmentId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,command:'true'});
+    assert.equal(forgedRequestId.isError, true);
+    assert.equal(forgedRequestId.details.error.code, 'validation_failed');
     assert.equal(missing.isError, true);
     assert.equal(missing.details.error.code, 'validation_failed');
     const get = registered.get('sprout_lease_get');
@@ -192,7 +196,7 @@ export default function probe(pi) {
     assert.equal(valid.isError, false, JSON.stringify(valid.details));
     assert.equal(valid.details.data.lease.projectId, ${JSON.stringify(projectId)});
     const cancel = registered.get('sprout_remote_execution_cancel');
-    const cancelled = await cancel.execute('cancel', {environmentId:${JSON.stringify(environmentId)},executionId:${JSON.stringify(executionId)},requestId:${JSON.stringify(requestId)},authorizationGeneration:1,policy:'kill',termWaitMs:10001});
+    const cancelled = await cancel.execute('cancel', {environmentId:${JSON.stringify(environmentId)},executionId:${JSON.stringify(executionId)},authorizationGeneration:1,policy:'kill',termWaitMs:10001});
     assert.equal(cancelled.isError, true);
     assert.equal(cancelled.details.error.code, 'validation_failed');
     const log = registered.get('sprout_remote_execution_log');

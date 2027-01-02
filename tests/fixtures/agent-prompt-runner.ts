@@ -49,7 +49,9 @@ const deferredTools = [
   ...["cancel", "wait", "log", "get", "list"].map((name) => `sprout_remote_execution_${name}`),
   "sprout_remote_process_list",
   "sprout_remote_process_signal",
-  ...resourceTools.filter((name) => name !== "sprout_resource_release"),
+  "sprout_resource_approve",
+  "sprout_resource_revoke",
+  "sprout_resource_takeover",
   ...taskTools,
 ];
 const fixture = await startModelFixture({ privateDir: directory });
@@ -198,6 +200,9 @@ async function request(
         `${label}: tool_search activates ${name} for the next provider request`,
       );
     }
+    if (isCrew)
+      for (const name of ["sprout_resource_list", "sprout_resource_request"])
+        assert(firstNames.includes(name), `${label}: ${name} is direct for Crew`);
     if (resume) {
       const users = input.messages.filter((message) => message.role === "user");
       assert.equal(users.length, 2, "resumed request includes persisted history");
@@ -344,7 +349,7 @@ try {
     () => request({ kind: "crew_lead" }, "invalid-project", undefined, "invalid"),
     /Invalid option/,
   );
-  assert.equal(fixture.receivedRequests().length, 61);
+  assert.equal(fixture.receivedRequests().length, 55);
   fixture.assertHealthy();
   console.log(
     "agent prompt runner: initial surfaces and every deferred tool discovery PASS; paidModelCalls=0",

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ID_PREFIXES, newId } from "../contracts/ids";
 import { leaseViewSchema } from "../contracts/lease";
 import type { LeaseView } from "../contracts/lease";
 import { clampLeaseWaitMs } from "../contracts/lease-timeout";
@@ -29,7 +30,7 @@ import { objectToolParameters } from "./tool-parameters";
 import type { SproutExtensionAPI, SproutToolResult } from "./types";
 
 export const INFO_HUB_TOOL_DESCRIPTION =
-  "Read bounded Project/Chat/Agent/Machine facts in this run’s Project. Page with sections and nextCursor; on info_hub_cursor_stale refresh from page one. Status and held leases are facts, never execution grants. This tool can’t read Chat/Task bodies, capture turn context, or deliver hints. Execution identity comes only from the live process grant.";
+  "Read bounded Project/Chat/Agent/Machine facts in this run’s Project. view is required. Required fields depend on view: view=project requires section (agents|chats|tasks|machines), no object id; view=chat requires chatId and section (summary|members|runs|tasks|machines); view=agent requires agentProfileId and section (summary|runs|instances|machines); view=machine requires machineId and no section. Do not pass an id field that belongs to another view. project/chat/agent views accept optional limit (1–100, default 25) and cursor; machine accepts neither. If an object id is unknown, query view=project with section=agents/chats/machines first. Page with sections and nextCursor; on info_hub_cursor_stale refresh from page one. Status and held leases are facts, never execution grants. This tool can’t read Chat/Task bodies, capture turn context, or deliver hints. Execution identity comes only from the live process grant.";
 
 /** 取消工具只暴露意图与当前代次：Project 由宿主注入，身份不可由参数冒充。 */
 const cancelToolInputSchema = remoteToolInputSchemas.sprout_remote_execution_cancel;
@@ -71,17 +72,17 @@ const descriptions: Record<ToolName, string> = {
   sprout_lease_claim:
     "领取一条挂靠中的显式 Machine 租约，须 environmentId、当前 expectedGeneration、escrowId。仅对挂靠目标 Crew 内分身有效（限定 Agent 时必须就是它），先到先得。成功后成为新持有者、代次+1；不能领取已领取/已撤销的挂靠。",
   sprout_lease_escrow_cancel:
-    "撤销自己发起、尚未被领取的挂靠，须 environmentId、当前 expectedGeneration、escrowId。操作权回到发起者、代次+1；已领取/已收回的挂靠不能再撤销。重复撤销同一条返回原收据、不推进代次，便于响应丢失后重试。不终止进程/不删文件。",
+    "撤销自己发起、尚未被领取的挂靠，须 environmentId、当前 expectedGeneration、escrowId。操作权回到发起者、代次+1；已领取/已收回的挂靠不能再撤销。不终止进程/不删文件。",
   sprout_lease_get:
     "查询当前 Project 内显式指定的远端 Machine 租约及可选 mutationId 的交接/释放进度。environmentId 必填。不选择默认 Machine。",
   sprout_lease_wait:
     "阻塞等待显式指定的远端 Machine 租约变可用：environmentId 必填；waitMs=愿意等多久（建议 300000，上限 3600000）。等待只反复读租约：不抢占/不释放/不通知持有者，对其完全不可见。ok=已可继续；到点返回 failed+reason=timed_out；同一身份并发等待返回 reason=identity_busy。",
   sprout_remote_shell:
-    "在显式指定的工作空间执行 shell，绝非宿主 shell。environmentId+当前租约 authorizationGeneration 必填；路径在 remote_machine 是绝对路径，在其余工作空间是根目录相对路径；以工作空间边界执行，cwd 不是安全边界；省略 cwd 用工作空间目录。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "在显式指定的工作空间执行 shell，绝非宿主 shell。environmentId+当前租约 authorizationGeneration 必填；cwd 默认是当前工作空间的根目录，省略 cwd 时使用该默认值；路径在 remote_machine 是绝对路径，在其余工作空间是根目录相对路径；以工作空间边界执行，cwd 不是安全边界。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_file_read:
     "读取显式指定的工作空间文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration+maxBytes 必填；路径规则同工作空间执行。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，读取未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_file_write:
-    "写入显式指定的工作空间文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration 必填；路径规则同工作空间执行；mode=overwrite/append；requestId 相同=同一次请求。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，写入未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
+    "写入显式指定的工作空间文件，绝非宿主文件。environmentId+当前租约 authorizationGeneration 必填；路径规则同工作空间执行；mode=overwrite/append。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，写入未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_process_list:
     "列出显式指定的工作空间上的进程，绝非宿主进程。environmentId+当前租约 authorizationGeneration 必填；limit 限制返回条数。默认阻塞 30 秒等终态，blockMs≤900000，0=立即返回；预算用完返回 outcome=pending+executionId，命令未被取消，绝不重跑，继续等用 sprout_remote_execution_wait。",
   sprout_remote_process_signal:
@@ -92,7 +93,7 @@ const descriptions: Record<ToolName, string> = {
   sprout_remote_execution_list:
     "列出当前 holder 可接续读取的远端执行，按 createdAt/id 倒序分页；environmentId 必填，limit 默认 20/最多 100，before 用原样 nextCursor。authority=holder 是本分身在当前代次发起；inherited 是继承历史执行，不能声称是自己刚执行的。取消必须用 currentAuthorizationGeneration。",
   sprout_remote_execution_cancel:
-    "显式取消显式指定的远端 Machine 上一次执行，绝非宿主进程。environmentId、executionId、当前租约 authorizationGeneration 必填；authorizationGeneration 必须取 execution_get/list 的 currentAuthorizationGeneration，不得取原始值。requestId=同一次取消请求，重试沿用。policy=term_then_kill/kill，termWaitMs≤10000。delivered 只说明 Worker 收到意图，不表示进程已停；failed/unknown/停在 requested 都不得当作已停止，仍需 execution_get 确认。取消不释放租约/不删文件。",
+    "显式取消显式指定的远端 Machine 上一次执行，绝非宿主进程。environmentId、executionId、当前租约 authorizationGeneration 必填；authorizationGeneration 必须取 execution_get/list 的 currentAuthorizationGeneration，不得取原始值。policy=term_then_kill/kill，termWaitMs≤10000。delivered 只说明 Worker 收到意图，不表示进程已停；failed/unknown/停在 requested 都不得当作已停止，仍需 execution_get 确认。取消不释放租约/不删文件。",
   sprout_remote_execution_log:
     "按游标增量读取显式指定的远端 Machine 上一次执行的日志，绝非宿主文件。environmentId 必填；cursor={executionId,nextSequence} 或 null 从起点读；别的执行的游标会被 execution_log_cursor_stale 拒绝；limitBytes≤65536。frames 空=该范围无帧。gapRanges 非空或 logState=gap/truncated 表示日志不完整，必须当作不完整展示；logState=none 才是确知无输出；workerOnline=false 时未收到部分仍是 unknown。",
 };
@@ -126,7 +127,10 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
   } else if (name === "sprout_remote_execution_cancel") {
     const input = cancelToolInputSchema.parse(parameters) as Record<string, unknown>;
     if (typeof input.environmentId === "string") environmentId = input.environmentId;
-    call = { type: "execution_cancel", input: { ...input, projectId } };
+    call = {
+      type: "execution_cancel",
+      input: { ...input, projectId, requestId: newId(ID_PREFIXES.request) },
+    };
   } else if (name === "sprout_remote_execution_log") {
     const input = logReadToolInputSchema.parse(parameters) as Record<string, unknown>;
     if (typeof input.environmentId === "string") environmentId = input.environmentId;
@@ -165,16 +169,21 @@ function buildRequest(name: ToolName, parameters: unknown, projectId: string): B
     } else if (name.startsWith("sprout_lease_")) {
       call = {
         type: "lease_mutate",
-        input: { ...input, projectId, action: name.slice("sprout_lease_".length) },
+        input: {
+          ...input,
+          projectId,
+          requestId: newId(ID_PREFIXES.request),
+          action: name.slice("sprout_lease_".length),
+        },
       };
     } else if ("authorizationGeneration" in input) {
-      const { environmentId: target, requestId, authorizationGeneration, ...operation } = input;
+      const { environmentId: target, authorizationGeneration, ...operation } = input;
       call = {
         type: "execution_submit",
         input: {
           projectId,
           environmentId: target,
-          requestId,
+          requestId: newId(ID_PREFIXES.request),
           authorizationGeneration,
           operation: { kind: name.slice("sprout_remote_".length), ...operation },
         },

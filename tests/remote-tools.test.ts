@@ -55,32 +55,24 @@ function tools(client: RemoteToolClient) {
   );
   return registered;
 }
-const base = { environmentId, requestId, authorizationGeneration: 1 };
+const base = { environmentId, authorizationGeneration: 1 };
 const cases = {
-  sprout_lease_acquire: { environmentId, requestId, expectedGeneration: 0 },
-  sprout_lease_release: { environmentId, requestId, expectedGeneration: 1 },
-  sprout_lease_handoff: {
-    environmentId,
-    requestId,
-    expectedGeneration: 1,
-    targetInstanceId: instanceId,
-  },
+  sprout_lease_acquire: { environmentId, expectedGeneration: 0 },
+  sprout_lease_release: { environmentId, expectedGeneration: 1 },
+  sprout_lease_handoff: { environmentId, expectedGeneration: 1, targetInstanceId: instanceId },
   sprout_lease_get: { environmentId },
   sprout_lease_escrow: {
     environmentId,
-    requestId,
     expectedGeneration: 1,
     chatId: "cnv_00000000",
   },
   sprout_lease_claim: {
     environmentId,
-    requestId,
     expectedGeneration: 2,
     escrowId: "les_00000000",
   },
   sprout_lease_escrow_cancel: {
     environmentId,
-    requestId,
     expectedGeneration: 2,
     escrowId: "les_00000000",
   },
@@ -127,7 +119,7 @@ describe("远端 execution 阻塞等待工具", () => {
           input: {
             projectId,
             environmentId,
-            requestId,
+            requestId: expect.stringMatching(/^req_[0-9a-f]{8}$/),
             authorizationGeneration: 1,
             operation: { kind: "shell", command: "true", waitMs: 1000 },
           },
@@ -563,6 +555,42 @@ describe("远端 Pi 工具边界", () => {
         operation: { kind: "shell", command: "true", waitMs: 1000 },
       },
     });
+  });
+
+  it("requestId 由 extension 按次生成，Agent 输入不接受 requestId", async () => {
+    const requests: RemoteAgentRequest[] = [];
+    const registered = tools({
+      projectId,
+      request: async (request) => {
+        requests.push(request);
+        return denied;
+      },
+    });
+    for (const [name, input] of [
+      ["sprout_lease_acquire", { environmentId, expectedGeneration: 0 }],
+      ["sprout_remote_shell", { environmentId, authorizationGeneration: 1, command: "true" }],
+      [
+        "sprout_remote_execution_cancel",
+        { environmentId, authorizationGeneration: 1, executionId },
+      ],
+    ] as const) {
+      const tool = registered.get(name)!;
+      const generated: string[] = [];
+      for (let index = 0; index < 2; index += 1) {
+        const before = requests.length;
+        await tool.execute("probe", input);
+        expect(requests).toHaveLength(before + 1);
+        const call = requests.at(-1)!.call;
+        const requestId = (call.input as { requestId?: string }).requestId;
+        expect(requestId).toMatch(/^req_[0-9a-f]{8}$/);
+        generated.push(requestId!);
+      }
+      expect(new Set(generated).size).toBe(2);
+      const before = requests.length;
+      const rejected = await tool.execute("probe", { ...input, requestId: "req_00000000" });
+      expect(rejected).toMatchObject({ isError: true, details: { outcome: "failed" } });
+      expect(requests).toHaveLength(before);
+    }
   });
 
   it("成功、非终态、失败、超时和未知结果保留含义及 SDK 错误标记", async () => {

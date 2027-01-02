@@ -866,7 +866,6 @@ export const remoteToolGrantSchema = z.strictObject({
 export const REMOTE_ERROR_CODES = APP_ERROR_CODES;
 const toolMutationBase = {
   environmentId: leaseKeySchema.shape.environmentId,
-  requestId: requestIdSchema,
 };
 const toolExecutionBase = {
   ...toolMutationBase,
@@ -893,7 +892,6 @@ export const remoteToolInputSchemas = {
   sprout_resource_takeover: crewResourceTakeoverSchema,
   sprout_lease_acquire: z.strictObject({
     environmentId: leaseKeySchema.shape.environmentId.optional(),
-    requestId: requestIdSchema,
     expectedGeneration: nonnegativeSafeIntegerSchema.optional(),
   }),
   sprout_lease_list: z.strictObject({}),
@@ -972,7 +970,10 @@ export const remoteToolInputSchemas = {
   }),
   sprout_remote_execution_list: holderExecutionListRequestSchema.omit({ projectId: true }),
   /** 取消只暴露意图与当前代次；Project 由宿主注入，`cancelId` 由服务端生成。 */
-  sprout_remote_execution_cancel: executionCancelInputSchema.omit({ projectId: true }),
+  sprout_remote_execution_cancel: executionCancelInputSchema.omit({
+    projectId: true,
+    requestId: true,
+  }),
   sprout_remote_execution_log: executionLogReadInputSchema.omit({ projectId: true }),
   /**
    * I-P8b 阻塞式等待（N1–N8）：只声明「目标 Environment」与「自己愿意忍多久」（N2）。
