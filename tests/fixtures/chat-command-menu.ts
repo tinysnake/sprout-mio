@@ -423,7 +423,6 @@ try {
       side: dm.side,
       chatId: dm.chatId,
       projectId: project.id,
-      humanWake: true,
       now: base + 2_000,
     });
     assert.equal(plan.decision, "switch_session");
@@ -446,7 +445,6 @@ try {
       side: dm.side,
       chatId: dm.chatId,
       projectId: project.id,
-      humanWake: true,
       now: base + 3_000,
     });
     assert.notEqual(secondPlan.decision, "switch_session", "交接只注入一次");
@@ -713,7 +711,6 @@ try {
       side: dm.side,
       chatId: dm.chatId,
       projectId: project.id,
-      humanWake: true,
       now: base + 32_000,
     });
     assert.equal(plan.decision, "switch_session");
