@@ -1102,29 +1102,6 @@ export function linkFirstBusinessRequest(input: {
   return changed > 0;
 }
 
-/** 普通 Human 新输入才会触发闲置 session 唤醒决策；任务、委派、自动化与内部输入不算。 */
-export function isOrdinaryHumanWakeMessage(input: {
-  senderKind: string;
-  assistantEventId?: string | null;
-  assistantProposalId?: string | null;
-  automationTriggerId?: string | null;
-  taskId?: string | null;
-  taskRecordKind?: string | null;
-  delegationPromptForChatId?: string | null;
-  systemEventId?: string | null;
-}): boolean {
-  return (
-    input.senderKind === "human" &&
-    !input.assistantEventId &&
-    !input.assistantProposalId &&
-    !input.automationTriggerId &&
-    !input.taskId &&
-    !input.taskRecordKind &&
-    !input.delegationPromptForChatId &&
-    !input.systemEventId
-  );
-}
-
 function latestSessionSummaryRecord(
   instanceId: string,
   side: AgentSide,
@@ -1250,7 +1227,7 @@ export function buildHandoffFromCompletedSummary(input: {
 }
 
 /**
- * 在新 Human 输入唤醒且没有其他活跃 run 时做 session 交接决策。
+ * 在新输入唤醒且没有其他活跃 run 时做 session 交接决策。
  * 失效缓存或任何材料不完整/不确定都返回 fallback_original，让原 session 用完整历史回答；
  * 不改数据库，切换由 applySessionSwitch 在 runner 成功打开新 session 后落库。
  */
@@ -1260,7 +1237,6 @@ export function planRunWakeSession(input: {
   side: AgentSide;
   chatId: string;
   projectId: string;
-  humanWake: boolean;
   previousSessionFile?: string | null;
   now: number;
   newSessionId?: string;
@@ -1288,7 +1264,6 @@ export function planRunWakeSession(input: {
     summaryId,
     wakeAt: input.now,
   });
-  if (!input.humanWake) return reuse("not_human_wake");
   const otherActive = db
     .select({ id: agentRun.id })
     .from(agentRun)

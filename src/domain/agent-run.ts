@@ -962,7 +962,7 @@ export function transitionAgentRun(
             .set({ lastActivityAt: endedAt })
             .where(eq(chatThread.chatId, row.chatId))
             .run();
-          if (status === "completed" && !updated.originRunId) {
+          if (status === "completed") {
             recordMainReplyCompleted({
               runId: updated.id,
               instanceId: updated.instanceId,

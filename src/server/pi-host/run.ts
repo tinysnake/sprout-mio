@@ -69,11 +69,7 @@ import {
   projectPiProfileDirectory,
   userPiProviderDirectory,
 } from "../../lib/pi-instance-path";
-import {
-  applySessionSwitch,
-  isOrdinaryHumanWakeMessage,
-  planRunWakeSession,
-} from "../../domain/session-continuity";
+import { applySessionSwitch, planRunWakeSession } from "../../domain/session-continuity";
 import { consumePendingHandoff } from "../../domain/session-pointer";
 import type { RunConfigSnapshot } from "../../contracts/agent-run";
 
@@ -220,7 +216,6 @@ export function executeRun(
             side: run.side,
             chatId: run.chatId,
             projectId: run.projectId,
-            humanWake: isOrdinaryHumanWakeMessage(input.message),
             previousSessionFile: previousFile,
             now: now(),
           }),

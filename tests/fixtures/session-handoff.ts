@@ -24,7 +24,6 @@ try {
     claimSessionSummaryDispatch,
     finalizeSessionSummary,
     getSessionSummarySchedule,
-    isOrdinaryHumanWakeMessage,
     linkFirstBusinessRequest,
     markSessionSummaryRequestSent,
     planRunWakeSession,
@@ -82,6 +81,7 @@ try {
     replyEndedAt: number;
     sessionId: string;
     reply?: string;
+    inputTokens?: number;
   }) {
     const side = input.side ?? "working";
     const chatId = ensureInstance(input.instanceId);
@@ -113,6 +113,7 @@ try {
         JSON.stringify({ sessionId: input.sessionId }),
         messageId,
       );
+    const inputTokens = input.inputTokens ?? SESSION_SUMMARY_INPUT_THRESHOLD_TOKENS;
     const report = buildPiRequestUsageReport({
       turnIndex: 1,
       requestIndex: 1,
@@ -122,11 +123,11 @@ try {
       requestedAt: input.replyEndedAt - 1_000,
       stopReason: "stop",
       usage: {
-        input: SESSION_SUMMARY_INPUT_THRESHOLD_TOKENS,
+        input: inputTokens,
         output: 20,
         cacheRead: 0,
         cacheWrite: 0,
-        totalTokens: SESSION_SUMMARY_INPUT_THRESHOLD_TOKENS + 20,
+        totalTokens: inputTokens + 20,
       },
       catalogPriced: false,
     });
@@ -216,11 +217,13 @@ try {
     return { ...reply, summaryId: job.usageId, sentAt, finalized };
   }
 
-  function makeQueuedHumanRun(input: {
+  function makeQueuedRun(input: {
     instanceId: string;
     side?: "working" | "chat";
     sessionId: string;
     body?: string;
+    senderKind?: "human" | "assistant_work_input";
+    originRunId?: string;
   }) {
     const side = input.side ?? "working";
     const chatId = ensureInstance(input.instanceId);
@@ -228,16 +231,18 @@ try {
     const suffix = `${input.instanceId}_${side}_q_${seq}`;
     const runId = `run_${suffix}`;
     const messageId = `msg_${suffix}`;
+    const senderKind = input.senderKind ?? "human";
+    const senderId = senderKind === "human" ? userId : (input.originRunId ?? `assistant_${suffix}`);
     fixedClock += 1000;
     const createdAt = second(fixedClock);
     sqlite
       .prepare(
-        "INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES (?,?,'human',?,?,?)",
+        "INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES (?,?,?,?,?,?)",
       )
-      .run(messageId, chatId, userId, input.body ?? "新一轮 Human 需求", createdAt);
+      .run(messageId, chatId, senderKind, senderId, input.body ?? "新一轮 Human 需求", createdAt);
     sqlite
       .prepare(
-        "INSERT INTO agent_run(id,side,instance_id,project_id,chat_id,request_id,status,queued_at,session_id) VALUES (?,?,?,?,?,?,'queued',?,?)",
+        "INSERT INTO agent_run(id,side,instance_id,project_id,chat_id,request_id,status,queued_at,session_id,origin_run_id) VALUES (?,?,?,?,?,?,'queued',?,?,?)",
       )
       .run(
         runId,
@@ -248,6 +253,7 @@ try {
         `req_${suffix}`,
         createdAt,
         input.sessionId,
+        input.originRunId ?? null,
       );
     sqlite
       .prepare("INSERT INTO agent_run_input(run_id,message_id,disposition) VALUES (?,?,'pending')")
@@ -712,7 +718,7 @@ try {
   );
 
   const beforeOldFile = readFileSync(file3, "utf8");
-  const queued = makeQueuedHumanRun({
+  const queued = makeQueuedRun({
     instanceId,
     sessionId: "ses_plan_3",
     body: "唤醒：请接着做 U4",
@@ -725,7 +731,6 @@ try {
     side: "working",
     chatId: queued.chatId,
     projectId,
-    humanWake: true,
     previousSessionFile: file3,
     now: validWakeAt,
   });
@@ -748,7 +753,6 @@ try {
     side: "working",
     chatId: queued.chatId,
     projectId,
-    humanWake: true,
     previousSessionFile: file3,
     now: expiredAt,
   });
@@ -792,38 +796,212 @@ try {
   assert.equal(readFileSync(file3, "utf8"), beforeOldFile);
   finishQueuedRun(queued.runId, expiredAt + 10);
 
-  // 非 Human 唤醒不得触发切换。
-  const queued2 = makeQueuedHumanRun({
-    instanceId,
-    sessionId: plan.sessionId!,
-    body: "后台/任务唤醒",
-  });
-  const nonHuman = planRunWakeSession({
-    runId: queued2.runId,
-    instanceId,
-    side: "working",
-    chatId: queued2.chatId,
-    projectId,
-    humanWake: false,
-    previousSessionFile: newFile,
-    now: expiredAt + 1000,
-  });
-  assert.equal(nonHuman.decision, "reuse_session");
-  assert.equal(nonHuman.reason, "not_human_wake");
-  assert.equal(nonHuman.summaryId, null);
-  assert.equal(isOrdinaryHumanWakeMessage({ senderKind: "human" }), true);
-  for (const overrides of [
-    { senderKind: "agent" },
-    { senderKind: "human", taskId: "tsk_1" },
-    { senderKind: "human", taskRecordKind: "start" },
-    { senderKind: "human", automationTriggerId: "atm_1" },
-    { senderKind: "human", delegationPromptForChatId: "cht_1" },
-    { senderKind: "human", assistantProposalId: "asl_1" },
-    { senderKind: "human", assistantEventId: "evt_1" },
-    { senderKind: "human", systemEventId: "evt_2" },
-  ])
-    assert.equal(isOrdinaryHumanWakeMessage(overrides as never), false);
-  finishQueuedRun(queued2.runId, expiredAt + 1100);
+  // Agent 来源的 working 唤醒沿用同一缓存窗口与交接规则，不因来源被拦下。
+  {
+    const iid = "ins_handoff_agent_wake";
+    const file = writeSessionFile("ses_agent_wake", [
+      { id: "aw_u", role: "user", text: "工作侧问题", at: base + 590_000 },
+      { id: "aw_a", role: "assistant", text: "工作侧结论", at: base + 591_000 },
+    ]);
+    const sum = completeSummaryFor({
+      instanceId: iid,
+      side: "working",
+      sessionId: "ses_agent_wake",
+      replyEndedAt: base + 600_000,
+      sessionFile: file,
+      coverage: { entryId: "aw_a", line: 3, at: base + 591_000 },
+      detailed: "详细：工作侧唤醒",
+      brief: "简略：工作侧唤醒",
+    });
+    const origin = makeReply({
+      instanceId: iid,
+      side: "chat",
+      replyEndedAt: base + 600_000,
+      sessionId: "ses_agent_chat_origin",
+    });
+    const q = makeQueuedRun({
+      instanceId: iid,
+      side: "working",
+      sessionId: "ses_agent_wake",
+      body: "后台工作输入",
+      senderKind: "assistant_work_input",
+      originRunId: origin.runId,
+    });
+    const workingReuse = planRunWakeSession({
+      runId: q.runId,
+      instanceId: iid,
+      side: "working",
+      chatId: q.chatId,
+      projectId,
+      previousSessionFile: file,
+      now: sum.sentAt + 5 * 60_000,
+    });
+    assert.equal(workingReuse.decision, "reuse_session");
+    assert.equal(workingReuse.reason, "cache_valid");
+    assert.equal(workingReuse.summaryId, sum.summaryId);
+    assert.equal(workingReuse.sessionId, "ses_agent_wake");
+    const workingSwitch = planRunWakeSession({
+      runId: q.runId,
+      instanceId: iid,
+      side: "working",
+      chatId: q.chatId,
+      projectId,
+      previousSessionFile: file,
+      now: sum.sentAt + SESSION_CACHE_LIFETIME_MS + 1,
+    });
+    assert.equal(workingSwitch.decision, "switch_session");
+    assert.equal(workingSwitch.reason, "cache_expired_handoff_ready");
+    assert.equal(workingSwitch.summaryId, sum.summaryId);
+    assert.ok(workingSwitch.handoff);
+    assert.notEqual(workingSwitch.sessionId, "ses_agent_wake");
+    finishQueuedRun(q.runId, sum.sentAt + SESSION_CACHE_LIFETIME_MS + 100);
+  }
+  {
+    const iid = "ins_handoff_agent_missing";
+    const file = writeSessionFile("ses_agent_missing", [
+      { id: "am_u", role: "user", text: "缺摘要工作输入", at: base + 700_000 },
+      { id: "am_a", role: "assistant", text: "缺摘要工作结论", at: base + 701_000 },
+    ]);
+    const reply = makeReply({
+      instanceId: iid,
+      side: "working",
+      replyEndedAt: base + 710_000,
+      sessionId: "ses_agent_missing",
+    });
+    recordMainReplyCompleted({
+      runId: reply.runId,
+      instanceId: iid,
+      side: "working",
+      chatId: reply.chatId,
+      projectId,
+      sessionId: "ses_agent_missing",
+      sessionFile: file,
+      replyEndedAt: base + 710_000,
+    });
+    const origin = makeReply({
+      instanceId: iid,
+      side: "chat",
+      replyEndedAt: base + 710_000,
+      sessionId: "ses_agent_missing_chat_origin",
+    });
+    const q = makeQueuedRun({
+      instanceId: iid,
+      side: "working",
+      sessionId: "ses_agent_missing",
+      body: "后台工作输入",
+      senderKind: "assistant_work_input",
+      originRunId: origin.runId,
+    });
+    const p = planRunWakeSession({
+      runId: q.runId,
+      instanceId: iid,
+      side: "working",
+      chatId: q.chatId,
+      projectId,
+      previousSessionFile: file,
+      now: base + 710_000 + SESSION_CACHE_LIFETIME_MS + 100,
+    });
+    assert.equal(p.decision, "fallback_original");
+    assert.equal(p.reason, "summary_unavailable");
+    assert.equal(p.sessionId, "ses_agent_missing");
+    assert.equal(p.handoff, null);
+  }
+
+  // Chat side 沿用原有行为：缓存有效复用，过期且摘要齐全时切换。
+  {
+    const iid = "ins_handoff_chat_side";
+    const file = writeSessionFile("ses_chat_side", [
+      { id: "cs_u", role: "user", text: "聊天侧问题", at: base + 790_000 },
+      { id: "cs_a", role: "assistant", text: "聊天侧结论", at: base + 791_000 },
+    ]);
+    const sum = completeSummaryFor({
+      instanceId: iid,
+      side: "chat",
+      sessionId: "ses_chat_side",
+      replyEndedAt: base + 800_000,
+      sessionFile: file,
+      coverage: { entryId: "cs_a", line: 3, at: base + 791_000 },
+      detailed: "详细：聊天侧",
+      brief: "简略：聊天侧",
+    });
+    const q = makeQueuedRun({
+      instanceId: iid,
+      side: "chat",
+      sessionId: "ses_chat_side",
+      body: "聊天侧新输入",
+    });
+    const chatReuse = planRunWakeSession({
+      runId: q.runId,
+      instanceId: iid,
+      side: "chat",
+      chatId: q.chatId,
+      projectId,
+      previousSessionFile: file,
+      now: sum.sentAt + 5 * 60_000,
+    });
+    assert.equal(chatReuse.decision, "reuse_session");
+    assert.equal(chatReuse.reason, "cache_valid");
+    assert.equal(chatReuse.summaryId, sum.summaryId);
+    const chatSwitch = planRunWakeSession({
+      runId: q.runId,
+      instanceId: iid,
+      side: "chat",
+      chatId: q.chatId,
+      projectId,
+      previousSessionFile: file,
+      now: sum.sentAt + SESSION_CACHE_LIFETIME_MS + 1,
+    });
+    assert.equal(chatSwitch.decision, "switch_session");
+    assert.equal(chatSwitch.reason, "cache_expired_handoff_ready");
+    assert.equal(chatSwitch.summaryId, sum.summaryId);
+    assert.ok(chatSwitch.handoff);
+    assert.notEqual(chatSwitch.sessionId, "ses_chat_side");
+    finishQueuedRun(q.runId, sum.sentAt + SESSION_CACHE_LIFETIME_MS + 100);
+  }
+
+  // 低于 100K 门槛：计划 skipped，不生成摘要，过期后仍回到原 session。
+  {
+    const iid = "ins_handoff_below";
+    const file = writeSessionFile("ses_below", [
+      { id: "bl_u", role: "user", text: "低于门槛", at: base + 890_000 },
+      { id: "bl_a", role: "assistant", text: "低于门槛结论", at: base + 891_000 },
+    ]);
+    const reply = makeReply({
+      instanceId: iid,
+      side: "working",
+      replyEndedAt: base + 900_000,
+      sessionId: "ses_below",
+      inputTokens: SESSION_SUMMARY_INPUT_THRESHOLD_TOKENS - 1,
+    });
+    recordMainReplyCompleted({
+      runId: reply.runId,
+      instanceId: iid,
+      side: "working",
+      chatId: reply.chatId,
+      projectId,
+      sessionId: "ses_below",
+      sessionFile: file,
+      replyEndedAt: base + 900_000,
+    });
+    const schedule = getSessionSummarySchedule(iid, "working")!;
+    assert.equal(schedule.state, "skipped");
+    assert.equal(schedule.reason, "below_threshold");
+    assert.equal(schedule.summaryId, null);
+    const q = makeQueuedRun({ instanceId: iid, side: "working", sessionId: "ses_below" });
+    const p = planRunWakeSession({
+      runId: q.runId,
+      instanceId: iid,
+      side: "working",
+      chatId: q.chatId,
+      projectId,
+      previousSessionFile: file,
+      now: base + 900_000 + SESSION_CACHE_LIFETIME_MS + 1,
+    });
+    assert.equal(p.decision, "fallback_original");
+    assert.equal(p.reason, "summary_unavailable");
+    assert.equal(p.sessionId, "ses_below");
+    assert.equal(p.handoff, null);
+  }
 
   // 过期但没有摘要 / 摘要失败 / 旧文件缺失 -> 回原 session。
   {
@@ -847,14 +1025,13 @@ try {
       sessionFile: file,
       replyEndedAt: base + 10_000,
     });
-    const q = makeQueuedHumanRun({ instanceId: iid, sessionId: "ses_missing" });
+    const q = makeQueuedRun({ instanceId: iid, sessionId: "ses_missing" });
     const p = planRunWakeSession({
       runId: q.runId,
       instanceId: iid,
       side: "working",
       chatId: q.chatId,
       projectId,
-      humanWake: true,
       previousSessionFile: file,
       now: base + 10_000 + SESSION_CACHE_LIFETIME_MS + 100,
     });
@@ -893,14 +1070,13 @@ try {
       sentAt + 100,
     );
     assert.ok(failed && !failed.ok);
-    const q = makeQueuedHumanRun({ instanceId: iid, sessionId: "ses_failed" });
+    const q = makeQueuedRun({ instanceId: iid, sessionId: "ses_failed" });
     const p = planRunWakeSession({
       runId: q.runId,
       instanceId: iid,
       side: "working",
       chatId: q.chatId,
       projectId,
-      humanWake: true,
       previousSessionFile: file,
       now: sentAt + SESSION_CACHE_LIFETIME_MS + 100,
     });
@@ -923,14 +1099,13 @@ try {
       detailed: "详细：旧文件缺失测试",
       brief: "简略：旧文件缺失测试",
     });
-    const q = makeQueuedHumanRun({ instanceId: iid, sessionId: "ses_oldfile", body: "旧文件缺失" });
+    const q = makeQueuedRun({ instanceId: iid, sessionId: "ses_oldfile", body: "旧文件缺失" });
     const p = planRunWakeSession({
       runId: q.runId,
       instanceId: iid,
       side: "working",
       chatId: q.chatId,
       projectId,
-      humanWake: true,
       previousSessionFile: join(directory, "missing-old-session.jsonl"),
       now: sum.sentAt + SESSION_CACHE_LIFETIME_MS + 1,
     });
@@ -965,14 +1140,13 @@ try {
         },
       })}\n`,
     );
-    const q = makeQueuedHumanRun({ instanceId: iid, sessionId: "ses_increment" });
+    const q = makeQueuedRun({ instanceId: iid, sessionId: "ses_increment" });
     const p = planRunWakeSession({
       runId: q.runId,
       instanceId: iid,
       side: "working",
       chatId: q.chatId,
       projectId,
-      humanWake: true,
       previousSessionFile: file,
       now: sum.sentAt + SESSION_CACHE_LIFETIME_MS + 1,
     });
@@ -1012,7 +1186,7 @@ try {
       replyEndedAt: base + 60_000,
       sessionId: "ses_usage",
     });
-    const q = makeQueuedHumanRun({ instanceId: iid, sessionId: "ses_usage", body: "业务问题" });
+    const q = makeQueuedRun({ instanceId: iid, sessionId: "ses_usage", body: "业务问题" });
     const summaryRequestReport = buildPiRequestUsageReport({
       turnIndex: 1,
       requestIndex: 1,

@@ -480,6 +480,46 @@ describe("Agent run 持久不变量", () => {
     `);
   });
 
+  it("工作侧 origin run 完成后登记代际并按工作侧计划摘要", () => {
+    scenario(`
+      const { dispatchAssistantWork } = await import('./src/domain/assistant-dispatch.ts');
+      const { buildPiRequestUsageReport } = await import('./src/contracts/pi-request-usage.ts');
+      const { recordPiRequestUsage } = await import('./src/domain/pi-request-usage.ts');
+      const helper = agents.getAgentProfile(project.leadProfileId,ctx);
+      const room = dm.createDirectChat(project.id,helper.id,ctx).chat;
+      dm.sendMessage(room.id,{senderKind:'human',senderId:ctx.userId,body:'交办工作'},ctx);
+      const talk = runs.latestAgentRun(room.id,ctx,'chat');
+      const configFor = (row) => ({...snapshot,sessionId:row.sessionId,profile:{...snapshot.profile,id:helper.id}});
+      runs.transitionAgentRun(talk.id,'running',{configSnapshot:configFor(talk)},ctx);
+      const sent = dispatchAssistantWork(talk.id,'整理待办',ctx);
+      const work = runs.getAgentRun(sent.runId,ctx);
+      assert.equal(work.originRunId,talk.id);
+      runs.transitionAgentRun(work.id,'running',{configSnapshot:configFor(work)},ctx);
+      const input = runs.firstPendingRunInput(work.id,ctx).message;
+      runs.markAssistantWorkInputAdmitted(work.id,input.id);
+      runs.markRunInputDelivered(work.id,input.id,ctx);
+      const messageId = 'msg_work_reply';
+      sqlite.prepare("INSERT INTO message(id,chat_id,sender_kind,sender_id,body,created_at) VALUES (?,?,'agent',?,?,?)").run(messageId,room.id,helper.id,'工作侧答复',Math.floor(Date.now()/1000));
+      const report = buildPiRequestUsageReport({
+        turnIndex:1, requestIndex:1, assistantMessageId:messageId,
+        provider:'local-fixture', model:'local/model', requestedAt:Date.now()-1000,
+        stopReason:'stop',
+        usage:{input:100000,output:20,cacheRead:0,cacheWrite:0,totalTokens:100020},
+        catalogPriced:false,
+      });
+      recordPiRequestUsage(work.id,[report],new Date());
+      const settled = runs.completeAgentRun(work.id,'工作侧答复','stop',ctx);
+      assert.equal(settled.status,'completed');
+      const generation = sqlite.prepare("SELECT session_id, session_file FROM agent_session_generation WHERE instance_id=? AND side='working'").get(work.instanceId);
+      assert.equal(generation.session_id,work.sessionId);
+      assert.equal(generation.session_file,configFor(work).sessionFile);
+      const schedule = sqlite.prepare("SELECT state, reply_run_id, input_tokens FROM session_summary_schedule WHERE instance_id=? AND side='working'").get(work.instanceId);
+      assert.equal(schedule.state,'scheduled');
+      assert.equal(schedule.reply_run_id,work.id);
+      assert.equal(schedule.input_tokens,100000);
+    `);
+  });
+
   it("工作侧阻塞提问先回传，审批答案回到工作侧，恢复不重复回传", () => {
     scenario(`
       const { dispatchAssistantWork } = await import('./src/domain/assistant-dispatch.ts');
