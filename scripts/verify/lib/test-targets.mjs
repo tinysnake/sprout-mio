@@ -95,6 +95,7 @@ export const UNIT_TARGETS = Object.freeze({
     "tests/mcp-worker.test.ts",
     "tests/mention-write.test.ts",
     "tests/html-block.test.ts",
+    "tests/message-markdown-cache.test.ts",
     "tests/migration-rebuild.test.ts",
     "tests/multi-crew-domain.test.ts",
     "tests/pi-host-failure.test.ts",

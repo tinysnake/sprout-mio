@@ -1,6 +1,6 @@
 import { cn } from "cn";
 import { ChevronUp, MessageSquareText } from "lucide-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { memo, useLayoutEffect, useRef, useState } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "../ui/dialog";
 import { Icon } from "../ui/icon";
 import { MessageMarkdown } from "./message-markdown";
@@ -13,7 +13,7 @@ export type ReplySession = {
   streaming?: boolean;
 };
 
-export function ReplyStream({
+export const ReplyStream = memo(function ReplyStream({
   text,
   onOpen,
   align = "end",
@@ -94,7 +94,7 @@ export function ReplyStream({
       )}
     </div>
   );
-}
+});
 
 export function ReplyStreamDialog({
   session,
