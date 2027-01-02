@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import { Popover } from "@base-ui/react/popover";
 import { Eye } from "lucide-react";
@@ -68,11 +68,11 @@ export function AssistantPanelProvider({
   const [pending, setPending] = useState(false);
   const [handledDecisions, setHandledDecisions] = useState<ReadonlySet<string>>(() => new Set());
 
-  async function refresh() {
+  const refresh = useCallback(async () => {
     const result = await assistantActionFn({ data: { action: "panel", chatId } });
     if (result.ok && "proposals" in result.data) setPanel(result.data);
     else if (!result.ok) setError(result.error.message);
-  }
+  }, [chatId]);
 
   useEffect(() => {
     if (!active) return;
@@ -86,49 +86,53 @@ export function AssistantPanelProvider({
       live = false;
       clearInterval(timer);
     };
-  }, [active, chatId]);
+  }, [active, refresh]);
 
-  async function act(data: ActionData, decisionId?: string) {
-    if (pending) return;
-    setPending(true);
-    setError("");
-    try {
-      const result = await assistantActionFn({ data });
-      if (!result.ok) setError(result.error.message);
-      else {
-        const extra = new Set<string>();
-        if (decisionId !== undefined) extra.add(decisionId);
-        // 取消关注后，同一目标的旧确认请求立即收起；重新发起会带上新的决策 id，仍会显示。
-        if (data.action === "watch" && data.active === false) {
-          for (const event of panel?.decisions ?? []) {
-            if (event.fact.watchIntent && event.fact.targetChatId === data.targetChatId) {
-              extra.add(event.id);
+  const act = useCallback(
+    async (data: ActionData, decisionId?: string) => {
+      if (pending) return;
+      setPending(true);
+      setError("");
+      try {
+        const result = await assistantActionFn({ data });
+        if (!result.ok) setError(result.error.message);
+        else {
+          const extra = new Set<string>();
+          if (decisionId !== undefined) extra.add(decisionId);
+          // 取消关注后，同一目标的旧确认请求立即收起；重新发起会带上新的决策 id，仍会显示。
+          if (data.action === "watch" && data.active === false) {
+            for (const event of panel?.decisions ?? []) {
+              if (event.fact.watchIntent && event.fact.targetChatId === data.targetChatId) {
+                extra.add(event.id);
+              }
             }
           }
+          if (extra.size > 0) {
+            setHandledDecisions((prev) => {
+              const next = new Set(prev);
+              for (const id of extra) next.add(id);
+              return next;
+            });
+          }
         }
-        if (extra.size > 0) {
-          setHandledDecisions((prev) => {
-            const next = new Set(prev);
-            for (const id of extra) next.add(id);
-            return next;
-          });
-        }
+        await refresh();
+      } catch {
+        setError("请求失败，请重试；重试不会重复开始工作。");
+      } finally {
+        setPending(false);
       }
-      await refresh();
-    } catch {
-      setError("请求失败，请重试；重试不会重复开始工作。");
-    } finally {
-      setPending(false);
-    }
-  }
+    },
+    [panel, pending, refresh],
+  );
 
-  const value: AssistantController | null = active
-    ? { chatId, panel, error, pending, handledDecisions, act }
-    : null;
+  const value = useMemo<AssistantController | null>(
+    () => (active ? { chatId, panel, error, pending, handledDecisions, act } : null),
+    [active, chatId, panel, error, pending, handledDecisions, act],
+  );
   return <AssistantContext.Provider value={value}>{children}</AssistantContext.Provider>;
 }
 
-export function AssistantWatchMenu() {
+export const AssistantWatchMenu = memo(function AssistantWatchMenu() {
   const controller = useContext(AssistantContext);
   const [open, setOpen] = useState(false);
   if (controller === null) return null;
@@ -213,9 +217,9 @@ export function AssistantWatchMenu() {
       </Popover.Portal>
     </Popover.Root>
   );
-}
+});
 
-export function AssistantPendingBar() {
+export const AssistantPendingBar = memo(function AssistantPendingBar() {
   const controller = useContext(AssistantContext);
   if (controller === null) return null;
   const { panel, error, pending, handledDecisions, act } = controller;
@@ -331,4 +335,4 @@ export function AssistantPendingBar() {
       </section>
     </div>
   );
-}
+});

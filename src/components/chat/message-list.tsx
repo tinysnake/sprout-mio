@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { memo, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import { ContextMenu } from "@base-ui/react/context-menu";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
@@ -26,6 +26,8 @@ import {
 } from "../approvals/approval-format";
 
 const GROUPING_WINDOW_MS = 5 * 60 * 1000;
+const EMPTY_LINKS: readonly InfoHubRunSummary[] = [];
+const EMPTY_WORKING_RUNS: readonly WorkingRunView[] = [];
 
 function cnPill(className: string) {
   return `inline-flex shrink-0 items-center rounded-full px-2 py-0.5 text-[10px] font-medium ${className}`;
@@ -87,44 +89,7 @@ export function MessageList({
 
   const renderItem = (message: Message, index: number) => {
     if (message.senderKind === "delegation_event") {
-      const delegation = message.delegation;
-      const tone =
-        delegation.status === "completed"
-          ? "text-status-success"
-          : delegation.status === "failed"
-            ? "text-status-failed"
-            : "text-status-warning";
-      const label =
-        delegation.status === "completed"
-          ? "已完成"
-          : delegation.status === "failed"
-            ? "失败"
-            : delegation.status === "canceled"
-              ? "已取消"
-              : delegation.status;
-      return (
-        <li key={message.id} data-testid="delegation-message" className="pt-4">
-          <Link
-            to="/projects/$projectId/chats/$chatId"
-            params={{ projectId, chatId: delegation.childChatId }}
-            search={{ info: undefined }}
-            data-testid="delegation-message-open"
-            onClick={() => rememberCrewReturn(message.chatId)}
-            className="block rounded-lg border border-border bg-card px-3.5 py-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-          >
-            <div className="flex items-center gap-2 text-[10px]">
-              <span className="text-muted-foreground">委派</span>
-              <span className={tone}>{label}</span>
-              <span className="ml-auto text-muted-foreground">{clockLabel(message.createdAt)}</span>
-            </div>
-            <p className="mt-1 text-xs font-medium break-words">{delegation.title}</p>
-            <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
-              执行者 {delegation.workerProfileName}
-              {delegation.summary ? ` · ${delegation.summary}` : ""}
-            </p>
-          </Link>
-        </li>
-      );
+      return <DelegationMessageItem key={message.id} message={message} projectId={projectId} />;
     }
     const human = message.senderKind === "human";
     const source =
@@ -170,186 +135,31 @@ export function MessageList({
       new Date(message.createdAt).getTime() - new Date(previous.createdAt).getTime() <=
         GROUPING_WINDOW_MS;
     const historical = !source && !systemNotice && knownSenders ? !knownSenders.has(key) : false;
-    const links = runFacts?.get(message.id) ?? [];
+    const links = runFacts?.get(message.id) ?? EMPTY_LINKS;
     const activityRecord = runActivityByMessage?.get(message.id);
-    const activity = activityRecord?.activity;
     const sourceRunId = sourceRunIdForMessage(activityRecord, links);
     const workingRuns =
-      agentMessage && sourceRunId ? (workingRunsByOrigin?.get(sourceRunId) ?? []) : [];
+      agentMessage && sourceRunId
+        ? (workingRunsByOrigin?.get(sourceRunId) ?? EMPTY_WORKING_RUNS)
+        : EMPTY_WORKING_RUNS;
     return (
-      <li
+      <MessageItem
         key={message.id}
-        data-testid="message-item"
-        data-message-id={message.id}
-        data-approval-card-id={message.approvalCard?.id}
-        data-sender-kind={message.senderKind}
-        data-sender-id={message.senderId}
-        className={
-          grouped
-            ? "grid grid-cols-[30px_minmax(0,1fr)] gap-x-3 pt-1"
-            : "grid grid-cols-[30px_minmax(0,1fr)] gap-x-3 pt-5"
-        }
-      >
-        {grouped ? <span aria-hidden="true" /> : <ChatAvatar name={name} human={human} />}
-        <div className="min-w-0">
-          {!grouped && (
-            <p className="mb-1.75 flex flex-wrap items-center gap-2">
-              <strong data-testid="message-sender" className="text-xs font-semibold">
-                {name}
-              </strong>
-              {/* 系统通知与自动化来源需要身份标识；Human/Agent 的名字已经说明身份，不再重复挂标签。 */}
-              {(systemNotice || source) && (
-                <span
-                  data-testid="message-kind"
-                  className="rounded-[3px] border border-border px-1 text-[9px] text-muted-foreground"
-                >
-                  {systemNotice ? "System" : "Source"}
-                </span>
-              )}
-              {message.senderKind === "automation" &&
-                automationRuleLink?.(message.automationSource)}
-              {historical && (
-                <span
-                  data-testid="message-history-badge"
-                  className="rounded-[3px] border border-dashed border-input px-1 text-[9px] text-muted-foreground"
-                >
-                  已移出 · 历史发送者
-                </span>
-              )}
-              <time
-                data-testid="message-created-at"
-                dateTime={message.createdAt}
-                className="text-[10px] text-muted-foreground"
-              >
-                {clockLabel(message.createdAt)}
-              </time>
-            </p>
-          )}
-          {message.senderKind === "assistant_event" && (
-            <a
-              className="mb-2 block text-xs underline"
-              data-testid="assistant-run-link"
-              href={`/projects/${message.nativeSource.projectId}/chats/${message.nativeSource.chatId}${message.nativeSource.runId ? `?run=${message.nativeSource.runId}#selected-run-${message.nativeSource.runId}` : "?info=1"}`}
-            >
-              {message.nativeSource.runId ? "查看工作结果" : "查看工作对话"}
-            </a>
-          )}
-          <MessageBubble
-            message={message}
-            human={human}
-            body={
-              message.senderKind === "assistant_event"
-                ? (message.nativeSource.summary ?? message.body)
-                : message.body
-            }
-            onStartThread={onStartThread}
-          />
-          {message.approvalCard && (
-            <Link
-              to="/projects/$projectId/inbox/$cardId"
-              params={{ projectId, cardId: message.approvalCard.id }}
-              data-testid="approval-message-link"
-              data-card-id={message.approvalCard.id}
-              className="mt-2 flex max-w-[460px] items-center gap-2 rounded-control border border-border bg-popover px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <span className={cnPill(approvalKindTone(message.approvalCard.kind))}>
-                {approvalKindLabel[message.approvalCard.kind]}
-              </span>
-              <span className="min-w-0 flex-1">
-                <span className="block truncate text-xs font-medium">
-                  {message.approvalCard.title}
-                </span>
-                <span className="block text-[10px] text-muted-foreground">
-                  {message.approvalCard.status === "canceled"
-                    ? "已取消"
-                    : message.approvalCard.status === "timed_out"
-                      ? "已超时"
-                      : message.approvalCard.status === "interrupted"
-                        ? "已打断"
-                        : message.approvalCard.status === "archived"
-                          ? "已归档"
-                          : approvalStatusLabel(message.approvalCard)}
-                </span>
-              </span>
-              <span className="shrink-0 text-[10px] font-medium text-primary">打开条目 ↗</span>
-            </Link>
-          )}
-          {message.senderKind === "assistant_event" && message.nativeSource.summary && (
-            <details className="mt-2 text-xs text-muted-foreground">
-              <summary className="w-fit cursor-pointer">查看通知详情</summary>
-              <p className="mt-2 whitespace-pre-wrap break-words">{message.body}</p>
-            </details>
-          )}
-          {!human && !systemNotice && !source && (links.length > 0 || activityRecord) && (
-            <p data-testid="message-run-links" className="mt-1 text-[10px] text-muted-foreground">
-              {links.length > 0
-                ? links.map((run) => (
-                    <span
-                      id={`run-${run.runId}`}
-                      key={run.runId}
-                      className="mr-2 inline-flex items-center gap-1"
-                    >
-                      <span className="font-mono">{run.runId}</span>
-                      <span>{RUN_STATUS_LABELS[run.status] ?? run.status}</span>
-                    </span>
-                  ))
-                : activityRecord && (
-                    <span
-                      key={activityRecord.runId}
-                      className="mr-2 inline-flex items-center gap-1"
-                    >
-                      <span className="font-mono">{activityRecord.runId}</span>
-                      <span>
-                        {RUN_STATUS_LABELS[activityRecord.status] ?? activityRecord.status}
-                      </span>
-                    </span>
-                  )}
-            </p>
-          )}
-          {activityRecord && (
-            <RunAttentionNotice
-              attention={activityRecord.attention}
-              status={activityRecord.status}
-            />
-          )}
-          {agentMessage && activity && (
-            <div data-testid="message-run-activity" className="mt-2">
-              <RunActivityGroup
-                activity={activity}
-                status={activityRecord?.status}
-                runId={activityRecord?.runId}
-                side={activityRecord?.side}
-                onOpenReplyStream={
-                  onOpenReplyStream &&
-                  activityRecord &&
-                  ((text, trigger) => onOpenReplyStream(activityRecord.runId, text, trigger))
-                }
-              />
-            </div>
-          )}
-          {workingRuns.map((work) => (
-            <div
-              key={work.runId}
-              data-testid="working-run"
-              data-run-id={work.runId}
-              data-origin-run-id={work.originRunId}
-              className="mt-2"
-            >
-              <RunActivityGroup
-                activity={work.activity}
-                status={work.status}
-                runId={work.runId}
-                side="working"
-                replyFromTop
-                onOpenReplyStream={
-                  onOpenReplyStream &&
-                  ((text, trigger) => onOpenReplyStream(work.runId, text, trigger))
-                }
-              />
-            </div>
-          ))}
-        </div>
-      </li>
+        message={message}
+        projectId={projectId}
+        human={human}
+        name={name}
+        systemNotice={systemNotice}
+        source={source}
+        historical={historical}
+        grouped={Boolean(grouped)}
+        links={links}
+        activityRecord={activityRecord}
+        workingRuns={workingRuns}
+        onOpenReplyStream={onOpenReplyStream}
+        onStartThread={onStartThread}
+        automationRuleLink={automationRuleLink}
+      />
     );
   };
 
@@ -372,6 +182,289 @@ export function MessageList({
     </div>
   );
 }
+
+const DelegationMessageItem = memo(function DelegationMessageItem({
+  message,
+  projectId,
+}: {
+  message: Extract<Message, { senderKind: "delegation_event" }>;
+  projectId: string;
+}) {
+  const delegation = message.delegation;
+  const tone =
+    delegation.status === "completed"
+      ? "text-status-success"
+      : delegation.status === "failed"
+        ? "text-status-failed"
+        : "text-status-warning";
+  const label =
+    delegation.status === "completed"
+      ? "已完成"
+      : delegation.status === "failed"
+        ? "失败"
+        : delegation.status === "canceled"
+          ? "已取消"
+          : delegation.status;
+  return (
+    <li data-testid="delegation-message" className="pt-4">
+      <Link
+        to="/projects/$projectId/chats/$chatId"
+        params={{ projectId, chatId: delegation.childChatId }}
+        search={{ info: undefined }}
+        data-testid="delegation-message-open"
+        onClick={() => rememberCrewReturn(message.chatId)}
+        className="block rounded-lg border border-border bg-card px-3.5 py-3 hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+      >
+        <div className="flex items-center gap-2 text-[10px]">
+          <span className="text-muted-foreground">委派</span>
+          <span className={tone}>{label}</span>
+          <span className="ml-auto text-muted-foreground">{clockLabel(message.createdAt)}</span>
+        </div>
+        <p className="mt-1 text-xs font-medium break-words">{delegation.title}</p>
+        <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+          执行者 {delegation.workerProfileName}
+          {delegation.summary ? ` · ${delegation.summary}` : ""}
+        </p>
+      </Link>
+    </li>
+  );
+});
+
+type MessageItemProps = {
+  message: Message;
+  projectId: string;
+  human: boolean;
+  name: string;
+  systemNotice: boolean;
+  source: boolean;
+  historical: boolean;
+  grouped: boolean;
+  links: readonly InfoHubRunSummary[];
+  activityRecord?: ChatRunActivity;
+  workingRuns: readonly WorkingRunView[];
+  onOpenReplyStream?: (runId: string, text: string, trigger: HTMLButtonElement) => void;
+  onStartThread?: (message: Message) => void;
+  automationRuleLink?: (source: AutomationSource) => ReactNode;
+};
+
+function sameRunLinks(
+  left: readonly InfoHubRunSummary[],
+  right: readonly InfoHubRunSummary[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a === b) continue;
+    if (a.runId !== b.runId || a.status !== b.status) return false;
+  }
+  return true;
+}
+
+function messageItemPropsEqual(previous: MessageItemProps, next: MessageItemProps): boolean {
+  return (
+    previous.message === next.message &&
+    previous.projectId === next.projectId &&
+    previous.human === next.human &&
+    previous.name === next.name &&
+    previous.systemNotice === next.systemNotice &&
+    previous.source === next.source &&
+    previous.historical === next.historical &&
+    previous.grouped === next.grouped &&
+    previous.activityRecord === next.activityRecord &&
+    previous.workingRuns === next.workingRuns &&
+    sameRunLinks(previous.links, next.links) &&
+    previous.onOpenReplyStream === next.onOpenReplyStream &&
+    previous.onStartThread === next.onStartThread &&
+    previous.automationRuleLink === next.automationRuleLink
+  );
+}
+
+const MessageItem = memo(function MessageItem({
+  message,
+  projectId,
+  human,
+  name,
+  systemNotice,
+  source,
+  historical,
+  grouped,
+  links,
+  activityRecord,
+  workingRuns,
+  onOpenReplyStream,
+  onStartThread,
+  automationRuleLink,
+}: MessageItemProps) {
+  const agentMessage = message.senderKind === "agent";
+  const activity = activityRecord?.activity;
+  return (
+    <li
+      data-testid="message-item"
+      data-message-id={message.id}
+      data-approval-card-id={message.approvalCard?.id}
+      data-sender-kind={message.senderKind}
+      data-sender-id={message.senderId}
+      className={
+        grouped
+          ? "grid grid-cols-[30px_minmax(0,1fr)] gap-x-3 pt-1"
+          : "grid grid-cols-[30px_minmax(0,1fr)] gap-x-3 pt-5"
+      }
+    >
+      {grouped ? <span aria-hidden="true" /> : <ChatAvatar name={name} human={human} />}
+      <div className="min-w-0">
+        {!grouped && (
+          <p className="mb-1.75 flex flex-wrap items-center gap-2">
+            <strong data-testid="message-sender" className="text-xs font-semibold">
+              {name}
+            </strong>
+            {/* 系统通知与自动化来源需要身份标识；Human/Agent 的名字已经说明身份，不再重复挂标签。 */}
+            {(systemNotice || source) && (
+              <span
+                data-testid="message-kind"
+                className="rounded-[3px] border border-border px-1 text-[9px] text-muted-foreground"
+              >
+                {systemNotice ? "System" : "Source"}
+              </span>
+            )}
+            {message.senderKind === "automation" && automationRuleLink?.(message.automationSource)}
+            {historical && (
+              <span
+                data-testid="message-history-badge"
+                className="rounded-[3px] border border-dashed border-input px-1 text-[9px] text-muted-foreground"
+              >
+                已移出 · 历史发送者
+              </span>
+            )}
+            <time
+              data-testid="message-created-at"
+              dateTime={message.createdAt}
+              className="text-[10px] text-muted-foreground"
+            >
+              {clockLabel(message.createdAt)}
+            </time>
+          </p>
+        )}
+        {message.senderKind === "assistant_event" && (
+          <a
+            className="mb-2 block text-xs underline"
+            data-testid="assistant-run-link"
+            href={`/projects/${message.nativeSource.projectId}/chats/${message.nativeSource.chatId}${message.nativeSource.runId ? `?run=${message.nativeSource.runId}#selected-run-${message.nativeSource.runId}` : "?info=1"}`}
+          >
+            {message.nativeSource.runId ? "查看工作结果" : "查看工作对话"}
+          </a>
+        )}
+        <MessageBubble
+          message={message}
+          human={human}
+          body={
+            message.senderKind === "assistant_event"
+              ? (message.nativeSource.summary ?? message.body)
+              : message.body
+          }
+          onStartThread={onStartThread}
+        />
+        {message.approvalCard && (
+          <Link
+            to="/projects/$projectId/inbox/$cardId"
+            params={{ projectId, cardId: message.approvalCard.id }}
+            data-testid="approval-message-link"
+            data-card-id={message.approvalCard.id}
+            className="mt-2 flex max-w-[460px] items-center gap-2 rounded-control border border-border bg-popover px-3 py-2 text-left hover:bg-hover focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <span className={cnPill(approvalKindTone(message.approvalCard.kind))}>
+              {approvalKindLabel[message.approvalCard.kind]}
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block truncate text-xs font-medium">
+                {message.approvalCard.title}
+              </span>
+              <span className="block text-[10px] text-muted-foreground">
+                {message.approvalCard.status === "canceled"
+                  ? "已取消"
+                  : message.approvalCard.status === "timed_out"
+                    ? "已超时"
+                    : message.approvalCard.status === "interrupted"
+                      ? "已打断"
+                      : message.approvalCard.status === "archived"
+                        ? "已归档"
+                        : approvalStatusLabel(message.approvalCard)}
+              </span>
+            </span>
+            <span className="shrink-0 text-[10px] font-medium text-primary">打开条目 ↗</span>
+          </Link>
+        )}
+        {message.senderKind === "assistant_event" && message.nativeSource.summary && (
+          <details className="mt-2 text-xs text-muted-foreground">
+            <summary className="w-fit cursor-pointer">查看通知详情</summary>
+            <p className="mt-2 whitespace-pre-wrap break-words">{message.body}</p>
+          </details>
+        )}
+        {!human && !systemNotice && !source && (links.length > 0 || activityRecord) && (
+          <p data-testid="message-run-links" className="mt-1 text-[10px] text-muted-foreground">
+            {links.length > 0
+              ? links.map((run) => (
+                  <span
+                    id={`run-${run.runId}`}
+                    key={run.runId}
+                    className="mr-2 inline-flex items-center gap-1"
+                  >
+                    <span className="font-mono">{run.runId}</span>
+                    <span>{RUN_STATUS_LABELS[run.status] ?? run.status}</span>
+                  </span>
+                ))
+              : activityRecord && (
+                  <span key={activityRecord.runId} className="mr-2 inline-flex items-center gap-1">
+                    <span className="font-mono">{activityRecord.runId}</span>
+                    <span>{RUN_STATUS_LABELS[activityRecord.status] ?? activityRecord.status}</span>
+                  </span>
+                )}
+          </p>
+        )}
+        {activityRecord && (
+          <RunAttentionNotice attention={activityRecord.attention} status={activityRecord.status} />
+        )}
+        {agentMessage && activity && (
+          <div data-testid="message-run-activity" className="mt-2">
+            <RunActivityGroup
+              activity={activity}
+              status={activityRecord?.status}
+              runId={activityRecord?.runId}
+              side={activityRecord?.side}
+              onOpenReplyStream={
+                onOpenReplyStream &&
+                activityRecord &&
+                ((text, trigger) => onOpenReplyStream(activityRecord.runId, text, trigger))
+              }
+            />
+          </div>
+        )}
+        {workingRuns.map((work) => (
+          <div
+            key={work.runId}
+            data-testid="working-run"
+            data-run-id={work.runId}
+            data-origin-run-id={work.originRunId}
+            className="mt-2"
+          >
+            <RunActivityGroup
+              activity={work.activity}
+              status={work.status}
+              runId={work.runId}
+              side="working"
+              replyFromTop
+              onOpenReplyStream={
+                onOpenReplyStream &&
+                ((text, trigger) => onOpenReplyStream(work.runId, text, trigger))
+              }
+            />
+          </div>
+        ))}
+      </div>
+    </li>
+  );
+}, messageItemPropsEqual);
 
 function MessageBody({
   body,
@@ -397,7 +490,7 @@ function MessageBody({
   );
 }
 
-function MessageBubble({
+const MessageBubble = memo(function MessageBubble({
   message,
   human,
   body,
@@ -449,4 +542,4 @@ function MessageBubble({
       </ContextMenu.Portal>
     </ContextMenu.Root>
   );
-}
+});

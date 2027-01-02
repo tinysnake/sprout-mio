@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import type { AgentProfile, AgentResult } from "../../contracts/agent";
 import type { AgentRunResult, ChatRunActivity, ChatRunState } from "../../contracts/agent-run";
+import type { AutomationSource } from "../../contracts/automation";
 import type { ChatSession, ChatResult, Message, MessageWindow } from "../../contracts/chat";
 import type { ChatInfoView } from "../../contracts/info-hub";
 import type { CollabSummary, SystemEvent } from "../../contracts/collab";
@@ -105,24 +106,46 @@ export function ChatPane({
   const commandBlocked = Boolean(chatCommand?.waiting);
   const unread = useChatUnread();
   // 分页窗口只改"渲染哪些消息"，错误仍按 loader 的结果原样呈现。
-  const messages: ChatResult<Message[]> = page.ok ? { ...page, data: room.messages } : page;
-  const history: ChatHistory = {
-    breaks: room.breaks,
-    hasOlder: room.hasOlder,
-    loadingOlder: room.loadingOlder,
-    hasNewer: room.hasNewer,
-    loadingNewer: room.loadingNewer,
-    aboveShift: room.aboveShift,
-    onLoadOlder: room.loadOlder,
-    onLoadOlderForRestore: room.loadOlderForRestore,
-    onEndRestore: room.endRestore,
-    onLoadNewer: room.loadNewer,
-    onResetToLatest: room.resetToLatest,
-    resetError: room.resetError,
-    loadError: room.loadError,
-    bodies: room.bodies,
-    reportAnchor: room.reportAnchor,
-  };
+  const messages = useMemo<ChatResult<Message[]>>(
+    () => (page.ok ? { ...page, data: room.messages } : page),
+    [page, room.messages],
+  );
+  const history = useMemo<ChatHistory>(
+    () => ({
+      breaks: room.breaks,
+      hasOlder: room.hasOlder,
+      loadingOlder: room.loadingOlder,
+      hasNewer: room.hasNewer,
+      loadingNewer: room.loadingNewer,
+      aboveShift: room.aboveShift,
+      onLoadOlder: room.loadOlder,
+      onLoadOlderForRestore: room.loadOlderForRestore,
+      onEndRestore: room.endRestore,
+      onLoadNewer: room.loadNewer,
+      onResetToLatest: room.resetToLatest,
+      resetError: room.resetError,
+      loadError: room.loadError,
+      bodies: room.bodies,
+      reportAnchor: room.reportAnchor,
+    }),
+    [
+      room.breaks,
+      room.hasOlder,
+      room.loadingOlder,
+      room.hasNewer,
+      room.loadingNewer,
+      room.aboveShift,
+      room.loadOlder,
+      room.loadOlderForRestore,
+      room.endRestore,
+      room.loadNewer,
+      room.resetToLatest,
+      room.resetError,
+      room.loadError,
+      room.bodies,
+      room.reportAnchor,
+    ],
+  );
   const [draft, setDraft] = useChatDraft(chat.id);
   const [sendPending, setSendPending] = useState(false);
   const [sendError, setSendError] = useState<AppError | null>(null);
@@ -316,20 +339,51 @@ export function ChatPane({
   const assistantActive = Boolean(
     chat.kind === "dm" && profile?.ok && profile.data.chatSideEnabled,
   );
-  const startThread = async (message?: Message) => {
-    const result = await createThreadFn({
-      data: message
-        ? { parentChatId: chat.id, anchorMessageId: message.id }
-        : { parentChatId: chat.id },
-    });
-    if (result.ok) {
-      void navigate({
-        to: "/projects/$projectId/chats/$chatId",
-        params: { projectId, chatId: result.data.chat.id },
-        search: { info: undefined },
-      });
-    }
-  };
+  const startThread = useCallback(
+    (message?: Message) => {
+      void (async () => {
+        const result = await createThreadFn({
+          data: message
+            ? { parentChatId: chat.id, anchorMessageId: message.id }
+            : { parentChatId: chat.id },
+        });
+        if (result.ok) {
+          void navigate({
+            to: "/projects/$projectId/chats/$chatId",
+            params: { projectId, chatId: result.data.chat.id },
+            search: { info: undefined },
+          });
+        }
+      })();
+    },
+    [chat.id, navigate, projectId],
+  );
+
+  const automationRuleLink = useCallback(
+    (source: AutomationSource) =>
+      source.kind === "project_cron" ? (
+        <Link
+          to="/projects/$projectId/settings/cron/$ruleId"
+          params={{ projectId, ruleId: source.ruleId }}
+          search={{ chat: chat.id }}
+          data-testid="message-rule-link"
+          className={RULE_LINK_CLASS}
+        >
+          查看规则
+        </Link>
+      ) : (
+        <Link
+          to="/projects/$projectId/settings/webhooks/$ruleId"
+          params={{ projectId, ruleId: source.ruleId }}
+          search={{ chat: chat.id }}
+          data-testid="message-rule-link"
+          className={RULE_LINK_CLASS}
+        >
+          查看规则
+        </Link>
+      ),
+    [chat.id, projectId],
+  );
 
   return (
     <AssistantPanelProvider key={chat.id} chatId={chat.id} active={assistantActive}>
@@ -337,29 +391,7 @@ export function ChatPane({
         <ChatThread
           skills={skills}
           onSkillsRefresh={onChanged}
-          automationRuleLink={(source) =>
-            source.kind === "project_cron" ? (
-              <Link
-                to="/projects/$projectId/settings/cron/$ruleId"
-                params={{ projectId, ruleId: source.ruleId }}
-                search={{ chat: chat.id }}
-                data-testid="message-rule-link"
-                className={RULE_LINK_CLASS}
-              >
-                查看规则
-              </Link>
-            ) : (
-              <Link
-                to="/projects/$projectId/settings/webhooks/$ruleId"
-                params={{ projectId, ruleId: source.ruleId }}
-                search={{ chat: chat.id }}
-                data-testid="message-rule-link"
-                className={RULE_LINK_CLASS}
-              >
-                查看规则
-              </Link>
-            )
-          }
+          automationRuleLink={automationRuleLink}
           back={
             chat.kind === "collab" && inboxCardId ? (
               <Link
@@ -501,11 +533,7 @@ export function ChatPane({
           workingRunsByOrigin={workingRunGroups}
           runActivitiesError={runActivitiesError}
           archived={Boolean(chat.archivedAt) && chat.kind !== "thread"}
-          onStartThread={
-            chat.kind === "dm" || chat.kind === "crew"
-              ? (message) => void startThread(message)
-              : undefined
-          }
+          onStartThread={chat.kind === "dm" || chat.kind === "crew" ? startThread : undefined}
           titleEditor={
             // DM 保留消息头部的铅笔（P4b 形状，窄屏也能直接改名）；能不能改由治理事实决定，不按 kind 判。
             session.kind === "dm" && session.governance.canRenameTitle ? (

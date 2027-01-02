@@ -1,3 +1,4 @@
+import { useCallback, useMemo } from "react";
 import {
   Link,
   createFileRoute,
@@ -75,10 +76,15 @@ function ProjectChatDetailPage() {
       </div>
     );
 
-  const liveInfo = loader.info.ok
-    ? { ...loader.info, data: mergeChatRuns(loader.info.data, live?.view ?? null) }
-    : loader.info;
   const runState = facts?.runState ?? loader.runState;
+  const onChanged = useCallback(() => void router.invalidate(), [router]);
+  const liveInfo = useMemo(
+    () =>
+      loader.info.ok
+        ? { ...loader.info, data: mergeChatRuns(loader.info.data, live?.view ?? null) }
+        : loader.info,
+    [loader.info, live?.view],
+  );
 
   return (
     <>
@@ -101,7 +107,7 @@ function ProjectChatDetailPage() {
         onToggleInspector={() => setOpen(!open)}
         filesOpen={filesOpen}
         onToggleFiles={toggleFiles}
-        onChanged={() => void router.invalidate()}
+        onChanged={onChanged}
         anchorMessageId={anchor}
         collabSummary={loader.collabSummary}
         systemEvents={loader.systemEvents}

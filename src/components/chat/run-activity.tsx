@@ -1,3 +1,4 @@
+import { memo, useCallback } from "react";
 import { Check, ChevronDown, Loader2, X } from "lucide-react";
 import type { AgentSide } from "../../contracts/agent-execution";
 import type { AgentRunStatus, RunActivity, RunActivityStep } from "../../contracts/agent-run";
@@ -47,7 +48,7 @@ function StepLine({ step }: { step: RunActivityStep }) {
   );
 }
 
-export function RunActivityGroup({
+function RunActivityGroupImpl({
   activity,
   status,
   onOpenReplyStream,
@@ -69,6 +70,10 @@ export function RunActivityGroup({
   const count = activity.entries.length;
   const fullText = activity.responseStream?.text ?? "";
   const text = fullText.trimEnd();
+  const openReplyStream = useCallback(
+    (trigger: HTMLButtonElement) => onOpenReplyStream?.(fullText, trigger),
+    [fullText, onOpenReplyStream],
+  );
   if (!last && !text) return null;
   // 落库的工作侧记录没有 latestKind：收起态直接露出回复流末行；
   // 运行中明确最近一步是工具活动时仍显示最新工具摘要。
@@ -127,7 +132,7 @@ export function RunActivityGroup({
           <ReplyStream
             text={text}
             align={replyFromTop ? "start" : "end"}
-            onOpen={onOpenReplyStream && ((trigger) => onOpenReplyStream(fullText, trigger))}
+            onOpen={onOpenReplyStream ? openReplyStream : undefined}
           />
         )}
         {count > 0 && (
@@ -146,3 +151,5 @@ export function RunActivityGroup({
     </details>
   );
 }
+
+export const RunActivityGroup = memo(RunActivityGroupImpl);

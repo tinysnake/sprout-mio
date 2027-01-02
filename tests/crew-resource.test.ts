@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
-import { test } from "vite-plus/test";
+import { afterAll, test, vi } from "vite-plus/test";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { remoteEnvironmentId } from "../src/contracts/environment";
-process.env.DATABASE_URL = join(mkdtempSync(join(tmpdir(), "crew-resource-")), "test.sqlite");
+const scratch = mkdtempSync(join(tmpdir(), "crew-resource-"));
+process.env.DATABASE_URL = join(scratch, "test.sqlite");
+process.env.SPROUT_ENVIRONMENT_ROOT = join(scratch, "environments");
 const { db, sqlite } = await import("../src/db");
 const { migrateDatabase } = await import("../src/db/migrate");
 const { newId, ID_PREFIXES } = await import("../src/contracts/ids");
@@ -41,7 +43,12 @@ const { authorityNow, acquireLease, assertExecutionWrite, forceReclaimLease } =
 const { setCrewLead, removeCrewMember } = await import("../src/domain/chat");
 const { crewResourceRequest } = await import("../src/db/schema");
 const { eq } = await import("drizzle-orm");
+const { worktreeRootFor } = await import("../src/server/worktree-provider");
 migrateDatabase();
+afterAll(() => {
+  sqlite.close();
+  rmSync(scratch, { recursive: true, force: true });
+});
 sqlite
   .prepare(
     "INSERT INTO user(id,name,email,email_verified,created_at,updated_at) VALUES ('owner','Owner','crew-resource@example.test',0,1,1)",
@@ -1116,8 +1123,8 @@ test("Project lease capacity and FIFO queue distinct workspace requests", () => 
   assert.equal(row(second.id).environmentId, secondEnv);
 });
 
-test("worktree lead requests approves executes read/write and reopens retained workspace", async () => {
-  const source = mkdtempSync(join(tmpdir(), "crew-resource-worktree-source-"));
+function worktreeFixture() {
+  const source = mkdtempSync(join(scratch, "source-"));
   execFileSync("git", ["init", "-q", "-b", "main", source]);
   writeFileSync(join(source, "README.md"), "base\n");
   execFileSync("git", ["-C", source, "add", "."]);
@@ -1181,25 +1188,37 @@ test("worktree lead requests approves executes read/write and reopens retained w
     )
     .run(runId, instanceId, crewChatId, projectId, newId(ID_PREFIXES.request), crypto.randomUUID());
   const actor = { projectId, instanceId, runId };
-  const request = requestCrewResource(
-    {
-      crewChatId,
-      crewEpoch: 0,
-      subjectKind: "lead_run",
-      runId,
-      operations: ["shell", "file_read", "file_write"],
-      clientRequestId: "worktree-request",
-    },
-    actor,
-  );
-  assert.equal(request.state, "queued");
-  const approved = approveCrewResource(
-    { resourceRequestId: request.id, crewEpoch: 0, expectedRevision: request.revision },
-    actor,
-  );
-  assert.equal(approved.approval, "approved");
+  function request(clientRequestId: string, environmentId?: string) {
+    return requestCrewResource(
+      {
+        crewChatId,
+        crewEpoch: 0,
+        subjectKind: "lead_run",
+        runId,
+        environmentId,
+        operations: ["shell", "file_read", "file_write"],
+        clientRequestId,
+      },
+      actor,
+    );
+  }
+  function approve(r: ReturnType<typeof request>) {
+    return approveCrewResource(
+      { resourceRequestId: r.id, crewEpoch: 0, expectedRevision: r.revision },
+      actor,
+    );
+  }
+  return { actor, crewChatId, request, approve };
+}
+
+test("worktree lead requests approves executes read/write and reopens retained workspace", async () => {
+  const { actor, crewChatId, request, approve } = worktreeFixture();
+  const { projectId, instanceId, runId } = actor;
+  const first = request("worktree-request");
+  assert.equal(first.state, "queued");
+  assert.equal(approve(first).approval, "approved");
   assert.equal(advanceCrewResources(), 1);
-  const active = row(request.id);
+  const active = row(first.id);
   assert.equal(active.state, "active");
   const workspace = listCrewResources(actor).workspaces.find(
     (item) => item.environmentId === active.environmentId,
@@ -1275,33 +1294,107 @@ test("worktree lead requests approves executes read/write and reopens retained w
     shell.result && "stdout" in shell.result ? shell.result.stdout : undefined,
     "hello\n",
   );
-  releaseCrewResource(request.id, actor);
+  releaseCrewResource(first.id, actor);
   reconcileCrewResources();
-  assert.equal(row(request.id).state, "released");
+  assert.equal(row(first.id).state, "released");
   const retained = listCrewResources(actor).workspaces.find(
     (item) => item.environmentId === active.environmentId,
   );
   assert.equal(retained?.state, "free");
   assert.equal(retained?.resourceState, "retained");
-  const reopened = requestCrewResource(
-    {
-      crewChatId,
-      crewEpoch: 0,
-      subjectKind: "lead_run",
-      runId,
-      environmentId: active.environmentId,
-      operations: ["shell", "file_read", "file_write"],
-      clientRequestId: "worktree-reopen",
-    },
-    actor,
-  );
-  approveCrewResource(
-    { resourceRequestId: reopened.id, crewEpoch: 0, expectedRevision: reopened.revision },
-    actor,
-  );
+  const reopened = approve(request("worktree-reopen", active.environmentId));
   assert.equal(advanceCrewResources(), 1);
   assert.equal(row(reopened.id).state, "active");
   assert.equal(row(reopened.id).incarnation, active.incarnation);
+});
+
+test.each(["queued", "allocated"])(
+  "a branch mismatch releases the %s request and advances the next workspace",
+  (state) => {
+    const f = worktreeFixture();
+    const active = f.approve(f.request("initial"));
+    assert.equal(advanceCrewResources(), 1);
+    const original = row(active.id);
+    releaseCrewResource(active.id, f.actor);
+    reconcileCrewResources();
+    assert.equal(row(active.id).state, "released");
+    const root = worktreeRootFor(f.actor.projectId, active.environmentId);
+    execFileSync("git", ["-C", root, "checkout", "-q", "--detach"]);
+    const conflict = f.approve(f.request("conflict", active.environmentId));
+    if (state === "allocated") {
+      sqlite
+        .prepare("UPDATE crew_resource_request SET state='allocated', incarnation=? WHERE id=?")
+        .run(original.incarnation, conflict.id);
+    }
+    const next = f.approve(f.request("next"));
+
+    assert.equal(advanceCrewResources(), 1);
+    const released = row(conflict.id);
+    assert.equal(released.state, "released");
+    assert.equal(released.approval, "revoked");
+    assert.equal(released.reason, "provision_conflict");
+    const events = sqlite
+      .prepare(
+        "SELECT payload_json FROM crew_resource_event WHERE request_id=? AND kind='released'",
+      )
+      .all(conflict.id) as { payload_json: string }[];
+    assert.equal(events.length, 1);
+    assert.equal(JSON.parse(events[0]!.payload_json).reason, "provision_conflict");
+    assert.equal(row(next.id).state, "active");
+    assert.ok(existsSync(root));
+
+    assert.equal(advanceCrewResources(), 0);
+    assert.equal(row(conflict.id).revision, released.revision);
+  },
+);
+
+test("an allocation write failure rolls back only that request and permits retry", () => {
+  const f = worktreeFixture();
+  const first = f.approve(f.request("first"));
+  const failing = f.approve(f.request("failing"));
+  const last = f.approve(f.request("last"));
+  const root = (environmentId: string) => worktreeRootFor(f.actor.projectId, environmentId);
+  sqlite.exec(`CREATE TRIGGER fail_crew_allocation BEFORE INSERT ON lease_mutation
+    WHEN NEW.resource_request_id='${failing.id}'
+    BEGIN SELECT RAISE(ABORT,'injected allocation failure'); END`);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    assert.equal(sqlite.transaction(advanceCrewResources).immediate(), 2);
+    assert.equal(log.mock.calls.length, 1);
+    assert.equal(log.mock.calls[0]?.[1], failing.id);
+    assert.match(String(log.mock.calls[0]?.[2]), /injected allocation failure/);
+    assert.deepEqual(row(failing.id), failing);
+    for (const table of [
+      "environment_lease",
+      "environment_boundary",
+      "environment_resource",
+      "lease_authorization",
+      "lease_grant",
+    ]) {
+      assert.equal(
+        sqlite.prepare(`SELECT 1 FROM ${table} WHERE environment_id=?`).get(failing.environmentId),
+        undefined,
+      );
+    }
+    assert.equal(
+      sqlite
+        .prepare("SELECT 1 FROM crew_resource_event WHERE request_id=? AND kind='allocated'")
+        .get(failing.id),
+      undefined,
+    );
+    assert.equal(existsSync(root(failing.environmentId)), false);
+    for (const r of [first, last]) {
+      assert.equal(row(r.id).state, "active");
+      assert.ok(existsSync(root(r.environmentId)));
+    }
+  } finally {
+    log.mockRestore();
+    sqlite.exec("DROP TRIGGER fail_crew_allocation");
+  }
+
+  assert.equal(advanceCrewResources(), 1);
+  assert.equal(row(failing.id).state, "active");
+  assert.ok(existsSync(root(failing.environmentId)));
 });
 
 test("crew resource events are hidden crew_resource_event messages but still reach the lead run", () => {

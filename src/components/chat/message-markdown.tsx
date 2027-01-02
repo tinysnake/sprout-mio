@@ -3,8 +3,9 @@ import {
   createElement,
   Fragment,
   isValidElement,
-  useMemo,
+  memo,
   type ElementType,
+  type ReactElement,
   type ReactNode,
 } from "react";
 import { AtSign, BookOpen } from "lucide-react";
@@ -43,6 +44,10 @@ import "./markdown-content.css";
  * - 站外链接补 rel 并另开标签页，不把应用页导航走。
  *
  * 点名、技能与附件引用的冻结区间先占位成带 nonce 的哨兵，解析后再回填成既有组件，字符范围一字不改。
+ *
+ * 解析结果按「正文 + 冻结 span/附件签名」缓存：同一份输入连同它的哨兵 nonce 与附件映射一起复用，
+ * 任一输入变化都会生成新键重新解析，不会把不同消息的点名、技能或附件串在一起。缓存有条数与
+ * 权重上限，长会话里只保留最近用到的正文。
  */
 type MessageMarkdownProps = {
   body: string;
@@ -52,11 +57,30 @@ type MessageMarkdownProps = {
   attachmentSpans?: readonly MessageAttachmentSpan[];
 };
 
-export function MessageMarkdown(props: MessageMarkdownProps) {
+const EMPTY_ATTACHMENTS: readonly Attachment[] = [];
+const EMPTY_ATTACHMENT_SPANS: readonly MessageAttachmentSpan[] = [];
+const EMPTY_REHYPE_PLUGINS: NonNullable<Options["rehypePlugins"]> = [];
+const REMARK_PLUGINS: NonNullable<Options["remarkPlugins"]> = [remarkGfm];
+
+/** 缓存条数上限：够覆盖当前窗口的常用消息，又不会随长会话无限增长。 */
+export const MESSAGE_MARKDOWN_CACHE_MAX_ENTRIES = 64;
+/** 缓存权重上限（按缓存键与正文长度估算），挡住超长消息挤占内存。 */
+export const MESSAGE_MARKDOWN_CACHE_MAX_WEIGHT = 4 * 1024 * 1024;
+
+type CachedMarkdown = {
+  content: ReactElement;
+  figures: Attachment[];
+  chips: Attachment[];
+  weight: number;
+};
+
+const markdownCache = new Map<string, CachedMarkdown>();
+
+export const MessageMarkdown = memo(function MessageMarkdown(props: MessageMarkdownProps) {
   // 退回到原文的这条路在 hooks 之前分岔：超长正文不值得再跑一遍切片与哨兵回填。
   if (exceedsHtmlLimit(props.body)) return <OversizeHtml body={props.body} />;
   return <MessageMarkdownBody {...props} />;
-}
+}, messageMarkdownPropsEqual);
 
 function OversizeHtml({ body }: { body: string }) {
   return (
@@ -69,43 +93,188 @@ function OversizeHtml({ body }: { body: string }) {
   );
 }
 
-function MessageMarkdownBody({
-  body,
-  mentions,
-  skills,
-  attachments = [],
-  attachmentSpans = [],
-}: MessageMarkdownProps) {
-  const { text, sentinels } = useMemo(
-    () => maskMessageSegments(body, mentions, skills, attachmentSpans),
-    [body, mentions, skills, attachmentSpans],
-  );
-  const attachmentsById = useMemo(
-    () => new Map(attachments.map((attachment) => [attachment.id, attachment])),
-    [attachments],
-  );
-  const components = useMemo(
-    () => componentsWithSentinels(sentinels, attachmentsById),
-    [sentinels, attachmentsById],
-  );
-  // 不含 HTML 的消息多挂两个插件只是白花解析时间，按需启用。
-  const hasHtml = useMemo(() => containsHtml(body), [body]);
-  const rehypePlugins = useMemo<NonNullable<Options["rehypePlugins"]>>(
-    () => (hasHtml ? [rehypeRaw, [rehypeSanitize]] : []),
-    [hasHtml],
-  );
-  const { figures, chips } = useMemo(
-    () => partitionAttachments(attachments, attachmentSpans),
-    [attachments, attachmentSpans],
+function MessageMarkdownBody(props: MessageMarkdownProps) {
+  const { body, mentions, skills } = props;
+  const attachments = props.attachments ?? EMPTY_ATTACHMENTS;
+  const attachmentSpans = props.attachmentSpans ?? EMPTY_ATTACHMENT_SPANS;
+  const { content, figures, chips } = cachedMarkdown(
+    body,
+    mentions,
+    skills,
+    attachments,
+    attachmentSpans,
   );
   return (
     <div className="message-markdown markdown-content">
-      <Markdown remarkPlugins={[remarkGfm]} rehypePlugins={rehypePlugins} components={components}>
-        {text}
-      </Markdown>
+      {content}
       <MessageAttachments figures={figures} chips={chips} />
     </div>
   );
+}
+
+function sameMentionSpans(left: readonly MentionSpan[], right: readonly MentionSpan[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a === b ||
+      (a.memberKind === b.memberKind &&
+        a.memberId === b.memberId &&
+        a.start === b.start &&
+        a.end === b.end)
+    )
+      continue;
+    return false;
+  }
+  return true;
+}
+
+function sameSkillSpans(left: readonly MessageSkillSpan[], right: readonly MessageSkillSpan[]) {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a === b || (a.name === b.name && a.start === b.start && a.end === b.end)) continue;
+    return false;
+  }
+  return true;
+}
+
+function sameAttachmentSpans(
+  left: readonly MessageAttachmentSpan[],
+  right: readonly MessageAttachmentSpan[],
+): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (a === b || (a.attachmentId === b.attachmentId && a.start === b.start && a.end === b.end))
+      continue;
+    return false;
+  }
+  return true;
+}
+
+function sameAttachments(left: readonly Attachment[], right: readonly Attachment[]): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let index = 0; index < left.length; index += 1) {
+    const a = left[index]!;
+    const b = right[index]!;
+    if (
+      a === b ||
+      (a.id === b.id &&
+        a.filename === b.filename &&
+        a.mimeType === b.mimeType &&
+        a.byteSize === b.byteSize &&
+        a.createdAt === b.createdAt)
+    )
+      continue;
+    return false;
+  }
+  return true;
+}
+
+/** 上层可能每次渲染都传新数组引用；按值比较后仍复用同一份渲染结果。 */
+export function messageMarkdownPropsEqual(
+  previous: MessageMarkdownProps,
+  next: MessageMarkdownProps,
+): boolean {
+  if (previous === next) return true;
+  return (
+    previous.body === next.body &&
+    sameMentionSpans(previous.mentions, next.mentions) &&
+    sameSkillSpans(previous.skills, next.skills) &&
+    sameAttachmentSpans(
+      previous.attachmentSpans ?? EMPTY_ATTACHMENT_SPANS,
+      next.attachmentSpans ?? EMPTY_ATTACHMENT_SPANS,
+    ) &&
+    sameAttachments(
+      previous.attachments ?? EMPTY_ATTACHMENTS,
+      next.attachments ?? EMPTY_ATTACHMENTS,
+    )
+  );
+}
+
+function markdownCacheKey(
+  body: string,
+  mentions: readonly MentionSpan[],
+  skills: readonly MessageSkillSpan[],
+  attachmentSpans: readonly MessageAttachmentSpan[],
+  attachments: readonly Attachment[],
+): string {
+  return JSON.stringify([
+    body,
+    mentions.map((span) => [span.memberKind, span.memberId, span.start, span.end]),
+    skills.map((span) => [span.name, span.start, span.end]),
+    attachmentSpans.map((span) => [span.attachmentId, span.start, span.end]),
+    attachments.map((attachment) => [
+      attachment.id,
+      attachment.filename,
+      attachment.mimeType,
+      attachment.byteSize,
+      attachment.createdAt,
+    ]),
+  ]);
+}
+
+function cachedMarkdown(
+  body: string,
+  mentions: readonly MentionSpan[],
+  skills: readonly MessageSkillSpan[],
+  attachments: readonly Attachment[],
+  attachmentSpans: readonly MessageAttachmentSpan[],
+): CachedMarkdown {
+  const key = markdownCacheKey(body, mentions, skills, attachmentSpans, attachments);
+  const cached = markdownCache.get(key);
+  if (cached !== undefined) {
+    // Map 的插入顺序就是 LRU 顺序：命中后移到末尾。
+    markdownCache.delete(key);
+    markdownCache.set(key, cached);
+    return cached;
+  }
+
+  const { text, sentinels } = maskMessageSegments(body, mentions, skills, attachmentSpans);
+  const attachmentsById = new Map(attachments.map((attachment) => [attachment.id, attachment]));
+  const components = componentsWithSentinels(sentinels, attachmentsById);
+  const hasHtml = containsHtml(body);
+  const rehypePlugins: NonNullable<Options["rehypePlugins"]> = hasHtml
+    ? [rehypeRaw, [rehypeSanitize]]
+    : EMPTY_REHYPE_PLUGINS;
+  // react-markdown 的 Markdown 是同步纯函数组件（无 hooks），直接调用就能把解析树缓存成 React
+  // 元素，再在同一位置渲染时 React 会跳过整棵子树，换实例/重挂也能直接复用解析结果。
+  const content = Markdown({
+    children: text,
+    remarkPlugins: REMARK_PLUGINS,
+    rehypePlugins,
+    components,
+  });
+  const { figures, chips } = partitionAttachments(attachments, attachmentSpans);
+  const entry: CachedMarkdown = {
+    content,
+    figures,
+    chips,
+    weight: key.length + text.length,
+  };
+  if (entry.weight <= MESSAGE_MARKDOWN_CACHE_MAX_WEIGHT) {
+    markdownCache.set(key, entry);
+    let totalWeight = 0;
+    for (const value of markdownCache.values()) totalWeight += value.weight;
+    while (
+      markdownCache.size > MESSAGE_MARKDOWN_CACHE_MAX_ENTRIES ||
+      totalWeight > MESSAGE_MARKDOWN_CACHE_MAX_WEIGHT
+    ) {
+      const oldestKey = markdownCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      totalWeight -= markdownCache.get(oldestKey)?.weight ?? 0;
+      markdownCache.delete(oldestKey);
+    }
+  }
+  return entry;
 }
 
 /** 可能装正文的标签：统一走同一个回填函数，叶子里的哨兵就地换成点名或技能 pill。 */
