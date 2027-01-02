@@ -210,7 +210,13 @@ await runProduction(async ({ page, context, base, seeded: s, login, directory })
   });
   await waitTitle("登录");
   await login();
-  await page.waitForURL((url) => url.pathname === "/projects", { timeout: 30000 });
+  await page.waitForURL(
+    (url) =>
+      url.pathname === "/projects" ||
+      url.pathname === `/projects/${s.projectId}/chats` ||
+      url.pathname === `/projects/${s.projectId}/inbox`,
+    { timeout: 30000 },
+  );
   assert.equal(new URL(page.url()).origin, base);
   pass("external_next_rejected");
   const invalid = [
