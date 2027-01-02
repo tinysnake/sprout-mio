@@ -41,6 +41,7 @@ try {
     recordMainReplyCompleted,
     recoverSessionContinuity,
     registerNewSessionGeneration,
+    resetSessionAfterContextOverflow,
     sessionCacheWindow,
     skipSessionSummarySchedule,
   } = await import("../../src/domain/session-continuity");
@@ -460,7 +461,7 @@ try {
     assert.ok(job && !("skipped" in job));
     assert.equal(job.previousSessionId, null);
     assert.ok(job.instruction.includes("不要输出 relation 字段"));
-    assert.equal(job.maxOutputTokens, 5_000);
+    assert.equal(job.maxOutputTokens, 12_000);
     markSessionSummaryRequestSent(job.usageId, sentAt);
     const expected = calculateExpectedReusableTokens({
       originalInputTokens: 100_000,
@@ -1351,6 +1352,52 @@ try {
       assert.equal(normalized.detailedTokens, estimateSessionSummaryTokens(normalized.detailed));
       assert.equal(normalized.briefTokens, estimateSessionSummaryTokens(normalized.brief));
     }
+  }
+
+  // 17. 上下文溢出：换新 session、重置代际边界并取消旧摘要计划。
+  {
+    const instanceId = "ins_overflow_reset";
+    const replyAt = base + 80_000_000;
+    const { chatId } = scheduleReply({
+      instanceId,
+      replyEndedAt: replyAt,
+      sessionId: "ses_overflow_old",
+    });
+    assert.equal(getSessionSummarySchedule(instanceId, "working")?.state, "scheduled");
+    const nextSessionId = resetSessionAfterContextOverflow({
+      instanceId,
+      side: "working",
+      chatId,
+      projectId,
+      sessionId: "ses_overflow_old",
+      now: replyAt + 1_000,
+    });
+    assert.ok(nextSessionId && nextSessionId !== "ses_overflow_old");
+    const pointer = sqlite
+      .prepare(
+        "SELECT session_id, previous_session_id FROM agent_session_pointer WHERE instance_id=? AND side='working'",
+      )
+      .get(instanceId) as { session_id: string; previous_session_id: string | null };
+    assert.equal(pointer.session_id, nextSessionId);
+    assert.equal(pointer.previous_session_id, null);
+    const generation = recentSessionGenerations(instanceId, "working", 1)[0]!;
+    assert.equal(generation.sessionId, nextSessionId);
+    assert.equal(generation.previousSessionId, null);
+    assert.equal(generation.generation, 2);
+    const schedule = getSessionSummarySchedule(instanceId, "working");
+    assert.equal(schedule?.state, "canceled");
+    assert.equal(schedule?.reason, "context_overflow");
+    assert.equal(
+      resetSessionAfterContextOverflow({
+        instanceId,
+        side: "working",
+        chatId,
+        projectId,
+        sessionId: "ses_overflow_old",
+        now: replyAt + 2_000,
+      }),
+      null,
+    );
   }
 
   console.log("PASS session continuity behavior");

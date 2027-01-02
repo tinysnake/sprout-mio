@@ -35,6 +35,18 @@ try {
     buildSessionHandoff: (await import("../../src/domain/session-handoff")).buildSessionHandoff,
     estimateTokens: (await import("../../src/domain/session-summary")).estimateSessionSummaryTokens,
   };
+  const { isContextOverflowMessage } = await import("../../scripts/pi-host-errors.mjs");
+  assert.equal(
+    isContextOverflowMessage(
+      "context_length_exceeded: Your request resulted in more tokens than this model's maximum context length allows. Please reduce the length of the messages or run compaction.",
+    ),
+    true,
+  );
+  assert.equal(isContextOverflowMessage("400 prompt is too long"), true);
+  assert.equal(isContextOverflowMessage("maximum context length exceeded"), true);
+  assert.equal(isContextOverflowMessage("input token count exceeds the model limit"), true);
+  assert.equal(isContextOverflowMessage("rate limit exceeded"), false);
+  assert.equal(isContextOverflowMessage(undefined), false);
   const { db } = await import("../../src/db");
   const { agentRun, sessionSummary } = await import("../../src/db/schema");
   const { eq } = await import("drizzle-orm");

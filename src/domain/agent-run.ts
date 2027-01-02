@@ -42,7 +42,11 @@ import { getChat, ensureInstance, readCrewLeadId, sendMessage } from "./chat";
 import { cancelInvalidAutomationInputs } from "./automation-input";
 import { cancelInvalidTaskStartInputs } from "./task-input";
 import { signalSchedulerChange } from "./scheduler-signal";
-import { cancelUnsentSessionSummaries, recordMainReplyCompleted } from "./session-continuity";
+import {
+  cancelUnsentSessionSummaries,
+  recordMainReplyCompleted,
+  resetSessionAfterContextOverflow,
+} from "./session-continuity";
 import { ensureSessionPointer } from "./session-pointer";
 import { taskResponsibilityFacts, TaskError } from "./task-capabilities";
 import {
@@ -1233,6 +1237,30 @@ export function settleAgentRun(
       return settled;
     })
     .immediate();
+  if (
+    outcome.status === "failed" &&
+    outcome.errorCode === "context_overflow" &&
+    settled.settledAt
+  ) {
+    const at = Date.parse(settled.settledAt);
+    const resetSessionId = resetSessionAfterContextOverflow({
+      instanceId: settled.instanceId,
+      side: settled.side,
+      chatId: settled.chatId,
+      projectId: settled.projectId,
+      sessionId: settled.sessionId,
+      now: at,
+    });
+    if (resetSessionId) {
+      diagnostic(
+        runRow(id, ctx),
+        "agent_run.context_overflow_session_reset",
+        `上下文超过模型上限，已开启新 session ${resetSessionId}`,
+        "warn",
+        new Date(at),
+      );
+    }
+  }
   // carry 与终态属于同一个事务；只有最外层才确认提交，嵌套时留给外层调用方。
   if (!sqlite.inTransaction) clearRunActivity(id);
   return settled;
