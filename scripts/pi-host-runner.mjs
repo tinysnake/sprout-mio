@@ -281,6 +281,9 @@ async function open(config) {
   const { composeChatSidePrompt, CHAT_SIDE_PROMPT_ENTRY_TYPE } = await jiti.import(
     resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-prompt.ts"),
   );
+  const { composeChatSideSkillsPrompt } = await jiti.import(
+    resolve(dirname(fileURLToPath(import.meta.url)), "../src/extension/chat-side-skills.ts"),
+  );
   const {
     applyObserveStaleness,
     initialObserveExposureCounts,
@@ -297,6 +300,7 @@ async function open(config) {
     "sprout_status",
     "sprout_observe",
     "sprout_retrospect",
+    "sprout_load_skill",
     ...(chatSide?.assistantDm ? ["sprout_watch", "sprout_dispatch"] : []),
   ];
   const { composeSystemPrompt, projectLeadSection } = await jiti.import(
@@ -540,7 +544,20 @@ async function open(config) {
             },
           },
         ],
-    systemPrompt: handoffPrompt ? `${baseSystemPrompt}\n\n${handoffPrompt}` : baseSystemPrompt,
+    systemPrompt: isChatSide
+      ? baseSystemPrompt
+      : handoffPrompt
+        ? `${baseSystemPrompt}\n\n${handoffPrompt}`
+        : baseSystemPrompt,
+    ...(isChatSide
+      ? {
+          systemPromptOverride: (base) => {
+            const withHandoff = `${base ?? ""}${handoffPrompt ? `\n\n${handoffPrompt}` : ""}`;
+            const skills = composeChatSideSkillsPrompt(resourceLoader.getSkills().skills);
+            return skills ? `${withHandoff}\n\n${skills}` : withHandoff;
+          },
+        }
+      : {}),
   };
   const resourceLoader = new sdk.DefaultResourceLoader(loaderOptions);
   await resourceLoader.reload();

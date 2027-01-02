@@ -334,7 +334,8 @@ describe("Agent gateway side and Human authority matrix", () => {
           type !== "observe" &&
           type !== "watch" &&
           type !== "dispatch" &&
-          type !== "retrospect",
+          type !== "retrospect" &&
+          type !== "load_skill",
       );
     expect(Object.keys(forbidden).sort()).toEqual(actualCalls.sort());
     for (const [type, input] of Object.entries(forbidden)) {
@@ -348,6 +349,7 @@ describe("Agent gateway side and Human authority matrix", () => {
       observe: { view: "project" },
       watch: { chatId: active[1].chatId, active: true },
       dispatch: { projectId: project.id, body: "Forged" },
+      load_skill: { name: "ship" },
     };
     for (const [type, input] of Object.entries(assistantInputs)) {
       expect(

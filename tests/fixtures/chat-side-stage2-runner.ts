@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { once } from "node:events";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -337,6 +337,7 @@ async function main() {
   assert(toolNames.includes("sprout_observe"));
   assert(toolNames.includes("sprout_watch"));
   assert(toolNames.includes("sprout_dispatch"));
+  assert(toolNames.includes("sprout_load_skill"));
   assert(!toolNames.includes("sprout_assistant_brain"));
   assert(!toolNames.includes("sprout_propose"));
   assert(!toolNames.includes("sprout_approve"));
@@ -474,33 +475,82 @@ async function main() {
     const request = fixture.receivedRequests().slice(before)[0];
     child.stdin.write(`${JSON.stringify({ type: "close", id: runId })}\n`);
     await once(child, "exit");
-    return request.tools.map((tool: any) => tool.function.name) as string[];
+    return request;
   }
+  const surfaceToolNames = (request: any) =>
+    request.tools.map((tool: any) => tool.function.name) as string[];
   surfaceTools.counter = 0;
-  const workingTools = await surfaceTools("SURFACE_WORKING", {
-    side: "working",
-    purpose: "worker",
-    situation: { kind: "dm_worker" },
-    profile: { ...profile, purpose: "worker" },
-    chatSide: undefined,
-  });
+  const workingTools = surfaceToolNames(
+    await surfaceTools("SURFACE_WORKING", {
+      side: "working",
+      purpose: "worker",
+      situation: { kind: "dm_worker" },
+      profile: { ...profile, purpose: "worker" },
+      chatSide: undefined,
+    }),
+  );
   assert(!workingTools.includes("sprout_observe"));
   assert(!workingTools.includes("sprout_watch"));
   assert(!workingTools.includes("sprout_dispatch"));
+  assert(!workingTools.includes("sprout_load_skill"));
   assert(workingTools.includes("sprout_status"));
   assert(workingTools.includes("sprout_remote_shell"));
-  const genericDmTools = await surfaceTools("SURFACE_GENERIC_DM", {
-    chatSide: { ...restarted.open.chatSide, assistantDm: false },
-  });
+  const genericDmTools = surfaceToolNames(
+    await surfaceTools("SURFACE_GENERIC_DM", {
+      chatSide: { ...restarted.open.chatSide, assistantDm: false },
+    }),
+  );
   assert(genericDmTools.includes("sprout_observe"));
   assert(!genericDmTools.includes("sprout_watch"));
   assert(!genericDmTools.includes("sprout_dispatch"));
   assert(!genericDmTools.includes("sprout_assistant_brain"));
-  const crewTools = await surfaceTools("SURFACE_CREW", {
-    chatSide: { ...restarted.open.chatSide, assistantDm: false },
-  });
+  const crewTools = surfaceToolNames(
+    await surfaceTools("SURFACE_CREW", {
+      chatSide: { ...restarted.open.chatSide, assistantDm: false },
+    }),
+  );
   assert(crewTools.includes("sprout_observe"));
   assert(!crewTools.includes("sprout_watch"));
+
+  const writeChatSkill = (name: string, description: string, body: string, hidden: boolean) => {
+    const dir = join(directory, "chat-side-skills", name);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(
+      join(dir, "SKILL.md"),
+      `---\nname: ${name}\ndescription: ${description}\n${hidden ? "disable-model-invocation: true\n" : ""}---\n${body}\n`,
+    );
+    return dir;
+  };
+  const visibleSkillDir = writeChatSkill(
+    "visible-chat-skill",
+    "VISIBLE_CHAT_DESCRIPTION",
+    "VISIBLE_CHAT_BODY",
+    false,
+  );
+  const hiddenSkillDir = writeChatSkill(
+    "hidden-chat-skill",
+    "HIDDEN_CHAT_DESCRIPTION",
+    "HIDDEN_CHAT_BODY",
+    true,
+  );
+  const skillRequest = await surfaceTools("SURFACE_CHAT_SKILLS", {
+    resources: {
+      kind: "enabled",
+      skillPaths: [visibleSkillDir, hiddenSkillDir],
+      promptPaths: [],
+    },
+  });
+  const skillTools = surfaceToolNames(skillRequest);
+  assert(skillTools.includes("sprout_load_skill"));
+  const skillSystem = skillRequest.messages.find((message: any) => message.role === "system")!
+    .content as string;
+  assert(skillSystem.includes("visible-chat-skill"));
+  assert(skillSystem.includes("VISIBLE_CHAT_DESCRIPTION"));
+  assert(skillSystem.includes("sprout_load_skill"));
+  assert(!skillSystem.includes("hidden-chat-skill"));
+  assert(!skillSystem.includes("HIDDEN_CHAT_DESCRIPTION"));
+  assert(!skillSystem.includes(visibleSkillDir));
+  assert(!skillSystem.includes("SKILL.md"));
 }
 
 try {

@@ -62,8 +62,10 @@ try {
         source: kind,
         overridesGlobal: false,
         option: { name: skill.name, description: skill.description },
+        disableModelInvocation: skill.disableModelInvocation === true,
         filePath: skill.filePath,
         contentHash: hash(raw),
+        body,
         block: `<skill name="${escape(skill.name)}" location="${escape(skill.filePath)}">\nReferences are relative to ${dirname(skill.filePath)}.\n\n${body}\n</skill>`,
       });
     }

@@ -2,7 +2,9 @@ import { waitForDelegationStart } from "../domain/delegation-start";
 import { coordinateCrewResource } from "./crew-resource-coordinator";
 import { CrewResourceError } from "../domain/crew-resource";
 import { assistantCallSchema } from "../contracts/assistant";
+import { loadSkillResponseSchema } from "../contracts/assistant-response";
 import { dispatchAssistantCall } from "../domain/assistant";
+import { loadAssistantSkill } from "../domain/assistant-skill";
 import { retrospectSession } from "./retrospect-session";
 import { RetrospectError } from "../domain/retrospect";
 import { AGENT_SIDE, type AgentSide } from "../contracts/agent-execution";
@@ -360,6 +362,14 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
               dispatchAssistantWork(actorContext.runId, parsed.call.input.body, projectContext),
             );
           }
+          if (parsed.call.type === "load_skill")
+            return {
+              assistantLoadSkill: {
+                runId: actorContext.runId,
+                userId: actorContext.userId,
+                name: parsed.call.input.name,
+              },
+            };
           if (!assistant.success) throw new RemoteError("not_found");
           return dispatchAssistantCall(
             actorContext.runId,
@@ -712,6 +722,17 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
       .immediate();
     leaseCommitted = true;
     compensation.pending.length = 0;
+    const resolvedData =
+      data && typeof data === "object" && "assistantLoadSkill" in data && data.assistantLoadSkill
+        ? loadSkillResponseSchema.parse(
+            await loadAssistantSkill(
+              data.assistantLoadSkill.runId,
+              data.assistantLoadSkill.userId,
+              requestId,
+              data.assistantLoadSkill.name,
+            ),
+          )
+        : data;
     const payload = startWait.dispatch
       ? crewMutateResponseSchema.parse({
           projectId: startWait.dispatch.projectId,
@@ -722,27 +743,31 @@ export async function remoteAgentResponse(request: Request): Promise<Response> {
             startWait.dispatch.blockMs,
           )),
         })
-      : "approvalAwait" in data && data.approvalAwait
+      : "approvalAwait" in resolvedData && resolvedData.approvalAwait
         ? approvalAwaitResponseSchema.parse(
             await awaitApprovalCard(
-              data.approvalAwait.projectId,
+              resolvedData.approvalAwait.projectId,
               {
-                cardId: data.approvalAwait.cardId,
-                ...(data.approvalAwait.waitMs === undefined
+                cardId: resolvedData.approvalAwait.cardId,
+                ...(resolvedData.approvalAwait.waitMs === undefined
                   ? {}
-                  : { waitMs: data.approvalAwait.waitMs }),
+                  : { waitMs: resolvedData.approvalAwait.waitMs }),
               },
-              data.projectContext,
+              resolvedData.projectContext,
               { signal: request.signal },
             ),
           )
-        : "browserCall" in data && data.browserCall
-          ? await executeBrowserToolCall(data.browserCall.call.input, data.browserCall.context)
-          : "hold" in data && data.hold
-            ? await mcpSessionExchange(data.hold, data.context)
-            : data;
+        : "browserCall" in resolvedData && resolvedData.browserCall
+          ? await executeBrowserToolCall(
+              resolvedData.browserCall.call.input,
+              resolvedData.browserCall.context,
+            )
+          : "hold" in resolvedData && resolvedData.hold
+            ? await mcpSessionExchange(resolvedData.hold, resolvedData.context)
+            : resolvedData;
     const encoded = JSON.stringify({ ok: true, data: payload, requestId });
-    const maximumBytes = "browserCall" in data && data.browserCall ? 16 * 1024 * 1024 : 512 * 1024;
+    const maximumBytes =
+      "browserCall" in resolvedData && resolvedData.browserCall ? 16 * 1024 * 1024 : 512 * 1024;
     if (Buffer.byteLength(encoded) > maximumBytes) throw new RemoteError("too_many_requests");
     return new Response(encoded, { headers: { ...headers, "content-type": "application/json" } });
   } catch (error) {

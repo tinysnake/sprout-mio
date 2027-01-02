@@ -5,15 +5,24 @@ import { ID_PREFIXES, newId } from "../contracts/ids";
 import { db, sqlite } from "../db";
 import { currentHistoryRevision } from "./chat-history";
 import { agentInstance, agentRun, agentRunInput, chat, message } from "../db/schema";
+import type { MessageSkillSpan } from "../contracts/skill";
 import type { ProjectContext } from "./access";
 import { allocateRunFor } from "./agent-run";
 import { assistantSource, chatSidePrincipal } from "./assistant";
 import { AssistantError } from "./assistant-errors";
 import { signalSchedulerChange } from "./scheduler-signal";
+import { writeMessageSkills } from "./message-skill";
+import { attachInvokedSkills, invokedHumanSkillNames } from "./assistant-skill";
 
 type Run = typeof agentRun.$inferSelect;
 
-function enqueueInput(source: Run, body: string, side: Run["side"], now: Date) {
+function enqueueInput(
+  source: Run,
+  body: string,
+  side: Run["side"],
+  now: Date,
+  skills: readonly MessageSkillSpan[] = [],
+) {
   const senderId =
     side === AGENT_SIDE.working
       ? `${source.id}:${createHash("sha256").update(body).digest("hex")}`
@@ -49,6 +58,7 @@ function enqueueInput(source: Run, body: string, side: Run["side"], now: Date) {
       throw new AssistantError("conflict", "本轮交办已经提交");
     return { runId: previous.runId };
   }
+  if (skills.length) writeMessageSkills(source.chatId, inserted.id, skills);
   const run = allocateRunFor(
     {
       instanceId: source.instanceId,
@@ -77,7 +87,8 @@ export function dispatchAssistantWork(runId: string, body: string, ctx: ProjectC
         requestId: ctx.requestId,
       });
       if (profile.purpose !== "assistant") throw new AssistantError("forbidden");
-      return enqueueInput(run, body.trim(), AGENT_SIDE.working, new Date());
+      const attached = attachInvokedSkills(body.trim(), invokedHumanSkillNames(run.id));
+      return enqueueInput(run, attached.body, AGENT_SIDE.working, new Date(), attached.spans);
     })
     .immediate();
   signalSchedulerChange();

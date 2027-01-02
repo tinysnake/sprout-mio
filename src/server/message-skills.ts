@@ -90,6 +90,118 @@ export function expandSkillSpans(
   return { text: pieces.join(""), warnings };
 }
 
+const xmlAttribute = (value: string) =>
+  value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+
+function composeChatSideInvokedSkills(
+  messageId: string,
+  body: string,
+  spans: readonly MessageSkillSpan[],
+  descriptions: ReadonlyMap<string, string>,
+  openedResources: InheritedResources,
+): { text: string; warnings: readonly SkillWarning[] } {
+  const names: string[] = [];
+  const pieces: string[] = [];
+  const warnings: SkillWarning[] = [];
+  let cursor = 0;
+  for (const span of spans) {
+    if (
+      !Number.isInteger(span.start) ||
+      !Number.isInteger(span.end) ||
+      span.start < cursor ||
+      span.end <= span.start ||
+      span.end > body.length ||
+      !isSkillName(span.name) ||
+      body.slice(span.start, span.end) !== skillToken(span.name)
+    ) {
+      throw new MessageSkillError("message_skill_corrupt");
+    }
+    const warn = (reason: SkillWarning["reason"]) =>
+      warnings.push(Object.freeze({ messageId, name: span.name, reason }));
+    if (openedResources.kind === "disabled") warn("resources_disabled");
+    else if (!descriptions.has(span.name)) warn("unknown_skill");
+    pieces.push(body.slice(cursor, span.start));
+    if (!names.includes(span.name)) names.push(span.name);
+    cursor = span.end;
+  }
+  pieces.push(body.slice(cursor));
+  const lines = ["<invoked_skills>"];
+  for (const name of names) {
+    const description =
+      descriptions.get(name) ??
+      (openedResources.kind === "disabled"
+        ? "（当前未启用技能资源）"
+        : "（未在当前技能目录中找到）");
+    lines.push(
+      `  <invoked_skill name="${xmlAttribute(name)}" description="${xmlAttribute(description.replace(/\r?\n/g, " "))}" />`,
+    );
+  }
+  lines.push("</invoked_skills>");
+  lines.push(
+    "技能说明：以上是 Human 在本轮消息中调用的技能，只包含名称和描述，完整正文尚未加载。需要完整指令时调用 sprout_load_skill({name})；交办工作侧时 sprout_dispatch 会自动携带这些技能，无需把技能正文写进 body。",
+  );
+  const stripped = pieces.join("");
+  return {
+    text: stripped ? `${lines.join("\n")}\n\n${stripped}` : lines.join("\n"),
+    warnings,
+  };
+}
+
+export async function prepareChatSideMessage(
+  input: Readonly<{
+    projectId: string;
+    chatId: string;
+    messageId: string;
+    assistantContext?: AssistantInputContext;
+  }>,
+  openedResources: InheritedResources,
+  ctx: ProjectContext,
+): Promise<PreparedPiMessage> {
+  const { getChat } = await import("../domain/chat");
+  const { db } = await import("../db");
+  const { message } = await import("../db/schema");
+  const { and, eq } = await import("drizzle-orm");
+  const { readSkillsFor } = await import("../domain/message-skill");
+  const chat = getChat(input.chatId, ctx);
+  if (chat.projectId !== input.projectId) throw new Error("skill_message_scope_mismatch");
+  const row = db
+    .select()
+    .from(message)
+    .where(and(eq(message.id, input.messageId), eq(message.chatId, chat.id)))
+    .get();
+  if (!row) throw new Error("skill_message_not_found");
+  const spans = readSkillsFor(chat.id, [row.id]).get(row.id) ?? [];
+  if (!spans.length) return seal(row.id, row.body, [], input.assistantContext);
+  const descriptions = new Map<string, string>();
+  if (openedResources.kind === "enabled") {
+    const { resolveSkillScope, readSkillCatalog } = await import("./pi-host/skills");
+    let catalog: SkillCatalog;
+    try {
+      catalog = await readSkillCatalog(resolveSkillScope(input.projectId, ctx), "fresh");
+    } catch {
+      throw new MessageSkillError("skill_catalog_unavailable");
+    }
+    for (const name of new Set(spans.map((span) => span.name))) {
+      const definition = catalog.byName.get(name);
+      if (!definition) continue;
+      if (!openedResources.skillPaths.includes(definition.filePath)) continue;
+      descriptions.set(name, definition.option.description);
+    }
+  }
+  const composed = composeChatSideInvokedSkills(
+    row.id,
+    row.body,
+    spans,
+    descriptions,
+    openedResources,
+  );
+  return seal(row.id, composed.text, composed.warnings, input.assistantContext);
+}
+
 export async function preparePiMessage(
   input: Readonly<{ projectId: string; chatId: string; messageId: string }>,
   openedResources: InheritedResources,

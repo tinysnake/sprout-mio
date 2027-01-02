@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { skillNameSchema } from "./skill";
 const iso = z.iso.datetime();
 const nullableIso = iso.nullable();
 const chatKind = z.enum(["dm", "crew", "delegation", "thread", "collab"]);
@@ -221,4 +222,11 @@ export const watchResponseSchema = z.strictObject({
 });
 export type WatchResponse = z.infer<typeof watchResponseSchema>;
 
-export type AssistantResponse = ObserveResponse | WatchResponse;
+export const loadSkillResponseSchema = z.strictObject({
+  name: skillNameSchema,
+  description: z.string(),
+  content: z.string(),
+});
+export type LoadSkillResponse = z.infer<typeof loadSkillResponseSchema>;
+
+export type AssistantResponse = ObserveResponse | WatchResponse | LoadSkillResponse;

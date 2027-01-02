@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { AgentRunStatus } from "./agent-run";
 import { retrospectCallInputSchema, RETROSPECT_TOOL_DESCRIPTION } from "./retrospect";
+import { skillNameSchema } from "./skill";
 
 export const assistantInputContextSchema = z.strictObject({
   runId: z.string(),
@@ -87,6 +88,9 @@ export const watchInputSchema = z
   });
 export type WatchInput = z.infer<typeof watchInputSchema>;
 
+export const loadSkillInputSchema = z.strictObject({ name: skillNameSchema });
+export type LoadSkillInput = z.infer<typeof loadSkillInputSchema>;
+
 export const ASSISTANT_TOOL_SPEC = {
   sprout_retrospect: {
     call: "retrospect",
@@ -105,11 +109,18 @@ export const ASSISTANT_TOOL_SPEC = {
       "Manage a periodic summary watch on one Chat in this assistant DM's current Project. Pass chatId. Omit active or pass true with an optional intervalSeconds (60..86400, default 300) to start or adjust; pass active:false to stop immediately and idempotently without affecting work. Clear Human instructions take effect directly; ask for clarification when the target is ambiguous. The receipt reports target, current state and interval. Summaries are delivered only to this assistant DM and recheck visibility and watch state.",
     input: watchInputSchema,
   },
+  sprout_load_skill: {
+    call: "load_skill",
+    description:
+      "Load the full instructions for one skill in this assistant chat's current Project by name. Use when the Human explicitly invoked a skill or the task matches a visible skill description and you will answer in this chat. Hidden skills are loadable only when the Human message invoked them. Returns the skill name, description and full instruction body; never exposes file paths.",
+    input: loadSkillInputSchema,
+  },
 } as const;
 
 export const assistantCallSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("observe"), input: observeInputSchema }),
   z.strictObject({ type: z.literal("watch"), input: watchInputSchema }),
+  z.strictObject({ type: z.literal("load_skill"), input: loadSkillInputSchema }),
 ]);
 export type AssistantCall = z.infer<typeof assistantCallSchema>;
 export type AssistantNativeSource =
