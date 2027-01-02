@@ -9,8 +9,6 @@ const deferredNames = new Set([
   "sprout_remote_execution_list",
   "sprout_remote_process_list",
   "sprout_remote_process_signal",
-  "sprout_resource_list",
-  "sprout_resource_request",
   "sprout_resource_approve",
   "sprout_resource_revoke",
   "sprout_resource_takeover",

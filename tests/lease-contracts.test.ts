@@ -113,7 +113,11 @@ describe("P4b shared contracts", () => {
       }).success,
     ).toBe(false);
     for (const [name, schema] of Object.entries(remoteToolInputSchemas))
-      if (name === "sprout_lease_list" || name === "sprout_resource_list")
+      if (
+        name === "sprout_lease_list" ||
+        name === "sprout_resource_list" ||
+        name === "sprout_lease_acquire"
+      )
         expect(schema.safeParse({}).success, name).toBe(true);
       else expect(schema.safeParse({}).success, name).toBe(false);
     // 码表数量写死：新增码必须同步改这里，并写明属于哪个阶段（I-P5b 五个 Task 码、
@@ -293,18 +297,19 @@ describe("P4b shared contracts", () => {
       expect(
         remoteToolInputSchemas[name].parse({
           environmentId: key.environmentId,
-          requestId,
           authorizationGeneration: 1,
           ...input,
         }),
       ).toMatchObject(expected);
     const shell = {
       environmentId: key.environmentId,
-      requestId,
       authorizationGeneration: 1,
       command: "界".repeat(21845) + "a",
     };
     expect(remoteToolInputSchemas.sprout_remote_shell.safeParse(shell).success).toBe(true);
+    expect(
+      remoteToolInputSchemas.sprout_remote_shell.safeParse({ ...shell, requestId }).success,
+    ).toBe(false);
     for (const command of [shell.command + "a", "bad\0command"])
       expect(
         remoteToolInputSchemas.sprout_remote_shell.safeParse({ ...shell, command }).success,
@@ -313,7 +318,6 @@ describe("P4b shared contracts", () => {
     expect(
       remoteToolInputSchemas.sprout_remote_file_read.safeParse({
         environmentId: key.environmentId,
-        requestId,
         authorizationGeneration: 1,
         path: "relative",
       }).success,
